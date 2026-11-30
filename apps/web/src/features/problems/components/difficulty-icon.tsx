@@ -64,9 +64,8 @@ function DifficultyIcon({ difficulty, className }: { difficulty: string; classNa
 function DifficultyBadge({ difficulty, className }: { difficulty: string; className?: string }) {
   const level = levels[difficulty] ?? { ...fallbackLevel, label: difficulty };
   return (
-    <Badge variant={level.badgeVariant} className={cn('gap-1.5', className)}>
-      <DifficultyIcon difficulty={difficulty} />
-      <span>{level.label}</span>
+    <Badge dot variant={level.badgeVariant} className={className}>
+      {level.label}
     </Badge>
   );
 }

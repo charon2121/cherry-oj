@@ -7,6 +7,7 @@
     "tokens": "tokens.css",
     "valueAnchor": "design-tokens.json",
     "tailwind": "tailwind-v4.css",
+    "themeConfig": "theme-config.json",
     "themeContract": "theme-contract.json",
     "themeManifest": "themes.manifest.json"
   },
@@ -22,12 +23,14 @@
     { "path": "README.md", "role": "Web design-system maintenance boundary" },
     { "path": "LICENSE.fonts", "role": "Inter and JetBrains Mono OFL-1.1 notices" },
     { "path": "NOTICE.md", "role": "third-party font and icon attribution notice" },
+    { "path": "theme-config.json", "role": "parametric accent, base tint, radius, formRadius, and fontFamily configuration" },
     { "path": "tokens.foundation.css", "role": "shared typography, spacing, radius, and motion tokens" },
     { "path": "theme-contract.json", "role": "semantic theme and contrast contract" },
-    { "path": "themes.manifest.json", "role": "theme registry and light-first default" },
+    { "path": "themes.manifest.json", "role": "theme registry and default theme" },
     { "path": "tokens.css", "role": "generated stable CSS entrypoint", "generated": true },
     { "path": "design-tokens.json", "role": "generated value anchor for Foundation and both themes", "generated": true },
     { "path": "tailwind-v4.css", "role": "theme-neutral Tailwind v4 and shadcn adapter" },
+    { "path": "tools/apply-config.mjs", "role": "parametric OKLCH and geometry compiler from theme-config.json" },
     { "path": "tools/build.mjs", "role": "deterministic CSS and token-anchor builder" },
     { "path": "tools/check.mjs", "role": "runtime contract, WCAG contrast, and package verifier" }
   ]

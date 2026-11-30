@@ -8,7 +8,7 @@
 
 | 页面类型 | 标准骨架 | 构图要点 |
 | --- | --- | --- |
-| 列表与管理页（题库、题目管理、语言、账号、后台总览） | `ListPageTemplate`（通常 `width="column"`）+ `Toolbar` + `DataList`（或带框分组表） | 页面水平边距由模板统一负责；列表包裹在 `rounded-xl border bg-panel shadow-subtle` 卡片中，分组时每组独立成卡并配浅底分组头 |
+| 列表与管理页（题库、题目管理、语言、账号、后台总览） | `ListPageTemplate`（通常 `width="column"`）+ `Toolbar` + `DataList`（或带框分组表） | 页面水平边距由模板统一负责；列表包裹在 `rounded-card bg-panel shadow-subtle` 卡片中，分组时每组独立成卡并配分组头 |
 | 居中表单与单列详情页（登录、改密、语言前缀编辑） | `Container` + `Section` + `Card padding="lg"` 或 `DetailPageTemplate width="narrow"` | 标题、辅助说明、表单控件、主按钮与错误提示收进同一张居中卡片，不在卡片外散落孤立操作 |
 | 编码工作台（用户端做题页） | `WorkbenchPageTemplate variant="coding"` + `SplitPane variant="island"` + `Pane` | 宽屏为左题面岛 + 右上代码岛 + 右下自测/提交岛三卡分栏，窄屏降级为 `Tabs` 切换且保留草稿状态 |
 | 文档与属性双栏编辑（后台出题工作台） | 宽容器双栏网格：左侧 `bg-panel` 文档卡片 + 右侧 `sticky` 属性卡片 | 正文撰写一页到底，测试数据、自动出题、标定与公开检查从右侧属性卡片弹窗打开 |
@@ -39,7 +39,7 @@
 
 每次完成 UI 改动前逐项核对：
 
-1. **双主题**：在默认 `pure-white` 与暗色 `cherry-black` 下，画布、卡片、边框和文字层级是否都清晰自然？
+1. **双主题与参数化圆角**：在默认 `cherry-black` 与浅色 `pure-white` 下，画布、卡片、边框和文字层级是否都清晰自然？新增容器与控件是否使用了语义圆角（`rounded-card` / `rounded-field` / `rounded-item` / `rounded-dialog` / `rounded-badge`）？
 2. **模板与对齐**：是否复用了标准页面模板？工具条、卡片列表与分页的左右边缘是否落在同一条垂直线上？
 3. **排版尺度**：常规 UI 控件是否为 `14px/400`、长文题面是否为 `15px`、数字列是否加了 `tabular-nums`？
 4. **五种状态**：`pending`、`empty`、`error`、`unauthorized/readonly` 与 `success` 是否都有明确界面表达？

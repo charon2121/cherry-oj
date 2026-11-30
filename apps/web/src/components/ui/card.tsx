@@ -8,7 +8,7 @@ function Card({
   elevated = false,
   interactive = false,
   padding,
-  radius = 'xl',
+  radius = 'card',
   size = 'default',
   ...props
 }: ComponentProps<'div'> & {
@@ -16,7 +16,7 @@ function Card({
   elevated?: boolean;
   interactive?: boolean;
   padding?: 'sm' | 'md' | 'lg';
-  radius?: 'md' | 'lg' | 'xl';
+  radius?: 'card' | 'md' | 'lg' | 'xl' | '2xl';
   size?: 'default' | 'sm';
 }) {
   const resolvedPadding = padding ?? (size === 'sm' ? 'sm' : 'md');
@@ -26,14 +26,16 @@ function Card({
       data-size={size}
       className={cn(
         'group/card text-card-foreground duration-base ease-standard flex min-w-0 flex-col overflow-hidden transition-[background-color,border-color,box-shadow] motion-reduce:transition-none',
-        bordered && 'border-border bg-panel shadow-subtle border',
-        resolvedPadding === 'sm' && 'gap-4 p-4',
+        bordered && 'border-border-soft bg-panel shadow-subtle border',
+        resolvedPadding === 'sm' && 'gap-3.5 p-4',
         resolvedPadding === 'md' && 'gap-5 p-6',
         resolvedPadding === 'lg' && 'gap-6 p-8',
+        radius === 'card' && 'rounded-card',
         radius === 'md' && 'rounded-md',
         radius === 'lg' && 'rounded-lg',
         radius === 'xl' && 'rounded-xl',
-        interactive && 'hover:border-border-strong hover:shadow-raised',
+        radius === '2xl' && 'rounded-2xl',
+        interactive && 'hover:bg-surface-hover hover:shadow-raised',
         elevated && 'shadow-raised',
         className,
       )}
@@ -115,7 +117,7 @@ function Panel({
       data-slot="panel"
       className={cn(
         'min-w-0 py-5',
-        bordered && 'border-border bg-panel shadow-subtle rounded-xl border p-5',
+        bordered && 'border-border bg-panel shadow-subtle rounded-card border p-5',
         className,
       )}
       {...props}

@@ -36,13 +36,13 @@ function HomeEntry({
     link,
     {
       className:
-        'group border-border bg-panel shadow-subtle hover:border-border-strong hover:bg-surface-hover focus-visible:outline-ring duration-fast flex min-h-40 flex-col justify-between gap-5 rounded-xl border p-6 no-underline transition-[background-color,border-color,box-shadow] focus-visible:outline-1 focus-visible:outline-offset-[-1px] motion-reduce:transition-none',
+        'group border-border bg-panel shadow-subtle hover:border-border-strong hover:bg-surface-hover focus-visible:outline-ring duration-fast rounded-card flex min-h-40 flex-col justify-between gap-5 border p-6 no-underline transition-[background-color,border-color,box-shadow] focus-visible:outline-1 focus-visible:outline-offset-[-1px] motion-reduce:transition-none',
     },
     <>
       <span className="flex flex-col gap-3">
         <span
           className={cn(
-            'flex size-10 shrink-0 items-center justify-center rounded-xl border',
+            'rounded-item flex size-10 shrink-0 items-center justify-center border',
             accent === 'brand'
               ? 'border-brand-border bg-brand-soft text-brand'
               : 'border-border bg-surface-subtle text-fg-2',

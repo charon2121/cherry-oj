@@ -4,5 +4,5 @@
  */
 
 @import "./tokens.foundation.css";
-@import "./themes/pure-white.css";
 @import "./themes/cherry-black.css";
+@import "./themes/pure-white.css";

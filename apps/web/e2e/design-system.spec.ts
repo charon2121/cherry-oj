@@ -24,8 +24,15 @@ type PreferenceSetup = Readonly<{
 
 const darkTheme = themeRegistry.find((theme) => theme.colorScheme === 'dark');
 const lightTheme = themeRegistry.find((theme) => theme.colorScheme === 'light');
+const defaultTheme = themeRegistry.find((theme) => theme.id === defaultThemeId);
+const alternateTheme = themeRegistry.find((theme) => theme.id !== defaultThemeId);
 
-if (darkTheme === undefined || lightTheme === undefined) {
+if (
+  darkTheme === undefined ||
+  lightTheme === undefined ||
+  defaultTheme === undefined ||
+  alternateTheme === undefined
+) {
   throw new Error('The design-system browser matrix requires dark and light themes.');
 }
 
@@ -162,15 +169,15 @@ for (const [name, setup, expectedTheme, clearsInvalid] of firstPaintCases) {
 }
 
 test('the blocking bootstrap applies a saved theme without the React bundle', async ({ page }) => {
-  await installPreferenceAndFirstFrameProbe(page, { value: darkTheme.id });
+  await installPreferenceAndFirstFrameProbe(page, { value: alternateTheme.id });
   await page.route('**/assets/*.js', (route) => route.abort());
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
 
   const firstFrame = await readFirstFrame(page);
-  expect(firstFrame.themeId).toBe(darkTheme.id);
-  expect(firstFrame.colorScheme).toBe(darkTheme.colorScheme);
-  await expectTheme(page, darkTheme.id);
+  expect(firstFrame.themeId).toBe(alternateTheme.id);
+  expect(firstFrame.colorScheme).toBe(alternateTheme.colorScheme);
+  await expectTheme(page, alternateTheme.id);
   await expect(page.locator('#root')).toBeEmpty();
 });
 
@@ -187,9 +194,9 @@ test('theme changes converge across tabs and unknown values fall back safely', a
   await otherPage.goto('/');
   await otherPage.evaluate(
     ({ storageKey, value }) => window.localStorage.setItem(storageKey, value),
-    { storageKey: themeStorageKey, value: darkTheme.id },
+    { storageKey: themeStorageKey, value: alternateTheme.id },
   );
-  await expectTheme(page, darkTheme.id);
+  await expectTheme(page, alternateTheme.id);
 
   await otherPage.evaluate(
     ({ storageKey }) => window.localStorage.setItem(storageKey, 'unknown-theme'),
@@ -211,30 +218,30 @@ test('the global theme switcher persists its choice and synchronizes another tab
   await page.goto('/');
   await expectTheme(page, defaultThemeId);
 
-  const switchToDark = page.getByRole('button', { name: `切换到 ${darkTheme.label}` });
-  await switchToDark.focus();
+  const switchToAlternate = page.getByRole('button', { name: `切换到 ${alternateTheme.label}` });
+  await switchToAlternate.focus();
   await page.keyboard.press('Enter');
 
-  await expectTheme(page, darkTheme.id);
-  await expect(page.getByRole('status')).toHaveText(`已切换到 ${darkTheme.label}`);
+  await expectTheme(page, alternateTheme.id);
+  await expect(page.getByRole('status')).toHaveText(`已切换到 ${alternateTheme.label}`);
   await expect
     .poll(() =>
       page.evaluate((storageKey) => window.localStorage.getItem(storageKey), themeStorageKey),
     )
-    .toBe(darkTheme.id);
+    .toBe(alternateTheme.id);
 
   await page.reload();
-  await expectTheme(page, darkTheme.id);
-  await expect(page.getByRole('button', { name: `切换到 ${lightTheme.label}` })).toBeVisible();
+  await expectTheme(page, alternateTheme.id);
+  await expect(page.getByRole('button', { name: `切换到 ${defaultTheme.label}` })).toBeVisible();
 
   const otherPage = await context.newPage();
   await mockAnonymousShell(otherPage);
   await otherPage.goto('/');
-  await expectTheme(otherPage, darkTheme.id);
+  await expectTheme(otherPage, alternateTheme.id);
 
-  await page.getByRole('button', { name: `切换到 ${lightTheme.label}` }).click();
-  await expectTheme(page, lightTheme.id);
-  await expectTheme(otherPage, lightTheme.id);
+  await page.getByRole('button', { name: `切换到 ${defaultTheme.label}` }).click();
+  await expectTheme(page, defaultTheme.id);
+  await expectTheme(otherPage, defaultTheme.id);
 });
 
 test('the theme switcher still applies a choice when preference storage rejects writes', async ({
@@ -261,11 +268,11 @@ test('the theme switcher still applies a choice when preference storage rejects 
   await mockAnonymousShell(page);
   await page.goto('/');
 
-  await page.getByRole('button', { name: `切换到 ${darkTheme.label}` }).click();
+  await page.getByRole('button', { name: `切换到 ${alternateTheme.label}` }).click();
 
-  await expectTheme(page, darkTheme.id);
+  await expectTheme(page, alternateTheme.id);
   await expect(page.getByRole('status')).toHaveText(
-    `已切换到 ${darkTheme.label}，但浏览器未能记住选择`,
+    `已切换到 ${alternateTheme.label}，但浏览器未能记住选择`,
   );
 });
 
@@ -445,7 +452,7 @@ test('the 320px admin header keeps navigation, theme, and account actions usable
   await expect(page.getByRole('button', { name: '打开管理导航' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Cherry OJ 管理中心' })).toBeVisible();
   await expect(page.locator('header').getByRole('link', { name: /用户端/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: `切换到 ${darkTheme.label}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `切换到 ${alternateTheme.label}` })).toBeVisible();
   await page.getByRole('button', { name: /账号菜单，root-admin/ }).click();
   await expect(page.getByRole('menuitem', { name: '返回用户端' })).toBeVisible();
 

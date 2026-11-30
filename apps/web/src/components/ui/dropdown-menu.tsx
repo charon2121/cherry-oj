@@ -42,7 +42,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(
-            'text-foreground border-border bg-surface-raised shadow-dialog duration-fast ease-standard min-w-56 origin-top overflow-x-hidden overflow-y-auto rounded-xl border p-1 transition-[opacity,transform] outline-none data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0 motion-reduce:transition-none',
+            'text-foreground border-border bg-surface-raised shadow-dialog duration-fast ease-standard rounded-dialog min-w-56 origin-top overflow-x-hidden overflow-y-auto border p-1 transition-[opacity,transform] outline-none data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0 motion-reduce:transition-none',
             className,
           )}
           {...props}
@@ -71,7 +71,7 @@ function DropdownMenuLabel({
 type DropdownMenuItemVariant = 'default' | 'danger';
 
 const dropdownMenuItemClasses =
-  'text-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus-visible:outline-ring relative flex min-h-item cursor-default items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-body outline-none select-none focus-visible:outline-1 focus-visible:outline-offset-[-1px] data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:text-fg-disabled [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0';
+  'text-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus-visible:outline-ring relative flex min-h-item cursor-default items-center gap-2 rounded-item px-2 py-1.5 text-sm font-body outline-none select-none focus-visible:outline-1 focus-visible:outline-offset-[-1px] data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:text-fg-disabled [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0';
 
 type DropdownMenuItemProps = Omit<MenuPrimitive.Item.Props, 'className'> &
   ClassNameProp &

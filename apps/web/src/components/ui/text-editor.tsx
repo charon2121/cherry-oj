@@ -317,7 +317,7 @@ function TextEditor({
       data-invalid={ariaInvalid === true || ariaInvalid === 'true' ? '' : undefined}
       className={cn(
         appearance === 'boxed'
-          ? 'focus-within:outline-ring border-border-solid bg-surface data-invalid:border-danger-border overflow-hidden rounded-lg border focus-within:outline-1 focus-within:-outline-offset-1'
+          ? 'focus-within:outline-ring border-border-solid bg-surface data-invalid:border-danger-border rounded-item overflow-hidden border focus-within:outline-1 focus-within:-outline-offset-1'
           : 'min-w-0',
         className,
       )}

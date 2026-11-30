@@ -24,7 +24,7 @@ const twMerge = extendTailwindMerge({
       'font-weight': [{ font: ['regular', 'body', 'heading'] }],
       leading: [{ leading: ['heading', 'h2', 'label', 'body'] }],
       tracking: [{ tracking: ['display', 'heading', 'body', 'caption', 'eyebrow'] }],
-      rounded: [{ rounded: ['micro', 'circle'] }],
+      rounded: [{ rounded: ['micro', 'circle', 'field', 'item', 'card', 'dialog', 'badge'] }],
       'border-w': [{ border: ['hairline'] }],
       'border-w-b': [{ 'border-b': ['hairline'] }],
       'border-w-t': [{ 'border-t': ['hairline'] }],

@@ -25,6 +25,7 @@ import path from "node:path";
 import { execPath } from "node:process";
 import { promisify } from "node:util";
 import { generateOutputs, parseCustomProperties, resolveInputPath, rootDir } from "./build.mjs";
+import { validateThemeConfig } from "./apply-config.mjs";
 
 const webDir = path.resolve(rootDir, "..");
 const distributionLegalDir = path.join(webDir, "public/legal");
@@ -156,12 +157,14 @@ const expectedPackageFiles = [
   "README.md",
   "LICENSE.fonts",
   "NOTICE.md",
+  "theme-config.json",
   "tokens.foundation.css",
   "theme-contract.json",
   "themes.manifest.json",
   "tokens.css",
   "design-tokens.json",
   "tailwind-v4.css",
+  "tools/apply-config.mjs",
   "tools/build.mjs",
   "tools/check.mjs"
 ];
@@ -206,7 +209,8 @@ const adapterAliases = {
   "--chart-3": "--ds-info-foreground",
   "--chart-4": "--ds-warning-foreground",
   "--chart-5": "--ds-special-foreground",
-  "--radius": "--ds-radius-md",
+  "--radius": "--ds-radius",
+  "--field-radius": "--ds-field-radius",
   "--font-sans": "--ds-font-body",
   "--font-display": "--ds-font-display",
   "--font-mono": "--ds-font-mono"
@@ -523,11 +527,16 @@ function verifyAdapter(css) {
   const themeBlock = css.match(/@theme\s+inline\s*\{([\s\S]*?)\}/)?.[1] ?? "";
   const utilityAliases = parseCustomProperties(themeBlock);
   for (const alias of Object.keys(adapterAliases)) {
-    if (["--radius", "--font-sans", "--font-display", "--font-mono"].includes(alias)) continue;
+    if (["--radius", "--field-radius", "--font-sans", "--font-display", "--font-mono"].includes(alias)) continue;
     const utility = `--color-${alias.slice(2)}`;
     if (utilityAliases[utility] !== `var(${alias})`) fail(`@theme must register ${utility} from ${alias}`);
   }
   for (const [utility, canonical] of Object.entries({
+    "--radius-field": "--ds-field-radius",
+    "--radius-item": "--ds-radius-item",
+    "--radius-card": "--ds-radius-card",
+    "--radius-dialog": "--ds-radius-dialog",
+    "--radius-badge": "--ds-radius-badge",
     "--radius-sm": "--ds-radius-sm",
     "--radius-md": "--ds-radius-md",
     "--radius-lg": "--ds-radius-lg",
@@ -581,6 +590,7 @@ async function verifyPackage(packageManifest, themeManifest) {
     tokens: "tokens.css",
     valueAnchor: "design-tokens.json",
     tailwind: "tailwind-v4.css",
+    themeConfig: "theme-config.json",
     themeContract: "theme-contract.json",
     themeManifest: "themes.manifest.json"
   };
@@ -657,19 +667,25 @@ async function run() {
   const contract = await readJson("theme-contract.json");
   const themeManifest = await readJson("themes.manifest.json");
   const packageManifest = await readJson("manifest.json");
+  const themeConfig = await readJson("theme-config.json");
+  try {
+    validateThemeConfig(themeConfig);
+  } catch (error) {
+    fail(error.message);
+  }
 
   verifyContract(contract);
   if (themeManifest.schemaVersion !== 1) fail("themes.manifest schemaVersion must be 1");
   if (themeManifest.selectorAttribute !== "data-theme") {
     fail("themes.manifest selectorAttribute must remain data-theme");
   }
-  if (themeManifest.defaultTheme !== "pure-white" || themeManifest.fallbackTheme !== "pure-white") {
-    fail("default and fallback themes must both be pure-white");
+  if (themeManifest.defaultTheme !== "cherry-black" || themeManifest.fallbackTheme !== "cherry-black") {
+    fail("default and fallback themes must both be cherry-black");
   }
   if (themeManifest.followSystemByDefault !== false) fail("themes must not follow the OS by default");
   const ids = themeManifest.themes.map((theme) => theme.id);
-  if (JSON.stringify(ids) !== JSON.stringify(["pure-white", "cherry-black"])) {
-    fail("theme ids must remain exactly [pure-white, cherry-black] in that order");
+  if (JSON.stringify(ids) !== JSON.stringify(["cherry-black", "pure-white"])) {
+    fail("theme ids must remain exactly [cherry-black, pure-white] in that order");
   }
   if (new Set(ids).size !== ids.length) fail("theme ids must be unique");
   if (!ids.includes(themeManifest.defaultTheme) || !ids.includes(themeManifest.fallbackTheme)) {
@@ -706,6 +722,18 @@ async function run() {
   const foundationRoot = foundation.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
   const foundationTokens = parseCustomProperties(foundationRoot);
   if (Object.keys(foundationTokens).length === 0) fail("Foundation :root block declares no tokens");
+  for (const requiredFoundationToken of [
+    "--ds-radius",
+    "--ds-field-radius",
+    "--ds-radius-item",
+    "--ds-radius-card",
+    "--ds-radius-dialog",
+    "--ds-radius-badge"
+  ]) {
+    if (!(requiredFoundationToken in foundationTokens)) {
+      fail(`Foundation :root block must declare parametric token ${requiredFoundationToken}`);
+    }
+  }
   const reducedMotion = foundation.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*)\}\s*$/)?.[1] ?? "";
   const reducedTokens = parseCustomProperties(reducedMotion);
   if (
@@ -828,8 +856,8 @@ async function runSelfTest() {
       async () => {
         const manifestPath = path.join(fixturePackageDir, "themes.manifest.json");
         const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-        manifest.themes[0].colorScheme = "dark";
-        manifest.themes[1].colorScheme = "light";
+        manifest.themes[0].colorScheme = "light";
+        manifest.themes[1].colorScheme = "dark";
         await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
       },
       "exact selector must declare exactly one color-scheme"
@@ -840,10 +868,10 @@ async function runSelfTest() {
       async () => {
         const themePath = path.join(fixturePackageDir, "themes/cherry-black.css");
         const content = await readFile(themePath, "utf8");
-        const moved = content.replace(':root[data-theme="cherry-black"] {', ".wrong-theme-selector {");
+        const moved = content.replace(/:root,\s*:root\[data-theme="cherry-black"\] \{/, ".wrong-theme-selector {");
         await writeFile(themePath, moved, "utf8");
       },
-      "cherry-black must use its exact html theme selector exactly once"
+      "cherry-black must bind its :root fallback and explicit theme selector exactly once"
     );
 
     await expectFailure(

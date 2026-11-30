@@ -65,7 +65,7 @@ const stateAppearances: Record<AsyncStateVariant, AsyncStateAppearance> = {
 const sizeClassNames: Record<AsyncStateSize, string> = {
   inline: 'py-3',
   panel: 'p-8 text-center',
-  page: 'border-border bg-panel shadow-subtle min-h-64 justify-center rounded-xl border px-6 py-12 text-center',
+  page: 'border-border bg-panel shadow-subtle rounded-card min-h-64 justify-center border px-6 py-12 text-center',
 };
 
 export function AsyncState(props: AsyncStateProps) {
@@ -124,7 +124,7 @@ export function AsyncState(props: AsyncStateProps) {
             aria-hidden="true"
           />
         ) : (
-          <span className="border-border bg-surface-subtle flex size-11 shrink-0 items-center justify-center rounded-xl border">
+          <span className="border-border bg-surface-subtle rounded-item flex size-11 shrink-0 items-center justify-center border">
             <StateIcon
               data-slot="async-state-icon"
               className={cn(

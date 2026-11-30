@@ -1,10 +1,10 @@
 /*
  * Cherry OJ Web Design System — Foundation Tokens (v3.0)
- * Modern light-first card & workspace system tailored for CJK + code readability.
+ * Compiled from design-system/theme-config.json via tools/apply-config.mjs.
  */
 
 :root {
-  /* Typography */
+  /* Typography (parametric fontFamily: inter) */
   --ds-font-display: "Inter Variable", "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "SF Pro Display", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
   --ds-font-body: "Inter Variable", "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "SF Pro Display", -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, sans-serif;
   --ds-font-mono: "Berkeley Mono", "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -67,17 +67,25 @@
   --ds-section-y-tablet: 40px;
   --ds-section-y-phone: 24px;
 
-  /* Shape and focus geometry */
+  /* Parametric Shape & Radius (radius: medium, formRadius: large) */
+  --ds-radius: 12px;
+  --ds-field-radius: 12px;
+  --ds-radius-item: calc(var(--ds-radius) * 0.75);
+  --ds-radius-card: calc(var(--ds-radius) * 1.25);
+  --ds-radius-dialog: calc(var(--ds-radius) * 1.35);
+  --ds-radius-badge: min(var(--ds-radius-pill), calc(var(--ds-field-radius) * 0.75));
+
+  /* Legacy & fixed radius ladder */
   --ds-radius-micro: 4px;
   --ds-radius-xs: 6px;
   --ds-radius-sm: 6px;
   --ds-radius-md: 8px;
   --ds-radius-lg: 8px;
-  --ds-radius-xl: 12px;
-  --ds-radius-2xl: 16px;
+  --ds-radius-xl: 14px;
+  --ds-radius-2xl: 20px;
   --ds-radius-pill: 9999px;
   --ds-radius-circle: 50%;
-  --ds-radius-image-top: 12px 12px 0 0;
+  --ds-radius-image-top: var(--ds-radius-card) var(--ds-radius-card) 0 0;
   --ds-focus-width: 1px;
   --ds-focus-offset: -1px;
 

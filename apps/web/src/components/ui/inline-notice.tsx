@@ -94,7 +94,7 @@ export function InlineNotice({
       data-slot="inline-notice"
       data-variant={variant}
       className={cn(
-        'gap-x-3 rounded-xl border px-4 py-3 has-data-[slot=alert-action]:pr-4',
+        'rounded-card gap-x-3 border px-4 py-3 has-data-[slot=alert-action]:pr-4',
         appearance.className,
         className,
       )}

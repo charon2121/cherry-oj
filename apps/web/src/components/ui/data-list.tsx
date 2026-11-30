@@ -30,6 +30,8 @@ type DataListGroup<Row> = Readonly<{
   label: ReactNode;
   /** 分组计数。 */
   count?: ReactNode;
+  /** 卡片右上角的轻量快捷动作（例如「查看全部」）。 */
+  action?: ReactNode;
   icon?: ReactNode;
   rows: readonly Row[];
 }>;
@@ -66,7 +68,7 @@ function DataListStatusDot({ status, label }: { status: DataListStatus; label: s
   );
 }
 
-const rowInnerPadding = 'px-4';
+const rowInnerPadding = 'px-3';
 
 function DataListRow({
   item,
@@ -81,14 +83,14 @@ function DataListRow({
     <li
       data-slot="data-list-row"
       className={cn(
-        'hover:bg-surface-hover duration-fast ease-standard flex min-h-12 min-w-0 items-center justify-between gap-4 py-2.5 transition-colors motion-reduce:transition-none',
+        'hover:bg-surface-hover duration-fast ease-standard rounded-item flex min-h-12 min-w-0 items-center justify-between gap-4 py-2.5 transition-colors motion-reduce:transition-none',
         rowInnerPadding,
         interactive && 'relative',
       )}
     >
-      <div className={cn('flex min-w-0 items-center gap-2.5', align === 'spread' && 'flex-1')}>
+      <div className={cn('flex min-w-0 items-center gap-3', align === 'spread' && 'flex-1')}>
         {item.leading === undefined ? null : (
-          <span className="flex size-4 shrink-0 items-center justify-center">{item.leading}</span>
+          <span className="flex shrink-0 items-center justify-center">{item.leading}</span>
         )}
         {item.id === undefined ? null : (
           <span className="text-fg-meta shrink-0 truncate font-mono text-xs tabular-nums">
@@ -148,31 +150,23 @@ function DataList<Row>({
       className={cn('min-w-0', groups !== undefined && 'space-y-4', className)}
     >
       {groups === undefined ? (
-        <ul className="border-border bg-panel shadow-subtle divide-border-soft min-w-0 divide-y overflow-hidden rounded-xl border">
-          {body(rows ?? [])}
-        </ul>
+        <div className="bg-panel shadow-subtle rounded-card min-w-0 p-2.5 sm:p-3">
+          <ul className="min-w-0 space-y-0.5">{body(rows ?? [])}</ul>
+        </div>
       ) : (
         groups.map((group) => (
-          <div
-            key={group.key}
-            className="border-border bg-panel shadow-subtle min-w-0 overflow-hidden rounded-xl border"
-          >
-            <div
-              className={cn(
-                'bg-surface-subtle border-border-soft flex min-h-10 min-w-0 items-center gap-2 border-b text-xs',
-                group.rows.length === 0 && 'border-b-0',
-                rowInnerPadding,
-              )}
-            >
+          <div key={group.key} className="bg-panel shadow-subtle rounded-card min-w-0 p-2.5 sm:p-3">
+            <div className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 pt-1 pb-2">
               {group.icon}
-              <span className="text-fg-2 font-heading">{group.label}</span>
+              <span className="text-foreground font-heading text-sm">{group.label}</span>
               {group.count === undefined ? null : (
-                <span className="bg-panel text-fg-meta shadow-ring rounded-full px-2 py-0.5 text-xs tabular-nums">
-                  {group.count}
-                </span>
+                <span className="text-fg-meta text-sm tabular-nums">{group.count}</span>
+              )}
+              {group.action === undefined ? null : (
+                <div className="ml-auto shrink-0">{group.action}</div>
               )}
             </div>
-            <ul className="divide-border-soft min-w-0 divide-y">{body(group.rows)}</ul>
+            <ul className="min-w-0 space-y-0.5">{body(group.rows)}</ul>
           </div>
         ))
       )}

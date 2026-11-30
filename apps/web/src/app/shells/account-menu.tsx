@@ -95,7 +95,7 @@ function AccountMenuView({
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-foreground font-heading max-w-full justify-start gap-2 rounded-lg px-2 text-sm"
+                className="text-foreground font-heading rounded-field max-w-full justify-start gap-2 px-2 text-sm"
                 aria-label={triggerLabel}
               />
             }

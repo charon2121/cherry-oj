@@ -1,21 +1,18 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { BookOpen, KeyRound, RotateCcw, Server, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, RotateCcw, Server, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   DataList,
   type DataListItem,
   dataListRowLinkClasses,
   DataListStatusDot,
 } from '@/components/ui/data-list';
-import { Stack } from '@/components/ui/layout';
-import { ListPageTemplate } from '@/components/ui/page-templates';
-import { Toolbar } from '@/components/ui/toolbar';
-import { Text } from '@/components/ui/typography';
+import { Heading, Text } from '@/components/ui/typography';
 import { judgeNodeKeys, listJudgeNodes } from '@/features/admin-judging/api/judge-nodes-api';
 import { adminUserKeys, listUsers } from '@/features/admin-users/api/admin-users-api';
 import { listAdminProblems, problemKeys } from '@/features/problems/api/problems-api';
@@ -59,15 +56,22 @@ function renderTodoRow(row: TodoRow): DataListItem {
     );
   }
 
+  const badgeVariant =
+    row.status === 'done' ? 'success' : row.status === 'partial' ? 'warning' : 'neutral';
+
   return {
     leading: <DataListStatusDot status={row.status} label={row.statusLabel} />,
     title: <span className="block wrap-anywhere whitespace-normal">{title}</span>,
     trailing: (
       <>
-        <span className="w-28 truncate" title={row.detail}>
+        <span className="text-fg-meta w-28 truncate font-mono text-xs" title={row.detail}>
           {row.detail}
         </span>
-        {row.link === 'users' ? null : <span aria-hidden="true">{row.statusLabel}</span>}
+        {row.link === 'users' ? null : (
+          <Badge dot variant={badgeVariant} aria-hidden="true">
+            {row.statusLabel}
+          </Badge>
+        )}
       </>
     ),
     meta:
@@ -78,6 +82,7 @@ function renderTodoRow(row: TodoRow): DataListItem {
 }
 
 type DashboardSectionProps = Readonly<{
+  action?: ReactNode;
   label: string;
   rows: readonly TodoRow[];
   query: Pick<
@@ -90,6 +95,7 @@ type DashboardSectionProps = Readonly<{
 }>;
 
 function DashboardSection({
+  action,
   count,
   emptyLabel,
   label,
@@ -127,12 +133,11 @@ function DashboardSection({
   ) : (
     (notice ??
     (rows.length === 0 && emptyLabel ? (
-      <Text size="sm" tone="meta" className="px-1 py-2">
+      <Text size="sm" tone="meta" className="px-3 py-2">
         {emptyLabel}
       </Text>
     ) : null))
   );
-  // 有历史结果时优先展示故障和恢复入口，避免较长的节点列表把它们推到屏幕外。
   const message = feedback ? <div>{feedback}</div> : null;
 
   return (
@@ -140,12 +145,13 @@ function DashboardSection({
       {rows.length > 0 ? message : null}
       <DataList
         caption={`${label}列表`}
-        align="packed"
+        align="spread"
         groups={[
           {
             key: label,
             label,
             count: hasData ? (query.isError ? `上次 · ${count}` : count) : undefined,
+            action,
             rows,
           },
         ]}
@@ -158,41 +164,115 @@ function DashboardSection({
   );
 }
 
-function KpiSummaryCard({
-  icon: Icon,
-  label,
-  tone = 'neutral',
-  value,
-  meta,
+function JudgeNodesCard({
+  nodes,
+  onlineNodes,
+  query,
 }: {
-  icon: typeof Server;
-  label: string;
-  tone?: 'success' | 'warning' | 'neutral';
-  value: string;
-  meta: string;
+  nodes: readonly TodoRow[];
+  onlineNodes: number;
+  query: Pick<
+    UseQueryResult,
+    'data' | 'error' | 'isError' | 'isFetching' | 'isPending' | 'refetch'
+  >;
 }) {
+  const hasData = query.data !== undefined;
+  const countText = `${onlineNodes} / ${nodes.length} 在线`;
+
   return (
-    <Card padding="sm" className="min-w-0 p-3 sm:p-4">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="text-fg-muted truncate text-xs font-medium">{label}</span>
-        <span
-          className={cn(
-            'hidden size-7 shrink-0 items-center justify-center rounded-lg border sm:flex',
-            tone === 'success' && 'border-success-border bg-success-soft text-success',
-            tone === 'warning' && 'border-warning-border bg-warning-soft text-warning',
-            tone === 'neutral' && 'border-border bg-surface-subtle text-fg-meta',
-          )}
+    <section
+      aria-label="判题节点"
+      className="border-border-soft bg-panel shadow-subtle rounded-card flex min-w-0 flex-col gap-3 border p-4 sm:p-5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Server aria-hidden="true" className="text-fg-meta size-4 shrink-0" />
+          <span className="text-foreground font-heading text-sm">判题节点</span>
+        </div>
+        {hasData ? (
+          <Badge dot variant={onlineNodes > 0 ? 'success' : 'warning'}>
+            {query.isError ? `上次 · ${countText}` : countText}
+          </Badge>
+        ) : null}
+      </div>
+
+      {query.isPending ? (
+        <AsyncState
+          variant="loading"
+          size="inline"
+          title="正在加载判题节点…"
+          progressLabel="正在加载判题节点…"
         >
-          <Icon aria-hidden="true" className="size-3.5" />
-        </span>
-      </div>
-      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-foreground font-heading text-xl tabular-nums sm:text-2xl">
-          {value}
-        </span>
-        <span className="text-fg-meta hidden truncate text-xs sm:inline">{meta}</span>
-      </div>
-    </Card>
+          {null}
+        </AsyncState>
+      ) : query.isError ? (
+        <AsyncState
+          variant="error"
+          size="inline"
+          title="判题节点加载失败"
+          live="polite"
+          retrying={query.isFetching}
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <RotateCcw aria-hidden="true" />
+              重试判题节点
+            </Button>
+          }
+        >
+          {apiErrorMessage(query.error, '请稍后重试。')}
+        </AsyncState>
+      ) : null}
+
+      {hasData && onlineNodes === 0 ? (
+        <div
+          className="bg-warning-soft rounded-item flex items-start gap-2 px-3 py-2.5"
+          role="status"
+        >
+          <TriangleAlert className="text-warning mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <Text size="sm" className="text-warning">
+            没有在线判题节点
+          </Text>
+        </div>
+      ) : null}
+
+      {nodes.length > 0 ? (
+        <ul aria-label="判题节点列表" className="min-w-0 space-y-1.5">
+          {nodes.map((node) => {
+            const online = node.status === 'done';
+            return (
+              <li
+                key={node.id}
+                className="hover:bg-surface-hover duration-fast rounded-item flex min-w-0 items-stretch gap-3 px-2.5 py-2.5 transition-colors motion-reduce:transition-none"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'w-0.5 shrink-0 rounded-full',
+                    online ? 'bg-success' : 'bg-border-strong',
+                  )}
+                />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-foreground font-heading truncate text-sm">
+                      {node.title}
+                    </span>
+                    <span className="text-fg-meta shrink-0 font-mono text-xs">{node.detail}</span>
+                  </div>
+                  <Badge dot variant={online ? 'success' : 'neutral'}>
+                    {node.statusLabel}
+                  </Badge>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </section>
   );
 }
 
@@ -247,71 +327,134 @@ function AdminDashboardPage() {
   const problemsArePaginated = (problems.data?.pagination.totalPages ?? 0) > 1;
   const usersArePaginated = (users.data?.pagination.totalPages ?? 0) > 1;
 
+  const summaryLine = [
+    judgeNodes.data ? `${onlineNodes} / ${nodes.length} 台判题节点运行中` : null,
+    problems.data ? `${drafts.length} 道私有题目待完善` : null,
+    users.data ? `${pendingUsers.length} 个账号待首次改密` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <ListPageTemplate
-      title="总览"
-      width="column"
-      toolbar={<Toolbar title="总览" className="md:hidden" />}
-    >
-      <Stack gap={4}>
-        <div aria-label="平台概览指标" className="grid grid-cols-3 gap-2 sm:gap-4">
-          <KpiSummaryCard
-            icon={Server}
-            label="在线节点"
-            tone={judgeNodes.data ? (onlineNodes > 0 ? 'success' : 'warning') : 'neutral'}
-            value={judgeNodes.data ? String(onlineNodes) : '—'}
-            meta={judgeNodes.data ? `共 ${nodes.length} 台注册` : '读取中'}
-          />
-          <KpiSummaryCard
-            icon={BookOpen}
-            label="私有草稿"
-            tone="neutral"
-            value={problems.data ? String(drafts.length) : '—'}
-            meta={problemsArePaginated ? '当前页待公开' : '待完善并公开'}
-          />
-          <KpiSummaryCard
-            icon={KeyRound}
-            label="待首次改密"
-            tone={users.data && pendingUsers.length > 0 ? 'warning' : 'neutral'}
-            value={users.data ? String(pendingUsers.length) : '—'}
-            meta={usersArePaginated ? '当前页初始账号' : '活跃初始账号'}
-          />
+    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[74rem] min-w-0 py-6 sm:py-8">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <Heading level={1} size="2xl">
+            总览
+          </Heading>
+          <Text size="sm" tone="muted">
+            {summaryLine || '实时汇总平台判题节点状态、私有题目进度与账号安全待办。'}
+          </Text>
         </div>
-        <DashboardSection
-          label="判题节点"
-          query={judgeNodes}
-          rows={nodes}
-          count={`${onlineNodes} / ${nodes.length} 在线`}
-          notice={
-            onlineNodes === 0 ? (
-              <div className="flex items-start gap-2 px-1" role="status">
-                <TriangleAlert
-                  className="text-warning mt-half size-4 shrink-0"
-                  aria-hidden="true"
-                />
-                <Text size="sm" className="text-warning">
-                  没有在线判题节点
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/admin/problems"
+            search={{ page: 1, q: '', status: 'ALL' }}
+            className={buttonVariants({
+              variant: 'secondary',
+              size: 'sm',
+              className: 'no-underline',
+            })}
+          >
+            管理题目
+          </Link>
+          <Link
+            to="/admin/users"
+            search={{ page: 1 }}
+            className={buttonVariants({
+              variant: 'primary',
+              size: 'sm',
+              className: 'no-underline',
+            })}
+          >
+            管理账号
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start">
+        <div className="min-w-0 space-y-5">
+          <div className="border-border-soft bg-panel shadow-subtle rounded-card hidden items-center justify-between gap-4 border px-5 py-4 sm:flex">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'h-9 w-1 shrink-0 rounded-full',
+                  judgeNodes.data && onlineNodes === 0 ? 'bg-warning' : 'bg-brand-surface',
+                )}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-foreground font-heading text-sm">平台运行摘要</span>
+                  <Badge
+                    dot
+                    variant={!judgeNodes.data ? 'neutral' : onlineNodes > 0 ? 'success' : 'warning'}
+                  >
+                    {!judgeNodes.data
+                      ? '同步状态中'
+                      : onlineNodes > 0
+                        ? '评测服务就绪'
+                        : '待接入判题节点'}
+                  </Badge>
+                </div>
+                <Text size="xs" tone="meta" className="truncate">
+                  私有草稿可在题目工作台完成测试数据上传与标定后一键公开。
                 </Text>
               </div>
-            ) : undefined
-          }
-        />
-        <DashboardSection
-          label="私有题目"
-          query={problems}
-          rows={drafts}
-          count={`${problemsArePaginated ? '本页 ' : ''}${drafts.length} 道`}
-          emptyLabel={problemsArePaginated ? '本页没有私有题目' : '没有私有题目'}
-        />
-        <DashboardSection
-          label="待首次改密的账号"
-          query={users}
-          rows={pendingUsers}
-          count={`${usersArePaginated ? '本页 ' : ''}${pendingUsers.length} 个`}
-          emptyLabel={usersArePaginated ? '本页没有待首次改密的账号' : '没有待首次改密的账号'}
-        />
-      </Stack>
-    </ListPageTemplate>
+            </div>
+            <Link
+              to="/admin/languages"
+              className={buttonVariants({
+                variant: 'secondary',
+                size: 'sm',
+                className: 'shrink-0 no-underline',
+              })}
+            >
+              语言配置
+              <ArrowUpRight aria-hidden="true" className="size-3.5" />
+            </Link>
+          </div>
+
+          <DashboardSection
+            label="私有题目"
+            query={problems}
+            rows={drafts}
+            count={`${problemsArePaginated ? '本页 ' : ''}${drafts.length} 道`}
+            emptyLabel={problemsArePaginated ? '本页没有私有题目' : '没有私有题目'}
+            action={
+              <Link
+                to="/admin/problems"
+                search={{ page: 1, q: '', status: 'ALL' }}
+                className="text-fg-meta hover:text-foreground text-xs no-underline transition-colors"
+              >
+                全部题目
+              </Link>
+            }
+          />
+
+          <DashboardSection
+            label="待首次改密的账号"
+            query={users}
+            rows={pendingUsers}
+            count={`${usersArePaginated ? '本页 ' : ''}${pendingUsers.length} 个`}
+            emptyLabel={usersArePaginated ? '本页没有待首次改密的账号' : '没有待首次改密的账号'}
+            action={
+              <Link
+                to="/admin/users"
+                search={{ page: 1 }}
+                className="text-fg-meta hover:text-foreground text-xs no-underline transition-colors"
+              >
+                全部账号
+              </Link>
+            }
+          />
+        </div>
+
+        <div className="order-first min-w-0 lg:sticky lg:top-6 lg:order-last">
+          <JudgeNodesCard nodes={nodes} onlineNodes={onlineNodes} query={judgeNodes} />
+        </div>
+      </div>
+    </div>
   );
 }
 

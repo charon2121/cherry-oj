@@ -33,13 +33,10 @@ function SitePrimaryNavigation({
             : {})}
           activeProps={{
             'aria-current': 'page',
-            className:
-              variant === 'mobile'
-                ? 'bg-brand-soft text-brand font-heading'
-                : 'bg-surface-subtle text-foreground font-heading',
+            className: 'bg-surface text-foreground font-heading',
           }}
           className={cn(
-            'font-display focus-visible:outline-ring hover:bg-surface-hover hover:text-foreground font-body text-fg-2 duration-fast rounded-lg px-3 py-1.5 text-sm no-underline transition-colors focus-visible:outline-1 focus-visible:outline-offset-0 motion-reduce:transition-none',
+            'font-display focus-visible:outline-ring hover:bg-surface-subtle hover:text-foreground font-body text-fg-muted duration-fast rounded-field px-3.5 py-1.5 text-sm no-underline transition-colors focus-visible:outline-1 focus-visible:outline-offset-0 motion-reduce:transition-none',
             variant === 'mobile' && 'flex min-h-9 w-full items-center',
           )}
           onClick={onNavigate}

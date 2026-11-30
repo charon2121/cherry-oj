@@ -9,7 +9,7 @@ function Sidebar({ className, ...props }: ComponentProps<'aside'>) {
     <aside
       data-slot="sidebar"
       className={cn(
-        'text-sidebar-foreground w-sidebar border-border bg-panel flex min-h-0 flex-col border-r',
+        'text-sidebar-foreground w-sidebar border-border-soft bg-background flex min-h-0 flex-col border-r',
         className,
       )}
       {...props}
@@ -60,7 +60,7 @@ function SidebarMenuItem({ className, ...props }: ComponentProps<'li'>) {
 }
 
 const menuItemClasses =
-  'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-body text-fg-2 transition-colors duration-fast hover:bg-surface-hover hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring data-[active]:bg-brand-soft data-[active]:text-brand motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0';
+  'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-field px-3.5 text-left text-sm font-body text-fg-muted transition-colors duration-fast hover:bg-surface-subtle hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring data-[active]:bg-surface data-[active]:text-foreground data-[active]:font-heading motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0';
 
 type SidebarMenuButtonProps = useRender.ComponentProps<'button'> &
   ComponentProps<'button'> &

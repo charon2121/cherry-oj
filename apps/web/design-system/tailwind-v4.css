@@ -113,7 +113,8 @@
   --layout-header: var(--ds-header-height);
   --layout-sidebar: var(--ds-sidebar-width);
 
-  --radius: var(--ds-radius-md);
+  --radius: var(--ds-radius);
+  --field-radius: var(--ds-field-radius);
   --font-sans: var(--ds-font-body);
   --font-display: var(--ds-font-display);
   --font-mono: var(--ds-font-mono);
@@ -308,6 +309,13 @@
   /* Named --container-page, not --container-max: Tailwind already ships max-w-max
    * (max-content), and shadowing it would silently change every existing use. */
   --container-page: var(--ds-container-max);
+
+  /* Semantic parametric radii (HeroUI-style --ds-radius & --ds-field-radius) */
+  --radius-field: var(--ds-field-radius);
+  --radius-item: var(--ds-radius-item);
+  --radius-card: var(--ds-radius-card);
+  --radius-dialog: var(--ds-radius-dialog);
+  --radius-badge: var(--ds-radius-badge);
 
   --radius-circle: var(--ds-radius-circle);
   --radius-micro: var(--ds-radius-micro);

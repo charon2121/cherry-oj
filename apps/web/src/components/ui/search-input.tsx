@@ -21,7 +21,7 @@ function SearchInput({
     <label
       data-slot="search-input"
       className={cn(
-        'border-border-solid bg-surface shadow-ring hover:border-border-strong duration-fast ease-standard focus-within:outline-ring flex min-h-8 min-w-0 items-center gap-2 rounded-lg border px-2.5 transition-[background-color,border-color] focus-within:outline-1 focus-within:outline-offset-[-1px] motion-reduce:transition-none',
+        'bg-surface hover:bg-surface-hover duration-fast ease-standard focus-within:outline-ring rounded-field flex min-h-9 min-w-0 items-center gap-2 px-3.5 transition-colors focus-within:outline-1 focus-within:outline-offset-[-1px] motion-reduce:transition-none',
         containerClassName,
       )}
     >

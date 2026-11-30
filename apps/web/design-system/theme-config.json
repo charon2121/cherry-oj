@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "defaultTheme": "cherry-black",
+  "accent": {
+    "lightness": 0.51,
+    "chroma": 0.205,
+    "hue": 14.5
+  },
+  "base": {
+    "chroma": 0,
+    "hue": 255
+  },
+  "radius": "medium",
+  "formRadius": "large",
+  "fontFamily": "inter"
+}

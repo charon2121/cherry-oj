@@ -1,46 +1,47 @@
 /*
- * Cherry OJ Web Design System — Cherry Black Theme (Soft Slate Dark)
- * Deep slate canvas (#0d1015) with crisp elevated card surfaces (#141820).
+ * Cherry OJ Web Design System — Cherry Black Theme (HeroSpace Dark)
+ * Compiled from design-system/theme-config.json (accent L=0.51 C=0.205 H=14.5, base C=0 H=255).
  */
 
+:root,
 :root[data-theme="cherry-black"] {
   color-scheme: dark;
 
   /* Neutral surfaces */
-  --ds-canvas: #0d1015;
-  --ds-panel: #141820;
-  --ds-surface: #191e28;
-  --ds-surface-subtle: #11151c;
-  --ds-surface-raised: #1d2330;
-  --ds-surface-hover: #242b3a;
-  --ds-surface-translucent: rgba(255, 255, 255, 0.03);
-  --ds-surface-translucent-hover: rgba(255, 255, 255, 0.05);
-  --ds-surface-translucent-selected: rgba(255, 255, 255, 0.08);
+  --ds-canvas: #0f0f11;
+  --ds-panel: #1c1c1e;
+  --ds-surface: #262628;
+  --ds-surface-subtle: #161618;
+  --ds-surface-raised: #222224;
+  --ds-surface-hover: #2e2e30;
+  --ds-surface-translucent: rgba(255, 255, 255, 0.04);
+  --ds-surface-translucent-hover: rgba(255, 255, 255, 0.06);
+  --ds-surface-translucent-selected: rgba(255, 255, 255, 0.09);
 
   /* Foreground */
-  --ds-fg: #f8fafc;
-  --ds-fg-2: #dce2ec;
-  --ds-fg-muted: #b1bac8;
-  --ds-fg-meta: #8f99aa;
-  --ds-fg-disabled: #556070;
-  --ds-fg-ghost: #dce2ec;
+  --ds-fg: #f4f4f6;
+  --ds-fg-2: #d7d7d9;
+  --ds-fg-muted: #a9a9aa;
+  --ds-fg-meta: #9d9d9e;
+  --ds-fg-disabled: #5f5f60;
+  --ds-fg-ghost: #d7d7d9;
 
-  /* Decorative and necessary boundaries */
-  --ds-border-soft: rgba(255, 255, 255, 0.06);
-  --ds-border: rgba(255, 255, 255, 0.1);
-  --ds-border-solid: #283040;
-  --ds-border-strong: #7e889a;
-  --ds-line-tertiary: #1d2330;
+  /* Subtle boundaries */
+  --ds-border-soft: rgba(255, 255, 255, 0.05);
+  --ds-border: rgba(255, 255, 255, 0.08);
+  --ds-border-solid: #2f3032;
+  --ds-border-strong: #838385;
+  --ds-line-tertiary: #232325;
 
-  /* Cherry brand and interaction */
-  --ds-brand-surface: #d2042d;
-  --ds-brand-surface-hover: #b50327;
-  --ds-brand-surface-active: #960220;
+  /* Accent / brand interaction */
+  --ds-brand-surface: #be0040;
+  --ds-brand-surface-hover: #cb1b49;
+  --ds-brand-surface-active: #ad0039;
   --ds-on-brand: #ffffff;
-  --ds-brand-foreground: #ff5c77;
-  --ds-brand-foreground-hover: #ff7a90;
-  --ds-brand-soft: #311520;
-  --ds-on-brand-soft: #ff5c77;
+  --ds-brand-foreground: #ff677d;
+  --ds-brand-foreground-hover: #ff8a96;
+  --ds-brand-soft: #3b0c14;
+  --ds-on-brand-soft: #ff7b8b;
   --ds-link: var(--ds-brand-foreground);
   --ds-link-hover: var(--ds-brand-foreground-hover);
   --ds-focus: var(--ds-fg-2);
@@ -49,41 +50,41 @@
 
   /* OJ status: text/necessary border, soft surface, solid, on-solid */
   --ds-success-foreground: #4ade80;
-  --ds-success-surface: #112920;
+  --ds-success-surface: #13281d;
   --ds-success-border: var(--ds-success-foreground);
   --ds-success-solid: #15803d;
   --ds-success-on-solid: #ffffff;
 
-  --ds-warning-foreground: #facc15;
-  --ds-warning-surface: #2b2310;
+  --ds-warning-foreground: #fbbf24;
+  --ds-warning-surface: #2c2211;
   --ds-warning-border: var(--ds-warning-foreground);
   --ds-warning-solid: #eab308;
-  --ds-warning-on-solid: #0d1015;
+  --ds-warning-on-solid: #111113;
 
-  --ds-danger-foreground: #f97066;
-  --ds-danger-surface: #32161b;
+  --ds-danger-foreground: #f87171;
+  --ds-danger-surface: #31161b;
   --ds-danger-border: var(--ds-danger-foreground);
   --ds-danger-solid: #dc2626;
   --ds-danger-on-solid: #ffffff;
 
   --ds-info-foreground: #60a5fa;
-  --ds-info-surface: #142238;
+  --ds-info-surface: #142236;
   --ds-info-border: var(--ds-info-foreground);
   --ds-info-solid: #2563eb;
   --ds-info-on-solid: #ffffff;
 
   --ds-special-foreground: #c084fc;
-  --ds-special-surface: #281a38;
+  --ds-special-surface: #271a36;
   --ds-special-border: var(--ds-special-foreground);
   --ds-special-solid: #7c3aed;
   --ds-special-on-solid: #ffffff;
 
   /* System and elevation */
-  --ds-overlay: rgba(5, 8, 15, 0.6);
+  --ds-overlay: rgba(0, 0, 0, 0.62);
   --ds-elevation-flat: none;
-  --ds-elevation-subtle: 0 1px 2px 0 rgba(0, 0, 0, 0.28);
+  --ds-elevation-subtle: none;
   --ds-elevation-ring: 0 1px 2px 0 rgba(0, 0, 0, 0.24);
-  --ds-elevation-inset: inset 0 1px 2px 0 rgba(0, 0, 0, 0.25);
-  --ds-elevation-dialog: 0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 4px 12px -2px rgba(0, 0, 0, 0.35);
-  --ds-elevation-raised: 0 8px 24px -4px rgba(0, 0, 0, 0.4), 0 2px 6px -2px rgba(0, 0, 0, 0.28);
+  --ds-elevation-inset: inset 0 1px 2px 0 rgba(0, 0, 0, 0.28);
+  --ds-elevation-dialog: 0 24px 56px -12px rgba(0, 0, 0, 0.62), 0 4px 16px -2px rgba(0, 0, 0, 0.4);
+  --ds-elevation-raised: 0 10px 28px -6px rgba(0, 0, 0, 0.45), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
 }

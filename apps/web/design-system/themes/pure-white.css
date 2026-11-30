@@ -1,47 +1,46 @@
 /*
- * Cherry OJ Web Design System — Pure White Theme (Default Light)
- * Cool porcelain canvas (#f8f9fb) with crisp pure-white elevated cards (#ffffff).
+ * Cherry OJ Web Design System — Pure White Theme (Soft Neutral Light)
+ * Compiled from design-system/theme-config.json (accent L=0.51 C=0.205 H=14.5, base C=0 H=255).
  */
 
-:root,
 :root[data-theme="pure-white"] {
   color-scheme: light;
 
   /* Neutral surfaces */
-  --ds-canvas: #f8f9fb;
+  --ds-canvas: #f4f4f6;
   --ds-panel: #ffffff;
-  --ds-surface: #ffffff;
-  --ds-surface-subtle: #f1f3f7;
+  --ds-surface: #ededef;
+  --ds-surface-subtle: #f1f1f4;
   --ds-surface-raised: #ffffff;
-  --ds-surface-hover: #eef1f6;
-  --ds-surface-translucent: rgba(15, 23, 42, 0.03);
-  --ds-surface-translucent-hover: rgba(15, 23, 42, 0.05);
-  --ds-surface-translucent-selected: rgba(15, 23, 42, 0.07);
+  --ds-surface-hover: #e5e5e7;
+  --ds-surface-translucent: rgba(17, 17, 19, 0.035);
+  --ds-surface-translucent-hover: rgba(17, 17, 19, 0.055);
+  --ds-surface-translucent-selected: rgba(17, 17, 19, 0.08);
 
   /* Foreground */
-  --ds-fg: #0f172a;
-  --ds-fg-2: #27303f;
-  --ds-fg-muted: #424c5c;
-  --ds-fg-meta: #5b6678;
-  --ds-fg-disabled: #94a3b8;
-  --ds-fg-ghost: #27303f;
+  --ds-fg: #111112;
+  --ds-fg-2: #2c2c2d;
+  --ds-fg-muted: #4b4b4d;
+  --ds-fg-meta: #5f5f60;
+  --ds-fg-disabled: #959596;
+  --ds-fg-ghost: #2c2c2d;
 
-  /* Decorative and necessary boundaries */
-  --ds-border-soft: #edf0f5;
-  --ds-border: #e2e6ee;
-  --ds-border-solid: #d8dee9;
-  --ds-border-strong: #758094;
-  --ds-line-tertiary: #edf0f5;
+  /* Subtle boundaries */
+  --ds-border-soft: rgba(17, 17, 19, 0.05);
+  --ds-border: rgba(17, 17, 19, 0.09);
+  --ds-border-solid: #dcdcdf;
+  --ds-border-strong: #707072;
+  --ds-line-tertiary: #ededef;
 
-  /* Cherry brand and interaction */
-  --ds-brand-surface: #d2042d;
-  --ds-brand-surface-hover: #b50327;
-  --ds-brand-surface-active: #960220;
+  /* Accent / brand interaction */
+  --ds-brand-surface: #be0040;
+  --ds-brand-surface-hover: #aa0038;
+  --ds-brand-surface-active: #970031;
   --ds-on-brand: #ffffff;
-  --ds-brand-foreground: #be0429;
-  --ds-brand-foreground-hover: #960220;
-  --ds-brand-soft: #fff0f3;
-  --ds-on-brand-soft: #be0429;
+  --ds-brand-foreground: #aa0038;
+  --ds-brand-foreground-hover: #90002e;
+  --ds-brand-soft: #ffeeee;
+  --ds-on-brand-soft: #aa0038;
   --ds-link: var(--ds-brand-foreground);
   --ds-link-hover: var(--ds-brand-foreground-hover);
   --ds-focus: var(--ds-fg-2);
@@ -59,7 +58,7 @@
   --ds-warning-surface: #fefce8;
   --ds-warning-border: var(--ds-warning-foreground);
   --ds-warning-solid: #eab308;
-  --ds-warning-on-solid: #0f172a;
+  --ds-warning-on-solid: #111113;
 
   --ds-danger-foreground: #b42318;
   --ds-danger-surface: #fef3f2;
@@ -80,11 +79,11 @@
   --ds-special-on-solid: #ffffff;
 
   /* System and elevation */
-  --ds-overlay: rgba(15, 23, 42, 0.35);
+  --ds-overlay: rgba(17, 17, 19, 0.35);
   --ds-elevation-flat: none;
-  --ds-elevation-subtle: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
-  --ds-elevation-ring: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
-  --ds-elevation-inset: inset 0 1px 2px 0 rgba(15, 23, 42, 0.05);
-  --ds-elevation-dialog: 0 20px 40px -12px rgba(15, 23, 42, 0.16), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
-  --ds-elevation-raised: 0 6px 18px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --ds-elevation-subtle: 0 1px 3px 0 rgba(17, 17, 19, 0.05), 0 1px 2px -1px rgba(17, 17, 19, 0.04);
+  --ds-elevation-ring: 0 1px 2px 0 rgba(17, 17, 19, 0.06);
+  --ds-elevation-inset: inset 0 1px 2px 0 rgba(17, 17, 19, 0.06);
+  --ds-elevation-dialog: 0 24px 48px -12px rgba(17, 17, 19, 0.16), 0 4px 12px -2px rgba(17, 17, 19, 0.08);
+  --ds-elevation-raised: 0 8px 24px -6px rgba(17, 17, 19, 0.1), 0 2px 6px -2px rgba(17, 17, 19, 0.05);
 }

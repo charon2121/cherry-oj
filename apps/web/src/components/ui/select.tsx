@@ -25,8 +25,8 @@ function SelectTrigger({
       className={cn(
         'text-foreground data-placeholder:text-muted-foreground bg-surface duration-fast hover:bg-surface-hover focus-visible:outline-ring disabled:bg-surface-translucent disabled:text-fg-disabled aria-invalid:outline-danger-border flex min-w-0 items-center justify-between shadow-xs transition-[background-color,color,border-color,box-shadow] outline-none select-none focus-visible:outline-1 focus-visible:outline-offset-[-1px] disabled:cursor-not-allowed aria-invalid:outline-1 motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0',
         size === 'default'
-          ? 'border-border-solid min-h-9 w-full gap-2 rounded-lg border pr-2.5 pl-3 text-left text-sm [&_svg:not([class*=size-])]:size-4'
-          : 'border-border-solid font-body h-8 w-auto gap-1.5 rounded-lg border pr-2 pl-2.5 text-left text-xs [&_svg:not([class*=size-])]:size-3.5',
+          ? 'border-border rounded-field min-h-9 w-full gap-2 border pr-2.5 pl-3 text-left text-sm [&_svg:not([class*=size-])]:size-4'
+          : 'font-body rounded-field h-8 w-auto gap-1.5 pr-2.5 pl-3 text-left text-xs [&_svg:not([class*=size-])]:size-3.5',
         className,
       )}
       {...props}
@@ -65,7 +65,7 @@ function SelectContent({
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            'text-foreground border-border bg-surface-raised shadow-dialog duration-fast ease-standard relative isolate z-50 max-h-(--available-height) min-w-(--anchor-width) overflow-x-hidden overflow-y-auto rounded-xl border p-1 transition-[opacity,transform] data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0 motion-reduce:transition-none',
+            'text-foreground border-border bg-surface-raised shadow-dialog duration-fast ease-standard rounded-dialog relative isolate z-50 max-h-(--available-height) min-w-(--anchor-width) overflow-x-hidden overflow-y-auto border p-1 transition-[opacity,transform] data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0 motion-reduce:transition-none',
             className,
           )}
           {...props}
@@ -94,7 +94,7 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        'focus:text-foreground focus:bg-surface-translucent-selected data-disabled:text-fg-disabled min-h-item relative flex w-full cursor-default items-center gap-1.5 rounded-lg py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4',
+        'focus:text-foreground focus:bg-surface-translucent-selected data-disabled:text-fg-disabled min-h-item rounded-item relative flex w-full cursor-default items-center gap-1.5 py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4',
         className,
       )}
       {...props}

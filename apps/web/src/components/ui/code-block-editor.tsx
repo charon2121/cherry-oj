@@ -31,7 +31,7 @@ function CodeBlockEditor({
     <div
       data-slot="code-block-editor"
       className={cn(
-        'bg-surface-subtle border-border focus-within:outline-ring flex min-w-0 flex-col rounded-lg border focus-within:outline-1 focus-within:-outline-offset-1',
+        'bg-surface-subtle border-border focus-within:outline-ring rounded-item flex min-w-0 flex-col border focus-within:outline-1 focus-within:-outline-offset-1',
         className,
       )}
     >

@@ -5,10 +5,10 @@ import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const secondaryButtonClasses =
-  'border-border-solid bg-surface text-foreground shadow-ring hover:bg-surface-hover active:bg-surface-hover aria-pressed:bg-surface-hover';
+  'border-border-soft bg-surface text-foreground shadow-ring hover:bg-surface-hover active:bg-surface-hover aria-pressed:bg-surface-hover';
 
 const buttonVariants = cva(
-  'relative inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent font-display leading-tight font-body transition-[background-color,color,border-color,box-shadow] duration-fast ease-standard select-none focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-border! disabled:bg-surface-translucent! disabled:text-fg-disabled! motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+  'relative inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-field border border-transparent font-display leading-tight font-body transition-[background-color,color,border-color,box-shadow,transform] duration-fast ease-standard select-none active:scale-[0.98] focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-border! disabled:bg-surface-translucent! disabled:text-fg-disabled! motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
   {
     variants: {
       variant: {
@@ -20,13 +20,13 @@ const buttonVariants = cva(
         subtle:
           'bg-surface-subtle text-fg-2 hover:bg-surface-hover hover:text-foreground active:bg-surface-hover aria-pressed:bg-surface-hover aria-pressed:text-foreground',
         toolbar:
-          'border-border-solid bg-surface text-fg-2 shadow-ring hover:bg-surface-hover hover:text-foreground active:bg-surface-hover aria-pressed:bg-surface-hover aria-pressed:text-foreground',
+          'border-border-soft bg-surface text-fg-2 shadow-ring hover:bg-surface-hover hover:text-foreground active:bg-surface-hover aria-pressed:bg-surface-hover aria-pressed:text-foreground',
         danger:
           'bg-destructive text-destructive-foreground shadow-subtle hover:bg-danger active:bg-danger-solid aria-pressed:outline-2 aria-pressed:outline-offset-[-2px] aria-pressed:outline-danger-on-solid',
       },
       size: {
-        sm: 'h-8 px-3 text-xs',
-        md: 'min-h-9 px-3.5 py-1.5 text-sm',
+        sm: 'h-8 px-3.5 text-xs',
+        md: 'min-h-9 px-4 py-1.5 text-sm',
         lg: 'min-h-10 px-5 py-2 text-15',
       },
     },

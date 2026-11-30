@@ -5,11 +5,12 @@
 
 ## 1. 设计定位与架构分层
 
-Cherry OJ 采用**浅色优先、明快现代的卡片化工具界面（Modern Crisp Card & Island Workspace）**：
+Cherry OJ 采用**参数化驱动、暗色优先的现代卡片化工作台界面（Parametric Card & Island Workspace）**：
 
-- **清晰的空间边界**：以冷瓷灰画布衬托纯白圆角卡片与 `1px` 实线边框，摒弃无边界纯黑极简主义带来的视觉粘连，让题面阅读、表单录入、表格扫视与代码调试各自拥有明确边界。
+- **单一参数化配置入口**：`apps/web/design-system/theme-config.json` 集中暴露品牌主色（`accent` OKLCH）、中性基色色温（`base` OKLCH）、容器圆角（`radius`）、表单控件圆角（`formRadius`）与字体方案（`fontFamily`）；运行 `npm run theme:apply` 即可重新派生全套亮暗双主题与语义圆角，同时在编译阶段强制保障 WCAG 2.2 AA 对比度。
+- **清晰的空间层次**：暗色默认主题（`cherry-black`）以暖炭灰画布衬托柔和石墨卡片与悬停高光行；浅色主题（`pure-white`）以暖瓷灰画布衬托纯白浮动卡片，两者完全同构、零分支切换。
 - **中文友好的阅读尺度**：针对中文笔画密度标定 `14px` 标准界面字号与 `15px` 长文阅读字号，正文字重回归 `400` 常规体，标题使用 `600` 半粗体拉开层级。
-- **单一可执行真源**：`apps/web/design-system/` 持有 `tokens.foundation.css`、`themes/*.css`、`theme-contract.json`、Tailwind v4 适配器与门禁脚本；`docs/design-system/` 仅存放面向人与智能体的设计说明与组件契约（[`PROMPT.md`](./design-system/PROMPT.md)、[`components.manifest.json`](./design-system/components.manifest.json)），不参与构建输入。
+- **单一可执行真源**：`apps/web/design-system/` 持有 `theme-config.json`、`tokens.foundation.css`、`themes/*.css`、`theme-contract.json`、Tailwind v4 适配器与门禁脚本；`docs/design-system/` 仅存放面向人与智能体的设计说明与组件契约（[`PROMPT.md`](./design-system/PROMPT.md)、[`components.manifest.json`](./design-system/components.manifest.json)），不参与构建输入。
 
 UI 代码按四层单向依赖组织：
 
@@ -20,12 +21,12 @@ UI 代码按四层单向依赖组织：
 
 ---
 
-## 2. 双主题同构契约（Light-First）
+## 2. 双主题同构契约（Dark-First）
 
 系统内置并正式登记两套完整主题，通过 `themes.manifest.json` 生成首屏零闪烁初始化脚本与运行时注册表：
 
-- **`pure-white`（默认主题与安全回退主题，`light`）**：冷瓷灰主画布搭配纯白面板与卡片，高对比深板岩文字阶梯，适合长时间题面阅读与日常刷题。当本地存储缺失、为空、未知或不可读时，一律安全回退到 `pure-white`。
-- **`cherry-black`（暗色主题，`dark`）**：柔和深板岩画布搭配抬升一档的暗色卡片面板，避免纯黑底色导致的眩光与层次丢失，满足夜间编码偏好。
+- **`cherry-black`（默认主题与安全回退主题，`dark`）**：暖炭灰主画布搭配柔和石墨卡片与清晰前景阶梯，兼顾长时间编码舒适度与卡片层级感。当本地存储缺失、为空、未知或不可读时，一律安全回退到 `cherry-black`。
+- **`pure-white`（浅色主题，`light`）**：暖瓷灰画布搭配纯白浮动卡片，适合高照度环境下的题面阅读与日常刷题。
 
 ### 跨主题硬性约束
 
@@ -65,7 +66,13 @@ UI 代码按四层单向依赖组织：
 ## 4. 表面、卡片与交互原语
 
 1. **画布与卡片分层**：页面根容器使用 `--ds-canvas`（`bg-background`）；承载内容集合的卡片、列表外框、侧栏与顶栏使用 `--ds-panel`（`bg-panel`）配 `border-border` 与 `shadow-subtle`；卡片内部的分组带、代码块底色与分段槽使用 `--ds-surface-subtle`（`bg-surface-subtle`）。
-2. **圆角体系**：徽章与小标签 `6px`（`rounded-md`）；按钮、输入框、下拉触发器、属性按钮与代码块 `8px`（`rounded-lg`）；卡片、数据列表外框、浮层菜单与岛式工作台面板 `12px`（`rounded-xl`）；模态对话框 `16px`（`rounded-2xl`）。
+2. **参数化语义圆角体系**：基础组件与业务页面统一消费语义圆角工具类，避免硬编码像素圆角：
+   - `rounded-field`（`--ds-field-radius`）：按钮、输入框、搜索栏、下拉触发器、分段 `Tabs`、筛选胶囊与导航项；
+   - `rounded-card`（`--ds-radius-card`）：主卡片、数据列表外框、通知横幅与页面状态容器；
+   - `rounded-item`（`--ds-radius-item`）：列表行、下拉选项、编辑器框与图标底块；
+   - `rounded-dialog`（`--ds-radius-dialog`）：模态对话框、气泡卡片与弹出菜单；
+   - `rounded-badge`（`--ds-radius-badge`）：状态徽章与计数胶囊。
+   通过 `theme-config.json` 中的 `radius` 与 `formRadius`（或在运行时覆盖 `:root` 上的 `--ds-radius` / `--ds-field-radius`），即可全局同步切换直角、紧凑圆角或大圆角风格。
 3. **控件尺寸**：表单标准输入框、下拉框与主操作按钮高度为 `36px`（`min-h-9`）；工具栏紧凑筛选、次级动作与行内小按钮高度为 `32px`（`h-8`）。
 4. **分段控制器 `Tabs`**：标签切换统一采用浅底圆角托盘（`bg-surface-subtle p-1 rounded-lg`）配抬升激活滑块（`data-active:bg-panel data-active:shadow-ring rounded-md`），让当前激活视图一目了然。
 5. **克制动效**：常规悬停与状态切换使用 `150ms` 颜色/阴影过渡；弹出菜单、对话框与侧边抽屉允许 `150ms–200ms` 的透明度配合微幅缩放/位移过渡（如 `scale-98`），并在 `prefers-reduced-motion: reduce` 下全部归零。

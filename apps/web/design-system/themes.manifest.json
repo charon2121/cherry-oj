@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
   "selectorAttribute": "data-theme",
-  "defaultTheme": "pure-white",
-  "fallbackTheme": "pure-white",
+  "defaultTheme": "cherry-black",
+  "fallbackTheme": "cherry-black",
   "followSystemByDefault": false,
   "themes": [
-    {
-      "id": "pure-white",
-      "label": "Pure White",
-      "colorScheme": "light",
-      "file": "themes/pure-white.css",
-      "version": 3,
-      "provenance": "Cherry OJ native light-first card workspace theme"
-    },
     {
       "id": "cherry-black",
       "label": "Cherry Black",
       "colorScheme": "dark",
       "file": "themes/cherry-black.css",
-      "version": 3,
-      "provenance": "Cherry OJ soft-slate dark counterpart sharing the identical semantic contract"
+      "version": 4,
+      "provenance": "Cherry OJ warm-charcoal dark theme inspired by HeroSpace desktop card aesthetics"
+    },
+    {
+      "id": "pure-white",
+      "label": "Pure White",
+      "colorScheme": "light",
+      "file": "themes/pure-white.css",
+      "version": 4,
+      "provenance": "Cherry OJ soft neutral light counterpart sharing the identical semantic contract"
     }
   ]
 }

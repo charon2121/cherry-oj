@@ -22,7 +22,7 @@ function IconButton({
   children,
   className,
   label,
-  shape = 'square',
+  shape = 'circle',
   size = 'md',
   title,
   variant = 'ghost',
@@ -40,7 +40,7 @@ function IconButton({
         size === 'sm' && 'size-7',
         size === 'md' && 'size-8',
         size === 'lg' && 'size-9',
-        shape === 'circle' ? 'rounded-circle' : 'rounded-lg',
+        shape === 'circle' ? 'rounded-circle' : 'rounded-field',
         className,
       )}
       {...props}

@@ -57,7 +57,7 @@ function Toolbar({
           {title}
         </span>
         {count === undefined ? null : (
-          <span className="bg-surface-subtle text-fg-meta rounded-full px-2.5 py-0.5 text-xs tabular-nums">
+          <span className="bg-surface-subtle text-fg-meta rounded-badge px-2.5 py-0.5 text-xs tabular-nums">
             {count}
           </span>
         )}

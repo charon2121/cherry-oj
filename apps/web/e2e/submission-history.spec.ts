@@ -253,8 +253,6 @@ test('history remains reachable at zoom and forced colors', async ({ page }) => 
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: /^切换到/ }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-color-scheme', 'dark');
-  await page.getByRole('button', { name: /^切换到/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-color-scheme', 'light');
   await page.screenshot({ path: '/tmp/cherry-submission-history-zoom-light.png', fullPage: true });
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
