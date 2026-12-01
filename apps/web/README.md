@@ -1,12 +1,14 @@
 # Cherry OJ Web
 
-这里是 Cherry OJ 的浏览器端。当前已经完成 React、路由、服务端状态、样式、组件预览和测试工具的基础骨架，业务页面仍在逐步接入。
+这里是 Cherry OJ 的 React 浏览器端。公开题库和题面可直接浏览。登录后可编写和恢复本机草稿、按当前就绪语言自测与正式提交、查看判题结果。每道题的「提交记录」按判定筛选和分页，可打开自己的提交详情与源码。
+
+管理端提供账号、语言和题目管理。管理员在题目工作台配置测试数据、标定限制、检查并公开题目。私有题可在配置执行器后使用自动验题和产物审核，启用条件见 [`problem-build`](../judge-engine/cmd/problem-build/README.md#管理工作台)。
 
 如果你只想知道“这些 npm 包为什么存在”，直接看 [`TOOLCHAIN.md`](./TOOLCHAIN.md)。本页负责回答另一件事：开发或验收一个页面时，应该怎样把项目跑起来。
 
 ## 先把页面跑起来
 
-需要 Node.js 24 和 npm 11。项目在 `package.json` 的 `engines` 中固定了这个范围，版本不符时应先切换运行环境，不要通过忽略警告继续安装。
+需要 Node.js 24.x 和 npm 11 或更高版本，具体范围以 `package.json` 的 `engines` 为准。
 
 ```bash
 cd apps/web
@@ -28,7 +30,7 @@ Tailwind adapter、本地生成/校验工具、来源说明和许可证。`src/s
 普通 `npm run check` 和 CI 不在代码包与设计说明之间做漂移比较，也不通过 prebuild copy 或 symlink
 同步。只有真正修改主题、token、adapter 或合同的 WORK/TASK，才同时更新代码与设计说明并分别验证。
 
-主题名单来自 `design-system/themes.manifest.json`。运行以下命令更新或检查 Web 生成物：
+`design-system/theme-config.json` 集中配置默认主题、品牌主色、中性色调、圆角和字体。修改参数后运行 `npm run theme:apply` 更新主题、Foundation 和 Web 生成物，再运行 `npm run check:design-system`。主题名单来自 `design-system/themes.manifest.json`，可单独更新或检查它的 Web 生成物：
 
 ```bash
 npm run generate:design-system
@@ -44,8 +46,7 @@ HTML 的安全默认值是 `cherry-black`，主题偏好只使用 `localStorage`
 空值、未知值或存储不可用时都回退黑色；`pure-white` 只在存在有效显式偏好时启用，不跟随操作系统。
 运行时 resolver、DOM 属性、持久化和 React API 集中在 `src/lib/theme`，组件和页面不得判断 theme id。
 
-当前生产导航没有主题切换器。主题 setter 是 Storybook、测试和后续产品功能使用的基建；代码支持主题
-不等于已经向用户交付主题选择功能。
+用户端顶栏、管理端桌面侧栏和窄屏顶栏提供主题切换，切换后通过浏览器存储同步到其他同源标签页。
 
 ## 开发一个页面时会经过什么
 
@@ -115,11 +116,12 @@ schema。这里的“自包含”只表示设计说明可删除，不表示单�
 ```bash
 npm run storybook
 npm run storybook:build
+npm run build
 npm run test:e2e
 ```
 
 - Storybook 默认运行在 `http://127.0.0.1:6006`，适合脱离完整页面审核按钮、表单及其各种状态。
-- Playwright 会自动启动生产预览服务器并使用 Chromium 验证关键用户链路。
+- 日常 Web CI 执行 `npm run check` 与 `npm run build`。Playwright 单独运行，会启动或复用生产预览服务器。多数场景使用模拟接口，`judge-node.spec.ts` 需要用 `E2E_DIRECTORY` 指向 `scripts/e2e.py --keep` 保留的隔离栈目录。整栈验收范围见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
 
 ## 目录怎么分工
 
@@ -168,8 +170,8 @@ npm run test:e2e
 
 先按输出的文件、行号和规则 id 找到消费者，改用本地 `design-system/` 已登记的 semantic token 或生成
 的 theme registry。不要为了让检查通过扩大通配 allowlist；生成文件、HTML 安全默认值或确有必要的
-SVG/测试 fixture 只能在 `scripts/check-design-system.mjs` 中按“精确文件 + 单条规则”审核。生产组件
-和页面没有 theme id 例外，也不能新增主题切换器来绕过门禁。
+SVG/测试 fixture 只能在 `scripts/check-design-system.mjs` 中按“精确文件 + 单条规则”审核。主题切换复用
+现有 `ThemeSwitcher` 和主题运行时。
 
 ### `test:e2e` 找不到浏览器
 

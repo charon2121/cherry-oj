@@ -35,8 +35,9 @@
 - [`prd-background.md`](./prd-background.md)：产品缘起与长期背景；
 - [`coding-standards/`](./coding-standards/README.md)：编码规范，分通用 / 语言 / 框架三层；
 - [`git-workflow.md`](./git-workflow.md)：提交拆分、hooks 与 CI 门禁；
-- [`status.md`](./status.md)：各模块当前是可用实现还是骨架。
-  根目录 `AGENTS.md` 只留每次都必须遵守的部分，展开的规范在这里按需读。
+- [`status.md`](./status.md)：各模块的实现、验证范围和测试环境发布记录。
+
+根目录 `AGENTS.md` 只留每次都必须遵守的部分，展开的规范在这里按需读。
 
 [`design-system/`](./design-system/README.md) 保存面向开发者与智能体的设计系统说明与组件契约（`PROMPT.md` 与 `components.manifest.json`）；Web 可执行设计系统真源位于 `apps/web/design-system/`。
 

@@ -1,21 +1,20 @@
 # cherry-oj 系统架构
 
-> 状态：MVP 目标架构，2026-08-19
 > 产品范围：[`product.md`](./product.md)
+> 实现、验证与发布记录：[`status.md`](./status.md)
 > 后端技术基线：[backend.md](./backend.md)
 > 数据与一致性：[data-model.md](./data-model.md)
 > judge、执行层与 sandbox 执行器内部设计：[engine.md](./engine.md)
 
-本文描述 Cherry OJ 当前唯一有效的系统拓扑。早期的“单体 `apps/server` 同步调用 judge”方案已经
-废止；业务后端采用五个 Java 微服务，正式提交通过 Kafka 异步推进。判题编排与执行层的职责边界
-保持不变（执行层已并入 judge 进程，见 engine.md）。
+Cherry OJ 的业务后端由五个 Java 服务组成，正式提交通过 Kafka 异步推进。Go judge 进程包含判题编排与执行层，
+原生 Linux 隔离由 C sandbox 执行器提供。
 
 ---
 
 ## 1. 架构原则
 
-1. **产品事实与执行事实分开。** 题面、版本、模板和测试数据元信息属于 problem-service；判题节点、
-   数据部署状态和标定后的绝对限制属于 judging-service。
+1. **产品事实与执行事实分开。** 题目、语言模板和当前测试数据地址属于 problem-service。判题节点、
+   标定和判题任务属于 judging-service。
 2. **一次提交先冻结，再异步执行。** submission-service 在自己的事务中保存 Submission、不可变
    JudgeInput 和 Outbox；Kafka 消息不携带源码或隐藏数据。
 3. **每个服务只写自己的数据库。** 跨服务不连表、不共享 Mapper、不直接读取对方 schema。
@@ -43,6 +42,7 @@ apps/web                         React + TypeScript + Vite
 gateway-service                 BFF、Session、CSRF、路由、统一错误
   ├──────── HTTP ───────► user-service
   ├──────── HTTP ───────► problem-service
+  ├──────── HTTP ───────► judging-service（管理端查询判题节点）
   └──────── HTTP ───────► submission-service
                               │
                               ├─ HTTP 读取 problem-service 的可判题快照
@@ -109,9 +109,9 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 - 出题任务、冻结的草稿输入、验题报告和待应用产物。审核后应用测试数据时，同一事务记录任务回执和题目当前数据地址。
 - 题目审计。
 
-提供两类接口：
+提供以下接口：
 
-- 面向用户/管理员的题库、详情、编辑、公开 API；测试数据上传即整体替换。
+- 面向用户和管理员的题库、详情、编辑和公开 API。测试数据上传即整体替换，出题任务提供报告查询和产物应用接口。
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
 - 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`：当前测试数据的地址、指纹、测试点数（只接受 judging-service 的调用）。
 
@@ -199,12 +199,13 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 
 ### 4.1 浏览器 API
 
-浏览器只访问 Gateway：
+浏览器只访问 Gateway。主要入口按下游服务归属如下，具体路径见 [Web API 契约](../contracts/web-api.openapi.json)。
 
-- `/api/auth/**` → user-service
+- `/api/auth/**` 由 Gateway 管理会话并通过 user-service 认证。`/api/admin/users/**` 由 user-service 管理账号。
 - `/api/problems/**` → problem-service
-- `/api/submissions/**` → submission-service
-- `/api/admin/problems/**` → problem-service
+- `/api/submissions/**`、`/api/submission-requests/**` → submission-service
+- `/api/custom-runs` → submission-service → judging-service
+- `/api/admin/problems/**`、`/api/admin/languages/**` → problem-service
 - `/api/admin/judging/**` → judging-service（Gateway 做前置检查，服务自身仍验权）
 
 前端不能直接访问 Kafka、内部微服务或 judge。
@@ -213,7 +214,7 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 `{ data, meta: { requestId, pagination? } }`；失败使用 RFC 9457 `application/problem+json`，在标准
 字段之外携带稳定 `code`、`meta.requestId` 和可选 `violations`。Gateway 返回的 `X-Request-Id`
 必须与 body 相同，并对内部异常和下游 5xx 脱敏。HTTP status 保留协议语义，不能把错误统一伪装为
-200；`204`、二进制下载和 SSE 是不带 JSON envelope 的明确例外。
+200。`204`、二进制下载、SSE 和自动验题的纯文本报告使用接口声明的响应格式。
 
 公开响应允许增加未知可选字段；删除、改名、改类型、收紧 enum 或改变 status/code 语义属于破坏性
 变更。初期保持 `/api`，只有无法兼容迁移时才启用 `/api/v2`。
@@ -291,7 +292,8 @@ GetJudgeInput(submissionId)
 
 - `judge.requests.v1`：submission-service → judging-service。
 - `judge.lifecycle.v1`：judging-service → submission-service。
-- `judge.lifecycle.dlt`：无法解析或无法处理的生命周期毒消息。
+- 当前实现将无法解析的请求和生命周期消息的安全摘要分别写入各自 Topic 的 `.dlt` 后缀，例如
+  `judge.requests.v1.dlt` 和 `judge.lifecycle.v1.dlt`。
 
 所有事件以 `submissionId` 为 Kafka key。
 
@@ -324,7 +326,7 @@ EventEnvelope {
 - 消费者在本地事务中先写 Inbox，再推进业务状态。
 - `eventId` 唯一约束负责去重。
 - JudgeTask 使用 `leaseToken + leaseUntil + attemptNo`；只有当前 token 能落结果。
-- 网络超时与 5xx 有界重试，契约错误和不可重试 4xx 直接失败。
+- 暂时不可执行的判题任务在尝试次数和总期限内重试。无效的 JudgeInput 或无法满足的执行预算直接结束任务。
 - Submission 的 DONE 状态不可回退；重复完成事件不覆盖已经接受的终态。
 
 ---
@@ -332,16 +334,16 @@ EventEnvelope {
 ## 6. 正式提交流程
 
 ```text
-1. 浏览器 POST /api/submissions { problemId, languageId, source }
-2. Gateway 验证 Session，签发带用户的调用令牌
-3. submission-service 从调用令牌取得 userId，校验幂等键
+1. 浏览器 POST /api/submissions { problemId, languageId, source }，携带幂等键和当前作答账号
+2. Gateway 校验 Session、CSRF 和账号一致性，签发带用户的调用令牌
+3. submission-service 从调用令牌取得 userId，检查是否为幂等重放
 4. HTTP → problem-service：解析 ProblemJudgeSnapshot
 5. HTTP → judging-service：解析 ExecutionProfile
 6. submission-service 准备送判源码
      ACM  = source
      CORE = 驱动文件 judgeTemplate + 用户文件 (solutionPrefix + source)，记下前缀行数
-7. 本地事务：Submission(PENDING) + JudgeInput + Outbox(JudgeRequested)
-8. 返回 202 Accepted + Location
+7. 本地事务：Submission(PENDING) + JudgeInput + 幂等记录 + Outbox(JudgeRequested)
+8. 首次创建返回 201 Created。同键同内容返回已有提交和 200 OK，Gateway 在两种响应中返回 Location
 9. judging-service Inbox 去重，创建 JudgeTask(READY)
 10. Worker 领取租约，发布 JudgeStarted
 11. Worker HTTP 拉取 JudgeInput，向 problem-service 取题目此刻的测试数据地址，选一个可用节点调用 Go judge
@@ -351,8 +353,8 @@ EventEnvelope {
 15. web 轮询看到 PENDING → JUDGING → DONE + verdict
 ```
 
-步骤 4、5 失败时不创建提交。步骤 7 成功后，即使 Kafka、Worker 或 judge 暂时不可用，也由 Outbox、
-租约和重试继续推进，不让 HTTP 请求持有长事务。
+同键同内容的重放在步骤 3 返回已有提交。步骤 4、5 失败时不创建提交。步骤 7 成功后，即使 Kafka、Worker 或 judge
+暂时不可用，也由 Outbox、租约和重试继续推进，不让 HTTP 请求持有长事务。
 
 同一任务重试时重新领取题目当前的测试数据，使用原 JudgeInput 的源码和限制，并按当前测试点数重算预算。
 执行结果的测试数据指纹取自 Go judge 的实际读取结果。
@@ -464,7 +466,7 @@ problemId + languageId
 
 ## 10. 仓库与部署单元
 
-目标结构：
+仓库结构：
 
 ```text
 cherry-oj/
@@ -479,17 +481,20 @@ cherry-oj/
 │   │   └── judging-service/
 │   ├── judge-engine/                  Go module
 │   │   ├── cmd/judge/
+│   │   ├── cmd/problem-build/          自动验题工具
 │   │   ├── judge/                     判题编排
 │   │   └── execution/                 进程内执行层
 │   └── sandbox/                       C 执行器（setuid-root，每次执行一个进程）
 └── compose.yaml
 ```
 
-每个 Java 服务独立构建、独立容器、独立数据库账号。可以共享父 POM/BOM 和纯技术测试工具，但不得
-共享业务实体、Mapper 或数据库表。
+每个 Java 服务独立构建和运行。使用 MySQL 的服务各有独立数据库账号。可共享父 POM/BOM 和纯技术工具，
+业务实体、Mapper 和数据库表归各服务独立管理。
 
-本地 Compose 最终需要：web、五个 Java 服务、judge、MySQL、Redis、Kafka。开发早期可按
-纵向切片只启动所需服务，但不能因此改变服务所有权。
+根 `compose.yaml` 启动开发用 judge。完整联调还需要 Web、五个 Java 服务、MySQL、Redis 和 Kafka。
+[`deploy/backend/compose.yaml`](../deploy/backend/compose.yaml) 可运行五个 Java 服务，依赖由环境提供。
+测试环境的 [Web 与 Java 应用发布](../deploy/app/README.md) 和[原生 Linux 判题节点安装](../deploy/sandbox-linux/install/README.md)
+使用独立的发布流程。
 
 ---
 
@@ -506,34 +511,12 @@ cherry-oj/
   判题节点的控制令牌另属节点控制协议。
 - 源码、密码、Cookie、`sessionId`、调用令牌、隐藏数据和标准答案不得进入日志或 Kafka。
 - 日志统一包含 traceId；判题链路包含 submissionId、taskId、attemptNo 和 nodeId。
-- public request ID 由 Gateway 生成，只关联一次同步 HTTP 支持请求；内部 Trace 使用 W3C
-  `traceparent`/`tracestate`。未来实现必须由 Gateway 丢弃外部 trace/baggage 上下文并新建内部 root；baseline
-  不传播 baggage。request ID、Trace ID、幂等键和业务 ID 不得互换。
+- 公开 request ID 由 Gateway 生成，用于关联一次同步 HTTP 请求。Gateway 丢弃外部 Trace 上下文并新建内部根 Trace。
+  内部 HTTP 使用 W3C `traceparent`/`tracestate`，不传播 baggage。request ID、Trace ID、幂等键和业务 ID 各有独立语义。
 - HTTP/Kafka 的 Trace 父子传播只认 transport header。`judge-events.traceId` 是当前 32 位小写十六进制
   Trace ID 的可查询副本，不能单凭它重建 parent；JudgeRequest、RunSpec 等业务 body 不增加 Trace 字段。
-- Java/Go 已实现统一 JSON 日志和 HTTP W3C Trace 传播，具体字段与文件滚动见
-  [`logging.md`](./logging.md)。Kafka 传播仍是待业务链实现的契约；仓库没有 Trace exporter、Metrics、
-  日志平台或 collector，不能把日志关联误认为已有完整观测后端。
-- 用户代码和 Agent 生成代码都只在 sandbox 执行器的隔离环境里执行。
-- 当前 host container 只适合开发和内部 MVP；公网不可信执行前必须完成 namespace/cgroup 硬化。
+- Java/Go 已实现统一 JSON 日志和 HTTP W3C Trace 传播。Kafka 正式判题链已传递部分 Trace 上下文，
+  具体范围见 [`logging.md`](./logging.md)。指标、日志采集和远端 Trace 后端仍待接入。
+- 用户提交和自动出题任务中的不可信代码必须用原生 Linux sandbox 隔离执行。根 Compose 的 devhost 用于可信代码联调。
+  公网运行不可信代码前须单独完成[安全验收](./product.md#73-安全)。
 - Gateway、内部 HTTP、Kafka consumer 和 judge 调用都必须有界超时与大小限制。
-
----
-
-## 12. 实现顺序
-
-```text
-1. [x] 更新 contracts：Submission / Judge / Kafka 事件 / 内部快照
-2. [x] 同步 Go contract 与 judge 按地址读取测试数据（testDataLocation）
-3. 初始化 Java 父工程、基础设施和服务骨架
-4. 实现 problem snapshot + execution profile
-5. 实现 Submission + JudgeInput + Outbox/Inbox
-6. 实现 judging task、租约、重试和 Go judge 调用
-7. 跑通 C++ ACM A+B
-8. 加入 CORE（驱动文件 + 前缀合并 + 报错行号改写）
-9. 接入 web 登录、题库、提交和轮询
-10. 补题目生产和标定工作台
-```
-
-不得先在某种语言实现私有 DTO 再反推 schema；不得为了跑通 demo 让服务跨库读写；不得把正式判题
-改回同步 HTTP 长请求。

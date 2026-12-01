@@ -1,6 +1,6 @@
 # Cherry OJ 后端技术栈与架构基线
 
-> 本文记录截至 2026 年 8 月已经确认的后端技术选型，是后端初始化和后续实现的基线。
+> 本文记录已经确认的后端技术选型和工程基线。验证与发布情况见[模块状态](./status.md)。
 > 服务拓扑和数据所有权已与 [architecture.md](./architecture.md)、[data-model.md](./data-model.md)
 > 统一；三者发生偏差时必须先更新设计，不允许实现自行选择其中一套。
 
@@ -26,7 +26,7 @@ Cherry OJ 是学习型项目，后端直接采用微服务，不以单体作为�
   同时兼容当前开发使用的 IntelliJ IDEA；父 POM、IDE Project SDK、Maven Runner 和部署环境统一为 21。
 - **Spring Boot 4.1**：服务基础框架、配置、Web、数据访问和生产能力。
 - **Spring Cloud 2025.1.2**：Gateway、服务间调用及微服务基础设施的统一版本基线。
-- **Spring MVC**：identity、problem、submission、judging 等普通业务服务的 HTTP 栈。
+- **Spring MVC**：user、problem、submission、judging 四个业务服务的 HTTP 栈。
 - **Spring Cloud Gateway / WebFlux**：只用于 gateway-service；不把响应式编程扩散到普通业务服务。
 - **Maven**：Java 服务统一构建工具。每个服务可独立构建、测试和生成容器镜像。
 - **Jakarta Validation**：HTTP DTO 的结构校验；业务不变量仍由应用层显式检查。
@@ -55,7 +55,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 
 ## 3. 微服务边界
 
-初始后端拆为五个 Java 服务，并保留两个 Go 执行服务。
+业务后端由五个 Java 服务组成。Go judge 包含判题编排和进程内执行层，原生 Linux 使用 C sandbox 执行器。
 
 ### 3.1 gateway-service
 
@@ -63,7 +63,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 
 - 浏览器访问后端的唯一入口，提供 BFF 边界。
 - 路由、统一 REST 成功/错误格式、公开 request ID 与内部 trace 关联、基础限流和跨域处理。
-- 接收注册、登录和退出请求，但不在 Gateway 内实现密码校验；认证逻辑交给自建 user-service。
+- 接收登录、退出、改密和管理员账号管理请求。账号与认证由 user-service 管理。
 - 登录成功后持有浏览器 Session；代表用户调用下游时，用自己的私钥签发调用令牌并带上用户。
 - 隐藏内部微服务拓扑；前端不直接访问任何内部服务。
 
@@ -73,7 +73,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 
 职责：
 
-- 自建用户注册、登录、退出、密码修改和账号状态管理。
+- 提供管理员开通账号、账号状态管理、登录、退出和改密能力。首个管理员由离线命令初始化。
 - 持有用户、密码摘要、角色、权限以及登录会话的唯一真源。
 - 校验账号密码，向 Gateway 返回认证结果与 `sessionId`，并提供会话的核对与吊销。
 - 不签发任何令牌：服务之间的调用身份由各服务自己的密钥证明（见 §4.3）。
@@ -88,6 +88,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 - 题目（没有版本，改了就是改了）、样例、checker 配置和测试数据：上传 ZIP 写成协议目录，库里只存目录地址。
 - 保存题目允许的语言、起始代码，以及 CORE 的驱动代码（judgeTemplate）；保存每门语言的 CORE 前缀代码（所有题目复用）。
 - 公开/取消公开题目；向 submission-service 提供 `ProblemJudgeSnapshot`，向 judging-service 提供当前测试数据的地址与指纹。
+- 保存自动出题任务、冻结输入和产物，并按管理员审核结果应用测试数据。详见[自动出题协议](./protocols/problem-authoring.md)。
 - 不保存用户提交，不选择判题节点，不保存标定后的绝对限制，不执行判题。
 
 技术：Spring MVC、MyBatis、MySQL、Flyway。
@@ -125,7 +126,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 ### 3.6 judge 与 sandbox
 
 - **judge（Go）**：从 judging-service 取得一次判题请求，完成编译、运行、比对和汇总。
-- **sandbox（Go）**：被 judge 调用，安全执行一条命令并返回执行事实。
+- **sandbox 执行器（C）**：原生 Linux 上由 judge 的进程内执行层逐次调用，隔离执行命令并返回执行事实。
 - Java 与 Go 之间使用 HTTP/JSON；请求字段、单位和可选语义由 JSON Schema 约束。
 
 ## 4. API、鉴权与身份传递
@@ -136,7 +137,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 ### 4.1 登录链路
 
 1. 浏览器向 Gateway 的 `/api/auth/login` 提交账号和密码。
-2. Gateway 将凭据通过内部 HTTPS 转发给 user-service；不得记录密码或完整登录请求体。
+2. Gateway 调用 user-service 的内部认证 API；密码和完整登录请求体不得记录。
 3. user-service 从自己的 MySQL 读取用户和密码摘要，使用 Spring Security `PasswordEncoder` 校验。
 4. 认证成功后，user-service 建立登录会话，返回 `sessionId` 与最小用户主体；失败统一返回模糊错误，避免泄露账号是否存在。
 5. Gateway 在 Redis 创建登录 Session 并保存 `sessionId`，浏览器只收到随机 Session Cookie，不接触 `sessionId`。
@@ -146,7 +147,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 
 ### 4.2 密码与会话边界
 
-- 密码只在注册、登录和修改密码时进入 user-service，不进入 Kafka，也不传播给其他业务服务。
+- 密码仅经相应身份流程传递给 user-service，并排除在 Kafka 与其他业务服务的调用数据之外。
 - 密码只保存带算法标识的自适应哈希摘要；使用 Spring Security `PasswordEncoder`，禁止自制加密或明文可逆存储。
 - Gateway Session 存在 Redis。Cookie 至少启用 `HttpOnly`、`Secure` 和合适的 `SameSite`，并对基于 Cookie
   的写请求启用 CSRF 防护。
@@ -196,7 +197,7 @@ AC、WA、TLE 等正常判题结论不是 HTTP 错误。
 
 ### 5.3 数据所有权
 
-每个微服务拥有独立 schema / database 和独立数据库账号。账号只获得本服务库的权限。即使本地开发阶段
+使用 MySQL 的服务各有独立 schema 和数据库账号。账号只获得本服务库的权限。即使本地开发阶段
 多个 schema 共用一个 MySQL 实例，也不能跨库查询。共享数据通过 API 或带版本的事件传播。
 
 ## 6. ID 方案
@@ -220,7 +221,7 @@ MySQL `BIGINT AUTO_INCREMENT`，例如纯内部流水号或字典明细。不要
 - `judge.lifecycle.v1`：judging-service 生产，submission-service 消费；事件为
   `JudgeStarted`、`JudgeCompleted`、`JudgeFailed`。
 - 两个 Topic 都使用 `submissionId` 作为消息 key，保证同一提交进入同一分区。
-- 无法解析或无法处理的生命周期毒消息进入 `judge.lifecycle.dlt`，保留原始载荷并告警。
+- 无法解析的判题请求或生命周期消息进入各自 Topic 的 `.dlt` 后缀。死信只保存错误码和消息位置。
 
 Topic 名和事件名带显式版本。兼容性变更升级 `eventVersion`；破坏性变更创建新 Topic，不原地改变旧消费者语义。
 
@@ -237,12 +238,12 @@ Topic 名和事件名带显式版本。兼容性变更升级 `eventVersion`；�
 
 Kafka 只传递推进流程所需的标识符和有大小上限的小型结果，不传源码、题目模板、测试数据或 JWT。
 源码及合并后的完整 JudgeInput 保存在 submission-service 的 MySQL 中，由 judging-service 使用内部
-服务身份按 submissionId 拉取；测试数据仍由判题侧文件存储管理。
+服务身份按 submissionId 拉取。测试数据由 problem-service 写入协议目录，Go judge 按当次请求携带的地址读取。
 
 ### 7.3 Outbox / Inbox
 
 - 业务写入与 Outbox 事件在同一个 MySQL 本地事务中提交。
-- Relay 使用 `FOR UPDATE SKIP LOCKED` 领取待发布事件。
+- Relay 独立轮询待发布事件。正式判题 Worker 使用 `FOR UPDATE SKIP LOCKED` 领取待执行任务。
 - Kafka 发布成功但 Outbox 未标记时允许重复发布，消费者必须按 `eventId` 幂等。
 - 消费者在同一事务写 Inbox 和业务结果，事务提交后再确认 Kafka offset。
 - Inbox 的 `eventId` 必须有唯一约束，不能只在应用内先查再插。
@@ -252,23 +253,24 @@ Kafka 只传递推进流程所需的标识符和有大小上限的小型结果�
 
 完整流程与系统边界见 [`architecture.md` §6「正式提交流程」](./architecture.md#6-正式提交流程)。核心边界如下：
 
-1. submission-service 向 problem-service 读取当前不可变 ProblemJudgeSnapshot；失败不创建提交。
-2. submission-service 向 judging-service 解析匹配的 ExecutionProfile；数据未部署或缺少有效标定时不
-   创建提交，也不使用默认限制降级。
+1. submission-service 向 problem-service 读取可判题 ProblemJudgeSnapshot。读取失败时不创建提交。
+2. submission-service 向 judging-service 解析匹配的 ExecutionProfile。测试数据不可读、没有支持该语言的
+   在线节点或无法解析有效限制时不创建提交。
 3. submission-service 准备送判源码：ACM 直接使用用户源码；CORE 以驱动代码为驱动文件，前缀 + 用户代码为用户文件。
    判题后 judging-service 按冻结的前缀行数改写报错中的用户文件行号。
-4. 本地事务同时保存 Submission、冻结的 JudgeInput、幂等记录与 JudgeRequested Outbox，然后返回
-   `202 Accepted` 和 `Location`。
-5. judging-service 消费事件并创建 `JudgeTask(Ready)`；Kafka 消费线程不执行长时间判题。
-6. Worker 通过 `leaseToken`、`leaseUntil` 和 `attemptNo` 领取任务，再从 submission-service 内部
-   API 拉取 JudgeInput，提交事务后选一个可用节点（在线、支持该语言、本会话持有这份数据）调用 Go judge。
+4. 本地事务同时保存 Submission、冻结的 JudgeInput、幂等记录与 JudgeRequested Outbox。首次创建返回
+   `201 Created`，同键同内容重放返回已有提交和 `200 OK`。Gateway 返回 `Location`。
+5. judging-service 消费事件并创建 `READY` 状态的 JudgeTask。Worker 独立执行判题。
+6. Worker 通过 `leaseToken`、`leaseUntil` 和 `attemptNo` 领取任务，再拉取不可变 JudgeInput 和题目当前
+   测试数据地址。派发时选择在线且支持该语言的节点，由节点按地址读取数据。
 7. Go judge 按 JudgeInput 冻结的限制判题；没有可用节点时本次 Attempt 按系统故障处理。
-8. 网络超时和 5xx 采用 1s / 10s / 60s 退避，默认最多 3 次；4xx、契约错误或重试耗尽进入 Dead。
+8. 暂时不可执行的任务默认最多尝试 3 次，前两次失败后分别等待 1 秒和 5 秒。重试还受任务总期限约束。
+   无效的 JudgeInput 或无法满足的执行预算直接结束任务。
 9. 只有匹配当前 `leaseToken` 的 Worker 可以落结果和发布完成事件，旧 Worker 的迟到结果必须丢弃。
-10. submission-service 幂等消费生命周期事件，使用条件更新保证 `Done` 永不回退。
+10. submission-service 幂等消费生命周期事件，使用条件更新保证 `DONE` 永不回退。
 
-用户只观察 `Pending → Judging → Done + verdict`。`Ready`、`Running`、`RetryWaiting`、`Dead` 属于内部
-JudgeTask 状态；基础设施重试耗尽时，对用户映射为 `Done + SE`。
+用户只观察 `PENDING → JUDGING → DONE + verdict`。内部 JudgeTask 状态为 `READY`、`RUNNING`、
+`RETRY_WAITING`、`DONE`。判题任务最终失败时，对用户映射为 `DONE + SE`。
 
 ## 9. 测试策略
 
@@ -285,10 +287,10 @@ Java 侧的测试要求（Spring Boot Test、Testcontainers 而非 H2、Kafka �
 配置注入、健康检查、超时与重试、时间与单位、日志字段和 Trace 传播的具体规则见
 [`coding-standards/frameworks/spring.md`](./coding-standards/frameworks/spring.md) §4。
 
-架构层约束：Docker Compose 用于本地拉起 MySQL、Redis、Kafka 和各服务，生产部署方案暂不锁定。
-Java/Go 已接入统一 JSON 日志与 HTTP W3C Trace 传播，字段和按日文件规则见
-[`logging.md`](./logging.md)。**Kafka 链尚未实现**，Metrics、collector、远端 Trace/日志存储与
-查询后端也未交付，不能把 HTTP 日志关联扩大解释为完整观测平台。
+开发 Compose 提供 devhost judge，隔离联调脚本另起 MySQL、Redis、Kafka 和五个 Java 服务。
+测试环境的应用与原生 Linux 判题节点各自发布，入口见[部署单元](./architecture.md#10-仓库与部署单元)。
+Java/Go 已接入统一 JSON 日志和 HTTP W3C Trace 传播，Kafka 正式判题链传递 `traceparent`。
+指标、采集器、远端 Trace 和日志存储仍待接入，日志与上下文范围见 [`logging.md`](./logging.md)。
 
 
 ## 11. 当前明确不采用
@@ -322,7 +324,7 @@ Java/Go 已接入统一 JSON 日志与 HTTP W3C Trace 传播，字段和按日�
 
 节点控制协议以 `contracts/judge-node.schema.json` 为准。Judge 注册只带节点身份：稳定的 nodeId、
 每次进程启动新生成的 sessionId、访问地址和能判的语言；不上报机器信息，也没有「判题环境」分组。
-注册前先做启动自检：对端必须是 cherry-oj 的 sandbox，原生部署还要核对部署清单。后台心跳失败时
+注册前先核对进程内执行层并逐门语言试运行，原生部署还要核对部署清单。后台心跳失败时
 重试且不关闭健康入口；控制面租约过期后停止路由。
 
 测试数据**不再由控制面推送**：problem-service 按[测试数据协议](./protocols/testdata.md)写出目录，judging-service

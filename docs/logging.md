@@ -40,9 +40,11 @@ DTO、异常对象或请求对象。
   同一个请求的上下文，不再经过 HTTP 传播。`tracing.Transport` 负责出站透传 `traceparent`、`tracestate`
   和合法的 `X-Request-Id` 并删除 baggage；它原来的唯一调用方是已删除的 sandbox 客户端，judge 调用
   控制面的客户端目前没有接入它。
-- Kafka 业务链尚未实现。后续 producer/consumer 必须把 `traceparent`/`tracestate` 放入 Kafka header，
-  开启 Spring Kafka Observation；event envelope 的 `traceId` 只保存当前 32-hex 查询副本，不能代替
-  header 构造 parent。
+- Kafka 正式判题链已传递 `traceparent`。submission-service 将当前上下文写入判题请求的 header，
+  judging-service 读取后用于下游 HTTP 调用，并随生命周期事件传回。submission-service 消费生命周期事件时
+  尚未从 header 恢复父上下文，Kafka `tracestate` 透传和 Spring Kafka Observation 也尚未接入。
+  [判题事件契约](../contracts/judge-events.schema.json)规定 Kafka header 承载父上下文，事件信封的
+  `traceId` 是供查询的 32 位十六进制副本。
 
 日志只保证按 Trace ID 关联执行链，不在当前应用内向远端推送完整 Trace。采集、存储、查询和留存平台
 可在部署层独立选择，不能成为业务健康检查或请求成功的前置条件。

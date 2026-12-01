@@ -1,11 +1,14 @@
 # cherry-oj
 
-学习型 Online Judge。浏览器端和五个 Java 服务已经建立基础工程，当前可工作的判题引擎是一个 Go 服务
-`judge` 加一个 C 执行器：
+面向学习者、教师和题库运营者的 Online Judge。Web 提供题库、作答、自测、正式提交和题目管理，
+五个 Java 服务负责认证、题目、提交与异步判题。支持 C、C++、PyPy 和 Java 的 ACM 与 CORE 题，
+配置后台执行器后，私有题可以通过[自动验题](./docs/protocols/problem-authoring.md)生成测试数据和报告，经管理员审核后应用。
+各能力的验证范围与测试环境发布记录见[模块状态](./docs/status.md)。
 
+- `gateway-service` 是浏览器的唯一业务入口，其余服务职责见[系统架构](./docs/architecture.md#3-服务职责与数据所有权)。
 - `judge`：判题编排、测试数据读取、答案比对；进程内的执行层负责执行编译与运行命令、返回资源用量与输出。
-- `sandbox` 执行器（`apps/sandbox`）：setuid-root 的一次性 C 程序，每次执行在隔离环境里跑一条命令。
-  只在原生 Linux 部署中使用，见 `deploy/sandbox-linux`。
+- `sandbox`：原生 Linux 节点上的 C 执行器，每次在隔离环境里运行一条命令。安装方式见
+  [原生节点安装说明](./deploy/sandbox-linux/install/README.md)。
 
 ## 项目文档
 
@@ -25,9 +28,11 @@
 这些应用文档解释“怎样工作、工具为何存在”；全局产品边界见 [`docs/product.md`](./docs/product.md)，
 功能的来由与取舍见对应提交说明。
 
-## Docker Compose 启动
+## 用 Docker Compose 启动开发判题节点
 
-前置条件：Docker Engine / Docker Desktop，并启用 Compose v2。
+仓库根目录的 Compose 只启动开发用的 judge，需 Docker Engine 或 Docker Desktop 与 Compose v2。
+联调 Web 和业务接口时，另按[Java 服务开发说明](./apps/server/README.md)准备 MySQL、Redis、Kafka 和五个服务，
+再按 [Web 开发说明](./apps/web/README.md)启动前端。
 
 judge 按[测试数据协议](./docs/protocols/testdata.md)读取测试数据：每次判题请求带一个测试数据目录的地址。
 Compose 把 `CHERRY_TEST_DATA_ROOT` 指定的宿主机目录**按同一个绝对路径**只读挂进 judge 容器，所以题目上记的
@@ -40,7 +45,7 @@ docker compose build
 docker compose up -d --wait
 ```
 
-默认部署行为：
+默认运行配置如下。
 
 - judge 暴露在宿主机 `127.0.0.1:5051`。
 - `CHERRY_TEST_DATA_ROOT` 只读挂载到 judge；每次判题把用到的测试数据复制到容器内的 `judge-testdata` volume，判完删除。
@@ -90,7 +95,7 @@ docker compose logs -f judge
 docker compose down
 ```
 
-## 部署参数
+## 开发判题节点参数
 
 Compose 支持通过环境变量或项目根目录的 `.env` 文件覆盖：
 
@@ -108,9 +113,7 @@ Compose 支持通过环境变量或项目根目录的 `.env` 文件覆盖：
 | `SANDBOX_WORKSPACE_SIZE` | `1g` | 编译和运行工作区 tmpfs 大小 |
 | `ENGINE_LOG_LEVEL` | `INFO` | judge 的 JSON 日志级别 |
 
-生产环境中应移除 judge 的宿主机端口映射，让业务 server 与 judge 通过后端私网通信。
 标准答案只由判题编排读取，执行层与用户程序接触不到它。
 
-> 安全说明：Compose 使用零隔离的 devhost 后端，Docker 只是外围隔离，只适合可信代码的开发与联调，
-> 不能执行不可信提交。逐任务的 namespace、pivot_root、cgroup 与 seccomp 隔离由原生 Linux 部署中的
-> sandbox 执行器完成，见 `deploy/sandbox-linux`。
+> Compose 的 devhost 后端只适合可信代码的开发与联调。不可信提交只能由受信的原生 Linux 判题节点执行。
+> 原生节点通过 sandbox 执行器提供逐任务的 namespace、pivot_root、cgroup 与 seccomp 隔离，业务服务通过后端私网访问节点。

@@ -1,23 +1,24 @@
 # Cherry OJ Server
 
-这里是 Cherry OJ 的 Java 服务端基础工程。当前包含五个可独立启动、测试和打包的 Spring Boot 服务，承载数据库、鉴权、题库、提交和异步判题。
+Cherry OJ 的 Java 后端由五个 Spring Boot 服务组成，承载会话与鉴权、题库运营、自测、提交和异步判题。
+各服务可独立启动、测试和打包。版本与实测范围见[模块状态](../../docs/status.md)。
 
 如果你想理解 Maven、Spring Boot Starter、WebMVC 和 WebFlux 分别做什么，请看 [`TOOLCHAIN.md`](./TOOLCHAIN.md)。本页只讲怎样运行和验收现有工程。
 
-## 五个服务分别负责什么
+## 五个服务的职责与默认端口
 
-- `gateway-service`，端口 8080：浏览器唯一入口，后续负责路由、会话边界和入口级策略。
+- `gateway-service`，端口 8080，负责浏览器 API、会话、CSRF 和统一错误响应。
 - `user-service`，端口 8081：用户、认证与角色。
 - `problem-service`，端口 8082：题目（题面、样例、语言模板，没有版本）和测试数据：按[测试数据协议](../../docs/protocols/testdata.md)
   把上传的 ZIP 写成目录，数据库只存目录地址。
 - `submission-service`，端口 8083：提交记录、不可变 JudgeInput 和判题状态。
-- `judging-service`，端口 8084：判题环境、任务编排，以及与 Go judge 的通信。
+- `judging-service`，端口 8084：判题节点注册与租约、限制标定、任务编排，以及与 Go judge 的通信。
 
 这些职责也是模块边界。进程健康不等于产品功能完成，具体能力仍须验证完整调用链。
 
 ## 先完成一次全量构建
 
-需要 JDK 21。项目自带 Maven Wrapper，会使用仓库固定的 Maven 3.9.16，不要求电脑预先安装 Maven。
+需要 JDK 21，以及供 Testcontainers 使用的 Docker。项目自带 Maven Wrapper，固定使用 Maven 3.9.16。
 
 ```bash
 cd apps/server
@@ -130,34 +131,42 @@ Maven 版本、BOM 或构建插件属于技术审核范围；只有它们改变�
 
 确认当前网络能访问 Maven Central。Wrapper 固定下载 Maven 3.9.16，随后 Maven 还会下载 Spring 依赖；离线环境需要提前准备本地仓库。
 
-### Gateway 健康但 `/api` 仍然 404
+### 怎样检查 Gateway 的业务接口
 
-这是当前骨架的预期状态：Gateway 已能启动，但尚未配置业务路由。路由应随对应业务任务实现和验收，不能把健康检查当成接口完成证据。
+`/api` 是接口前缀。要检查 Gateway 与 problem-service 的调用链，可访问 `GET /api/problems`，
+并检查响应中的题库数据或错误码。按 `ports.env` 启动时使用其中配置的 Gateway 端口。
+完整路径与响应见 [`web-api.openapi.json`](../../contracts/web-api.openapi.json)。
 
 全仓架构与服务边界以 [`AGENTS.md`](../../AGENTS.md) 为准，跨语言请求结构以 [`contracts/`](../../contracts/) 为唯一真源。
 
 ## 判题节点与测试数据
 
-本地先启动 MySQL/Redis 和五个 Java 服务，再从仓库根运行 `docker compose up -d --build`。
+本地完整联调需要 MySQL、Redis、Kafka 和五个 Java 服务。正式提交还需启用 submission-service 的
+`cherry.submission.accepting`、`cherry.submission.messaging-enabled` 和 judging-service 的 `cherry.formal.enabled`。
+启动前将 `CHERRY_TEST_DATA_ROOT` 设为 problem-service 写入数据的绝对路径，使应用和判题节点使用相同地址。
+五个 Java 服务启动后，从仓库根运行 `scripts/dev-judge.sh` 启动供可信代码联调用的 devhost 判题节点。
+原生隔离节点见 [Linux 安装说明](../../deploy/sandbox-linux/install/README.md)。
 Judge 自动注册并续租，注册只带节点身份：`JUDGE_NODE_ID`、每次启动新生成的会话号、访问地址和
 能判的语言，不上报机器信息，也没有「判题环境」分组。两端使用相同的
-`CHERRY_JUDGE_CONTROL_TOKEN`；本地默认值为 `local-judge-control-token`，生产必须覆盖。
-Compose 的 `judge-testdata` 是节点私有持久卷，无需 `TESTDATA_PATH` 或 `dev` profile seed。
-修改 Java 端口时设置 `JUDGE_CONTROL_PLANE_URL`；修改 Judge 映射端口时同步 `JUDGE_ADVERTISE_URL`。
-Judge 注册前做启动自检：对端必须是 cherry-oj 的 sandbox；原生 Linux 部署还要核对部署清单里的
-发布文件摘要。自检失败会拒绝节点上线。
+`CHERRY_JUDGE_CONTROL_TOKEN`。根 Compose 默认使用 `local-judge-control-token`，judging-service 需配置对应值。
+部署环境使用单独配置的控制令牌。
+Compose 的 `judge-testdata` 卷用于节点的临时测试数据副本。
+`scripts/dev-judge.sh` 从 `ports.env` 读取 judging-service 端口。自定义注册或节点访问地址时可设置
+`JUDGE_CONTROL_PLANE_URL` 和 `JUDGE_ADVERTISE_URL`。
+Judge 注册前核对进程内执行层的类型并逐门语言试运行。原生 Linux 部署还会核对部署清单及发布文件摘要。
+自检失败会拒绝节点上线。
 
 判题与标定不再绑定节点：任何在线、声明了该语言的节点都行。判题时 judging-service 向 problem-service 取题目此刻的
-测试数据地址与指纹（`cherry.judging.problem.token`，须属于 problem-service 的 `judging-problem-tokens`），
+测试数据地址与指纹（使用[服务身份调用令牌](../../docs/protocols/service-identity.md)），
 把地址交给节点，节点按[测试数据协议](../../docs/protocols/testdata.md)读取；节点要能读到该地址
 （本地路径需挂载同一路径，见 Compose 的 `CHERRY_TEST_DATA_ROOT`）。
 标定按「题目 × 语言」记录并带标定时的数据指纹：题目的测试数据换了，旧标定过期，需在工作台重新标定。
 
-隔离端到端验证：先运行 Maven package 和 `docker compose build judge`，再运行
-`python3 scripts/e2e.py`。脚本建立独立 MySQL/Redis/Kafka、五服务、Compose 项目与卷，
-从 Finder ZIP 上传测试数据（写成协议目录，节点按同一绝对路径只读挂载）、标定、公开，再验证 AC/WA/CE/TLE、
+隔离端到端验证需要预先构建五个 JAR 和 judge 镜像，并准备 `compose.e2e-test.yaml` 指定的依赖镜像。
+运行 `python3 scripts/e2e.py` 会建立隔离的 MySQL、Redis、Kafka、五个 Java 服务和 devhost judge。
+脚本通过上传 ZIP、标定和公开题目验证 AC/WA/CE/TLE、
 Kafka 与节点故障恢复、测试数据替换后旧标定过期并重新标定、公开题目原地修改与取消公开。
-结束只清理本次创建的资源，证据保存在打印的临时目录；`--keep` 保留栈供浏览器验证。
+结束时清理本次创建的资源，证据保存在打印的临时目录。准备好 Web 构建产物后可用 `--keep` 保留栈供浏览器验证。
 
 
 ## 配置与本地启动

@@ -17,14 +17,15 @@
 | 来自 `apps/server` 的题目、用户、提交、判题结果 | **TanStack Query** |
 | 表单值、校验错误、dirty / submitting | **TanStack Form** |
 | 表格列、排序、行选择 | **TanStack Table**（需分享或恢复的筛选分页同步到 Router） |
-| 代码草稿 | **IndexedDB**，经 `lib/storage` 的项目级 repository 读写 |
+| 代码草稿、提交恢复记录 | **localStorage**，由对应 feature 按用户、题目和语言读写 |
 | 侧栏折叠等小型非敏感偏好 | `localStorage` |
 | 只影响一个组件树的临时交互 | `useState` / `useReducer` |
 
 - 组件里的编辑器值是当前会话副本，**不把整段源码塞进 Query cache 或全局 store**。
 - 主题只存 key 为 `cherry-oj.theme` 的 theme id，由生成 registry 校验，首屏脚本与 `src/lib/theme`
-  统一解析；无效值和存储异常安全回退默认浅色主题 `pure-white`。
-- **鉴权令牌和用户源码不使用 `localStorage`。**
+  统一解析；无效值和存储异常回退默认暗色主题 `cherry-black`。
+- **鉴权令牌不进入 Web Storage。** 浏览器对源码的本地持久化限于草稿和提交恢复，详见
+  [前端方案](../../frontend.md#44-代码草稿)。
 - 能从其它状态算出来的值不单独存储，在使用处派生。
 - 初期不引入 Zustand、Redux Toolkit 或 TanStack Store。只有出现上述边界无法自然承载的跨页面纯
   客户端状态，且有具体用例和测试时才重新评估。
@@ -49,12 +50,10 @@
 ## 4. 路由与页面边界
 
 - `routes/` 只负责路由装配、search params 校验和页面边界，**具体业务留在 `features/`**。
-- 应用壳采用退后侧栏 + 统一 location bar + 页面级 view bar + 主工作区。普通内容页用受控最大宽度，
-  题目工作台与管理表格可用全宽。
-- **公开区** `/`、`/problems`、`/problems/$id`、`/submissions/$id`：公开提交详情是否可见、是否展示
-  源码由服务端权限策略决定，前端默认不泄露他人源码。
-- **用户区** `/workspace/$problemId`、`/submissions`、`/profile`：未登录访问由 Router 引导登录并
-  保留安全回跳地址。
+- 站点导航由站点外壳提供，管理区使用侧栏和顶栏。内容宽度和边距交给[页面模板](../../design-system/PROMPT.md#1-动手前先定骨架)。
+- **公开区** `/`、`/problems`、`/problems/$slug`：公开题库与题面可匿名阅读。
+- **登录后可用**：作答、提交及个人提交历史都位于 `/problems/$slug` 工作台，访问时按登录状态展示，
+  登录入口保留安全回跳地址。提交详情和源码由后端按账号授权。修改密码使用 `/account/password`。
 - **管理区** `/admin/*`：整个 route group 按角色懒加载，不进普通用户首屏 bundle。
 - 题库分页、关键字、难度、标签、排序放类型安全的 search params，Zod 负责默认值与非法值归一化，
   刷新、分享、前进、后退保持一致。

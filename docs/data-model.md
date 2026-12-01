@@ -345,6 +345,9 @@ ExecutionProfile {
 
 ### 5.5 JudgeTask
 
+下表保留首期领域设计。当前 Worker 使用 `DONE` 表示任务结束，通过 `JudgeCompleted` 或 `JudgeFailed`
+区分结束结果。现有数据库列见 [judging-service 的 Flyway 迁移](../apps/server/judging-service/src/main/resources/db/migration/)。
+
 | 字段 | 必填 | 含义 |
 |---|---:|---|
 | `id` | 是 | task UUIDv7 |
@@ -597,7 +600,7 @@ CreateSubmissionRequest { problemId, languageId, source }
    并记下前缀行数。
 6. 分别校验大小并计算 sha256。
 7. 本地事务插入 Submission、JudgeInput、SubmissionRequest 和 JudgeRequested Outbox。
-8. 返回 `202 Accepted`、Submission id 和 Location。
+8. Gateway 返回 Submission 和 `Location`。首次创建返回 `201 Created`，同一幂等键及请求内容的重放返回 `200 OK`。
 
 步骤 3/4/5 任一失败都不创建 Submission。步骤 7 成功后不再依赖请求线程完成判题。
 
@@ -611,8 +614,8 @@ CreateSubmissionRequest { problemId, languageId, source }
    选一个可用节点（在线、支持该语言），构造带 `testDataLocation` 的 JudgeRequest；没有可用节点按可重试故障处理。
 6. Go judge 按地址读取数据并按冻结的限制返回 JudgeResult（含实际读取的数据指纹）。CORE 时 judging-service
    按冻结的前缀行数改写编译诊断与运行错误片段中的用户文件行号，再保存。
-7. 当前 leaseToken 匹配时保存 Attempt（含数据指纹）并发布 JudgeCompleted；可重试故障进入 RETRY_WAITING。
-8. 重试耗尽或不可重试错误进入 DEAD 并发布 JudgeFailed。
+7. 当前 leaseToken 匹配时保存 Attempt（含数据指纹），任务置为 DONE 并发布 JudgeCompleted。
+8. 可重试故障进入 RETRY_WAITING。重试耗尽或不可重试错误时，任务置为 DONE 并发布 JudgeFailed。
 
 RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。新尝试重新读取题目当前的测试数据地址与
 测试点数。两次尝试之间的数据替换可能改变新尝试使用的测试数据及其指纹。

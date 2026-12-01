@@ -6,13 +6,13 @@
 
 | 文件 | 角色 |
 | --- | --- |
-| [`../design-system.md`](../design-system.md) | Web 视觉架构、浅色优先双主题契约、排版与空间尺度、页面构图规范与可访问性门禁（唯一设计权威） |
+| [`../design-system.md`](../design-system.md) | Web 视觉架构、暗色优先双主题契约、排版与空间尺度、页面构图规范与可访问性门禁（唯一设计权威） |
 | [`PROMPT.md`](./PROMPT.md) | 动手修改 Web UI 前的模板选型速查、编码红线与交付前八项自检清单 |
 | [`components.manifest.json`](./components.manifest.json) | 核心 UI 原语与 OJ 业务组件的结构解剖、状态矩阵、键盘行为与语义 token 引用清单 |
 
 ## 可执行真源与门禁（`apps/web/design-system/`）
 
-所有 Foundation 尺度、双主题（默认 `pure-white` 与暗色 `cherry-black`）CSS 定义、`theme-contract.json`、Tailwind v4 映射与校验脚本均集中在 `apps/web/design-system/`：
+`apps/web/design-system/` 集中维护主题参数、Foundation 尺度、双主题 CSS、`theme-contract.json`、Tailwind v4 映射与校验脚本。默认和回退主题都是暗色 `cherry-black`，浅色主题为 `pure-white`。
 
 ```bash
 cd apps/web && npm run check:design-system

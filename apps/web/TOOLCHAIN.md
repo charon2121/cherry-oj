@@ -181,8 +181,8 @@ theme id、color scheme 和主题文件，再生成：
 `node design-system/tools/build.mjs --check`、`node design-system/tools/check.mjs` 和
 `node design-system/tools/check.mjs --self-test` 校验。
 
-HTML 先声明 `pure-white` / light 的安全默认值。`theme-init.js` 从 `cherry-oj.theme` 读取显式偏好，
-缺失、空值、未知值或 storage 异常均回退浅色 `pure-white`；`data-color-scheme` 只由 manifest metadata 派生。
+HTML 先声明 `cherry-black` / dark 的安全默认值。`theme-init.js` 从 `cherry-oj.theme` 读取显式偏好，
+缺失、空值、未知值或 storage 异常均回退暗色 `cherry-black`。`data-color-scheme` 只由 manifest metadata 派生。
 `src/lib/theme` 在 React 中复用同一生成 registry，负责 resolver、DOM、持久化与跨标签页同步，供双端导航栏的
 `ThemeSwitcher` 与 Storybook 共用。
 

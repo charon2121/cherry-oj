@@ -12,7 +12,7 @@
 
 ## 1. 目标与边界
 
-- 第一目标是跑通「浏览题目 → 登录 → 编写代码 → 提交 → 查看判题结果」端到端 MVP。
+- 用户可以浏览公开题目，登录后编写代码、自测、正式提交并查看判题结果。
 - 前端只负责交互和展示；用户、题目、提交、鉴权的真源都在 `apps/server`。
 - `apps/server` 与前端之间使用 REST/JSON；前端不理解 judge / sandbox 的内部协议。
 - 默认采用客户端渲染的 SPA。当前没有 SEO、SSR、React Server Components 或前端
@@ -29,13 +29,12 @@
 - **数据契约**：Gateway OpenAPI 生成 TypeScript 类型，Zod 校验不可信运行时输入。
 - **网络边界**：原生 `fetch` 薄封装、RFC 9457 Problem Details、`AbortSignal`、Request ID、
   Cookie/CSRF；不使用 Axios。
-- **本地持久化**：IndexedDB 保存按用户、题目、语言隔离的代码草稿；主题偏好只在
-  `localStorage` 的 `cherry-oj.theme` 中保存经过 manifest 校验的 theme id，长期鉴权令牌不进入
-  任何 Web Storage。
+- **本地持久化**：`localStorage` 保存按用户、题目、语言隔离的代码草稿和提交恢复记录。
+  主题偏好通过 `cherry-oj.theme` 保存经过 manifest 校验的 theme id，长期鉴权令牌不进入任何 Web Storage。
 - **UI 与样式**：Tailwind CSS、shadcn/ui、Base UI、Lucide React、
   class-variance-authority、`clsx`、`tailwind-merge`。
-- **编辑与内容**：Monaco Editor、react-markdown、remark-gfm、rehype-sanitize。
-- **组件工作台**：Storybook 与 `@storybook/addon-a11y`；UI 视觉方向为浅色优先的现代卡片与岛式编码工作台（Modern Crisp Card & Island Workspace）。
+- **编辑与内容**：Monaco Editor、CodeMirror、Tiptap、react-markdown、remark-gfm、rehype-sanitize。
+- **组件工作台**：Storybook 与 `@storybook/addon-a11y`。页面构图见 [设计系统规范](./design-system.md)。
 - **测试**：Vitest、React Testing Library、user-event、MSW、Playwright。
 - **代码质量**：EditorConfig、ESLint Flat Config、typescript-eslint、React Hooks、jsx-a11y、
   simple-import-sort、Prettier、prettier-plugin-tailwindcss。
@@ -97,13 +96,11 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 
 ### 2.4 设计系统
 
-- Web 视觉唯一规范是 [`design-system.md`](./design-system.md) 与其
-  [`design-system/`](./design-system/README.md) 说明目录。采用浅色优先的 **Modern Crisp Card & Island Workspace**：冷瓷灰画布衬托纯白圆角卡片、`1px` 清晰实线边界、针对中文阅读优化的 `14px/15px` 排版尺度与语义状态徽章。
-- `pure-white`（浅色）是固定默认主题与安全回退主题；`cherry-black` 是完整柔和板岩暗色主题。缺失、空值和未知 theme id 一律回退默认 `pure-white`，不自动跟随操作系统。未来主题必须完整实现 65 键 theme contract，组件不得增加 theme-id 分支。
-- 用户端采用 `56px` 实色顶栏与主画布；宽屏做题页采用三岛可拖拽分栏（题面岛、代码岛、测试与提交岛）。管理端采用 `240px` 固定侧栏、顶栏面包屑与冷灰画布上的卡片化列表或文档+属性双卡工作台。
-- 列表与表单在画布上以圆角带框卡片清晰收拢边界，控件采用 `36px`（表单）/ `32px`（工具栏）圆角矩形与分段控制器 `Tabs`。
+- Web 采用暗色优先的卡片布局。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
+  视觉规范与页面构图见 [`design-system.md`](./design-system.md) 和 [`design-system/`](./design-system/README.md)。
 - `apps/web/design-system/` 持有 Web 可执行的 Foundation、主题 CSS、theme contract、manifest、
-  Tailwind adapter、生成与校验工具和说明。业务组件只使用其中的语义工具类；禁止 raw 颜色、primitive palette、主题 selector 和 theme-id 分支。
+  Tailwind adapter、生成与校验工具。`theme-config.json` 统一配置默认主题、品牌主色、中性色调、圆角和字体，
+  `npm run theme:apply` 更新派生产物。两套主题共用同一套 65 个语义 token，业务组件只消费语义工具类。
 - [`design-system.md`](./design-system.md) 与 [`design-system/`](./design-system/README.md) 是供人阅读和评审的
   设计说明，不参与 `npm ci`、dev、check、build、Storybook 或 E2E。删除该文档目录不影响 Web；普通
   CI 不做跨树 drift、copy、prebuild 或 symlink。
@@ -112,9 +109,9 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 - 代码侧 `themes.manifest.json` 通过 `apps/web/scripts/generate-design-system.mjs` 生成只含主题 metadata 的
   `src/generated/design-system/themes.ts` 和首屏脚本 `public/generated/theme-init.js`。生成物禁止手改；
   使用 `npm run generate:design-system` 更新，使用 `npm run generate:design-system:check` 检查漂移。
-- HTML 先声明默认 `pure-white` / light color scheme，`theme-init.js` 在 React 启动前读取
-  `cherry-oj.theme`。缺失、空值、未知值或存储读取失败均回退 `pure-white`；`cherry-black` 在显式
-  有效偏好时启用，且不自动跟随操作系统。
+- HTML 先声明默认 `cherry-black` / dark color scheme，`theme-init.js` 在 React 启动前读取
+  `cherry-oj.theme`。缺失、空值、未知值或存储读取失败均回退 `cherry-black`。`pure-white` 在显式
+  设置后启用，主题选择独立于操作系统偏好。
 - `src/lib/theme` 是 resolver、DOM 属性、持久化、跨标签页同步和 React 消费 API 的唯一入口。
   `data-theme` 是选择真源，`data-color-scheme` 只由 manifest metadata 派生；用户端顶栏与管理端侧栏/移动顶栏
   统一挂载 `ThemeSwitcher`，在两个正式登记主题间无闪烁切换并同步多标签页状态。
@@ -141,14 +138,15 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 - **Vitest**：工具函数、hooks 和组件单元测试。
 - **React Testing Library + user-event**：从用户行为出发测试组件。
 - **MSW**：在组件测试和开发场景中模拟 `apps/server` 的 HTTP API。
-- **Playwright**：覆盖登录、选题、提交代码、轮询判题结果等关键端到端路径。
+- **Playwright**：按需验证登录、选题、提交和轮询等浏览器路径，常规用例模拟接口。日常 Web CI 运行
+  `npm run check` 与 `npm run build`，浏览器用例另行运行，见 [Web 开发说明](../apps/web/README.md#组件审核与端到端验收)。
 - **Storybook**：隔离开发共享组件和业务展示组件；story 与组件就近放置，避免另建一套
   与真实组件脱节的演示代码。
 
 ## 3. 状态归属
 
 每类状态只设一个主要所有者，避免把所有数据都塞进「全局状态库」。**具体归属表**（Router /
-Query / Form / Table / IndexedDB / localStorage / useState 各管什么）见
+Query / Form / Table / localStorage / useState 各管什么）见
 [`coding-standards/frameworks/react.md`](./coding-standards/frameworks/react.md) §1。
 
 这里只记选型理由：初期**不引入 Zustand、Redux Toolkit 或 TanStack Store**。TanStack 四件套已经
@@ -176,7 +174,7 @@ Query / Form / Table / IndexedDB / localStorage / useState 各管什么）见
   漂移；生成物不得手改，且生成器固定精确版本。该命令继续读取
   `contracts/web-api.openapi.json`：这是保留的 monorepo API 契约依赖，不属于设计文档依赖，也不承诺
   单独复制 `apps/web` 即可完成全部检查。
-- OpenAPI 类型描述编译期契约；URL search params、表单、IndexedDB、关键服务端边界等不可信
+- OpenAPI 类型描述编译期契约；URL search params、表单、本地存储、关键服务端边界等不可信
   运行时数据仍由 Zod 校验。公开响应 decoder 校验必需字段但容忍新增的未知可选字段；请求 schema
   默认拒绝未知字段。避免给每个可信内部对象重复套一层 schema。
 - HTTP 状态描述请求是否成功；`AC`、`WA`、`TLE`、`MLE`、`OLE`、`CE`、`RE`、
@@ -190,9 +188,10 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 
 ### 4.3 登录态与权限
 
-- Gateway BFF 负责 OIDC 流程和令牌保管；浏览器只持有 Secure、HttpOnly、SameSite Session
-  Cookie，不接触上游 access token / refresh token，也不把长期令牌存进 Web Storage。
-- 应用启动通过 `GET /api/session` 恢复登录态，由 TanStack Query 缓存。TanStack Router
+- Gateway 接收用户名和密码，调用 user-service 验证后建立浏览器会话。浏览器使用 `HttpOnly`、
+  `SameSite=Lax` 的会话 Cookie，HTTPS 部署可启用 `Secure`。服务调用令牌留在后端。参见
+  [服务身份与登录会话](./protocols/service-identity.md#5-登录会话接口)。
+- 前端通过 `GET /api/auth/session` 恢复登录态，由 TanStack Query 缓存。TanStack Router
   `beforeLoad` 使用该 Query 改善导航体验，真正鉴权和授权仍由 Gateway / 后端执行。
 - 有状态写请求携带 CSRF token。`401` 表示会话失效，应清理 session Query 并引导重新登录；
   `403` 表示已经登录但无权限，两者不能共用同一个错误页。
@@ -217,14 +216,15 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 
 ### 4.5 提交与判题轮询
 
-- 每次用户主动点击“提交”时用 `crypto.randomUUID()` 生成 `Idempotency-Key`；同一次动作的网络
-  重试复用该 key，新一次主动提交才生成新 key。它是请求幂等键，不要求使用业务 UUIDv7。
-- 创建成功后以服务端返回的 Submission ID 跳转到详情页；页面刷新后从 ID 重新获取状态，不能
-  依赖内存中的 Mutation 结果。
-- TanStack Query 根据生命周期动态轮询：`Pending` 默认 1 秒，`Judging` 默认 2 秒；连续异常时
-  退避，页面隐藏时降低频率，恢复可见时立即刷新，进入 `Done` 后停止。
+- 新提交使用客户端生成的随机 UUID 作为 `Idempotency-Key`。发送前在本机保存请求体和幂等键，
+  同一次请求的恢复和重发复用这两个值。
+- 创建成功后，题目工作台将 Submission ID 写入 URL 查询参数。页面刷新后按 ID 查询结果，
+  请求结果未知时可凭原幂等键查询。
+- TanStack Query 以 2 秒间隔轮询工作台中的未完成提交，查询失败时逐步退避，最长 15 秒。
+  进入 `Done`，或查询返回 `401`、`403`、`404` 时停止自动轮询。
 - `Done` 后再展示 verdict。生命周期与判题结论是两套状态机，不能把 `Judging` 填进 verdict，
   也不能把 `CE` / `SE` 当成 HTTP 失败。
+- 题目工作台的「提交记录」按当前题目查询个人历史，支持 verdict 筛选与分页。选择单条记录后可查看判题详情和自己的源码。
 - MVP 使用轮询；当并发量或实时性证明确有需要时，可以把进度通道升级为 SSE，但 Query cache
   仍作为页面读取的服务端状态入口。
 
@@ -265,8 +265,8 @@ apps/web/
 │   │   ├── auth/
 │   │   ├── problems/
 │   │   ├── submissions/
-│   │   ├── profile/
-│   │   └── admin/
+│   │   ├── custom-runs/
+│   │   └── admin-users/    # 管理端业务之一
 │   ├── components/
 │   │   └── ui/              # shadcn/ui 组件；story 与 test 就近放置
 │   ├── generated/
@@ -274,9 +274,7 @@ apps/web/
 │   │   └── design-system/   # manifest 生成的主题 metadata；禁止手改
 │   ├── lib/
 │   │   ├── api/             # fetch 薄封装、ApiSuccess/ApiProblem 运行时校验
-│   │   ├── storage/         # IndexedDB 草稿 repository
-│   │   ├── theme/           # resolver、DOM、持久化与 React 主题 API
-│   │   └── validation/      # 跨 feature 共用的 Zod schema
+│   │   └── theme/           # resolver、DOM、持久化与 React 主题 API
 │   ├── test/                # Vitest / MSW 公共测试配置
 │   └── styles/
 ├── e2e/                     # Playwright
@@ -299,8 +297,8 @@ shadcn/ui / Base UI、语义 token、Storybook、ESLint、Prettier、Vitest、Te
 
 ### 阶段 2：业务组件
 
-按页面落地 TanStack Form、Zod、TanStack Table、Monaco Editor、Markdown 渲染、IndexedDB
-草稿、Gateway OpenAPI 类型生成和 Playwright 关键路径。
+按页面落地 TanStack Form、Zod、TanStack Table、Monaco Editor、Markdown 渲染、本机草稿、
+Gateway OpenAPI 类型生成和 Playwright 关键路径。
 
 ### 阶段 3：有证据再优化
 
@@ -316,7 +314,7 @@ shadcn/ui / Base UI、语义 token、Storybook、ESLint、Prettier、Vitest、Te
 - **Axios**：原生 `fetch` 已满足需求。
 - **Radix、MUI、Ant Design、HeroUI 等第二套 primitive/组件库**：shadcn/ui + Base UI + 项目 token 已承担组件
   与视觉边界，再引入完整 UI 套件会形成两套设计语言。
-- **Dexie / `idb`**：MVP 的草稿存取先用项目级原生 IndexedDB 封装；复杂度出现后再评估。
+- **Dexie / `idb`**：当前单文件草稿使用 `localStorage`，有明确存储需求时再评估 IndexedDB。
 - **SSE / WebSocket 判题推送**：MVP 先用 Query 轮询，性能或实时性数据证明需要后再升级。
 - **Create React App**：已不适合新项目。
 - **alpha/beta/RC 依赖**：除非某阶段有明确收益、替代方案和升级计划，否则不进入主链路。

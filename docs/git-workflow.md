@@ -80,12 +80,12 @@ Go 的依赖检查并入 `go`，契约与文档检查合并为 `checks`。Go 任
 版本，方便核对依赖工具链的测试是否跳过。Java 中的单服务 MySQL、Redis、Kafka 测试通过
 Testcontainers 使用 runner 的 Docker；依赖外部真实 Linux 判题节点的测试需另行按需运行。
 
-隔离容器联调可按需运行 `scripts/e2e.py`。曾用于真实浏览器和原生节点业务联调的 Business 工作流已退役。
-实际验证范围以各次运行结果为准。
+可按需通过 `scripts/e2e.py` 在隔离栈里联调业务 API 与 devhost judge。使用 `--keep` 可保留栈供浏览器验证。
+曾用于真实浏览器和原生节点业务联调的 Business 工作流已退役。实际验证范围以各次运行结果为准。
 
-另有一个**只在判题相关路径有改动时**触发的独立工作流 `.github/workflows/benchmark.yml`：在一次性的托管虚拟机上用正式安装器装一个真实节点，
-再运行 `benchmark/run.py`（判题 benchmark 的 `judge` 入口），用来确认对判题机、执行器或部署的重构没有改变判题结论。
-触发路径是 `apps/judge-engine`、`apps/sandbox`、`deploy/sandbox-linux`、`benchmark`、`contracts/judge.schema.json`。
+独立的 `.github/workflows/benchmark.yml` 按判题相关路径触发，也支持手动运行。它在一次性托管虚拟机上用正式安装器
+安装原生节点，覆盖 `benchmark/run.py` 的 judge 与 sandbox 入口，并验证 C++ ACM 自动验题可重复构建。
+路径过滤包括 `apps/judge-engine`、`apps/sandbox`、`deploy/sandbox-linux`、`benchmark`、`contracts/judge.schema.json` 和工作流文件本身。
 它**目前不是必过检查**，稳定运行一段时间没有误报后再决定；报告作为构建产物保存 14 天。
 
 ## 4.4 文档与开发记录

@@ -1,7 +1,7 @@
 # 各模块当前成熟度
 
-本文只回答一个问题：**哪些部分已经能跑、哪些还是骨架。** 动手前用它判断自己要接的是「在既有实现
-上改」还是「从零写第一版」——这两种活的做法完全不同。
+本文记录各模块的实现、验证范围与测试环境发布情况。发布记录以当时的应用和判题节点版本为准。
+隔离栈、原生节点和浏览器的验证范围见各自的记录。
 
 规范怎么写见 [`coding-standards/README.md`](./coding-standards/README.md)，架构为什么这样分见
 [`architecture.md`](./architecture.md)。
@@ -49,8 +49,8 @@ rootfs 52 项、CI 工具 120 项、Web 181 项、浏览器多语言 5 项与缩
 
 同日，应用发布工具已纳入 `deploy/app`，文件与恢复语义见[应用发布协议](./protocols/app-release.md)。
 工具从指定提交导出独立源码，完成 Java verify 与 Web check/build，生成带完整源码身份及文件摘要的发布包；
-新工具30项隔离测试在 macOS 与目标 Ubuntu 上均通过，脚本24项测试通过。测试服务器当前应用为 `app-31e60df07ee0-209b5d088b57`
-（源码提交 `31e60df0`），上一发布为 `pypy-20261115-b1b5d1691dd0`。
+新工具 30 项隔离测试在 macOS 与目标 Ubuntu 上均通过，脚本 24 项测试通过。
+测试服务器当时的应用版本为 `app-31e60df07ee0-209b5d088b57`（源码提交 `31e60df0`），上一发布为 `pypy-20261115-b1b5d1691dd0`。
 真实升级、旧格式发布兼容、双向回滚，以及 current 已切换但日志尚未更新时的中断恢复通过；
 五服务恢复健康，原生节点仍为 `cherry-home-pypy-gc-20261115`，主进程未变化。
 恢复后真实浏览器通过 PyPy 的 ACM/CORE 自测、AC 提交、下载文件名与编辑器报错行号检查；回归题已恢复私有。
@@ -73,17 +73,18 @@ Go 竞态测试与 vet、Web 183 项测试和构建、多语言浏览器 7 项�
 
 | 部分 | 状态 |
 |---|---|
-| 应用发布与升级 | ✅ [仓库工具](../deploy/app/README.md)支持指定提交构建、包核验、升级、回滚与中断恢复；测试服务器实际演练通过。仅接管已有应用安装，不创建基础设施或开放公网；数据库恢复未演练 |
-| 同题多语言与限制标定 | ✅ C/C++/PyPy/Java 的 ACM、CORE 同题配置；基础、推导与覆盖限制；至少一门就绪即可公开；作答只列就绪语言、按语言恢复草稿。前三门已部署应用；Java 的原生节点、隔离业务栈与真实浏览器验证通过，应用发布边界见上文。模型及实测范围见 [运行限制协议](./protocols/limits.md#11-实测记录) |
-| `contracts/` | ✅ v2：judge / submission / judge-input / snapshot / profile / events / problem-test-data；题目没有版本；verdict 保持稳定 |
+| 应用发布与升级 | ✅ [仓库工具](../deploy/app/README.md)支持指定提交构建、包核验、升级、回滚与中断恢复，2026-11-15 在测试服务器完成演练。工具接管已有应用安装。回滚要求两个发布的数据库迁移一致，数据库和完整系统恢复尚待演练。 |
+| 同题多语言与限制标定 | ✅ C、C++、PyPy、Java 的 ACM、CORE 同题配置，支持基础、推导与覆盖限制。至少一门就绪即可公开，作答只列就绪语言并按语言恢复草稿。11 月 16 日记录显示前三门已部署应用，Java 已验证原生节点、隔离业务栈和真实浏览器，应用迁移与 Web 当时尚未发布。模型及实测范围见[运行限制协议](./protocols/limits.md#11-实测记录)。 |
+| 自动出题与验题 | ✅ `6bf97611` 接通私有题后台验题、报告、测试数据 ZIP 和显式审核应用，随后沿用独立的标定和公开流程。11 月 24 日在隔离环境以原生节点验证四语言 CORE 验题和 ACM 正式提交，OpenAI 提案使用模拟端点验证。后台验题默认关闭，需配置 [problem-build](../apps/judge-engine/cmd/problem-build/README.md#管理工作台)。[实测范围](./protocols/problem-authoring.md#实测记录) |
+| `contracts/` | ✅ Web 与内部 API、判题事件、语言、测试数据和自动出题使用机读契约。各接口版本见[协议索引](./protocols/README.md)。 |
 | 执行层（store, runner, pool, backend）与 C 执行器 | ✅ judge 进程内使用。日常 CI 编译执行器，[原生 Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/45126872782) 在真实 Linux 上验证执行器协议、资源回收和 judge、sandbox 两个入口 |
 | `internal/config` | ✅ YAML + 环境变量 |
 | judge：`contract`、`testcase`、`language`、`checker`、`client`、`flow` | ✅ `testcase` 按请求里的 `testDataLocation` 读[协议](./protocols/testdata.md)目录（本地路径与 HTTP 都实测过） |
 | judge：`api`、`cmd/judge` | ✅ `POST /judge`，执行层在进程内；可带 CORE 的用户文件（`solutionSource`），文件名按 `contracts/languages.json` 的 `files`；benchmark 的 `core-add` 在本机 judge 镜像（devhost）上 7 项全过（2026-10-17） |
-| Docker 部署 | ✅ 单 judge 容器 Compose（开发与 MVP，devhost 后端） |
-| `apps/server`（五个 Java 服务） | ✅ 业务链路已实现；2026-10-07 起题目无版本、测试数据写成协议目录；支持 C/C++/PyPy/Java 的核心代码文件组织与用户行号换算。本轮 verify 共 343 项，342 项通过、1 项连接原生节点的客户端测试默认跳过 |
+| Docker 开发环境 | ✅ 根 Compose 启动单个 judge 容器，通过 devhost 执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
+| `apps/server`（五个 Java 服务） | ✅ 已实现认证、题库、异步判题和管理业务。题目无版本，测试数据写成协议目录，CORE 支持核心代码文件组织和用户行号换算。2026-11-16 的 `verify` 共 343 项，342 项通过，1 项需要连接原生节点的客户端测试默认跳过。 |
 | 五服务 + judge 全链路 | ✅ `scripts/e2e.py` 在隔离栈（MySQL/Redis/Kafka + 真实 judge 容器）通过：上传→校准→公开→AC/WA/CE/TLE、Kafka 与节点故障恢复、测试数据替换后旧校准过期并重新校准、公开题原地修改与取消公开（2026-10-07）；C++ 核心代码 A+B：公开检查拦住没有驱动代码的题、标定、公开、AC/WA、用户文件编译错误报在编辑器行号 `solution.cpp:4`、签名错误报在 `Main.cpp:6`、自测运行错误的 stderr 同样换算、冻结输入含驱动文件与前缀 + 用户代码、驱动代码不出现在公开接口/Kafka/服务日志、改驱动代码后提示重新标定（2026-10-18，提交 `5c8562c`）；测试服务器上的原生节点已按新发布重装并实测（真实 systemd 单元与 setuid 执行器下按地址判题、篡改得 SE、崩溃恢复，2026-10-07）；**Linux 业务闭环**（一次性 GitHub VM 上正式安装原生节点 + Kafka + 五服务 + 真实页面 `e2e-live`）通过 15 项验证（已退役的 Business 工作流，2026-10-19，run 39196126198，提交 `946ba8f`）；原生节点上的 CORE 由 Benchmark 工作流验证（`core-add` 7 项，2026-10-17） |
-| `apps/web` | ✅ 题库、答题、提交、自测与管理工作台（含核心代码题的创建、驱动代码编辑与作答）；`npm run check` 与 Playwright（mock 后端）通过；`judge-node` 对隔离真实栈通过、`e2e-live` 曾在 Business 工作流中通过（2026-10-19） |
+| `apps/web` | ✅ 已接通题库、答题、提交、自测与管理工作台。`d9ef9b18` 引入参数化、暗色优先的[设计系统](./design-system.md)，主题和组件测试纳入 `npm run check`。Playwright 提供模拟后端的主题与业务用例，`judge-node` 可按需连接隔离的真实业务栈。 |
+| 提交历史 | 当前在单题工作台按判定筛选及分页，可查看个人提交详情和源码。语言与时间作为记录字段展示，尚无对应筛选参数。产品查询维度见 [PRD §3.3](./product.md#33-mvp-必备能力)。 |
 
-状态变化跟着实现走：某个模块从骨架变成可用时，把证据（提交号或 CI run）写进提交说明，再回来改这张表。
-不要凭印象更新——「✅」在这里的含义是「有人跑通过并留下了证据」。
+「✅」表示已有实现与验证记录。更新时引用对应提交、CI 运行或协议实测，并注明验证和部署范围。

@@ -10,6 +10,7 @@
 本文把 `data-model.md` 中的领域实体落成 MySQL 8.4 LTS 可实施的物理模型。它确定表、列、类型、
 主键、服务内外键、唯一约束、检查约束、索引、事务边界和 Flyway 拆分方式；Java 实体、Mapper 和
 Migration 必须以本文为依据，但跨服务 DTO 的字段与可选性仍以 `contracts/*.json` 为最高优先级。
+各服务实际使用的表结构以其 `src/main/resources/db/migration/` 下已合入的 Flyway 迁移为准。
 
 ---
 
@@ -828,6 +829,9 @@ judging_audit_event
 | `row_version` | `BIGINT` | 否 | 乐观锁版本；每次成功更新递增。 |
 
 #### `judge_task`
+
+下表与后续 DDL 展示首期模型。当前实现以 `DONE` 记录任务结束，通过生命周期事件区分完成和失败。
+实际列定义见 [judging-service 迁移](../apps/server/judging-service/src/main/resources/db/migration/)。
 
 | 字段 | MySQL 类型 | 可空 | 功能 |
 |---|---|---:|---|
