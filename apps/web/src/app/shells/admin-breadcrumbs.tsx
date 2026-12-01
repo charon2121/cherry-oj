@@ -39,10 +39,10 @@ function AdminBreadcrumbs({ className }: { className?: string }) {
 
   return (
     <Breadcrumb className={className}>
-      <BreadcrumbList>
-        <BreadcrumbItem>
+      <BreadcrumbList className="flex-nowrap">
+        <BreadcrumbItem className="shrink-0">
           {trail.length === 0 ? (
-            <BreadcrumbPage>管理中心</BreadcrumbPage>
+            <BreadcrumbPage className="font-heading">管理中心</BreadcrumbPage>
           ) : (
             <BreadcrumbLink render={<Link to="/admin">管理中心</Link>} />
           )}
@@ -51,9 +51,9 @@ function AdminBreadcrumbs({ className }: { className?: string }) {
           // 分隔符本身是 <li>，与面包屑项并列，不能嵌进项里。
           <Fragment key={crumb.label}>
             <BreadcrumbSeparator />
-            <BreadcrumbItem>
+            <BreadcrumbItem className={index === trail.length - 1 ? 'min-w-0' : 'shrink-0'}>
               {index === trail.length - 1 ? (
-                <BreadcrumbPage className="max-w-80 truncate">{crumb.label}</BreadcrumbPage>
+                <BreadcrumbPage className="font-heading truncate">{crumb.label}</BreadcrumbPage>
               ) : crumb.to !== undefined ? (
                 <BreadcrumbLink render={<SectionLink label={crumb.label} to={crumb.to} />} />
               ) : (

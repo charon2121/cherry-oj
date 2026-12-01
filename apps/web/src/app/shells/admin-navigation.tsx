@@ -24,6 +24,9 @@ import {
   isAdminNavigationLeafActive,
 } from './admin-navigation-model';
 
+const navigationItemClasses =
+  'min-h-10 gap-3 border-0 hover:bg-surface-hover data-[active]:bg-brand-soft data-[active]:text-on-brand-soft';
+
 type AdminNavigationProps = Readonly<{
   onNavigate?: () => void;
 }>;
@@ -65,6 +68,7 @@ function AdminNavigationLeafLink({
       <SidebarMenuSubItem>
         <SidebarMenuSubButton
           render={link}
+          className={navigationItemClasses}
           isActive={active}
           aria-current={active ? 'page' : undefined}
           onClick={onNavigate}
@@ -79,6 +83,7 @@ function AdminNavigationLeafLink({
     <SidebarMenuItem>
       <SidebarMenuButton
         render={link}
+        className={navigationItemClasses}
         isActive={active}
         aria-current={active ? 'page' : undefined}
         onClick={onNavigate}
@@ -112,7 +117,7 @@ function AdminNavigationGroupItem({ group, onNavigate, pathname }: AdminNavigati
         <CollapsibleTrigger
           render={
             <SidebarMenuButton
-              className="group/admin-navigation"
+              className={navigationItemClasses}
               isActive={active}
               aria-label={group.label}
             />
@@ -170,14 +175,17 @@ function AdminNavigation({ onNavigate }: AdminNavigationProps) {
     );
 
   return (
-    <SidebarContent>
+    <SidebarContent className="gap-3 pt-2">
       <SidebarGroup aria-labelledby="admin-navigation-workspace">
         <SidebarGroupLabel id="admin-navigation-workspace" className="sr-only">
           工作台
         </SidebarGroupLabel>
         <SidebarMenu>{renderEntries(workspaceEntries)}</SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup aria-labelledby="admin-navigation-platform">
+      <SidebarGroup
+        aria-labelledby="admin-navigation-platform"
+        className="border-border-soft border-t pt-3"
+      >
         <SidebarGroupLabel id="admin-navigation-platform" className="sr-only">
           平台配置
         </SidebarGroupLabel>

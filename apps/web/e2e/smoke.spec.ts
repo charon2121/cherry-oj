@@ -226,7 +226,9 @@ test('keeps empty login submission in native validation without sending credenti
   expect(loginCalls).toBe(0);
 });
 
-test('renders the same task-first admin dashboard at both requested routes', async ({ page }) => {
+test('renders the empty admin dashboard inside the admin shell at both routes', async ({
+  page,
+}) => {
   const admin = account({ username: 'root-admin', role: 'ADMIN' });
   const requestedApiPaths: string[] = [];
   page.on('request', (request) => {
@@ -234,68 +236,13 @@ test('renders the same task-first admin dashboard at both requested routes', asy
     if (url.pathname.startsWith('/api/')) requestedApiPaths.push(url.pathname);
   });
   await mockSession(page, () => ({ authenticated: true, user: admin }));
-  await page.route('**/api/admin/problems?*', (route) =>
-    apiSuccess(
-      route,
-      {
-        items: [
-          {
-            id: '01a1429f-dbf2-795b-bb28-1a4f5180e142',
-            slug: 'a-plus-b',
-            title: 'A + B',
-            visibility: 'PRIVATE',
-            status: 'ACTIVE',
-            difficulty: 'EASY',
-            hasTestData: false,
-            updatedAt: '2026-10-16T02:00:00Z',
-            publishedAt: null,
-            rowVersion: 1,
-          },
-        ],
-      },
-      {
-        meta: { pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 } },
-      },
-    ),
-  );
-  await page.route('**/api/admin/judging/judge-nodes', (route) =>
-    apiSuccess(route, {
-      items: [
-        { nodeId: 'judge-a', languages: ['cpp'], online: true, lastSeenAt: '2026-10-16T04:00:00Z' },
-        {
-          nodeId: 'judge-b',
-          languages: ['cpp'],
-          online: false,
-          lastSeenAt: '2026-10-15T23:00:00Z',
-        },
-      ],
-    }),
-  );
-  await page.route('**/api/admin/users?page=1&size=20', (route) =>
-    apiSuccess(
-      route,
-      { items: [admin, account({ username: 'new-student', passwordChangeRequired: true })] },
-      {
-        meta: { pagination: { kind: 'page', page: 1, size: 20, totalElements: 2, totalPages: 1 } },
-      },
-    ),
-  );
 
   for (const path of ['/admin', '/admin/dashborad']) {
     await page.goto(path);
     await expect(page).toHaveURL(path);
-    await expect(page.getByRole('heading', { level: 1, name: '总览' })).toBeVisible();
     await expect(page.getByRole('link', { name: '总览' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('navigation', { name: '管理侧栏导航' })).toBeVisible();
-    // 总览只列待办：未公开的题目与待首次改密的账号，每行都能直达处理的地方。
-    const main = page.locator('#admin-main');
-    await expect(main.getByRole('link', { name: 'A + B' })).toBeVisible();
-    await expect(main.getByRole('link', { name: 'new-student' })).toBeVisible();
-    await expect(main.getByText('还没有测试数据').first()).toBeVisible();
-    // 判题节点组总是在：列出每个节点是否在线，离线的给出最近心跳。
-    await expect(main.getByText('1 / 2 在线')).toBeVisible();
-    await expect(main.getByText('judge-b')).toBeVisible();
-    await expect(main.getByText(/离线 · 最近心跳/).first()).toBeVisible();
+    await expect(page.locator('#admin-main')).toBeEmpty();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     const headerLinkDecorations = await page
       .locator('header a')
@@ -313,15 +260,21 @@ test('renders the same task-first admin dashboard at both requested routes', asy
       if (contentRegion === null) throw new Error('Admin shell content region is missing.');
       const shell = contentRegion.parentElement;
       if (shell === null) throw new Error('Admin shell root is missing.');
+      const contentBounds = contentRegion.getBoundingClientRect();
+      const sidebarBounds = sidebar.getBoundingClientRect();
       return {
-        contentBottom: contentRegion.getBoundingClientRect().bottom,
+        contentBottom: contentBounds.bottom,
+        contentRight: contentBounds.right,
+        contentTop: contentBounds.top,
         headerBorder: getComputedStyle(header).borderBottomWidth,
         headerHeight: header.getBoundingClientRect().height,
         sidebarBorder: getComputedStyle(sidebar).borderRightWidth,
-        sidebarWidth: sidebar.getBoundingClientRect().width,
+        sidebarLeft: sidebarBounds.left,
+        sidebarWidth: sidebarBounds.width,
         shellBottom: shell.getBoundingClientRect().bottom,
         templateRows: getComputedStyle(shell).gridTemplateRows.split(' ').length,
         viewportHeight: window.innerHeight,
+        viewportWidth: window.innerWidth,
       };
     });
     expect(adminShellGeometry.templateRows).toBe(1);
@@ -329,6 +282,11 @@ test('renders the same task-first admin dashboard at both requested routes', asy
     expect(adminShellGeometry.sidebarWidth).toBe(240);
     expect(adminShellGeometry.headerBorder).toBe('1px');
     expect(adminShellGeometry.sidebarBorder).toBe('1px');
+    expect(Math.abs(adminShellGeometry.sidebarLeft)).toBeLessThanOrEqual(1);
+    expect(Math.abs(adminShellGeometry.contentTop)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(adminShellGeometry.contentRight - adminShellGeometry.viewportWidth),
+    ).toBeLessThanOrEqual(1);
     expect(
       Math.abs(adminShellGeometry.contentBottom - adminShellGeometry.viewportHeight),
     ).toBeLessThanOrEqual(1);
@@ -342,105 +300,7 @@ test('renders the same task-first admin dashboard at both requested routes', asy
   await expect(page.getByRole('menuitem', { name: '返回用户端' })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  expect(new Set(requestedApiPaths)).toEqual(
-    new Set([
-      '/api/auth/session',
-      '/api/admin/problems',
-      '/api/admin/users',
-      '/api/admin/judging/judge-nodes',
-    ]),
-  );
-});
-
-test('keeps dashboard sections visible and retries only the failed source', async ({ page }) => {
-  const admin = account({ username: 'root-admin', role: 'ADMIN' });
-  const title = '最大子数组和与很长的中文题目标题排版测试';
-  const calls = { problems: 0, users: 0, nodes: 0 };
-  let allowProblems = false;
-  let releaseUsers: () => void = () => {};
-  const usersResponse = new Promise<void>((resolve) => {
-    releaseUsers = resolve;
-  });
-  const metadata = {
-    pagination: { kind: 'page', page: 1, size: 20, totalElements: 41, totalPages: 3 },
-  };
-
-  await page.setViewportSize({ width: 320, height: 720 });
-  await mockSession(page, () => ({ authenticated: true, user: admin }));
-  await page.route('**/api/admin/problems?*', (route) => {
-    calls.problems += 1;
-    return allowProblems
-      ? apiSuccess(
-          route,
-          {
-            items: [
-              {
-                id: '01a1429f-dbf2-795b-bb28-1a4f5180e142',
-                slug: 'maximum-subarray-with-a-long-slug',
-                title,
-                visibility: 'PRIVATE',
-                status: 'ACTIVE',
-                difficulty: 'EASY',
-                hasTestData: true,
-                updatedAt: '2026-10-16T02:00:00Z',
-                publishedAt: null,
-                rowVersion: 1,
-              },
-            ],
-          },
-          { meta: metadata },
-        )
-      : apiProblem(route, 503, 'SERVICE_UNAVAILABLE', '题目服务暂不可用');
-  });
-  await page.route('**/api/admin/users?page=1&size=20', async (route) => {
-    calls.users += 1;
-    await usersResponse;
-    await apiSuccess(route, { items: [admin] }, { meta: metadata });
-  });
-  await page.route('**/api/admin/judging/judge-nodes', (route) => {
-    calls.nodes += 1;
-    return apiSuccess(route, { items: [] });
-  });
-
-  try {
-    await page.goto('/admin');
-    const nodes = page.getByRole('region', { name: '判题节点', exact: true });
-    const problems = page.getByRole('region', { name: '私有题目', exact: true });
-    const users = page.getByRole('region', { name: '待首次改密的账号', exact: true });
-    await expect(nodes.getByText('0 / 0 在线')).toBeVisible();
-    await expect(nodes.getByText('没有在线判题节点')).toBeInViewport();
-    await expect(users.getByRole('status')).toHaveText('正在加载待首次改密的账号…');
-    await expect(problems.getByText('私有题目加载失败')).toBeVisible();
-
-    const beforeRetry = { ...calls };
-    allowProblems = true;
-    const retry = problems.getByRole('button', { name: '重试私有题目' });
-    await retry.focus();
-    await page.keyboard.press('Enter');
-    await expect(problems.getByRole('link', { name: title })).toBeVisible();
-    await expect(
-      problems
-        .getByText('测试数据已上传', { exact: true })
-        .and(problems.locator('[aria-hidden="true"]:visible')),
-    ).toBeVisible();
-    await expect(problems.getByText('本页 1 道')).toBeVisible();
-    await expect(problems.getByText('私有题目加载失败')).toHaveCount(0);
-    await expect(nodes.getByText('没有在线判题节点')).toBeVisible();
-    expect(calls).toEqual({ ...beforeRetry, problems: beforeRetry.problems + 1 });
-
-    releaseUsers();
-    await expect(users.getByText('本页没有待首次改密的账号')).toBeVisible();
-    const hasHorizontalOverflow = await page
-      .locator('#admin-main')
-      .evaluate(
-        (main) =>
-          main.scrollWidth > main.clientWidth ||
-          document.documentElement.scrollWidth > window.innerWidth,
-      );
-    expect(hasHorizontalOverflow).toBe(false);
-  } finally {
-    releaseUsers();
-  }
+  expect(new Set(requestedApiPaths)).toEqual(new Set(['/api/auth/session']));
 });
 
 test('keeps the desktop admin sidebar fixed and scrolls only the main content', async ({

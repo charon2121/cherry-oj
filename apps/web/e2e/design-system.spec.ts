@@ -449,6 +449,10 @@ test('the 320px admin header keeps navigation, theme, and account actions usable
 
   await page.goto('/admin');
 
+  const canvasGap = await page.locator('#admin-main').evaluate((main) => {
+    return window.innerHeight - main.getBoundingClientRect().bottom;
+  });
+  expect(Math.abs(canvasGap)).toBeLessThanOrEqual(1);
   await expect(page.getByRole('button', { name: '打开管理导航' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Cherry OJ 管理中心' })).toBeVisible();
   await expect(page.locator('header').getByRole('link', { name: /用户端/ })).toHaveCount(0);

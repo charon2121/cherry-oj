@@ -1,9 +1,9 @@
-import { Link, Outlet } from '@tanstack/react-router';
+import { Outlet } from '@tanstack/react-router';
 import { Menu } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { HeaderActionsTarget, HeaderSlotProvider } from '@/components/ui/header-slot';
+import { IconButton } from '@/components/ui/icon-button';
 import { Container } from '@/components/ui/layout';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Sidebar } from '@/components/ui/sidebar';
@@ -19,7 +19,7 @@ function AdminAppShell() {
 
   return (
     <HeaderSlotProvider>
-      <div className="bg-background text-foreground grid min-h-svh grid-rows-[auto_minmax(0,1fr)] md:h-svh md:grid-cols-[var(--layout-sidebar)_minmax(0,1fr)] md:grid-rows-1 md:overflow-hidden">
+      <div className="bg-background text-foreground grid min-h-svh grid-rows-1 md:h-svh md:grid-cols-[var(--layout-sidebar)_minmax(0,1fr)] md:overflow-hidden">
         <a
           href="#admin-main"
           className="bg-surface-raised text-foreground focus-visible:outline-ring border-border-strong fixed top-2 left-2 z-60 h-px w-px overflow-hidden rounded-sm border whitespace-nowrap [clip:rect(0,0,0,0)] focus-visible:h-auto focus-visible:w-auto focus-visible:overflow-visible focus-visible:px-3 focus-visible:py-2 focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:[clip:auto]"
@@ -27,42 +27,42 @@ function AdminAppShell() {
           跳到主要内容
         </a>
 
-        <Sidebar aria-label="管理导航" className="hidden md:flex">
+        <Sidebar
+          aria-label="管理导航"
+          className="bg-panel border-border md:rounded-l-card hidden md:flex md:border"
+        >
           <div className="h-header flex shrink-0 items-center px-3">
-            <Link
-              to="/admin"
-              className="hover:bg-surface-subtle duration-fast rounded-field flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 no-underline transition-colors motion-reduce:transition-none"
-            >
-              <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
-              <span className="text-foreground font-heading truncate text-sm">Cherry OJ</span>
-            </Link>
+            <AppBrand
+              destination="admin"
+              className="rounded-field hover:bg-surface-subtle [&_img]:rounded-item [&_img]:bg-brand-soft w-full p-1.5 [&_img]:size-8 [&_img]:p-1.5"
+            />
           </div>
           <nav aria-label="管理侧栏导航" className="contents">
             <AdminNavigation />
           </nav>
-          <div className="mt-auto flex shrink-0 items-center gap-1.5 p-2.5">
+          <div className="bg-surface-subtle border-border-soft rounded-card m-3 mt-auto flex shrink-0 items-center gap-1.5 border p-1.5">
             <AccountMenu className="min-w-0 flex-1" showSiteEntry trigger="sidebar-footer" />
             <ThemeSwitcher className="shrink-0" />
           </div>
         </Sidebar>
 
-        <div className="bg-background grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-header)_minmax(0,1fr)] md:overflow-hidden">
-          <header className="border-border-soft bg-background sticky top-0 z-40 border-b">
+        <div className="bg-surface-subtle border-border md:rounded-r-card grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-header)_minmax(0,1fr)] md:overflow-hidden md:border-y md:border-r">
+          <header className="border-border-soft bg-panel sticky top-0 z-40 border-b">
             <Container className="h-full max-w-none">
               <div className="flex h-full min-w-0 flex-nowrap items-center gap-2">
-                <Button
+                <IconButton
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="md:hidden"
-                  aria-label="打开管理导航"
+                  variant="secondary"
+                  size="lg"
+                  shape="square"
+                  className="shrink-0 md:hidden"
+                  label="打开管理导航"
                   aria-expanded={navigationOpen}
                   aria-controls="admin-mobile-navigation"
                   onClick={() => setNavigationOpen(true)}
                 >
                   <Menu aria-hidden="true" />
-                  <span className="max-sm:sr-only">导航</span>
-                </Button>
+                </IconButton>
                 <div className="md:hidden">
                   <AppBrand destination="admin" />
                 </div>
@@ -89,7 +89,11 @@ function AdminAppShell() {
             <SheetHeader>
               <SheetTitle id="admin-navigation-title">管理导航</SheetTitle>
             </SheetHeader>
-            <nav id="admin-mobile-navigation" aria-label="移动管理导航" className="min-h-0 flex-1">
+            <nav
+              id="admin-mobile-navigation"
+              aria-label="移动管理导航"
+              className="flex min-h-0 flex-1 flex-col"
+            >
               <AdminNavigation onNavigate={() => setNavigationOpen(false)} />
             </nav>
           </SheetContent>
