@@ -1,6 +1,8 @@
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
+import type { AdminProblemSummary } from '../src/generated/api/types.gen.js';
+
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
 const canary = 's3://private-bucket/reference-source.cpp';
@@ -138,6 +140,120 @@ test('invalid cursor is rendered as an error instead of an empty library', async
   await page.goto('/problems?cursor=bad&sort=UPDATED_DESC&size=20');
   await expect(page.getByText('题库游标已失效')).toBeVisible();
   await expect(page.getByText('题库还没有公开题目')).toHaveCount(0);
+});
+
+test('the 320px admin problem list keeps long rows readable and clears an empty search', async ({
+  page,
+}) => {
+  const timestamp = '2026-11-26T01:00:00Z';
+  const problems: AdminProblemSummary[] = Array.from({ length: 21 }, (_, index) => ({
+    id: `5f16b8c1-9c31-4d46-a2aa-${String(index).padStart(12, '0')}`,
+    slug: `admin-problem-${index}`,
+    title: index === 0 ? summary.title : `样例题目 ${index}`,
+    visibility: 'PRIVATE',
+    status: index === 20 ? 'ACTIVE' : 'ARCHIVED',
+    difficulty: 'EASY',
+    hasTestData: index !== 0,
+    updatedAt: timestamp,
+    publishedAt: null,
+    rowVersion: 0,
+  }));
+  await page.route('**/api/auth/session', (route) =>
+    success(route, {
+      authenticated: true,
+      user: {
+        id: 'd0e35399-6487-4ac8-8138-8d5bd60eb003',
+        username: 'root-admin',
+        role: 'ADMIN',
+        status: 'ACTIVE',
+        passwordChangeRequired: false,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        rowVersion: 0,
+      },
+    }),
+  );
+  await page.route('**/api/admin/problems?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const keyword = params.get('q') ?? '';
+    const status = params.get('status');
+    const page = Number(params.get('page') ?? 1);
+    const size = 20;
+    const matches = problems.filter(
+      (problem) =>
+        (status === null || problem.status === status) &&
+        (problem.title.includes(keyword) || problem.slug.includes(keyword)),
+    );
+    return success(
+      route,
+      { items: matches.slice((page - 1) * size, page * size) },
+      {
+        pagination: {
+          kind: 'page',
+          page,
+          size,
+          totalElements: matches.length,
+          totalPages: Math.ceil(matches.length / size),
+        },
+      },
+    );
+  });
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/admin/problems?page=1&q=&status=ALL');
+  const list = page.getByRole('region', { name: '题目', exact: true });
+  const problemLink = list.getByRole('link', { name: summary.title, exact: true });
+  const row = list.getByRole('listitem').filter({
+    has: page.getByRole('link', { name: summary.title, exact: true }),
+  });
+  const filter = page.getByRole('group', { name: '题目状态' });
+  const search = page.getByRole('searchbox', { name: '搜索题目' });
+  await expect(problemLink).toBeVisible();
+  await expect(
+    row.getByText('没有测试数据', { exact: true }).filter({ visible: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('共 21 道题', { exact: true })).toBeVisible();
+  expect(
+    await page.getByRole('main').evaluate((main) => {
+      return Math.max(
+        document.documentElement.scrollWidth - innerWidth,
+        main.scrollWidth - main.clientWidth,
+      );
+    }),
+  ).toBeLessThanOrEqual(1);
+
+  const archived = filter.getByRole('button', { name: '已归档', exact: true });
+  await archived.click();
+  await expect(archived).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('共 20 道题', { exact: true })).toBeVisible();
+
+  const searchRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/admin/problems' && url.searchParams.has('q');
+  });
+  await search.fill('  不存在的题目  ');
+  const submit = page.getByRole('button', { name: '搜索', exact: true });
+  await expect(submit).toBeInViewport();
+  await submit.click();
+  const submitted = new URL((await searchRequest).url()).searchParams;
+  expect(submitted.get('q')).toBe('不存在的题目');
+  expect(submitted.get('status')).toBe('ARCHIVED');
+  expect(submitted.get('page')).toBe('1');
+  await expect(page.getByText('没有符合条件的题目')).toBeVisible();
+
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      (url.searchParams.get('status') ?? 'ALL') === 'ALL' &&
+      (url.searchParams.get('page') ?? '1') === '1' &&
+      (url.searchParams.get('q') ?? '') === '',
+  );
+  await expect(search).toHaveValue('');
+  await expect(filter.getByRole('button', { name: '全部', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(problemLink).toBeVisible();
 });
 
 test('an admin creates a problem and restores the complete workbench', async ({ page }) => {
