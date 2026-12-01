@@ -22,7 +22,7 @@
         WHERE p.visibility = 'PUBLIC'
           AND p.status = 'ACTIVE'
         <if test="q != null">
-          AND (p.slug LIKE CONCAT('%', #{q}, '%') ESCAPE '\\'
+          AND (CONVERT(p.slug USING utf8mb4) COLLATE utf8mb4_bin LIKE CONCAT('%', #{q}, '%') ESCAPE '\\'
                OR p.title LIKE CONCAT('%', #{q}, '%') ESCAPE '\\')
         </if>
         <if test="difficulty != null">AND p.difficulty = #{difficulty}</if>

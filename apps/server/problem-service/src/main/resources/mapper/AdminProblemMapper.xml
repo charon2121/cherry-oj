@@ -59,8 +59,10 @@
     </sql>
     <sql id="problemFilters">
         <where>
-            <if test="q != null">(slug LIKE CONCAT('%', #{q}, '%') ESCAPE '\\'
-                OR title LIKE CONCAT('%', #{q}, '%') ESCAPE '\\')</if>
+            <if test="q != null">
+                (CONVERT(slug USING utf8mb4) COLLATE utf8mb4_bin LIKE CONCAT('%', #{q}, '%') ESCAPE '\\'
+                 OR title LIKE CONCAT('%', #{q}, '%') ESCAPE '\\')
+            </if>
             <if test="status != null">AND status = #{status}</if>
         </where>
     </sql>

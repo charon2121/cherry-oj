@@ -73,6 +73,20 @@ class AdminProblemPersistenceIntegrationTests {
     JdbcTemplate jdbc;
 
     @Test
+    void searchMatchesUnicodeTitlesAndLiteralWildcardsAndKeepsSlugCaseSensitivity() {
+        var updatedAt = LocalDateTime.of(2026, 1, 1, 0, 0);
+        String problemId =
+                ProblemFixtures.insertPublic(jdbc, "unicode-search", "组合检索%_专项题目", "EASY", "search", updatedAt);
+        ProblemFixtures.insertPublic(jdbc, "search-percent-decoy", "组合检索X_备用题目", "EASY", "search", updatedAt);
+        ProblemFixtures.insertPublic(jdbc, "search-underscore-decoy", "组合检索%X备用题目", "EASY", "search", updatedAt);
+
+        assertSearchMatches("专项题目", problemId);
+        assertSearchMatches("组合检索%_", problemId);
+        assertSearchMatches("unicode-search", problemId);
+        assertSearchMatches("UNICODE-SEARCH");
+    }
+
+    @Test
     void createSavePreviewConflictAndRollbackAreAtomic() {
         String slug = "managed-" + UUID.randomUUID().toString().substring(0, 8);
         var created =
@@ -424,6 +438,22 @@ class AdminProblemPersistenceIntegrationTests {
                         error -> assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
         // 公开过的题目哪怕转回私有也不能删：它可能已经有提交
         assertThat(admin.getProblem(published.id()).slug()).isEqualTo(slug);
+    }
+
+    private void assertSearchMatches(String query, String... expectedIds) {
+        var adminPage = admin.list(query, null, 1, 10);
+        assertThat(adminPage.totalElements()).as("Admin count for %s", query).isEqualTo(expectedIds.length);
+        assertThat(adminPage.items())
+                .extracting(problem -> problem.id())
+                .as("Admin results for %s", query)
+                .containsExactly(expectedIds);
+
+        var publicPage =
+                publicProblems.list(query, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
+        assertThat(publicPage.items())
+                .extracting(problem -> problem.problemId())
+                .as("Public results for %s", query)
+                .containsExactly(expectedIds);
     }
 
     private String createAfter(CountDownLatch start, String slug) throws Exception {
