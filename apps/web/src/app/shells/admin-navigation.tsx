@@ -146,32 +146,42 @@ function AdminNavigationGroupItem({ group, onNavigate, pathname }: AdminNavigati
 
 function AdminNavigation({ onNavigate }: AdminNavigationProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
+  const workspaceIds = new Set(['dashboard', 'problems']);
+  const workspaceEntries = adminNavigationEntries.filter((entry) => workspaceIds.has(entry.id));
+  const platformEntries = adminNavigationEntries.filter((entry) => !workspaceIds.has(entry.id));
+
+  const renderEntries = (entries: readonly (typeof adminNavigationEntries)[number][]) =>
+    entries.map((entry) =>
+      isAdminNavigationGroup(entry) ? (
+        <AdminNavigationGroupItem
+          key={entry.id}
+          group={entry}
+          onNavigate={onNavigate}
+          pathname={pathname}
+        />
+      ) : (
+        <AdminNavigationLeafLink
+          key={entry.id}
+          item={entry}
+          onNavigate={onNavigate}
+          pathname={pathname}
+        />
+      ),
+    );
 
   return (
     <SidebarContent>
-      <SidebarGroup aria-labelledby="admin-navigation-group">
-        <SidebarGroupLabel id="admin-navigation-group" className="sr-only">
-          管理
+      <SidebarGroup aria-labelledby="admin-navigation-workspace">
+        <SidebarGroupLabel id="admin-navigation-workspace" className="sr-only">
+          工作台
         </SidebarGroupLabel>
-        <SidebarMenu>
-          {adminNavigationEntries.map((entry) =>
-            isAdminNavigationGroup(entry) ? (
-              <AdminNavigationGroupItem
-                key={entry.id}
-                group={entry}
-                onNavigate={onNavigate}
-                pathname={pathname}
-              />
-            ) : (
-              <AdminNavigationLeafLink
-                key={entry.id}
-                item={entry}
-                onNavigate={onNavigate}
-                pathname={pathname}
-              />
-            ),
-          )}
-        </SidebarMenu>
+        <SidebarMenu>{renderEntries(workspaceEntries)}</SidebarMenu>
+      </SidebarGroup>
+      <SidebarGroup aria-labelledby="admin-navigation-platform">
+        <SidebarGroupLabel id="admin-navigation-platform" className="sr-only">
+          平台配置
+        </SidebarGroupLabel>
+        <SidebarMenu>{renderEntries(platformEntries)}</SidebarMenu>
       </SidebarGroup>
     </SidebarContent>
   );

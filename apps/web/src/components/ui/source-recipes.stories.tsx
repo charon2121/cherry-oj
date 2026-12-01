@@ -20,7 +20,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Cherry OJ 设计系统核心原语与卡片样本。支持在 Pure White 与 Cherry Black 双主题之间切换，共享结构、间距与交互语义。',
+          'Cherry OJ 设计系统核心原语与卡片样本。支持在 Cherry White 与 Cherry Black 双主题之间切换，共享结构、间距与交互语义。',
       },
     },
   },

@@ -358,7 +358,7 @@ async function verifyReferencedTokensExist(files) {
   for (const fileName of [
     'tokens.foundation.css',
     'themes/cherry-black.css',
-    'themes/pure-white.css',
+    'themes/cherry-white.css',
   ]) {
     const css = await readFile(join(designSystemDirectory, ...fileName.split('/')), 'utf8');
     for (const match of css.matchAll(/(--ds-[A-Za-z0-9_-]+)\s*:/g)) declared.add(match[1]);

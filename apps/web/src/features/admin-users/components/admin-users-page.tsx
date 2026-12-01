@@ -26,9 +26,7 @@ import { FormField } from '@/components/ui/field';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Cluster } from '@/components/ui/layout';
-import { ListPageTemplate } from '@/components/ui/page-templates';
-import { Toolbar } from '@/components/ui/toolbar';
-import { CodeText, Text } from '@/components/ui/typography';
+import { CodeText, Heading, Text } from '@/components/ui/typography';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
@@ -46,7 +44,7 @@ import {
 const PAGE_SIZE = 20;
 
 const columns =
-  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 sm:grid-cols-[minmax(0,1fr)_7rem_8rem_2.25rem]';
+  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 sm:grid-cols-[minmax(0,1fr)_7.5rem_9rem_2.25rem]';
 
 function roleLabel(role: UserAccountData['role']) {
   return role === 'ADMIN' ? '管理员' : '用户';
@@ -115,7 +113,7 @@ function CreateUserDialog({
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !creating && setOpen(next)}>
-      <DialogTrigger render={<Button />}>
+      <DialogTrigger render={<Button size="sm" />}>
         <Plus aria-hidden="true" />
         新建账号
       </DialogTrigger>
@@ -338,13 +336,13 @@ export function AdminUsersPage({ page }: { page: number }) {
   };
 
   const state = users.isPending ? (
-    <AsyncState variant="loading" size="inline" title="正在加载账号…" progressLabel="正在加载账号…">
+    <AsyncState variant="loading" size="page" title="正在加载账号…" progressLabel="正在加载账号…">
       {null}
     </AsyncState>
   ) : users.isError ? (
     <AsyncState
       variant="error"
-      size="inline"
+      size="page"
       title="账号列表加载失败"
       action={
         <Button variant="secondary" onClick={() => void users.refetch()}>
@@ -355,148 +353,144 @@ export function AdminUsersPage({ page }: { page: number }) {
       {authErrorMessage(users.error)}
     </AsyncState>
   ) : items.length === 0 ? (
-    <AsyncState variant="empty" size="inline" title="还没有账号">
+    <AsyncState variant="empty" size="page" title="还没有账号">
       {null}
     </AsyncState>
   ) : undefined;
 
-  const pagination =
-    users.data && users.data.pagination.totalPages > 1 ? (
-      <nav aria-label="账号分页">
-        <Cluster gap={3} justify="between">
-          <Text as="span" size="sm" tone="meta">
-            第 {users.data.pagination.page} / {users.data.pagination.totalPages} 页
-          </Text>
-          <Cluster gap={2}>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => void navigate({ to: '/admin/users', search: { page: page - 1 } })}
-            >
-              上一页
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page >= users.data.pagination.totalPages}
-              onClick={() => void navigate({ to: '/admin/users', search: { page: page + 1 } })}
-            >
-              下一页
-            </Button>
-          </Cluster>
-        </Cluster>
-      </nav>
-    ) : undefined;
-
   return (
-    <ListPageTemplate
-      title="账号"
-      width="column"
-      state={state}
-      pagination={pagination}
-      toolbar={
-        <>
-          <Toolbar
-            filters={<span className="text-foreground font-heading text-lg md:hidden">账号</span>}
-            actions={
-              <CreateUserDialog
-                creating={create.isPending}
-                onCreate={async (username) => {
-                  await create.mutateAsync({ username });
-                }}
-              />
-            }
-          />
-          {mutationError ? (
-            <div className="mb-4">
-              <ErrorNotice message={authErrorMessage(mutationError)} />
-            </div>
-          ) : null}
-          <TemporaryPasswordDialog
-            password={temporaryPassword}
-            onClose={() => setTemporaryPassword(undefined)}
-          />
-          <UserActionConfirmDialog
-            action={pendingAction}
-            loading={status.isPending || reset.isPending}
-            onClose={() => setPendingAction(undefined)}
-            onConfirm={confirmPendingAction}
-          />
-        </>
-      }
-    >
-      <div role="table" aria-label="账号" className="min-w-0 space-y-4">
-        <div
-          role="row"
-          className={`${columns} text-fg-meta text-cap min-h-8 px-4 font-medium max-sm:hidden`}
-        >
-          <span role="columnheader">用户名</span>
-          <span role="columnheader">角色</span>
-          <span role="columnheader">首次改密</span>
-          <span role="columnheader" className="sr-only">
-            操作
-          </span>
-        </div>
-        {groups.map((group) => (
-          <div
-            role="rowgroup"
-            key={group.key}
-            className="border-border bg-panel shadow-subtle overflow-hidden rounded-xl border"
-          >
-            <div
-              role="row"
-              className="bg-surface-subtle border-border-soft text-fg-2 font-heading flex min-h-10 items-center gap-2 border-b px-4 text-xs"
-            >
-              <span role="cell">{group.label}</span>
-              <span
-                aria-hidden="true"
-                className="bg-panel text-fg-meta shadow-ring rounded-full px-2 py-0.5 text-xs font-normal tabular-nums"
-              >
-                {group.rows.length}
-              </span>
-            </div>
-            <div className="divide-border-soft divide-y">
-              {group.rows.map((user) => (
-                <div
-                  role="row"
-                  key={user.id}
-                  className={`${columns} hover:bg-surface-hover duration-fast min-h-12 px-4 py-2 transition-colors motion-reduce:transition-none`}
-                >
-                  <span role="cell" className="min-w-0">
-                    <span className="text-foreground font-body block text-sm wrap-anywhere">
-                      {user.username}
-                    </span>
-                    <span className="text-fg-meta text-cap mt-0.5 flex flex-wrap items-center gap-1.5 sm:hidden">
-                      <span>{roleLabel(user.role)}</span>
-                      {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
-                    </span>
-                    <span className="sr-only">{group.label}</span>
-                  </span>
-                  <span role="cell" className="max-sm:hidden">
-                    <Badge variant={user.role === 'ADMIN' ? 'brand' : 'neutral'}>
-                      {roleLabel(user.role)}
-                    </Badge>
-                  </span>
-                  <span role="cell" className="max-sm:hidden">
-                    {user.passwordChangeRequired ? (
-                      <Badge variant="warning">待首次改密</Badge>
-                    ) : null}
-                  </span>
-                  <span role="cell" className="flex justify-end">
-                    <UserRowActions
-                      user={user}
-                      busy={status.isPending || reset.isPending}
-                      onReset={() => resetPassword(user)}
-                      onToggleStatus={() => toggleStatus(user)}
-                    />
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[74rem] min-w-0 py-6">
+      <div data-slot="toolbar" className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <Heading level={1} size="2xl">
+          账号
+        </Heading>
+        <CreateUserDialog
+          creating={create.isPending}
+          onCreate={async (username) => {
+            await create.mutateAsync({ username });
+          }}
+        />
       </div>
-    </ListPageTemplate>
+
+      {mutationError ? (
+        <div className="mb-4">
+          <ErrorNotice message={authErrorMessage(mutationError)} />
+        </div>
+      ) : null}
+
+      <TemporaryPasswordDialog
+        password={temporaryPassword}
+        onClose={() => setTemporaryPassword(undefined)}
+      />
+      <UserActionConfirmDialog
+        action={pendingAction}
+        loading={status.isPending || reset.isPending}
+        onClose={() => setPendingAction(undefined)}
+        onConfirm={confirmPendingAction}
+      />
+
+      {state ?? (
+        <div role="table" aria-label="账号" className="min-w-0 space-y-5">
+          <div
+            role="row"
+            className={`${columns} text-fg-meta text-cap min-h-7 px-5 font-medium max-sm:hidden`}
+          >
+            <span role="columnheader">用户名</span>
+            <span role="columnheader">角色</span>
+            <span role="columnheader">首次改密</span>
+            <span role="columnheader" className="sr-only">
+              操作
+            </span>
+          </div>
+          {groups.map((group) => (
+            <div
+              role="rowgroup"
+              key={group.key}
+              className="border-border bg-panel shadow-subtle rounded-card min-w-0 border p-2.5 sm:p-3"
+            >
+              <div role="row" className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 pt-1 pb-2">
+                <span role="cell" className="text-foreground font-heading text-sm">
+                  {group.label}
+                </span>
+                <span aria-hidden="true" className="text-fg-meta text-sm tabular-nums">
+                  {group.rows.length}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {group.rows.map((user) => {
+                  const isAdmin = user.role === 'ADMIN';
+                  return (
+                    <div
+                      role="row"
+                      key={user.id}
+                      className={`${columns} hover:bg-surface-hover duration-fast rounded-item min-h-12 px-3 py-2 transition-colors motion-reduce:transition-none`}
+                    >
+                      <span role="cell" className="min-w-0">
+                        <span className="text-foreground font-heading block text-sm wrap-anywhere">
+                          {user.username}
+                        </span>
+                        <span className="text-fg-meta text-cap mt-0.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+                          <span>{roleLabel(user.role)}</span>
+                          {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
+                        </span>
+                        <span className="sr-only">{group.label}</span>
+                      </span>
+                      <span role="cell" className="max-sm:hidden">
+                        <Badge dot variant={isAdmin ? 'brand' : 'neutral'}>
+                          {roleLabel(user.role)}
+                        </Badge>
+                      </span>
+                      <span role="cell" className="max-sm:hidden">
+                        {user.passwordChangeRequired ? (
+                          <Badge dot variant="warning">
+                            待首次改密
+                          </Badge>
+                        ) : null}
+                      </span>
+                      <span role="cell" className="flex justify-end">
+                        <UserRowActions
+                          user={user}
+                          busy={status.isPending || reset.isPending}
+                          onReset={() => resetPassword(user)}
+                          onToggleStatus={() => toggleStatus(user)}
+                        />
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {users.data && users.data.pagination.totalPages > 1 ? (
+        <nav aria-label="账号分页" className="pt-4">
+          <Cluster gap={3} justify="between">
+            <Text as="span" size="sm" tone="meta">
+              第 {users.data.pagination.page} / {users.data.pagination.totalPages} 页
+            </Text>
+            <Cluster gap={2}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => void navigate({ to: '/admin/users', search: { page: page - 1 } })}
+              >
+                上一页
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page >= users.data.pagination.totalPages}
+                onClick={() => void navigate({ to: '/admin/users', search: { page: page + 1 } })}
+              >
+                下一页
+              </Button>
+            </Cluster>
+          </Cluster>
+        </nav>
+      ) : null}
+    </div>
   );
 }

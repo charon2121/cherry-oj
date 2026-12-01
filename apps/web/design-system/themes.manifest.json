@@ -14,12 +14,12 @@
       "provenance": "Cherry OJ warm-charcoal dark theme inspired by HeroSpace desktop card aesthetics"
     },
     {
-      "id": "pure-white",
-      "label": "Pure White",
+      "id": "cherry-white",
+      "label": "Cherry White",
       "colorScheme": "light",
-      "file": "themes/pure-white.css",
+      "file": "themes/cherry-white.css",
       "version": 4,
-      "provenance": "Cherry OJ soft neutral light counterpart sharing the identical semantic contract"
+      "provenance": "Cherry OJ crisp neutral light counterpart sharing the identical semantic contract"
     }
   ]
 }

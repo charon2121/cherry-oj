@@ -43,7 +43,7 @@ npm run generate:design-system:check
 - `public/generated/theme-init.js`：在 React 启动前执行的首屏主题脚本。
 
 HTML 的安全默认值是 `cherry-black`，主题偏好只使用 `localStorage` 中的 `cherry-oj.theme`。缺失、
-空值、未知值或存储不可用时都回退黑色；`pure-white` 只在存在有效显式偏好时启用，不跟随操作系统。
+空值、未知值或存储不可用时都回退黑色；`cherry-white` 只在存在有效显式偏好时启用，不跟随操作系统。
 运行时 resolver、DOM 属性、持久化和 React API 集中在 `src/lib/theme`，组件和页面不得判断 theme id。
 
 用户端顶栏、管理端桌面侧栏和窄屏顶栏提供主题切换，切换后通过浏览器存储同步到其他同源标签页。

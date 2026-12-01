@@ -9,10 +9,10 @@ export const themeRegistry = [
     version: 4,
   },
   {
-    id: 'pure-white',
-    label: 'Pure White',
+    id: 'cherry-white',
+    label: 'Cherry White',
     colorScheme: 'light',
-    file: 'themes/pure-white.css',
+    file: 'themes/cherry-white.css',
     version: 4,
   },
 ] as const;

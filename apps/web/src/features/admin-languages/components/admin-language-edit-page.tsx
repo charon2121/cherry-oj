@@ -18,8 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { usePageCrumb } from '@/components/ui/header-slot';
 import { Cluster } from '@/components/ui/layout';
-import { DetailPageTemplate } from '@/components/ui/page-templates';
-import { Text } from '@/components/ui/typography';
+import { Heading, Text } from '@/components/ui/typography';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminLanguageSetting } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
@@ -32,15 +31,12 @@ import {
 } from '../api/admin-languages-api';
 import { useRedirectWhenSignedOut } from './use-redirect-when-signed-out';
 
-// 语言前缀代码编辑页：单列卡片承载代码块与保存动作。前缀对所有核心代码题立即生效，因此需手动保存并二次确认；
-// 返回入口由管理外壳面包屑承担。
 function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   const headingId = useId();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(language.solutionPrefix);
   const [confirming, setConfirming] = useState(false);
   const dirty = draft !== language.solutionPrefix;
-  // 末尾那个换行在编辑框里不显眼，保存时补上，而不是让人猜为什么保存不了。
   const normalized = draft.endsWith('\n') ? draft : `${draft}\n`;
   const save = useMutation({
     mutationFn: () =>
@@ -83,16 +79,20 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   return (
     <section aria-labelledby={headingId}>
       <Card padding="lg">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <h2 id={headingId} className="text-foreground font-heading text-base">
-            <span className="md:hidden">{language.displayName} </span>前缀代码
-          </h2>
-          {dirty ? (
-            <Badge variant="warning" role="status">
-              未保存
-            </Badge>
-          ) : null}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 id={headingId} className="text-foreground font-heading text-base">
+              前缀代码
+            </h2>
+            {dirty ? (
+              <Badge dot variant="warning" role="status">
+                未保存
+              </Badge>
+            ) : null}
+          </div>
+          <span className="text-fg-meta font-mono text-xs">{language.id}</span>
         </div>
+
         <CodeBlockEditor
           language={editorSyntax(language.id)}
           value={draft}
@@ -103,15 +103,18 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
             if (save.isError && !conflict) save.reset();
           }}
         />
+
         {save.isError ? (
-          <Text size="sm" className="text-danger mt-3" role="alert">
+          <Text size="sm" className="text-danger" role="alert">
             {apiErrorMessage(save.error, '保存失败，请稍后重试。')}
           </Text>
         ) : null}
-        <Cluster gap={2} justify="end" className="mt-4">
+
+        <Cluster gap={2} justify="end">
           {conflict ? (
             <Button
               variant="secondary"
+              size="sm"
               onClick={() => {
                 save.reset();
                 setDraft(language.solutionPrefix);
@@ -123,6 +126,7 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
           ) : (
             <Button
               variant="secondary"
+              size="sm"
               disabled={!dirty || save.isPending}
               onClick={() => setDraft(language.solutionPrefix)}
             >
@@ -130,6 +134,7 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
             </Button>
           )}
           <Button
+            size="sm"
             disabled={!canSave}
             aria-keyshortcuts="Meta+S Control+S"
             title="保存（⌘S）"
@@ -193,13 +198,13 @@ export function AdminLanguageEditPage({ languageId }: { languageId: string }) {
   usePageCrumb(language?.displayName ?? languageId);
 
   const state = languages.isPending ? (
-    <AsyncState variant="loading" size="inline" title="正在加载…" progressLabel="正在加载…">
+    <AsyncState variant="loading" size="page" title="正在加载…" progressLabel="正在加载…">
       {null}
     </AsyncState>
   ) : languages.isError ? (
     <AsyncState
       variant="error"
-      size="inline"
+      size="page"
       title="语言加载失败"
       action={
         <Button variant="secondary" onClick={() => void languages.refetch()}>
@@ -210,19 +215,19 @@ export function AdminLanguageEditPage({ languageId }: { languageId: string }) {
       {apiErrorMessage(languages.error, '请稍后重试。')}
     </AsyncState>
   ) : language === undefined ? (
-    <AsyncState variant="empty" size="inline" title="没有这门语言">
+    <AsyncState variant="empty" size="page" title="没有这门语言">
       {null}
     </AsyncState>
   ) : undefined;
 
   return (
-    <DetailPageTemplate
-      title={language?.displayName ?? '语言'}
-      titleVisible={false}
-      state={state}
-      width="narrow"
-    >
-      {language ? <PrefixEditor key={language.updatedAt} language={language} /> : null}
-    </DetailPageTemplate>
+    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[54rem] min-w-0 py-6 sm:py-8">
+      <div className="mb-6">
+        <Heading level={1} size="2xl">
+          {language?.displayName ?? '语言'}
+        </Heading>
+      </div>
+      {state ?? (language ? <PrefixEditor key={language.updatedAt} language={language} /> : null)}
+    </div>
   );
 }

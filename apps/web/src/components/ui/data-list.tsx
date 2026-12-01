@@ -150,12 +150,15 @@ function DataList<Row>({
       className={cn('min-w-0', groups !== undefined && 'space-y-4', className)}
     >
       {groups === undefined ? (
-        <div className="bg-panel shadow-subtle rounded-card min-w-0 p-2.5 sm:p-3">
+        <div className="border-border bg-panel shadow-subtle rounded-card min-w-0 border p-2.5 sm:p-3">
           <ul className="min-w-0 space-y-0.5">{body(rows ?? [])}</ul>
         </div>
       ) : (
         groups.map((group) => (
-          <div key={group.key} className="bg-panel shadow-subtle rounded-card min-w-0 p-2.5 sm:p-3">
+          <div
+            key={group.key}
+            className="border-border bg-panel shadow-subtle rounded-card min-w-0 border p-2.5 sm:p-3"
+          >
             <div className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 pt-1 pb-2">
               {group.icon}
               <span className="text-foreground font-heading text-sm">{group.label}</span>

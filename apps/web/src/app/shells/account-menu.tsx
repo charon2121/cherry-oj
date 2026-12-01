@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronsUpDown,
   KeyRound,
   LayoutDashboard,
   LoaderCircle,
@@ -32,8 +33,8 @@ type AccountMenuProps = Readonly<{
   className?: string;
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
-  /** `account`（默认）在顶栏右侧展示当前用户名；`workspace` 在管理侧栏左上角展示站点品牌与账号菜单入口。 */
-  trigger?: 'account' | 'workspace';
+  /** `account`（默认）在顶栏右侧展示当前用户名；`workspace` 展示品牌入口；`sidebar-footer` 在侧栏底部展示头像与账号入口。 */
+  trigger?: 'account' | 'workspace' | 'sidebar-footer';
 }>;
 
 type AccountMenuViewProps = Readonly<{
@@ -49,7 +50,7 @@ type AccountMenuViewProps = Readonly<{
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
   siteLink: ReactElement;
-  trigger?: 'account' | 'workspace';
+  trigger?: 'account' | 'workspace' | 'sidebar-footer';
   username: string;
 }>;
 
@@ -89,7 +90,42 @@ function AccountMenuView({
   return (
     <div className={cn(trigger === 'account' && 'ml-auto shrink-0', 'min-w-0', className)}>
       <DropdownMenu defaultOpen={defaultOpen}>
-        {trigger === 'workspace' ? (
+        {trigger === 'sidebar-footer' ? (
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-foreground hover:bg-surface-subtle rounded-field h-auto w-full justify-start gap-2.5 px-2 py-1.5 text-left"
+                aria-label={triggerLabel}
+              />
+            }
+          >
+            <span
+              aria-hidden="true"
+              className="rounded-circle bg-brand-soft text-on-brand-soft font-heading flex size-7 shrink-0 items-center justify-center text-xs uppercase"
+            >
+              {username.slice(0, 1)}
+            </span>
+            <span
+              className="text-foreground font-heading min-w-0 flex-1 truncate text-sm"
+              title={username}
+            >
+              {username}
+            </span>
+            {triggerStatus ? (
+              <span
+                className={cn(
+                  'text-fg-meta text-tiny shrink-0',
+                  hasLogoutError && 'text-destructive',
+                )}
+              >
+                {triggerStatus}
+              </span>
+            ) : null}
+            <ChevronsUpDown aria-hidden="true" className="text-fg-meta ml-auto size-3.5 shrink-0" />
+          </DropdownMenuTrigger>
+        ) : trigger === 'workspace' ? (
           <DropdownMenuTrigger
             render={
               <Button
@@ -131,7 +167,10 @@ function AccountMenuView({
             <ChevronDown aria-hidden="true" className="hidden sm:block" />
           </DropdownMenuTrigger>
         )}
-        <DropdownMenuContent>
+        <DropdownMenuContent
+          side={trigger === 'sidebar-footer' ? 'top' : 'bottom'}
+          align={trigger === 'sidebar-footer' ? 'start' : 'end'}
+        >
           <DropdownMenuGroup>
             <DropdownMenuLabel>
               <span

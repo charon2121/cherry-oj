@@ -513,7 +513,7 @@ function verifyTheme(theme, contract, css, selectorBlock) {
 }
 
 function verifyAdapter(css) {
-  if (/data-theme|cherry-black|pure-white/.test(css)) fail("Tailwind adapter must not know theme ids or data-theme");
+  if (/data-theme|cherry-black|cherry-white/.test(css)) fail("Tailwind adapter must not know theme ids or data-theme");
   if (!css.includes('@custom-variant dark (&:where([data-color-scheme="dark"], [data-color-scheme="dark"] *));')) {
     fail("Tailwind dark variant must use derived data-color-scheme");
   }
@@ -684,8 +684,8 @@ async function run() {
   }
   if (themeManifest.followSystemByDefault !== false) fail("themes must not follow the OS by default");
   const ids = themeManifest.themes.map((theme) => theme.id);
-  if (JSON.stringify(ids) !== JSON.stringify(["cherry-black", "pure-white"])) {
-    fail("theme ids must remain exactly [cherry-black, pure-white] in that order");
+  if (JSON.stringify(ids) !== JSON.stringify(["cherry-black", "cherry-white"])) {
+    fail("theme ids must remain exactly [cherry-black, cherry-white] in that order");
   }
   if (new Set(ids).size !== ids.length) fail("theme ids must be unique");
   if (!ids.includes(themeManifest.defaultTheme) || !ids.includes(themeManifest.fallbackTheme)) {
@@ -816,10 +816,10 @@ async function runSelfTest() {
     await expectFailure(
       "wrong but contrast-compliant token",
       async () => {
-        const themePath = path.join(fixturePackageDir, "themes/pure-white.css");
+        const themePath = path.join(fixturePackageDir, "themes/cherry-white.css");
         const themeCss = await readFile(themePath, "utf8");
         const current = themeCss.match(/--ds-canvas:\s*([^;]+);/)?.[1]?.trim();
-        if (!current) throw new Error("pure-white fixture does not declare --ds-canvas");
+        if (!current) throw new Error("cherry-white fixture does not declare --ds-canvas");
         await writeFile(themePath, themeCss.replace(`--ds-canvas: ${current};`, "--ds-canvas: #fefefe;"), "utf8");
       },
       "design-tokens.json is stale"
@@ -877,10 +877,10 @@ async function runSelfTest() {
     await expectFailure(
       "low contrast token",
       async () => {
-        const themePath = path.join(fixturePackageDir, "themes/pure-white.css");
+        const themePath = path.join(fixturePackageDir, "themes/cherry-white.css");
         const themeCss = await readFile(themePath, "utf8");
         const current = themeCss.match(/--ds-fg:\s*([^;]+);/)?.[1]?.trim();
-        if (!current) throw new Error("pure-white fixture does not declare --ds-fg");
+        if (!current) throw new Error("cherry-white fixture does not declare --ds-fg");
         await writeFile(themePath, themeCss.replace(`--ds-fg: ${current};`, "--ds-fg: #ffffff;"), "utf8");
         await runFixtureBuild();
       },

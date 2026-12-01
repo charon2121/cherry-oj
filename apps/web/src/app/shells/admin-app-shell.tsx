@@ -1,4 +1,4 @@
-import { Outlet } from '@tanstack/react-router';
+import { Link, Outlet } from '@tanstack/react-router';
 import { Menu } from 'lucide-react';
 import { useState } from 'react';
 
@@ -28,17 +28,22 @@ function AdminAppShell() {
         </a>
 
         <Sidebar aria-label="管理导航" className="hidden md:flex">
-          <div className="h-header flex shrink-0 items-center gap-1.5 px-3">
-            <AccountMenu
-              className="border-border-soft bg-panel rounded-field min-w-0 flex-1 border p-0.5"
-              showSiteEntry
-              trigger="workspace"
-            />
-            <ThemeSwitcher />
+          <div className="h-header flex shrink-0 items-center px-3">
+            <Link
+              to="/admin"
+              className="hover:bg-surface-subtle duration-fast rounded-field flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 no-underline transition-colors motion-reduce:transition-none"
+            >
+              <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
+              <span className="text-foreground font-heading truncate text-sm">Cherry OJ</span>
+            </Link>
           </div>
           <nav aria-label="管理侧栏导航" className="contents">
             <AdminNavigation />
           </nav>
+          <div className="mt-auto flex shrink-0 items-center gap-1.5 p-2.5">
+            <AccountMenu className="min-w-0 flex-1" showSiteEntry trigger="sidebar-footer" />
+            <ThemeSwitcher className="shrink-0" />
+          </div>
         </Sidebar>
 
         <div className="bg-background grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-header)_minmax(0,1fr)] md:overflow-hidden">

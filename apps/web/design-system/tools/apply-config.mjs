@@ -167,8 +167,8 @@ export function validateThemeConfig(config) {
   if (config.schemaVersion !== 1) {
     throw new Error("theme-config.json schemaVersion must be 1");
   }
-  if (!["cherry-black", "pure-white"].includes(config.defaultTheme)) {
-    throw new Error(`theme-config.json defaultTheme must be "cherry-black" or "pure-white"`);
+  if (!["cherry-black", "cherry-white"].includes(config.defaultTheme)) {
+    throw new Error(`theme-config.json defaultTheme must be "cherry-black" or "cherry-white"`);
   }
   if (!config.accent || typeof config.accent !== "object") {
     throw new Error("theme-config.json must define accent { lightness, chroma, hue }");
@@ -404,23 +404,23 @@ export function renderDarkThemeCss(config) {
   const subtleC = baseC === 0 ? 0.004 : baseC;
   const effectiveH = baseC === 0 ? 285 : baseH;
 
-  const canvas = oklchToHex(0.168, subtleC, effectiveH);
-  const surfaceSubtle = oklchToHex(0.2, subtleC, effectiveH);
-  const panel = oklchToHex(0.228, subtleC, effectiveH);
-  const surfaceRaised = oklchToHex(0.252, subtleC, effectiveH);
-  const surface = oklchToHex(0.27, subtleC, effectiveH);
-  const surfaceHover = oklchToHex(0.302, subtleC, effectiveH);
+  const canvas = oklchToHex(0.186, subtleC, effectiveH);
+  const surfaceSubtle = oklchToHex(0.218, subtleC, effectiveH);
+  const panel = oklchToHex(0.252, subtleC, effectiveH);
+  const surfaceRaised = oklchToHex(0.278, subtleC, effectiveH);
+  const surface = oklchToHex(0.296, subtleC, effectiveH);
+  const surfaceHover = oklchToHex(0.328, subtleC, effectiveH);
   const neutralSurfaces = [canvas, panel, surface, surfaceSubtle, surfaceRaised, surfaceHover];
 
   const fgC = subtleC * 0.55;
-  const fg = ensureContrast(0.968, fgC, effectiveH, neutralSurfaces, 7.0, 1).hex;
-  const fg2 = ensureContrast(0.88, fgC, effectiveH, neutralSurfaces, 6.0, 1).hex;
-  const fgMuted = ensureContrast(0.735, fgC, effectiveH, neutralSurfaces, 4.7, 1).hex;
-  const fgMeta = ensureContrast(0.695, fgC, effectiveH, neutralSurfaces, 4.6, 1).hex;
-  const fgDisabled = oklchToHex(0.485, fgC, effectiveH);
-  const borderSolid = oklchToHex(0.308, subtleC, effectiveH);
-  const borderStrong = ensureContrast(0.61, subtleC, effectiveH, neutralSurfaces, 3.1, 1).hex;
-  const lineTertiary = oklchToHex(0.258, subtleC, effectiveH);
+  const fg = ensureContrast(0.972, fgC, effectiveH, neutralSurfaces, 7.0, 1).hex;
+  const fg2 = ensureContrast(0.892, fgC, effectiveH, neutralSurfaces, 6.0, 1).hex;
+  const fgMuted = ensureContrast(0.755, fgC, effectiveH, neutralSurfaces, 4.7, 1).hex;
+  const fgMeta = ensureContrast(0.72, fgC, effectiveH, neutralSurfaces, 4.6, 1).hex;
+  const fgDisabled = oklchToHex(0.51, fgC, effectiveH);
+  const borderSolid = oklchToHex(0.338, subtleC, effectiveH);
+  const borderStrong = ensureContrast(0.64, subtleC, effectiveH, neutralSurfaces, 3.1, 1).hex;
+  const lineTertiary = oklchToHex(0.282, subtleC, effectiveH);
 
   const brand = buildBrandTokens(config, "dark", neutralSurfaces);
   const selector =
@@ -490,7 +490,7 @@ ${selector} {
   --ds-warning-solid: #eab308;
   --ds-warning-on-solid: #111113;
 
-  --ds-danger-foreground: #f87171;
+  --ds-danger-foreground: #fb7c7c;
   --ds-danger-surface: #31161b;
   --ds-danger-border: var(--ds-danger-foreground);
   --ds-danger-solid: #dc2626;
@@ -523,35 +523,35 @@ ${selector} {
 export function renderLightThemeCss(config) {
   const baseC = config.base.chroma;
   const baseH = config.base.hue;
-  const subtleC = baseC === 0 ? 0.003 : baseC * 0.7;
-  const effectiveH = baseC === 0 ? 285 : baseH;
+  const subtleC = baseC === 0 ? 0.004 : baseC * 0.7;
+  const effectiveH = baseC === 0 ? 265 : baseH;
 
-  const canvas = oklchToHex(0.967, subtleC, effectiveH);
+  const canvas = oklchToHex(0.964, subtleC, effectiveH);
   const panel = "#ffffff";
   const surfaceRaised = "#ffffff";
-  const surfaceSubtle = oklchToHex(0.96, subtleC, effectiveH);
+  const surfaceSubtle = oklchToHex(0.968, subtleC, effectiveH);
   const surface = oklchToHex(0.946, subtleC, effectiveH);
-  const surfaceHover = oklchToHex(0.922, subtleC, effectiveH);
+  const surfaceHover = oklchToHex(0.918, subtleC, effectiveH);
   const neutralSurfaces = [canvas, panel, surface, surfaceSubtle, surfaceRaised, surfaceHover];
 
-  const fgC = subtleC * 0.6;
-  const fg = ensureContrast(0.178, fgC, effectiveH, neutralSurfaces, 7.0, -1).hex;
-  const fg2 = ensureContrast(0.295, fgC, effectiveH, neutralSurfaces, 6.0, -1).hex;
-  const fgMuted = ensureContrast(0.415, fgC, effectiveH, neutralSurfaces, 5.0, -1).hex;
-  const fgMeta = ensureContrast(0.485, fgC, effectiveH, neutralSurfaces, 4.6, -1).hex;
-  const fgDisabled = oklchToHex(0.67, fgC, effectiveH);
-  const borderSolid = oklchToHex(0.896, subtleC, effectiveH);
+  const fgC = subtleC * 0.55;
+  const fg = ensureContrast(0.168, fgC, effectiveH, neutralSurfaces, 7.0, -1).hex;
+  const fg2 = ensureContrast(0.285, fgC, effectiveH, neutralSurfaces, 6.0, -1).hex;
+  const fgMuted = ensureContrast(0.425, fgC, effectiveH, neutralSurfaces, 5.0, -1).hex;
+  const fgMeta = ensureContrast(0.495, fgC, effectiveH, neutralSurfaces, 4.6, -1).hex;
+  const fgDisabled = oklchToHex(0.69, fgC, effectiveH);
+  const borderSolid = oklchToHex(0.892, subtleC, effectiveH);
   const borderStrong = ensureContrast(0.545, subtleC, effectiveH, neutralSurfaces, 3.1, -1).hex;
-  const lineTertiary = oklchToHex(0.946, subtleC, effectiveH);
+  const lineTertiary = oklchToHex(0.94, subtleC, effectiveH);
 
   const brand = buildBrandTokens(config, "light", neutralSurfaces);
   const selector =
-    config.defaultTheme === "pure-white"
-      ? `:root,\n:root[data-theme="pure-white"]`
-      : `:root[data-theme="pure-white"]`;
+    config.defaultTheme === "cherry-white"
+      ? `:root,\n:root[data-theme="cherry-white"]`
+      : `:root[data-theme="cherry-white"]`;
 
   return `/*
- * Cherry OJ Web Design System — Pure White Theme (Soft Neutral Light)
+ * Cherry OJ Web Design System — Cherry White Theme (Crisp Neutral Light)
  * Compiled from design-system/theme-config.json (accent L=${config.accent.lightness} C=${config.accent.chroma} H=${config.accent.hue}, base C=${config.base.chroma} H=${config.base.hue}).
  */
 
@@ -565,9 +565,9 @@ ${selector} {
   --ds-surface-subtle: ${surfaceSubtle};
   --ds-surface-raised: ${surfaceRaised};
   --ds-surface-hover: ${surfaceHover};
-  --ds-surface-translucent: rgba(17, 17, 19, 0.035);
-  --ds-surface-translucent-hover: rgba(17, 17, 19, 0.055);
-  --ds-surface-translucent-selected: rgba(17, 17, 19, 0.08);
+  --ds-surface-translucent: rgba(15, 15, 18, 0.035);
+  --ds-surface-translucent-hover: rgba(15, 15, 18, 0.06);
+  --ds-surface-translucent-selected: rgba(15, 15, 18, 0.085);
 
   /* Foreground */
   --ds-fg: ${fg};
@@ -578,8 +578,8 @@ ${selector} {
   --ds-fg-ghost: ${fg2};
 
   /* Subtle boundaries */
-  --ds-border-soft: rgba(17, 17, 19, 0.05);
-  --ds-border: rgba(17, 17, 19, 0.09);
+  --ds-border-soft: rgba(15, 15, 18, 0.06);
+  --ds-border: rgba(15, 15, 18, 0.1);
   --ds-border-solid: ${borderSolid};
   --ds-border-strong: ${borderStrong};
   --ds-line-tertiary: ${lineTertiary};
@@ -600,10 +600,10 @@ ${selector} {
   --ds-selection-foreground: var(--ds-fg);
 
   /* OJ status: text/necessary border, soft surface, solid, on-solid */
-  --ds-success-foreground: #067647;
-  --ds-success-surface: #ecfdf3;
+  --ds-success-foreground: #066847;
+  --ds-success-surface: #ecfdf5;
   --ds-success-border: var(--ds-success-foreground);
-  --ds-success-solid: #067647;
+  --ds-success-solid: #066847;
   --ds-success-on-solid: #ffffff;
 
   --ds-warning-foreground: #854d0e;
@@ -612,32 +612,32 @@ ${selector} {
   --ds-warning-solid: #eab308;
   --ds-warning-on-solid: #111113;
 
-  --ds-danger-foreground: #b42318;
-  --ds-danger-surface: #fef3f2;
+  --ds-danger-foreground: #b91c1c;
+  --ds-danger-surface: #fef2f2;
   --ds-danger-border: var(--ds-danger-foreground);
-  --ds-danger-solid: #b42318;
+  --ds-danger-solid: #b91c1c;
   --ds-danger-on-solid: #ffffff;
 
-  --ds-info-foreground: #175cd3;
-  --ds-info-surface: #eff8ff;
+  --ds-info-foreground: #1d4ed8;
+  --ds-info-surface: #eff6ff;
   --ds-info-border: var(--ds-info-foreground);
-  --ds-info-solid: #175cd3;
+  --ds-info-solid: #1d4ed8;
   --ds-info-on-solid: #ffffff;
 
-  --ds-special-foreground: #6941c6;
-  --ds-special-surface: #f4f3ff;
+  --ds-special-foreground: #6d28d9;
+  --ds-special-surface: #f5f3ff;
   --ds-special-border: var(--ds-special-foreground);
-  --ds-special-solid: #6941c6;
+  --ds-special-solid: #6d28d9;
   --ds-special-on-solid: #ffffff;
 
   /* System and elevation */
-  --ds-overlay: rgba(17, 17, 19, 0.35);
+  --ds-overlay: rgba(15, 15, 18, 0.36);
   --ds-elevation-flat: none;
-  --ds-elevation-subtle: 0 1px 3px 0 rgba(17, 17, 19, 0.05), 0 1px 2px -1px rgba(17, 17, 19, 0.04);
-  --ds-elevation-ring: 0 1px 2px 0 rgba(17, 17, 19, 0.06);
-  --ds-elevation-inset: inset 0 1px 2px 0 rgba(17, 17, 19, 0.06);
-  --ds-elevation-dialog: 0 24px 48px -12px rgba(17, 17, 19, 0.16), 0 4px 12px -2px rgba(17, 17, 19, 0.08);
-  --ds-elevation-raised: 0 8px 24px -6px rgba(17, 17, 19, 0.1), 0 2px 6px -2px rgba(17, 17, 19, 0.05);
+  --ds-elevation-subtle: 0 1px 2px 0 rgba(15, 15, 18, 0.04), 0 1px 3px 0 rgba(15, 15, 18, 0.03);
+  --ds-elevation-ring: 0 1px 2px 0 rgba(15, 15, 18, 0.05);
+  --ds-elevation-inset: inset 0 1px 2px 0 rgba(15, 15, 18, 0.05);
+  --ds-elevation-dialog: 0 24px 48px -12px rgba(15, 15, 18, 0.14), 0 4px 12px -2px rgba(15, 15, 18, 0.07);
+  --ds-elevation-raised: 0 8px 24px -6px rgba(15, 15, 18, 0.09), 0 2px 6px -2px rgba(15, 15, 18, 0.04);
 }
 `;
 }
@@ -655,7 +655,7 @@ async function run() {
   const expectedSources = {
     "tokens.foundation.css": renderFoundationCss(config),
     "themes/cherry-black.css": renderDarkThemeCss(config),
-    "themes/pure-white.css": renderLightThemeCss(config)
+    "themes/cherry-white.css": renderLightThemeCss(config)
   };
 
   if (checkOnly) {

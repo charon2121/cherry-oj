@@ -12,7 +12,7 @@
 
 ## 可执行真源与门禁（`apps/web/design-system/`）
 
-`apps/web/design-system/` 集中维护主题参数、Foundation 尺度、双主题 CSS、`theme-contract.json`、Tailwind v4 映射与校验脚本。默认和回退主题都是暗色 `cherry-black`，浅色主题为 `pure-white`。
+`apps/web/design-system/` 集中维护主题参数、Foundation 尺度、双主题 CSS、`theme-contract.json`、Tailwind v4 映射与校验脚本。默认和回退主题都是暗色 `cherry-black`，浅色主题为 `cherry-white`。
 
 ```bash
 cd apps/web && npm run check:design-system

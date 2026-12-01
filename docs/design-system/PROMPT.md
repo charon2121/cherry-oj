@@ -39,7 +39,7 @@
 
 每次完成 UI 改动前逐项核对：
 
-1. **双主题与参数化圆角**：在默认 `cherry-black` 与浅色 `pure-white` 下，画布、卡片、边框和文字层级是否都清晰自然？新增容器与控件是否使用了语义圆角（`rounded-card` / `rounded-field` / `rounded-item` / `rounded-dialog` / `rounded-badge`）？
+1. **双主题与参数化圆角**：在默认 `cherry-black` 与浅色 `cherry-white` 下，画布、卡片、边框和文字层级是否都清晰自然？新增容器与控件是否使用了语义圆角（`rounded-card` / `rounded-field` / `rounded-item` / `rounded-dialog` / `rounded-badge`）？
 2. **模板与对齐**：是否复用了标准页面模板？工具条、卡片列表与分页的左右边缘是否落在同一条垂直线上？
 3. **排版尺度**：常规 UI 控件是否为 `14px/400`、长文题面是否为 `15px`、数字列是否加了 `tabular-nums`？
 4. **五种状态**：`pending`、`empty`、`error`、`unauthorized/readonly` 与 `success` 是否都有明确界面表达？

@@ -5,7 +5,7 @@
 
   const themeColorSchemes = Object.freeze({
     'cherry-black': 'dark',
-    'pure-white': 'light',
+    'cherry-white': 'light',
   });
   const defaultTheme = 'cherry-black';
   const fallbackTheme = 'cherry-black';

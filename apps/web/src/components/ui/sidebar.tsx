@@ -21,7 +21,7 @@ function SidebarContent({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="sidebar-content"
-      className={cn('flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-2', className)}
+      className={cn('flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 py-3', className)}
       {...props}
     />
   );
@@ -29,7 +29,11 @@ function SidebarContent({ className, ...props }: ComponentProps<'div'>) {
 
 function SidebarGroup({ className, ...props }: ComponentProps<'section'>) {
   return (
-    <section data-slot="sidebar-group" className={cn('grid min-w-0 gap-1', className)} {...props} />
+    <section
+      data-slot="sidebar-group"
+      className={cn('grid min-w-0 gap-1.5', className)}
+      {...props}
+    />
   );
 }
 
@@ -37,7 +41,10 @@ function SidebarGroupLabel({ children, className, ...props }: ComponentProps<'h2
   return (
     <h2
       data-slot="sidebar-group-label"
-      className={cn('font-body text-fg-meta text-cap px-2 py-1', className)}
+      className={cn(
+        'font-body text-fg-meta text-tiny tracking-eyebrow px-2.5 py-0.5 uppercase',
+        className,
+      )}
       {...props}
     >
       {children}
@@ -49,7 +56,7 @@ function SidebarMenu({ className, ...props }: ComponentProps<'ul'>) {
   return (
     <ul
       data-slot="sidebar-menu"
-      className={cn('grid min-w-0 list-none gap-px p-0', className)}
+      className={cn('grid min-w-0 list-none gap-1 p-0', className)}
       {...props}
     />
   );
@@ -60,7 +67,7 @@ function SidebarMenuItem({ className, ...props }: ComponentProps<'li'>) {
 }
 
 const menuItemClasses =
-  'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-field px-3.5 text-left text-sm font-body text-fg-muted transition-colors duration-fast hover:bg-surface-subtle hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring data-[active]:bg-surface data-[active]:text-foreground data-[active]:font-heading motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0';
+  'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-field border border-transparent px-3 text-left text-sm font-body text-fg-muted transition-[background-color,color,border-color] duration-fast hover:bg-surface-subtle hover:text-foreground focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring data-[active]:border-border-soft data-[active]:bg-surface data-[active]:text-foreground data-[active]:font-heading data-[active]:[&_svg]:text-brand motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:transition-colors';
 
 type SidebarMenuButtonProps = useRender.ComponentProps<'button'> &
   ComponentProps<'button'> &

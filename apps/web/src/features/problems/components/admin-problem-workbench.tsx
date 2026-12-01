@@ -333,7 +333,7 @@ function WorkbenchEditor({
 
       <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto w-full max-w-[76rem] min-w-0 flex-1 py-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:items-start lg:gap-6">
         <form
-          className="border-border bg-panel shadow-subtle min-w-0 rounded-xl border p-5 pb-16 sm:p-8 xl:p-10"
+          className="border-border-soft bg-panel shadow-subtle rounded-card min-w-0 border p-5 pb-16 sm:p-8 xl:p-10"
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
@@ -381,7 +381,7 @@ function WorkbenchEditor({
             <div className="mt-3 lg:hidden">{publishControl}</div>
 
             {saveError !== null ? (
-              <div className="mt-6 grid gap-2" role="alert">
+              <div className="bg-danger-soft rounded-item mt-6 grid gap-2 p-4" role="alert">
                 <Text weight="medium">
                   {conflict ? '服务端已有更新，本地内容仍保留' : '保存失败'}
                 </Text>
@@ -464,7 +464,7 @@ function WorkbenchEditor({
 
         <aside
           aria-label="题目属性"
-          className="border-border bg-panel shadow-subtle mt-6 min-w-0 rounded-xl border p-5 lg:sticky lg:top-6 lg:mt-0"
+          className="border-border-soft bg-panel shadow-subtle rounded-card mt-6 min-w-0 border p-5 lg:sticky lg:top-6 lg:mt-0"
         >
           <div className="grid gap-6">
             <PropertyGroup title="属性">

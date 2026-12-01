@@ -31,7 +31,7 @@ const badgeVariants = cva(
 );
 
 const dotToneClasses: Partial<Record<BadgeVariant, string>> = {
-  brand: 'bg-brand-foreground',
+  brand: 'bg-brand',
   danger: 'bg-danger',
   info: 'bg-info',
   neutral: 'bg-fg-meta',

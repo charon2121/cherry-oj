@@ -24,7 +24,7 @@ function PropertyButton({
       type={type}
       data-slot="property-button"
       className={cn(
-        'font-body hover:bg-surface-hover focus-visible:outline-ring data-[popup-open]:bg-surface-hover duration-fast ease-standard inline-flex h-8 max-w-full min-w-0 items-center gap-2 rounded-lg px-2.5 text-sm transition-colors outline-none focus-visible:outline-1 disabled:cursor-default disabled:hover:bg-transparent motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0',
+        'font-body hover:bg-surface-hover focus-visible:outline-ring data-[popup-open]:bg-surface-hover duration-fast ease-standard rounded-field inline-flex h-8 max-w-full min-w-0 items-center gap-2 px-2.5 text-sm transition-colors outline-none focus-visible:outline-1 disabled:cursor-default disabled:hover:bg-transparent motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0',
         muted ? 'text-fg-meta hover:text-fg-2' : 'text-fg-2',
         className,
       )}

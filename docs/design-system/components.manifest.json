@@ -14,7 +14,7 @@
     "note": "视觉与交互参考由 Storybook 承担，直接渲染 apps/web/src/components/ui 下的真实生产组件。"
   },
   "globalRules": {
-    "defaultTheme": "pure-white",
+    "defaultTheme": "cherry-black",
     "themeBranching": "forbidden",
     "rawColors": "forbidden",
     "focus": "Use --ds-focus on :focus-visible with a 1px outline and -1px/0px offset so focus never shifts layout.",

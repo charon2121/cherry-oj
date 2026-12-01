@@ -110,7 +110,7 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
   `src/generated/design-system/themes.ts` 和首屏脚本 `public/generated/theme-init.js`。生成物禁止手改；
   使用 `npm run generate:design-system` 更新，使用 `npm run generate:design-system:check` 检查漂移。
 - HTML 先声明默认 `cherry-black` / dark color scheme，`theme-init.js` 在 React 启动前读取
-  `cherry-oj.theme`。缺失、空值、未知值或存储读取失败均回退 `cherry-black`。`pure-white` 在显式
+  `cherry-oj.theme`。缺失、空值、未知值或存储读取失败均回退 `cherry-black`。`cherry-white` 在显式
   设置后启用，主题选择独立于操作系统偏好。
 - `src/lib/theme` 是 resolver、DOM 属性、持久化、跨标签页同步和 React 消费 API 的唯一入口。
   `data-theme` 是选择真源，`data-color-scheme` 只由 manifest metadata 派生；用户端顶栏与管理端侧栏/移动顶栏
@@ -121,14 +121,14 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
   提交详情和管理表格等稳定模板开始，不从空白画布重新设计。
 - Submission 生命周期和 verdict 分开表达；verdict 映射必须穷尽 `contracts/verdict.json`，
   并同时使用 code、名称和稳定图标或形状，不能只靠颜色区分。
-- **Storybook + `@storybook/addon-a11y`**：共享组件在 `cherry-black` 和 `pure-white` 中覆盖 focus、
+- **Storybook + `@storybook/addon-a11y`**：共享组件在 `cherry-black` 和 `cherry-white` 中覆盖 focus、
   pressed、disabled、loading、error、320px 与长中文等状态，并作为组件测试、可访问性检查和后续视觉
   回归的入口。
 - 视觉参考见 Storybook（`cd apps/web && npm run storybook`），它渲染的是真实组件；前端架构与工程
   规则以本文为准。Storybook 不反向定义 token。
 
 > **产品边界：** 主题切换严格限定在 `themes.manifest.json` 已登记的正式主题（`cherry-black` 与
-> `pure-white`）之间循环切换，不提供“旧系统/新系统”开关或未登记的自定义配色。
+> `cherry-white`）之间循环切换，不提供“旧系统/新系统”开关或未登记的自定义配色。
 
 ### 2.5 测试与工程质量
 
