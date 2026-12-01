@@ -1,11 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserX } from 'lucide-react';
+import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogClose,
@@ -26,7 +27,8 @@ import { FormField } from '@/components/ui/field';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Cluster } from '@/components/ui/layout';
-import { CodeText, Heading, Text } from '@/components/ui/typography';
+import { ListPageTemplate } from '@/components/ui/page-templates';
+import { CodeText, Text } from '@/components/ui/typography';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
@@ -44,7 +46,7 @@ import {
 const PAGE_SIZE = 20;
 
 const columns =
-  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 sm:grid-cols-[minmax(0,1fr)_7.5rem_9rem_2.25rem]';
+  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_7.5rem_9rem_2.25rem]';
 
 function roleLabel(role: UserAccountData['role']) {
   return role === 'ADMIN' ? '管理员' : '用户';
@@ -359,19 +361,20 @@ export function AdminUsersPage({ page }: { page: number }) {
   ) : undefined;
 
   return (
-    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[74rem] min-w-0 py-6">
-      <div data-slot="toolbar" className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <Heading level={1} size="2xl">
-          账号
-        </Heading>
+    <ListPageTemplate
+      title="账号"
+      titleVisible
+      width="column"
+      className="sm:py-8"
+      titleAction={
         <CreateUserDialog
           creating={create.isPending}
           onCreate={async (username) => {
             await create.mutateAsync({ username });
           }}
         />
-      </div>
-
+      }
+    >
       {mutationError ? (
         <div className="mb-4">
           <ErrorNotice message={authErrorMessage(mutationError)} />
@@ -390,10 +393,10 @@ export function AdminUsersPage({ page }: { page: number }) {
       />
 
       {state ?? (
-        <div role="table" aria-label="账号" className="min-w-0 space-y-5">
+        <Card role="table" aria-label="账号" className="gap-0 p-0">
           <div
             role="row"
-            className={`${columns} text-fg-meta text-cap min-h-7 px-5 font-medium max-sm:hidden`}
+            className={`${columns} text-fg-muted text-cap min-h-11 font-medium max-lg:hidden`}
           >
             <span role="columnheader">用户名</span>
             <span role="columnheader">角色</span>
@@ -403,44 +406,51 @@ export function AdminUsersPage({ page }: { page: number }) {
             </span>
           </div>
           {groups.map((group) => (
-            <div
-              role="rowgroup"
-              key={group.key}
-              className="border-border bg-panel shadow-subtle rounded-card min-w-0 border p-2.5 sm:p-3"
-            >
-              <div role="row" className="flex min-h-10 min-w-0 items-center gap-2.5 px-3 pt-1 pb-2">
+            <div role="rowgroup" key={group.key} className="min-w-0">
+              <div
+                role="row"
+                className="bg-surface-subtle border-border-soft flex min-h-10 min-w-0 items-center gap-2 border-y px-4 sm:px-5"
+              >
                 <span role="cell" className="text-foreground font-heading text-sm">
                   {group.label}
                 </span>
-                <span aria-hidden="true" className="text-fg-meta text-sm tabular-nums">
+                <span aria-hidden="true" className="text-fg-muted text-cap tabular-nums">
                   {group.rows.length}
                 </span>
               </div>
-              <div className="space-y-0.5">
+              <div className="divide-border-soft divide-y">
                 {group.rows.map((user) => {
                   const isAdmin = user.role === 'ADMIN';
                   return (
                     <div
                       role="row"
                       key={user.id}
-                      className={`${columns} hover:bg-surface-hover duration-fast rounded-item min-h-12 px-3 py-2 transition-colors motion-reduce:transition-none`}
+                      className={`${columns} hover:bg-surface-hover duration-fast min-h-14 py-2.5 transition-colors motion-reduce:transition-none`}
                     >
-                      <span role="cell" className="min-w-0">
-                        <span className="text-foreground font-heading block text-sm wrap-anywhere">
-                          {user.username}
+                      <span role="cell" className="flex min-w-0 items-center gap-3">
+                        <span
+                          className="bg-surface-subtle text-fg-muted rounded-item grid size-8 shrink-0 place-items-center"
+                          aria-hidden="true"
+                        >
+                          <UserRound className="size-4" />
                         </span>
-                        <span className="text-fg-meta text-cap mt-0.5 flex flex-wrap items-center gap-1.5 sm:hidden">
-                          <span>{roleLabel(user.role)}</span>
-                          {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
+                        <span className="min-w-0">
+                          <span className="text-foreground font-heading block text-sm wrap-anywhere">
+                            {user.username}
+                          </span>
+                          <span className="text-fg-muted text-cap mt-0.5 flex flex-wrap items-center gap-1.5 lg:hidden">
+                            <span>{roleLabel(user.role)}</span>
+                            {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
+                          </span>
+                          <span className="sr-only">{group.label}</span>
                         </span>
-                        <span className="sr-only">{group.label}</span>
                       </span>
-                      <span role="cell" className="max-sm:hidden">
+                      <span role="cell" className="max-lg:hidden">
                         <Badge dot variant={isAdmin ? 'brand' : 'neutral'}>
                           {roleLabel(user.role)}
                         </Badge>
                       </span>
-                      <span role="cell" className="max-sm:hidden">
+                      <span role="cell" className="max-lg:hidden">
                         {user.passwordChangeRequired ? (
                           <Badge dot variant="warning">
                             待首次改密
@@ -461,7 +471,7 @@ export function AdminUsersPage({ page }: { page: number }) {
               </div>
             </div>
           ))}
-        </div>
+        </Card>
       )}
 
       {users.data && users.data.pagination.totalPages > 1 ? (
@@ -491,6 +501,6 @@ export function AdminUsersPage({ page }: { page: number }) {
           </Cluster>
         </nav>
       ) : null}
-    </div>
+    </ListPageTemplate>
   );
 }

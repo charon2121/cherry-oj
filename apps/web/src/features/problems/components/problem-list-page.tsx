@@ -455,8 +455,8 @@ export function ProblemListPage({ search, navigate }: Props) {
                       })
                     }
                     className={cn(
-                      'hover:bg-surface-hover focus-visible:outline-ring duration-fast rounded-item flex w-full cursor-pointer items-stretch gap-3 px-2.5 py-2.5 text-left transition-colors outline-none focus-visible:outline-1 motion-reduce:transition-none',
-                      selected && 'bg-surface-hover',
+                      'hover:bg-surface-translucent focus-visible:outline-ring duration-fast rounded-item flex w-full cursor-pointer items-stretch gap-3 px-2.5 py-2.5 text-left transition-colors outline-none focus-visible:outline-1 motion-reduce:transition-none',
+                      selected && 'bg-surface-translucent-hover',
                     )}
                   >
                     <span

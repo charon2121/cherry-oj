@@ -334,7 +334,7 @@ test('keeps the desktop admin sidebar fixed and scrolls only the main content', 
   const geometry = await page.evaluate(() => {
     const header = document.querySelector('header');
     const main = document.querySelector<HTMLElement>('#admin-main');
-    const firstPanel = main?.querySelector<HTMLElement>('[data-slot="toolbar"]');
+    const firstPanel = main?.querySelector('h1')?.parentElement;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
     if (
       header === null ||
@@ -357,7 +357,7 @@ test('keeps the desktop admin sidebar fixed and scrolls only the main content', 
     };
   });
 
-  expect(geometry.firstContentInset).toBe(24);
+  expect(geometry.firstContentInset).toBe(32);
   expect(geometry.mainScrollHeight).toBeGreaterThan(geometry.mainClientHeight);
   expect(geometry.mainScrollTop).toBeGreaterThan(0);
   expect(Math.abs(geometry.sidebarMovement)).toBeLessThanOrEqual(1);

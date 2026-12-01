@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Braces } from 'lucide-react';
+import { Braces, ChevronRight } from 'lucide-react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
 import { DataList, dataListRowLinkClasses } from '@/components/ui/data-list';
-import { Heading } from '@/components/ui/typography';
+import { ListPageTemplate } from '@/components/ui/page-templates';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
@@ -40,27 +40,39 @@ export function AdminLanguageListPage() {
     >
       {apiErrorMessage(languages.error, '请稍后重试。')}
     </AsyncState>
+  ) : items.length === 0 ? (
+    <AsyncState variant="empty" size="page" title="暂无语言">
+      {null}
+    </AsyncState>
   ) : undefined;
 
   return (
-    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[74rem] min-w-0 py-6 sm:py-8">
-      <div className="mb-6">
-        <Heading level={1} size="2xl">
-          语言
-        </Heading>
-      </div>
+    <ListPageTemplate width="column" title="语言" titleVisible className="sm:py-8" state={state}>
+      <DataList
+        caption="语言"
+        align="spread"
+        rows={items}
+        rowKey={(language) => language.id}
+        rowInteractive
+        renderRow={(language) => {
+          const updatedAt = (
+            <time
+              dateTime={language.updatedAt}
+              className="text-fg-meta font-mono text-xs tabular-nums"
+              title="更新日期"
+            >
+              {updatedAtFormat.format(new Date(language.updatedAt))}
+            </time>
+          );
 
-      {state ?? (
-        <DataList
-          caption="语言"
-          align="spread"
-          rows={items}
-          rowKey={(language) => language.id}
-          rowInteractive
-          renderRow={(language) => ({
-            leading: <Braces aria-hidden="true" className="text-fg-meta size-4" />,
+          return {
+            leading: (
+              <span className="bg-surface-subtle rounded-item grid size-8 place-items-center">
+                <Braces aria-hidden="true" className="text-fg-muted size-4" />
+              </span>
+            ),
             title: (
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <span className="flex min-w-0 flex-col gap-0.5">
                 <Link
                   to="/admin/languages/$languageId"
                   params={{ languageId: language.id }}
@@ -68,23 +80,21 @@ export function AdminLanguageListPage() {
                 >
                   {language.displayName}
                 </Link>
-                <span className="text-fg-meta font-mono text-xs" title={language.id}>
+                <span className="text-fg-meta truncate font-mono text-xs" title={language.id}>
                   {language.id}
                 </span>
               </span>
             ),
             trailing: (
-              <time
-                dateTime={language.updatedAt}
-                className="text-fg-meta font-mono text-xs tabular-nums"
-                title="更新日期"
-              >
-                {updatedAtFormat.format(new Date(language.updatedAt))}
-              </time>
+              <>
+                {updatedAt}
+                <ChevronRight aria-hidden="true" className="text-fg-meta size-4" />
+              </>
             ),
-          })}
-        />
-      )}
-    </div>
+            meta: updatedAt,
+          };
+        }}
+      />
+    </ListPageTemplate>
   );
 }

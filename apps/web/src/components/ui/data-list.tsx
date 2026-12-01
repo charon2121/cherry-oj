@@ -83,7 +83,7 @@ function DataListRow({
     <li
       data-slot="data-list-row"
       className={cn(
-        'hover:bg-surface-hover duration-fast ease-standard rounded-item flex min-h-12 min-w-0 items-center justify-between gap-4 py-2.5 transition-colors motion-reduce:transition-none',
+        'hover:bg-surface-translucent duration-fast ease-standard rounded-item flex min-h-12 min-w-0 items-center justify-between gap-4 py-2.5 transition-colors motion-reduce:transition-none',
         rowInnerPadding,
         interactive && 'relative',
       )}
