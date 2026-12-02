@@ -67,10 +67,10 @@ function editorTheme(height: string, bare: boolean): Extension {
     },
     // 嵌在代码块里时上方已有标题行，只留很小的上边距。
     '.cm-content': {
-      caretColor: 'var(--ds-focus)',
+      caretColor: 'var(--ds-fg-2)',
       paddingBlock: bare ? '0 var(--ds-space-3)' : 'var(--ds-space-3)',
     },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-focus)' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-fg-2)' },
     '.cm-selectionBackground, ::selection': {
       backgroundColor: 'var(--ds-selection-surface) !important',
       color: 'var(--ds-selection-foreground)',
@@ -115,6 +115,10 @@ function editorTheme(height: string, bare: boolean): Extension {
       backgroundColor: 'var(--ds-surface-subtle)',
       color: 'var(--ds-fg)',
       border: '1px solid var(--ds-border-strong)',
+    },
+    '.cm-textfield:focus-visible, .cm-button:focus-visible': {
+      outline: '1px solid var(--ds-focus)',
+      outlineOffset: '-1px',
     },
     '.cm-tooltip': {
       backgroundColor: 'var(--ds-surface-raised)',

@@ -431,6 +431,7 @@ export function renderDarkThemeCss(config) {
   const fgDisabled = oklchToHex(0.51, fgC, effectiveH);
   const borderSolid = neutralSurface(0.338);
   const borderStrong = ensureContrast(0.64, subtleC, effectiveH, neutralSurfaces, 3.1, 1).hex;
+  const focus = ensureContrast(0.565, subtleC, effectiveH, neutralSurfaces, 3.3, 1).hex;
   const lineTertiary = neutralSurface(0.282);
 
   const brand = buildBrandTokens(config, "dark", neutralSurfaces);
@@ -484,7 +485,7 @@ ${selector} {
   --ds-on-brand-soft: ${brand.onBrandSoft};
   --ds-link: var(--ds-brand-foreground);
   --ds-link-hover: var(--ds-brand-foreground-hover);
-  --ds-focus: var(--ds-fg-2);
+  --ds-focus: ${focus};
   --ds-selection-surface: var(--ds-brand-soft);
   --ds-selection-foreground: var(--ds-fg);
 
@@ -553,6 +554,7 @@ export function renderLightThemeCss(config) {
   const fgDisabled = oklchToHex(0.69, fgC, effectiveH);
   const borderSolid = oklchToHex(0.892, subtleC, effectiveH);
   const borderStrong = ensureContrast(0.545, subtleC, effectiveH, neutralSurfaces, 3.1, -1).hex;
+  const focus = ensureContrast(0.58, subtleC, effectiveH, neutralSurfaces, 3.3, -1).hex;
   const lineTertiary = oklchToHex(0.94, subtleC, effectiveH);
 
   const brand = buildBrandTokens(config, "light", neutralSurfaces);
@@ -606,7 +608,7 @@ ${selector} {
   --ds-on-brand-soft: ${brand.onBrandSoft};
   --ds-link: var(--ds-brand-foreground);
   --ds-link-hover: var(--ds-brand-foreground-hover);
-  --ds-focus: var(--ds-fg-2);
+  --ds-focus: ${focus};
   --ds-selection-surface: var(--ds-brand-soft);
   --ds-selection-foreground: var(--ds-fg);
 

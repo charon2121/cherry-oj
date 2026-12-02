@@ -94,10 +94,11 @@ export function CodeEditor({
       data-state={status}
       className={cn('bg-canvas relative flex h-full min-h-0 flex-col', className)}
     >
+      {/* Monaco 会填满宿主，焦点线在编辑区内容上方绘制。 */}
       <div
         ref={hostRef}
         data-slot="code-editor-host"
-        className="focus-within:outline-ring relative min-h-0 flex-1 overflow-hidden focus-within:outline-1 focus-within:outline-offset-0 forced-colors:focus-within:outline"
+        className="focus-within:after:outline-ring relative isolate min-h-0 flex-1 overflow-hidden after:pointer-events-none after:absolute after:inset-0 after:z-10 focus-within:after:outline-1 focus-within:after:outline-offset-[-1px]"
       />
       {status === 'loading' ? (
         <p

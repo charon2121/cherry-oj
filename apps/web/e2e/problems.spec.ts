@@ -96,7 +96,14 @@ test('anonymous URL filters restore and a real detail link stays safe at 320px',
   await expect(page.getByLabel('关键词')).toHaveValue('两数');
   // 难度筛选器已从原生 <select> 换成 Base UI Select：trigger 是 button，
   // 当前值读 trigger 的可见文本，不再是表单控件的 value。
-  await expect(page.getByRole('combobox', { name: '难度' })).toContainText('简单');
+  const difficulty = page.getByRole('combobox', { name: '难度' });
+  await expect(difficulty).toContainText('简单');
+  await difficulty.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(difficulty).toBeFocused();
+  await expect(difficulty).toHaveCSS('outline-style', 'solid');
+  await expect(difficulty).toHaveCSS('outline-width', '1px');
+  await expect(difficulty).toHaveCSS('outline-offset', '-1px');
   await expect(page.getByRole('link', { name: /两数之和/ })).toHaveAttribute(
     'href',
     '/problems/two-sum',

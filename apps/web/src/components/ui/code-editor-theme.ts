@@ -73,7 +73,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       'editor.background': background,
       'editorLineNumber.foreground': muted,
       'editorLineNumber.activeForeground': foreground,
-      'editorCursor.foreground': focus,
+      'editorCursor.foreground': color('--ds-fg-2', 'Highlight'),
       'editor.selectionBackground': selection,
       'editor.selectionForeground': selectedText,
       'editor.inactiveSelectionBackground': selection,

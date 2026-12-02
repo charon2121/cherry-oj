@@ -43,7 +43,7 @@
   --ds-on-brand-soft: #aa0038;
   --ds-link: var(--ds-brand-foreground);
   --ds-link-hover: var(--ds-brand-foreground-hover);
-  --ds-focus: var(--ds-fg-2);
+  --ds-focus: #797a7d;
   --ds-selection-surface: var(--ds-brand-soft);
   --ds-selection-foreground: var(--ds-fg);
 
