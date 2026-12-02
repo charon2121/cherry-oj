@@ -1,33 +1,97 @@
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from '@codemirror/autocomplete';
 import { cpp } from '@codemirror/lang-cpp';
 import { java } from '@codemirror/lang-java';
 import { markdown } from '@codemirror/lang-markdown';
 import { python } from '@codemirror/lang-python';
 import {
-  defaultHighlightStyle,
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
   HighlightStyle,
+  indentOnInput,
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
-import { EditorView, placeholder as placeholderExtension } from '@codemirror/view';
+import { closeSearchPanel, searchKeymap } from '@codemirror/search';
+import { Compartment, EditorState, type Extension, Prec, Transaction } from '@codemirror/state';
+import {
+  crosshairCursor,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightWhitespace,
+  keymap,
+  lineNumbers,
+  placeholder as placeholderExtension,
+  rectangularSelection,
+} from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import { basicSetup } from 'codemirror';
-import { type AriaAttributes, useEffect, useId, useRef } from 'react';
+import { basicSetup, minimalSetup } from 'codemirror';
+import {
+  type AriaAttributes,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+} from 'react';
 
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
+import { editorSearch } from './text-editor-search';
+
 type TextEditorLanguage = 'plain' | 'markdown' | 'cpp' | 'python' | 'java';
-type TextEditorSize = 'compact' | 'default' | 'code' | 'fill' | 'auto';
+type TextEditorSize = 'compact' | 'default' | 'code' | 'fill' | 'auto' | 'expanded';
 type TextEditorAppearance = 'boxed' | 'bare';
+type TextEditorMode = 'default' | 'sample' | 'code';
+
+type TextEditorHandle = Readonly<{
+  getContentElement: () => HTMLElement | null;
+  requestMeasure: () => void;
+}>;
 
 const editorHeights: Record<TextEditorSize, string> = {
   fill: '100%',
   compact: '12rem',
   default: '24rem',
   code: '22rem',
+  expanded: '68svh',
   // 随内容增高：至少两行，超过约 24 行后在编辑器内滚动。
   auto: 'auto',
+};
+
+const dismissSearch = Prec.high(
+  keymap.of([{ key: 'Escape', run: closeSearchPanel, stopPropagation: true }]),
+);
+
+const editorSetups: Record<TextEditorMode, Extension> = {
+  default: basicSetup,
+  sample: [minimalSetup, keymap.of(searchKeymap), editorSearch, dismissSearch],
+  // Keep document editing commands while leaving the find shortcut to the browser.
+  code: [
+    keymap.of(closeBracketsKeymap),
+    minimalSetup,
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightActiveLine(),
+    foldGutter(),
+    dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    indentOnInput(),
+    bracketMatching(),
+    closeBrackets(),
+    autocompletion(),
+    rectangularSelection(),
+    crosshairCursor(),
+    keymap.of([...foldKeymap, ...completionKeymap]),
+  ],
 };
 
 const syntaxTheme = syntaxHighlighting(
@@ -49,8 +113,9 @@ function languageExtension(language: TextEditorLanguage): Extension {
   return [];
 }
 
-function editorTheme(height: string, bare: boolean): Extension {
+function editorTheme(height: string, bare: boolean, mode: TextEditorMode): Extension {
   const auto = height === 'auto';
+  const sample = mode === 'sample';
   return EditorView.theme({
     '&': {
       height,
@@ -61,7 +126,10 @@ function editorTheme(height: string, bare: boolean): Extension {
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': {
       overflow: 'auto',
-      ...(auto ? { minHeight: '52px', maxHeight: '504px' } : {}),
+      ...(auto
+        ? { minHeight: '52px', maxHeight: mode === 'code' ? 'min(22rem, 45svh)' : '504px' }
+        : {}),
+      ...(auto && sample ? { flex: '1 1 auto', height: 'auto' } : {}),
       fontFamily: 'var(--ds-font-mono)',
       lineHeight: '20px',
     },
@@ -69,6 +137,7 @@ function editorTheme(height: string, bare: boolean): Extension {
     '.cm-content': {
       caretColor: 'var(--ds-fg-2)',
       paddingBlock: bare ? '0 var(--ds-space-3)' : 'var(--ds-space-3)',
+      ...(sample ? { alignSelf: 'stretch' } : {}),
     },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-fg-2)' },
     '.cm-selectionBackground, ::selection': {
@@ -89,16 +158,26 @@ function editorTheme(height: string, bare: boolean): Extension {
       border: 'none',
     },
     '.cm-lineNumbers .cm-gutterElement': { paddingInline: '16px 12px', minWidth: '2ch' },
-    // 短代码片段隐藏折叠箭头，减少干扰。
     '.cm-foldGutter': { display: 'none' },
-    // 嵌在代码块里时只是一块等宽文本：不要行号，不高亮当前行，左右与块的标题对齐。
-    ...(bare
+    // 样例沿标题对齐，源码使用行号定位。
+    ...(bare && mode !== 'code'
       ? {
           '.cm-gutters': { display: 'none' },
           '&.cm-focused .cm-activeLine': { backgroundColor: 'transparent' },
           '.cm-line': { paddingInline: '16px' },
         }
       : {}),
+    ...(sample
+      ? {
+          '.cm-searchMatch': { backgroundColor: 'var(--ds-warning-surface)' },
+          '.cm-searchMatch.cm-searchMatch-selected': {
+            backgroundColor: 'var(--ds-selection-surface)',
+            outline: '1px solid var(--ds-focus)',
+            outlineOffset: '-1px',
+          },
+        }
+      : {}),
+    '.cm-highlightSpace::before, .cm-highlightTab::before': { color: 'var(--ds-fg-muted)' },
     '.cm-panels': {
       backgroundColor: 'var(--ds-surface-raised)',
       color: 'var(--ds-fg)',
@@ -133,7 +212,11 @@ type TextEditorProps = Readonly<{
   value: string;
   onChange: (value: string) => void;
   language?: TextEditorLanguage;
+  mode?: TextEditorMode;
   size?: TextEditorSize;
+  wrap?: boolean;
+  showWhitespace?: boolean;
+  ref?: Ref<TextEditorHandle>;
   placeholder?: string;
   className?: string;
   id?: string;
@@ -152,7 +235,11 @@ function TextEditor({
   value,
   onChange,
   language = 'plain',
+  mode = 'default',
   size = 'default',
+  wrap = true,
+  showWhitespace = false,
+  ref,
   appearance = 'boxed',
   placeholder,
   className,
@@ -177,6 +264,19 @@ function TextEditor({
   const lastReportedValueRef = useRef(value);
   const settings = useRef(new Compartment());
   const { colorScheme } = useTheme();
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getContentElement() {
+        return viewRef.current?.contentDOM ?? null;
+      },
+      requestMeasure() {
+        viewRef.current?.requestMeasure();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     changeRef.current = onChange;
@@ -214,10 +314,7 @@ function TextEditor({
       parent: hostRef.current,
       doc: initialValueRef.current,
       extensions: [
-        basicSetup,
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         syntaxTheme,
-        EditorView.lineWrapping,
         EditorView.updateListener.of((update) => {
           if (
             update.docChanged &&
@@ -275,13 +372,16 @@ function TextEditor({
     if (disabled) attributes['aria-disabled'] = 'true';
 
     const extensions: Extension[] = [
+      editorSetups[mode],
       EditorView.contentAttributes.of(attributes),
       EditorState.readOnly.of(readOnly || disabled),
       EditorView.editable.of(!readOnly && !disabled),
       languageExtension(language),
       EditorView.darkTheme.of(colorScheme === 'dark'),
-      editorTheme(editorHeights[size], appearance === 'bare'),
+      editorTheme(editorHeights[size], appearance === 'bare', mode),
     ];
+    if (wrap) extensions.push(EditorView.lineWrapping);
+    if (showWhitespace) extensions.push(highlightWhitespace());
     if (placeholder) extensions.push(placeholderExtension(placeholder));
     view.dispatch({ effects: settings.current.reconfigure(extensions) });
   }, [
@@ -293,10 +393,13 @@ function TextEditor({
     contentId,
     disabled,
     language,
+    mode,
     placeholder,
     readOnly,
     required,
+    showWhitespace,
     size,
+    wrap,
   ]);
 
   useEffect(() => {
@@ -306,12 +409,15 @@ function TextEditor({
     if (currentValue === value) return;
     applyingExternalValue.current = true;
     try {
-      view.dispatch({ changes: { from: 0, to: currentValue.length, insert: value } });
+      view.dispatch({
+        changes: { from: 0, to: currentValue.length, insert: value },
+        ...(mode === 'default' ? {} : { annotations: Transaction.addToHistory.of(false) }),
+      });
       lastReportedValueRef.current = value;
     } finally {
       applyingExternalValue.current = false;
     }
-  }, [value]);
+  }, [mode, value]);
 
   return (
     <div
@@ -332,6 +438,7 @@ function TextEditor({
 export {
   TextEditor,
   type TextEditorAppearance,
+  type TextEditorHandle,
   type TextEditorLanguage,
   type TextEditorProps,
   type TextEditorSize,

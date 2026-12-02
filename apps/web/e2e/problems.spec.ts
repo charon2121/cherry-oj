@@ -15,6 +15,12 @@ async function success(route: Route, data: object, meta: object = {}) {
   });
 }
 
+async function codeMirrorModifier(page: Page) {
+  return page.evaluate(() =>
+    /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'Meta' : 'Control',
+  );
+}
+
 // 建题对话框的语言选项来自管理端语言接口；有两门语言，才能测出"必须明确选择、不默认取第一项"。
 const platformLanguages = [
   {
@@ -704,6 +710,49 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   ).toBeInViewport();
   await expect(page).not.toHaveURL(/panel=publish/);
   await page.setViewportSize({ width: 1280, height: 720 });
+
+  await test.step('edit the selected source in a modal and keep undo across closing and theme changes', async () => {
+    const section = languageConfig.getByRole('region', { name: '起始代码', exact: true });
+    const source = section.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+    const expand = section.getByRole('button', { name: '放大编辑' });
+    await expect(expand).toHaveText('');
+    await expect(section.getByRole('button', { name: '自动换行' })).toHaveText('');
+    await expect(section.getByRole('button', { name: '查找', exact: true })).toHaveCount(0);
+    await expect(section.getByText('1', { exact: true })).toBeVisible();
+    await source.press('Home');
+    await source.press('Shift+End');
+
+    const initialHeight = await source.evaluate((editor) => editor.clientHeight);
+    await expand.press('Enter');
+    const editorModal = page.getByRole('dialog', { name: 'C++ 起始代码', exact: true });
+    const expandedSource = editorModal.getByRole('textbox', {
+      name: 'C++ 起始代码',
+      exact: true,
+    });
+    await expect(expandedSource).toBeFocused();
+    await expect
+      .poll(() => expandedSource.evaluate((editor) => editor.clientHeight))
+      .toBeGreaterThan(initialHeight);
+
+    await page.keyboard.insertText('class Solution { int value; };');
+    await expect(expandedSource).toHaveText('class Solution { int value; };');
+    const modifier = await codeMirrorModifier(page);
+    await expandedSource.press(`${modifier}+f`);
+    await expect(editorModal.getByRole('textbox', { name: /查找内容|^Find$/ })).toHaveCount(0);
+    await editorModal.getByRole('button', { name: '关闭编辑器' }).click();
+    await expect(editorModal).toBeHidden();
+    await expect(expand).toBeFocused();
+    await expect(source).toHaveText('class Solution { int value; };');
+
+    const previousScheme = await page.locator('html').getAttribute('data-color-scheme');
+    await page.getByRole('button', { name: /^切换到/ }).click();
+    await expect
+      .poll(() => page.locator('html').getAttribute('data-color-scheme'))
+      .not.toBe(previousScheme);
+    await source.press(`${modifier}+z`);
+    await expect(source).toHaveText('class Solution {};');
+  });
+
   const driverSection = page.getByRole('region', { name: '驱动代码' });
   await expect(driverSection).toBeVisible();
   // 前缀代码只读展示，写驱动代码时能看到用户文件里已有哪些库。
@@ -731,6 +780,7 @@ test('a published problem keeps its manual save reachable without widening a 320
   page,
 }) => {
   const timestamp = '2026-10-19T01:00:00Z';
+  const firstSampleInput = ' 1\t2  \n\n';
   await page.route('**/api/auth/session', (route) =>
     success(route, {
       authenticated: true,
@@ -761,8 +811,14 @@ test('a published problem keeps its manual save reachable without widening a 320
       hintMarkdown: null,
       difficulty: 'EASY',
       tags: [],
-      samples: [{ ordinal: 1, input: '1 2', output: '3', explanationMarkdown: null }],
-      allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: '', judgeTemplate: null }],
+      samples: [
+        { ordinal: 1, input: firstSampleInput, output: '3', explanationMarkdown: null },
+        { ordinal: 2, input: '4 5', output: '9', explanationMarkdown: null },
+      ],
+      allowedLanguages: [
+        { id: 'cpp', displayName: 'C++', starterCode: 'int cppStarter;', judgeTemplate: null },
+        { id: 'c', displayName: 'C', starterCode: 'int cStarter;', judgeTemplate: null },
+      ],
       testData: null,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -785,6 +841,67 @@ test('a published problem keeps its manual save reachable without widening a 320
     .toBeLessThanOrEqual(1);
   const box = await save.boundingBox();
   expect(box && box.x + box.width).toBeLessThanOrEqual(320);
+
+  const modifier = await codeMirrorModifier(page);
+  await test.step('copy literal sample text and undo with the sample after moving it', async () => {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const firstSample = page.getByRole('region', { name: '样例 1', exact: true });
+    const secondSample = page.getByRole('region', { name: '样例 2', exact: true });
+    const firstInput = firstSample.getByRole('textbox', { name: '样例 1输入', exact: true });
+    const expandInput = firstSample.getByRole('button', { name: '放大编辑' }).first();
+    await expandInput.click();
+    const sampleModal = page.getByRole('dialog', { name: '样例 1输入', exact: true });
+    const expandedInput = sampleModal.getByRole('textbox', { name: '样例 1输入', exact: true });
+    await expect(sampleModal).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => (await sampleModal.boundingBox())?.height ?? 0)
+      .toBeGreaterThan(440);
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+      .toBeLessThanOrEqual(1);
+    await expandedInput.press(`${modifier}+Home`);
+    await page.keyboard.type('(');
+    await sampleModal.getByRole('button', { name: '关闭编辑器' }).click();
+    await expect(sampleModal).toBeHidden();
+
+    const whitespace = firstSample.getByRole('button', { name: '显示空白字符' }).first();
+    await whitespace.click();
+    await expect(whitespace).toHaveAttribute('aria-pressed', 'true');
+    await firstSample.getByRole('button', { name: '复制输入' }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(`(${firstSampleInput}`);
+    await firstSample.getByRole('button', { name: '复制输出' }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('3');
+
+    await firstSample.getByRole('button', { name: '下移样例 1' }).click();
+    await expect(firstInput).toHaveText('4 5');
+    const movedInput = secondSample.getByRole('textbox', { name: '样例 2输入', exact: true });
+    await expect(movedInput).toContainText('(');
+    await movedInput.press(`${modifier}+z`);
+    await secondSample.getByRole('button', { name: '复制输入' }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(firstSampleInput);
+    await expect(firstInput).toHaveText('4 5');
+  });
+
+  await test.step('keep undo from modifying a different language', async () => {
+    const cppSource = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+    await cppSource.press('End');
+    await page.keyboard.insertText(' // draft');
+    await expect(cppSource).toHaveText('int cppStarter; // draft');
+
+    const language = page.getByRole('combobox', { name: '编辑语言' });
+    await language.click();
+    await page.getByRole('option', { name: 'C', exact: true }).click();
+    const cSource = page.getByRole('textbox', { name: 'C 起始代码', exact: true });
+    await cSource.press(`${modifier}+z`);
+    await expect(cSource).toHaveText('int cStarter;');
+    await language.click();
+    await page.getByRole('option', { name: 'C++', exact: true }).click();
+    await expect(cppSource).toHaveText('int cppStarter; // draft');
+  });
 });
 
 test('authoring review at 320px requires explicit confirmation before applying a fingerprint', async ({

@@ -311,10 +311,36 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
     .toEqual(['cpp', 'c']);
   await expect(page.getByRole('status').filter({ hasText: '语言配置已保存' })).toBeVisible();
   await expect(page.getByText('推导', { exact: true })).toBeVisible();
+
+  await choose(page, '编辑语言', 'C++');
+  const cppEditor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+  const modifier = await page.evaluate(() => (/Mac/.test(navigator.platform) ? 'Meta' : 'Control'));
+  await cppEditor.press(`${modifier}+z`);
+  await expect(cppEditor).toHaveText(cpp.starterCode);
+  await choose(page, '编辑语言', 'C');
+  await expect(page.getByRole('textbox', { name: 'C 起始代码', exact: true })).toHaveText(
+    c.starterCode,
+  );
+
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
   await choose(page, '标定语言', 'C');
   await choose(page, '标定方式', '覆盖标定');
-  await page.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true }).fill(c.starterCode);
+  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
+  const referenceEditor = calibration.getByRole('textbox', {
+    name: 'C 参考程序编辑器',
+    exact: true,
+  });
+  const expandReference = calibration.getByRole('button', { name: '放大编辑' });
+  await expandReference.click();
+  const referenceModal = page.getByRole('dialog', { name: 'C 参考程序编辑器', exact: true });
+  await referenceModal
+    .getByRole('textbox', { name: 'C 参考程序编辑器', exact: true })
+    .fill(c.starterCode);
+  await page.keyboard.press('Escape');
+  await expect(referenceModal).toBeHidden();
+  await expect(calibration).toBeVisible();
+  await expect(expandReference).toBeFocused();
+  await expect(referenceEditor).toHaveText(c.starterCode);
   await page.getByRole('button', { name: '运行参考程序标定', exact: true }).click();
   await expect.poll(() => state.calibration).toMatchObject({ languageId: 'c', kind: 'OVERRIDE' });
   await expect(page.getByRole('status').filter({ hasText: '标定状态' })).toContainText('VALID');

@@ -243,6 +243,8 @@ export function ProblemLanguagesEditor({
           <section aria-label="起始代码" className="grid min-w-0 gap-2">
             <h3 className="text-fg-2 text-sm">起始代码</h3>
             <CodeBlockEditor
+              key={current.id}
+              mode="code"
               language={editorSyntax(current.id)}
               value={current.starterCode}
               readOnly={!editable}
@@ -293,6 +295,8 @@ export function ProblemLanguagesEditor({
                   </div>
                 ) : null}
                 <CodeBlockEditor
+                  key={current.id}
+                  mode="code"
                   language={editorSyntax(current.id)}
                   value={current.judgeTemplate ?? ''}
                   readOnly={!editable}

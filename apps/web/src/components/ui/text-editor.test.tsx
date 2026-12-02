@@ -8,6 +8,16 @@ import { ThemeProvider } from '@/lib/theme';
 import { FormField } from './field';
 import { TextEditor } from './text-editor';
 
+function pressEditorShortcut(editor: HTMLElement, key: 'f' | 'z') {
+  const isMac = /Mac/.test(navigator.platform);
+  return fireEvent.keyDown(editor, {
+    key,
+    code: `Key${key.toUpperCase()}`,
+    ctrlKey: !isMac,
+    metaKey: isMac,
+  });
+}
+
 function renderEditor(onChange = vi.fn()) {
   render(
     <ThemeProvider>
@@ -180,17 +190,103 @@ describe('TextEditor', () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <ThemeProvider>
-        <TextEditor value="初始内容" onChange={onChange} aria-label="受控编辑器" />
+        <TextEditor value="初始内容" onChange={onChange} mode="code" aria-label="受控编辑器" />
       </ThemeProvider>,
     );
 
     rerender(
       <ThemeProvider>
-        <TextEditor value="服务端最新内容" onChange={onChange} aria-label="受控编辑器" />
+        <TextEditor
+          value="服务端最新内容"
+          onChange={onChange}
+          mode="code"
+          aria-label="受控编辑器"
+        />
       </ThemeProvider>,
     );
 
     expect(screen.getByRole('textbox', { name: '受控编辑器' })).toHaveTextContent('服务端最新内容');
+    pressEditorShortcut(screen.getByRole('textbox', { name: '受控编辑器' }), 'z');
+    expect(screen.getByRole('textbox', { name: '受控编辑器' })).toHaveTextContent('服务端最新内容');
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('retains the selection and undo history while changing the code editor view', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ThemeProvider>
+        <TextEditor value="return;" onChange={onChange} mode="code" aria-label="驱动代码" />
+      </ThemeProvider>,
+    );
+    const editor = screen.getByRole('textbox', { name: '驱动代码' });
+    const view = EditorView.findFromDOM(editor);
+    if (!view) throw new Error('CodeMirror view was not mounted');
+    act(() => {
+      view.dispatch({ changes: { from: 6, insert: ' 0' }, selection: { anchor: 8 } });
+    });
+
+    rerender(
+      <ThemeProvider>
+        <TextEditor
+          value="return 0;"
+          onChange={onChange}
+          mode="code"
+          size="expanded"
+          wrap={false}
+          aria-label="驱动代码"
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByRole('textbox', { name: '驱动代码' })).toBe(editor);
+    expect(view.state.selection.main.head).toBe(8);
+    pressEditorShortcut(editor, 'z');
+    expect(onChange).toHaveBeenLastCalledWith('return;');
+  });
+
+  it('leaves the find shortcut to the browser in code mode', () => {
+    render(
+      <ThemeProvider>
+        <TextEditor value="return 0;" onChange={vi.fn()} mode="code" aria-label="起始代码" />
+      </ThemeProvider>,
+    );
+    const editor = screen.getByRole('textbox', { name: '起始代码' });
+    expect(pressEditorShortcut(editor, 'f')).toBe(true);
+    expect(screen.queryByRole('textbox', { name: '查找内容' })).not.toBeInTheDocument();
+  });
+
+  it('searches selected sample text and restores focus when closing the panel', () => {
+    render(
+      <ThemeProvider>
+        <TextEditor
+          value={'入口\n另一个入口'}
+          onChange={vi.fn()}
+          mode="sample"
+          aria-label="样例输入"
+        />
+      </ThemeProvider>,
+    );
+    const editor = screen.getByRole('textbox', { name: '样例输入' });
+    const view = EditorView.findFromDOM(editor);
+    if (!view) throw new Error('CodeMirror view was not mounted');
+    act(() => view.dispatch({ selection: { anchor: 0, head: 2 } }));
+    pressEditorShortcut(editor, 'f');
+
+    const query = screen.getByRole('textbox', { name: '查找内容' });
+    expect(query).toHaveFocus();
+    expect(query).toHaveValue('入口');
+    expect(screen.queryByRole('textbox', { name: '替换为' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(query, { key: 'Enter', code: 'Enter' });
+    expect(view.state.selection.main.from).toBe(6);
+    fireEvent.keyDown(query, { key: 'Enter', code: 'Enter', shiftKey: true });
+    expect(view.state.selection.main.from).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '显示替换' }));
+    const replacement = screen.getByRole('textbox', { name: '替换为' });
+    expect(replacement).toHaveFocus();
+    fireEvent.keyDown(replacement, { key: 'Escape', code: 'Escape' });
+    expect(query).not.toBeInTheDocument();
+    expect(editor).toHaveFocus();
   });
 });

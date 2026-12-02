@@ -94,6 +94,8 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
         </div>
 
         <CodeBlockEditor
+          key={language.id}
+          mode="code"
           language={editorSyntax(language.id)}
           value={draft}
           readOnly={save.isPending}

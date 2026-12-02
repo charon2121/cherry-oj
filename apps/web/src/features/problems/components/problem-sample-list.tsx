@@ -6,17 +6,19 @@ import { CodeBlockEditor } from '@/components/ui/code-block-editor';
 import { IconButton } from '@/components/ui/icon-button';
 import { RichMarkdownEditor } from '@/components/ui/rich-markdown-editor';
 
-export type EditableProblemSample = {
+type ProblemSampleContent = {
   input: string;
   output: string;
   explanationMarkdown: string;
 };
 
-const emptySample = (): EditableProblemSample => ({
+export type EditableProblemSample = ProblemSampleContent & { editorId: number };
+
+const emptySample: ProblemSampleContent = {
   input: '',
   output: '',
   explanationMarkdown: '',
-});
+};
 
 // 样例长得像题面里的代码块，输入、输出左右并排，直接在块里打字；没有表单标签和必填报错，
 // 空着的样例由公开检查指出。
@@ -24,42 +26,55 @@ const emptySample = (): EditableProblemSample => ({
 export function ProblemSampleList({
   value,
   onChange,
+  allocateEditorId,
   disabled = false,
 }: {
   value: EditableProblemSample[];
-  onChange: (value: EditableProblemSample[]) => void;
+  onChange: (update: (value: EditableProblemSample[]) => EditableProblemSample[]) => void;
+  allocateEditorId: () => number;
   disabled?: boolean;
 }) {
-  const update = (index: number, next: Partial<EditableProblemSample>) =>
-    onChange(
-      value.map((sample, sampleIndex) => (sampleIndex === index ? { ...sample, ...next } : sample)),
+  const update = (editorId: number, next: Partial<ProblemSampleContent>) =>
+    onChange((samples) =>
+      samples.map((sample) => (sample.editorId === editorId ? { ...sample, ...next } : sample)),
     );
-  const move = (index: number, offset: -1 | 1) => {
-    const target = index + offset;
-    const current = value[index];
-    const adjacent = value[target];
-    if (!current || !adjacent) return;
-    const next = [...value];
-    next[index] = adjacent;
-    next[target] = current;
-    onChange(next);
+  const move = (editorId: number, offset: -1 | 1) =>
+    onChange((samples) => {
+      const index = samples.findIndex((sample) => sample.editorId === editorId);
+      const target = index + offset;
+      const current = samples[index];
+      const adjacent = samples[target];
+      if (!current || !adjacent) return samples;
+      const next = [...samples];
+      next[index] = adjacent;
+      next[target] = current;
+      return next;
+    });
+  const duplicate = (sourceId: number) => {
+    const editorId = allocateEditorId();
+    onChange((samples) => {
+      const index = samples.findIndex((sample) => sample.editorId === sourceId);
+      const source = samples[index];
+      if (!source) return samples;
+      return [...samples.slice(0, index + 1), { ...source, editorId }, ...samples.slice(index + 1)];
+    });
   };
 
   return (
     <div className="grid gap-6">
       {value.map((sample, index) => (
         <SampleBlock
-          key={index}
+          key={sample.editorId}
           index={index}
           count={value.length}
           sample={sample}
           disabled={disabled}
-          onChange={(next) => update(index, next)}
-          onMove={(offset) => move(index, offset)}
-          onDuplicate={() =>
-            onChange([...value.slice(0, index + 1), { ...sample }, ...value.slice(index + 1)])
+          onChange={(next) => update(sample.editorId, next)}
+          onMove={(offset) => move(sample.editorId, offset)}
+          onDuplicate={() => duplicate(sample.editorId)}
+          onRemove={() =>
+            onChange((samples) => samples.filter((current) => current.editorId !== sample.editorId))
           }
-          onRemove={() => onChange(value.filter((_, sampleIndex) => sampleIndex !== index))}
         />
       ))}
       {disabled ? null : (
@@ -67,7 +82,10 @@ export function ProblemSampleList({
           variant="ghost"
           size="sm"
           className="text-fg-meta justify-self-start"
-          onClick={() => onChange([...value, emptySample()])}
+          onClick={() => {
+            const sample = { ...emptySample, editorId: allocateEditorId() };
+            onChange((samples) => [...samples, sample]);
+          }}
         >
           <Plus aria-hidden="true" />
           添加样例
@@ -91,7 +109,7 @@ function SampleBlock({
   count: number;
   sample: EditableProblemSample;
   disabled: boolean;
-  onChange: (next: Partial<EditableProblemSample>) => void;
+  onChange: (next: Partial<ProblemSampleContent>) => void;
   onMove: (offset: -1 | 1) => void;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -122,7 +140,7 @@ function SampleBlock({
             >
               <ArrowDown className="size-3.5" aria-hidden="true" />
             </IconButton>
-            <IconButton size="sm" label={`复制${label}`} onClick={onDuplicate}>
+            <IconButton size="sm" label={`将${label}复制为新样例`} onClick={onDuplicate}>
               <Copy className="size-3.5" aria-hidden="true" />
             </IconButton>
             <IconButton size="sm" label={`删除${label}`} onClick={onRemove}>
@@ -132,16 +150,19 @@ function SampleBlock({
         )}
       </div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        {/* 两块并排时等高（网格默认拉伸），内容各自从顶部开始；点在短的那块下方空白也能进入编辑。 */}
         <CodeBlockEditor
+          mode="sample"
           caption="输入"
+          copyLabel="复制输入"
           aria-label={`${label}输入`}
           value={sample.input}
           readOnly={disabled}
           onChange={(input) => onChange({ input })}
         />
         <CodeBlockEditor
+          mode="sample"
           caption="输出"
+          copyLabel="复制输出"
           aria-label={`${label}输出`}
           value={sample.output}
           readOnly={disabled}

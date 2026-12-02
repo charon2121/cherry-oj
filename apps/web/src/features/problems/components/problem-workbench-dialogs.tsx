@@ -3,6 +3,7 @@ import { type DragEvent, type ReactNode, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
+import { CodeBlockEditor } from '@/components/ui/code-block-editor';
 import {
   Dialog,
   DialogClose,
@@ -14,7 +15,6 @@ import {
 } from '@/components/ui/dialog';
 import { InlineNotice } from '@/components/ui/inline-notice';
 import { Input } from '@/components/ui/input';
-import { TextEditor } from '@/components/ui/text-editor';
 import { Text } from '@/components/ui/typography';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
@@ -302,7 +302,9 @@ export function CalibrationDialog({
             </div>
             <div className="grid min-w-0 gap-2">
               <Text size="sm">{referenceLabel}</Text>
-              <TextEditor
+              <CodeBlockEditor
+                key={languageId}
+                mode="code"
                 language={editorSyntax(languageId)}
                 size="compact"
                 value={referenceSource}

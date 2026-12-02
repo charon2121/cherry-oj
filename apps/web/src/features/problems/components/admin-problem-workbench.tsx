@@ -147,7 +147,14 @@ export function AdminProblemWorkbench({
     );
   }
 
-  return <WorkbenchEditor problem={problem.data} panel={panel} onPanelChange={onPanelChange} />;
+  return (
+    <WorkbenchEditor
+      key={problem.data.id}
+      problem={problem.data}
+      panel={panel}
+      onPanelChange={onPanelChange}
+    />
+  );
 }
 
 // 题目编辑工作台：左侧文档卡片承载标题、题面、输入输出说明、样例与多语言起始代码，
@@ -202,6 +209,7 @@ function WorkbenchEditor({
     setLanguagesDirty,
     setLanguageSaving,
     blocker,
+    allocateSampleEditorId,
     markChanged,
     reloadLatest,
     copyLocalDraft,
@@ -219,6 +227,7 @@ function WorkbenchEditor({
     form.setFieldValue(
       'samples',
       proposal.samples.map((sample) => ({
+        editorId: allocateSampleEditorId(),
         input: sample.input,
         output: sample.output,
         explanationMarkdown: sample.explanationMarkdown ?? '',
@@ -498,9 +507,10 @@ function WorkbenchEditor({
                 {(field) => (
                   <ProblemSampleList
                     value={field.state.value}
+                    allocateEditorId={allocateSampleEditorId}
                     disabled={!editable}
-                    onChange={(value) => {
-                      field.handleChange(value);
+                    onChange={(update) => {
+                      field.handleChange(update);
                       markChanged();
                     }}
                   />

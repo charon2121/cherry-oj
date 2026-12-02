@@ -32,7 +32,10 @@ type SaveSubmission = {
 // 停止输入后的防抖自动保存延迟，避免每次击键都触发保存请求。
 const AUTOSAVE_DELAY_MS = 800;
 
-function toFormValues(problem: AdminProblem): WorkbenchValues {
+function toFormValues(
+  problem: AdminProblem,
+  sampleEditorId: (index: number) => number = (index) => index + 1,
+): WorkbenchValues {
   const language = problem.allowedLanguages[0];
   if (!language) throw new Error('题目语言配置为空。');
   return {
@@ -44,7 +47,8 @@ function toFormValues(problem: AdminProblem): WorkbenchValues {
     hintMarkdown: problem.hintMarkdown ?? '',
     difficulty: problem.difficulty,
     tags: problem.tags,
-    samples: problem.samples.map((sample) => ({
+    samples: problem.samples.map((sample, index) => ({
+      editorId: sampleEditorId(index),
       input: sample.input,
       output: sample.output,
       explanationMarkdown: sample.explanationMarkdown ?? '',
@@ -64,7 +68,18 @@ function toProblemSamples(samples: EditableProblemSample[]): ProblemSample[] {
 }
 
 function sameWorkbenchValues(left: WorkbenchValues, right: WorkbenchValues): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  return JSON.stringify(workbenchContent(left)) === JSON.stringify(workbenchContent(right));
+}
+
+function workbenchContent(value: WorkbenchValues) {
+  return {
+    ...value,
+    samples: value.samples.map(({ input, output, explanationMarkdown }) => ({
+      input,
+      output,
+      explanationMarkdown,
+    })),
+  };
 }
 
 function cloneWorkbenchValues(value: WorkbenchValues): WorkbenchValues {
@@ -89,6 +104,9 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
 
   // 表单初值只来自打开页面或主动加载最新版本。普通响应会规范化部分字段，写回会打断输入。
   const [defaultValues, setDefaultValues] = useState(() => toFormValues(problem));
+  // 一个样例的输入历史跟着它移动。重新从服务端导入时，每个样例获得新的编辑身份。
+  const nextSampleEditorId = useRef(defaultValues.samples.length + 1);
+  const allocateSampleEditorId = () => nextSampleEditorId.current++;
   // 最近一次成功保存的内容；"有没有未保存修改"就是当前内容是否与它不同。
   const [savedValues, setSavedValues] = useState(defaultValues);
   const form = useForm({
@@ -205,7 +223,7 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
   const reloadLatest = async () => {
     const latest = await getAdminProblem(problem.id);
     queryClient.setQueryData(problemKeys.adminProblem(problem.id), latest);
-    const latestValues = toFormValues(latest);
+    const latestValues = toFormValues(latest, allocateSampleEditorId);
     // reset 也会清除 touched，后续渲染必须提供相同的新初值。
     setDefaultValues(latestValues);
     form.reset(latestValues);
@@ -214,7 +232,7 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
   };
 
   const copyLocalDraft = async () => {
-    await navigator.clipboard.writeText(JSON.stringify(formValues, null, 2));
+    await navigator.clipboard.writeText(JSON.stringify(workbenchContent(formValues), null, 2));
   };
 
   return {
@@ -236,6 +254,7 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
     setLanguagesDirty,
     setLanguageSaving,
     blocker,
+    allocateSampleEditorId,
     markChanged,
     reloadLatest,
     copyLocalDraft,

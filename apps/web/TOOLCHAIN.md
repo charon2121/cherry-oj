@@ -54,11 +54,12 @@ Vite 整合 Router、React、Tailwind 并生成 dist/
 
 ### `codemirror`、`@codemirror/*` 与 `@lezer/highlight`
 
-为后台的 C/C++、Python、Java 起始代码与参考程序和用户端的自测输入提供搜索、撤销、行号、语法高亮与可访问的编辑区域。
+为后台的起始代码、参考程序、样例和用户端的自测输入提供可访问的编辑区域。代码编辑支持行号、撤销和语法高亮。
 项目直接使用 CodeMirror 6 官方模块，并维护一层很薄的 React 受控适配和语义 token 主题；不 fork
 编辑器内核，也不依赖第三方 React wrapper 或运行时 CDN。参考源码不得写入 Query、URL 或 storage。
 
-`@codemirror/state` 管编辑状态与可重配置扩展，`@codemirror/view` 管浏览器视图，`language`、
+`@codemirror/state` 管编辑状态与可重配置扩展，`@codemirror/view` 管浏览器视图，`@codemirror/autocomplete`
+为代码编辑器提供自动配对和补全，`@codemirror/search` 为样例提供查找与替换命令。`language`、
 `lang-markdown`、`lang-cpp`、`lang-python`、`lang-java` 和 `@lezer/highlight` 只提供当前实际使用的语言能力。
 Python 与 Java 语法使用官方 CodeMirror 模块，为管理端与触控编辑器提供高亮和四空格缩进，随本地构建分发，不提供运行环境。
 手机触控端的题目编码区
