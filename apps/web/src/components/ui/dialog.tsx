@@ -56,6 +56,7 @@ function DialogViewport({
 type DialogContentProps = Omit<DialogPrimitive.Popup.Props, 'className'> &
   ClassNameProp & {
     closeLabel?: string;
+    showCloseButton?: boolean;
     size?: DialogSize;
   };
 
@@ -63,6 +64,7 @@ function DialogContent({
   children,
   className,
   closeLabel = '关闭对话框',
+  showCloseButton = true,
   size = 'md',
   ...props
 }: DialogContentProps) {
@@ -80,13 +82,15 @@ function DialogContent({
           {...props}
         >
           {children}
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            className="text-fg-2 hover:bg-surface-hover hover:text-foreground focus-visible:outline-ring duration-fast ease-standard disabled:text-fg-disabled rounded-field absolute top-3.5 right-3.5 inline-flex size-8 items-center justify-center transition-colors focus-visible:outline-1 focus-visible:outline-offset-0 disabled:pointer-events-none disabled:cursor-not-allowed motion-reduce:transition-none"
-            aria-label={closeLabel}
-          >
-            <X className="size-4" aria-hidden="true" />
-          </DialogPrimitive.Close>
+          {showCloseButton ? (
+            <DialogPrimitive.Close
+              data-slot="dialog-close"
+              className="text-fg-2 hover:bg-surface-hover hover:text-foreground focus-visible:outline-ring duration-fast ease-standard disabled:text-fg-disabled rounded-field absolute top-3.5 right-3.5 inline-flex size-8 items-center justify-center transition-colors focus-visible:outline-1 focus-visible:outline-offset-0 disabled:pointer-events-none disabled:cursor-not-allowed motion-reduce:transition-none"
+              aria-label={closeLabel}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </DialogPrimitive.Close>
+          ) : null}
         </DialogPrimitive.Popup>
       </DialogViewport>
     </DialogPortal>

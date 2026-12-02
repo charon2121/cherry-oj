@@ -1,11 +1,18 @@
-import { Maximize2, Space, WrapText } from 'lucide-react';
+import { Maximize2, Space, WrapText, X } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
 
 import { CopyIconButton } from './copy-button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from './dialog';
 import { IconButton } from './icon-button';
 import { TextEditor, type TextEditorHandle, type TextEditorLanguage } from './text-editor';
 
@@ -17,6 +24,7 @@ type CodeBlockEditorProps = Readonly<{
   value: string;
   onChange: (value: string) => void;
   'aria-label': string;
+  dialogTitle?: string;
   language?: TextEditorLanguage;
   readOnly?: boolean;
   placeholder?: string;
@@ -34,6 +42,7 @@ function CodeBlockEditor({
   value,
   onChange,
   'aria-label': ariaLabel,
+  dialogTitle = ariaLabel,
   language = 'plain',
   readOnly = false,
   placeholder,
@@ -41,11 +50,11 @@ function CodeBlockEditor({
 }: CodeBlockEditorProps) {
   const editorRef = useRef<TextEditorHandle>(null);
   const inlineSlot = useRef<HTMLDivElement>(null);
-  const dialogScroll = useRef({ top: 0, left: 0 });
+  const restoreEditorScroll = useRef<(() => void) | undefined>(undefined);
   // 移动同一挂载点，让对话框内外共享原编辑器的选区、输入状态与撤销历史。
   const [editorHost] = useState(() => {
     const host = document.createElement('div');
-    host.className = 'flex min-w-0 flex-1 flex-col';
+    host.className = 'flex min-h-0 min-w-0 flex-1 flex-col';
     return host;
   });
   const [inDialog, setInDialog] = useState(false);
@@ -67,27 +76,16 @@ function CodeBlockEditor({
       if (slot) inline.style.minHeight = `${inline.getBoundingClientRect().height}px`;
       else inline.style.removeProperty('min-height');
 
-      const scroller = editorHost.querySelector('.cm-scroller');
-      const position =
-        slot && scroller
-          ? { top: scroller.scrollTop, left: scroller.scrollLeft }
-          : dialogScroll.current;
       (slot ?? inline).append(editorHost);
-      if (scroller) {
-        scroller.scrollTop = position.top;
-        scroller.scrollLeft = position.left;
-      }
-      editorRef.current?.requestMeasure();
+      restoreEditorScroll.current?.();
       setInDialog(slot !== null);
     },
     [editorHost],
   );
 
-  const rememberDialogScroll = (open: boolean) => {
-    if (open) return;
-    // 退出动画结束后，对话框节点可能已隐藏，届时读取不到实际滚动位置。
-    const scroller = editorHost.querySelector('.cm-scroller');
-    if (scroller) dialogScroll.current = { top: scroller.scrollTop, left: scroller.scrollLeft };
+  const captureEditorScroll = () => {
+    // 在挂载点移动前读取行锚点，避免重挂或退出动画期间读到被重置的滚动位置。
+    restoreEditorScroll.current = editorRef.current?.captureScroll();
   };
 
   const viewControls =
@@ -118,7 +116,7 @@ function CodeBlockEditor({
     );
 
   return (
-    <Dialog onOpenChange={rememberDialogScroll}>
+    <Dialog onOpenChange={captureEditorScroll}>
       <div data-slot="code-block-editor" className={cn(editorFrameClasses, className)}>
         <div className="flex min-h-9 shrink-0 items-center justify-end gap-1 py-1 pr-2 pl-4">
           {caption === undefined ? null : (
@@ -138,17 +136,36 @@ function CodeBlockEditor({
         <div ref={attachInline} className="flex min-w-0 flex-1 flex-col" />
       </div>
       <DialogContent
-        className="max-w-5xl gap-3 p-3 sm:p-5 sm:pt-3"
-        closeLabel="关闭编辑器"
-        initialFocus={(interaction) =>
-          interaction === 'touch' ? true : (editorRef.current?.getContentElement() ?? true)
-        }
+        className="bg-panel flex h-[80svh] max-w-5xl flex-col gap-0 overflow-hidden p-0 sm:h-[min(78svh,50rem)] sm:p-0"
+        showCloseButton={false}
+        initialFocus={(interaction) => {
+          if (interaction === 'touch') return true;
+          const editor = editorRef.current?.getContentElement();
+          if (!editor) return true;
+          // 原选区可能在可见区域之外，交接焦点时不把视口拉回光标。
+          editor.focus({ preventScroll: true });
+          return false;
+        }}
       >
-        <DialogHeader className="flex min-h-9 items-center justify-between gap-2">
-          <DialogTitle className="min-w-0 truncate text-base">{ariaLabel}</DialogTitle>
-          <div className="flex shrink-0 items-center gap-0.5">{viewControls}</div>
+        <DialogHeader className="border-border-soft flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 sm:px-5 sm:py-2.5">
+          <DialogTitle className="min-w-0 truncate text-base sm:text-lg" title={dialogTitle}>
+            {dialogTitle}
+          </DialogTitle>
+          <div className="flex shrink-0 items-center gap-1 [&_button]:size-8 [&_svg]:size-4">
+            {viewControls}
+            <DialogClose
+              render={
+                <IconButton label="关闭编辑器" shape="square">
+                  <X aria-hidden="true" />
+                </IconButton>
+              }
+            />
+          </div>
         </DialogHeader>
-        <div ref={attachDialog} className={editorFrameClasses} />
+        <div
+          ref={attachDialog}
+          className="bg-surface-subtle flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        />
       </DialogContent>
       {createPortal(
         <TextEditor
@@ -164,10 +181,11 @@ function CodeBlockEditor({
           {...(placeholder === undefined ? {} : { placeholder })}
           aria-label={ariaLabel}
           onChange={onChange}
-          className={cn(
-            'pb-1.5',
-            mode === 'sample' && !inDialog && 'flex flex-1 flex-col [&_.cm-editor]:flex-1',
-          )}
+          className={
+            inDialog
+              ? 'min-h-0 flex-1'
+              : cn('pb-1.5', mode === 'sample' && 'flex flex-1 flex-col [&_.cm-editor]:flex-1')
+          }
         />,
         editorHost,
       )}

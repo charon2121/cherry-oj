@@ -878,6 +878,10 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
       name: 'C++ 起始代码',
       exact: true,
     });
+    await expect(editorModal.getByRole('heading', { name: 'C++ 起始代码' })).toBeInViewport();
+    await expect(editorModal.getByRole('button', { name: '自动换行' })).toHaveText('');
+    await expect(expandedSource).toHaveCSS('font-size', '14px');
+    await expect(expandedSource).toHaveCSS('line-height', '24px');
     await expect(expandedSource).toBeFocused();
     await expect
       .poll(() => expandedSource.evaluate((editor) => editor.clientHeight))
@@ -999,9 +1003,13 @@ test('a published problem keeps its manual save reachable without widening a 320
     const firstInput = firstSample.getByRole('textbox', { name: '样例 1输入', exact: true });
     const expandInput = firstSample.getByRole('button', { name: '放大编辑' }).first();
     await expandInput.click();
-    const sampleModal = page.getByRole('dialog', { name: '样例 1输入', exact: true });
+    const sampleModal = page.getByRole('dialog', { name: '样例 1 · 输入', exact: true });
     const expandedInput = sampleModal.getByRole('textbox', { name: '样例 1输入', exact: true });
     await expect(sampleModal).toBeInViewport({ ratio: 1 });
+    await expect(sampleModal.getByRole('heading', { name: '样例 1 · 输入' })).toBeInViewport();
+    for (const name of ['显示空白字符', '复制输入', '关闭编辑器']) {
+      await expect(sampleModal.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    }
     await expect
       .poll(async () => (await sampleModal.boundingBox())?.height ?? 0)
       .toBeGreaterThan(440);
@@ -1012,6 +1020,7 @@ test('a published problem keeps its manual save reachable without widening a 320
     await page.keyboard.type('(');
     await sampleModal.getByRole('button', { name: '关闭编辑器' }).click();
     await expect(sampleModal).toBeHidden();
+    await expect(expandInput).toBeFocused();
 
     const whitespace = firstSample.getByRole('button', { name: '显示空白字符' }).first();
     await whitespace.click();

@@ -54,7 +54,7 @@ type TextEditorMode = 'default' | 'sample' | 'code';
 
 type TextEditorHandle = Readonly<{
   getContentElement: () => HTMLElement | null;
-  requestMeasure: () => void;
+  captureScroll: () => (() => void) | undefined;
 }>;
 
 const editorHeights: Record<TextEditorSize, string> = {
@@ -62,7 +62,7 @@ const editorHeights: Record<TextEditorSize, string> = {
   compact: '12rem',
   default: '24rem',
   code: '22rem',
-  expanded: '68svh',
+  expanded: '100%',
   // 随内容增高：至少两行，超过约 24 行后在编辑器内滚动。
   auto: 'auto',
 };
@@ -113,15 +113,16 @@ function languageExtension(language: TextEditorLanguage): Extension {
   return [];
 }
 
-function editorTheme(height: string, bare: boolean, mode: TextEditorMode): Extension {
-  const auto = height === 'auto';
+function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode): Extension {
+  const auto = size === 'auto';
+  const expanded = size === 'expanded';
   const sample = mode === 'sample';
   return EditorView.theme({
     '&': {
-      height,
+      height: editorHeights[size],
       backgroundColor: bare ? 'transparent' : 'var(--ds-surface)',
       color: 'var(--ds-fg)',
-      fontSize: 'var(--ds-text-xs)',
+      fontSize: expanded ? 'var(--ds-text-sm)' : 'var(--ds-text-xs)',
     },
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': {
@@ -131,12 +132,12 @@ function editorTheme(height: string, bare: boolean, mode: TextEditorMode): Exten
         : {}),
       ...(auto && sample ? { flex: '1 1 auto', height: 'auto' } : {}),
       fontFamily: 'var(--ds-font-mono)',
-      lineHeight: '20px',
+      lineHeight: expanded ? '24px' : '20px',
     },
-    // 嵌在代码块里时上方已有标题行，只留很小的上边距。
+    // 行内代码块紧接标题，弹窗里的编辑区留出独立的上下内边距。
     '.cm-content': {
       caretColor: 'var(--ds-fg-2)',
-      paddingBlock: bare ? '0 var(--ds-space-3)' : 'var(--ds-space-3)',
+      paddingBlock: bare && !expanded ? '0 var(--ds-space-3)' : 'var(--ds-space-3)',
       ...(sample ? { alignSelf: 'stretch' } : {}),
     },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-fg-2)' },
@@ -154,8 +155,9 @@ function editorTheme(height: string, bare: boolean, mode: TextEditorMode): Exten
     // 行号与代码共用底色，通过更柔和的字色区分。
     '.cm-gutters': {
       backgroundColor: 'transparent',
-      color: 'var(--ds-fg-disabled)',
+      color: expanded ? 'var(--ds-fg-muted)' : 'var(--ds-fg-disabled)',
       border: 'none',
+      ...(expanded ? { fontVariantNumeric: 'tabular-nums' } : {}),
     },
     '.cm-lineNumbers .cm-gutterElement': { paddingInline: '16px 12px', minWidth: '2ch' },
     '.cm-foldGutter': { display: 'none' },
@@ -263,6 +265,7 @@ function TextEditor({
   const composingRef = useRef(false);
   const lastReportedValueRef = useRef(value);
   const settings = useRef(new Compartment());
+  const scrollAfterResize = useRef<ReturnType<EditorView['scrollSnapshot']> | undefined>(undefined);
   const { colorScheme } = useTheme();
 
   useImperativeHandle(
@@ -271,8 +274,13 @@ function TextEditor({
       getContentElement() {
         return viewRef.current?.contentDOM ?? null;
       },
-      requestMeasure() {
-        viewRef.current?.requestMeasure();
+      captureScroll() {
+        const view = viewRef.current;
+        if (!view) return undefined;
+        const snapshot = view.scrollSnapshot();
+        return () => {
+          scrollAfterResize.current = snapshot;
+        };
       },
     }),
     [],
@@ -378,12 +386,16 @@ function TextEditor({
       EditorView.editable.of(!readOnly && !disabled),
       languageExtension(language),
       EditorView.darkTheme.of(colorScheme === 'dark'),
-      editorTheme(editorHeights[size], appearance === 'bare', mode),
+      editorTheme(size, appearance === 'bare', mode),
     ];
     if (wrap) extensions.push(EditorView.lineWrapping);
     if (showWhitespace) extensions.push(highlightWhitespace());
     if (placeholder) extensions.push(placeholderExtension(placeholder));
-    view.dispatch({ effects: settings.current.reconfigure(extensions) });
+    const effects = [settings.current.reconfigure(extensions)];
+    // 按新字号和行距恢复滚动位置，避免先按原编辑区的高度定位。
+    if (scrollAfterResize.current) effects.push(scrollAfterResize.current);
+    scrollAfterResize.current = undefined;
+    view.dispatch({ effects });
   }, [
     appearance,
     ariaDescribedBy,

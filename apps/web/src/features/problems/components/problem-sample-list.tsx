@@ -177,6 +177,7 @@ function SampleBlock({
           caption="输入"
           copyLabel="复制输入"
           aria-label={`${label}输入`}
+          dialogTitle={`${label} · 输入`}
           value={sample.input}
           readOnly={disabled}
           onChange={(input) => onChange({ input })}
@@ -186,6 +187,7 @@ function SampleBlock({
           caption="输出"
           copyLabel="复制输出"
           aria-label={`${label}输出`}
+          dialogTitle={`${label} · 输出`}
           value={sample.output}
           readOnly={disabled}
           onChange={(output) => onChange({ output })}
