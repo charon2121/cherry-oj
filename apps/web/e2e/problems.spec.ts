@@ -1,7 +1,7 @@
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
-import type { AdminProblemSummary } from '../src/generated/api/types.gen.js';
+import type { AdminProblem, AdminProblemSummary } from '../src/generated/api/types.gen.js';
 
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
@@ -30,6 +30,12 @@ const platformLanguages = [
     updatedAt: '2026-11-02T00:00:00Z',
   },
 ];
+
+const publishChecksWaitingForData = {
+  language: { code: 'LANGUAGE', passed: false, message: '测试数据就绪后才能检查语言。' },
+  node: { code: 'ONLINE_JUDGE_NODE', passed: false, message: '测试数据就绪后才能检查节点。' },
+  calibration: { code: 'CALIBRATION', passed: false, message: '测试数据就绪后才能检查标定。' },
+};
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/problems/*/languages', (route) =>
@@ -266,7 +272,21 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     releaseFirstSave = resolve;
   });
   const timestamp = '2026-08-30T01:00:00Z';
-  let problem = {
+  const uploadedTestData = {
+    digest: 'a'.repeat(64),
+    testcaseCount: 1,
+    totalBytes: 8,
+    updatedAt: timestamp,
+    manifest: {
+      testcaseCount: 1,
+      totalBytes: 8,
+      files: [
+        { name: '01.in', sizeBytes: 6, sha256: 'b'.repeat(64) },
+        { name: '01.out', sizeBytes: 2, sha256: 'c'.repeat(64) },
+      ],
+    },
+  };
+  let problem: AdminProblem = {
     id: problemId,
     slug: 'two-sum',
     visibility: 'PRIVATE',
@@ -274,8 +294,8 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     codeMode: 'ACM',
     title: '两数之和',
     statementMarkdown: '# 题意',
-    inputDescriptionMarkdown: '两个整数。',
-    outputDescriptionMarkdown: '输出和。',
+    inputDescriptionMarkdown: '',
+    outputDescriptionMarkdown: '',
     constraintsMarkdown: null,
     hintMarkdown: null,
     difficulty: 'EASY',
@@ -330,7 +350,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
       const body = route.request().postDataJSON() as {
         title: string;
         statementMarkdown: string;
-        difficulty: string;
+        difficulty: AdminProblem['difficulty'];
         tags: string[];
       };
       savedTitle = body.title;
@@ -351,19 +371,35 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     }
     await success(route, problem);
   });
-  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) =>
-    success(route, {
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postData()).toContain('filename="data.zip"');
+    problem = { ...problem, testData: uploadedTestData };
+    return success(route, uploadedTestData);
+  });
+  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
+    const languageChecks = problem.testData
+      ? [
+          { code: 'LANGUAGE', passed: true, message: '语言配置有效。' },
+          { code: 'ONLINE_JUDGE_NODE', passed: true, message: '在线判题节点可用。' },
+          { code: 'CALIBRATION', passed: false, message: '尚未标定。' },
+        ]
+      : Object.values(publishChecksWaitingForData);
+    return success(route, {
       ready: false,
+      languages: [{ languageId: 'cpp', ready: false, checks: languageChecks }],
       checks: [
-        { code: 'CONTENT', passed: true, message: '题面完整' },
-        { code: 'SAMPLES', passed: true, message: '样例完整' },
-        { code: 'LANGUAGE', passed: true, message: '语言配置完整' },
-        { code: 'TEST_DATA', passed: false, message: '还没有测试数据' },
-        { code: 'CALIBRATION', passed: false, message: '尚未标定' },
-        { code: 'ONLINE_JUDGE_NODE', passed: true, message: '在线判题节点可用' },
+        { code: 'CONTENT', passed: false, message: '标题、题面、输入或输出说明不完整。' },
+        { code: 'SAMPLES', passed: false, message: '至少需要一个样例。' },
+        {
+          code: 'TEST_DATA',
+          passed: problem.testData !== null,
+          message: problem.testData ? '测试数据就绪。' : '还没有上传测试数据。',
+        },
+        ...languageChecks,
       ],
-    }),
-  );
+    });
+  });
 
   await page.route('**/api/admin/languages', (route) =>
     success(route, { items: platformLanguages }),
@@ -401,6 +437,19 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(page.getByRole('textbox', { name: '题目正文' })).toBeVisible();
   await expect(page.getByRole('region', { name: '样例' })).toBeVisible();
   await expect(page.getByText('自动保存', { exact: true })).toBeVisible();
+  for (const [name, placeholder] of [
+    ['输入说明', '描述输入格式'],
+    ['输出说明', '描述输出格式'],
+    ['数据范围', '填写数据范围'],
+    ['提示', '添加解题提示'],
+  ] as const) {
+    await expect(
+      page.getByRole('textbox', { name, exact: true }).locator('[data-placeholder]'),
+    ).toHaveAttribute('data-placeholder', placeholder);
+  }
+  const completeStatement = page.getByRole('button', { name: '补全题面', exact: true });
+  await completeStatement.click();
+  await expect(page.getByRole('textbox', { name: '输入说明', exact: true })).toBeFocused();
 
   // 私有题目自动保存；保存进行中继续编辑，等这次完成后接着保存最新内容，不丢输入。
   await page.getByLabel('题目标题').fill('两数之和（已更新）');
@@ -453,12 +502,29 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
 
   // 公开检查里没通过的项直接带到对应的对话框。
   await page.getByRole('button', { name: /公开检查/ }).click();
-  await page
-    .getByRole('dialog', { name: '检查与公开' })
-    .getByRole('button', { name: '管理测试数据' })
-    .click();
+  const checks = page.getByRole('dialog', { name: '检查与公开' });
+  await expect(checks.getByRole('heading', { name: /^(待处理|待检查)$/ })).toHaveText([
+    '待处理',
+    '待检查',
+  ]);
+  await expect(checks.getByRole('button', { name: '打开语言配置' })).toHaveCount(0);
+  await expect(checks.getByRole('button', { name: '打开标定' })).toHaveCount(0);
+  await checks.getByRole('button', { name: '管理测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
-  await expect(page.getByRole('dialog', { name: '测试数据' })).toBeVisible();
+  const testData = page.getByRole('dialog', { name: '测试数据', exact: true });
+  const dropZone = testData.getByRole('region', { name: 'ZIP 拖放区' });
+  await expect(dropZone.getByRole('button', { name: '选择 ZIP', exact: true })).toBeEnabled();
+  await expect(dropZone.getByText('01.in', { exact: true })).toBeVisible();
+  await expect(dropZone.getByText('01.out', { exact: true })).toBeVisible();
+  const dataTransfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['PK'], 'data.zip', { type: 'application/zip' }));
+    return transfer;
+  });
+  await dropZone.dispatchEvent('dragover', { dataTransfer });
+  await dropZone.dispatchEvent('drop', { dataTransfer });
+  await dataTransfer.dispose();
+  await expect(testData.getByText('当前测试数据', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
@@ -567,19 +633,33 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
     };
     await success(route, problem);
   });
-  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) =>
-    success(route, {
+  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
+    const languageCheck = problem.allowedLanguages[0]?.judgeTemplate
+      ? publishChecksWaitingForData.language
+      : { code: 'LANGUAGE', passed: false, message: '核心代码题需要填写驱动代码。' };
+    return success(route, {
       ready: false,
+      languages: [
+        {
+          languageId: 'cpp',
+          ready: false,
+          checks: [
+            languageCheck,
+            publishChecksWaitingForData.node,
+            publishChecksWaitingForData.calibration,
+          ],
+        },
+      ],
       checks: [
         { code: 'CONTENT', passed: true, message: '题面完整' },
         { code: 'SAMPLES', passed: false, message: '至少需要一个样例。' },
-        { code: 'LANGUAGE', passed: false, message: '核心代码题需要填写驱动代码。' },
-        { code: 'TEST_DATA', passed: false, message: '还没有测试数据' },
-        { code: 'CALIBRATION', passed: false, message: '尚未标定' },
-        { code: 'ONLINE_JUDGE_NODE', passed: true, message: '在线判题节点可用' },
+        languageCheck,
+        { code: 'TEST_DATA', passed: false, message: '还没有上传测试数据。' },
+        publishChecksWaitingForData.node,
+        publishChecksWaitingForData.calibration,
       ],
-    }),
-  );
+    });
+  });
 
   await page.route('**/api/admin/languages', (route) =>
     success(route, { items: platformLanguages }),
@@ -603,6 +683,11 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await publishCheck.press('Enter');
   const checks = page.getByRole('dialog', { name: '检查与公开' });
   await expect(checks.getByRole('button', { name: '打开标定' })).toHaveCount(0);
+  const languageChecks = checks.getByRole('list', { name: '各语言检查' });
+  const driverCheck = languageChecks.getByText('核心代码题需要填写驱动代码。');
+  await expect(driverCheck).toBeHidden();
+  await languageChecks.getByText('C++ · 尚未就绪', { exact: true }).click();
+  await expect(driverCheck).toBeVisible();
   await checks.getByRole('button', { name: '打开语言配置' }).press('Enter');
   await expect(checks).toHaveCount(0);
   const languageConfig = page.getByRole('region', { name: '题目语言配置' });
@@ -628,7 +713,11 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
 
   await driverSection.getByRole('button', { name: '重新标定' }).click();
   await expect(page).toHaveURL(/panel=calibration/);
-  await expect(page.getByRole('dialog', { name: '标定', exact: true })).toBeVisible();
+  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
+  await expect(calibration.getByText('先上传测试数据。')).toBeVisible();
+  await calibration.getByRole('button', { name: '去上传测试数据' }).click();
+  await expect(page).toHaveURL(/panel=test-data/);
+  await expect(page.getByRole('dialog', { name: '测试数据', exact: true })).toBeVisible();
 });
 
 test('a published problem keeps its manual save reachable without widening a 320px page', async ({

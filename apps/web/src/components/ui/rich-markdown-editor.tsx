@@ -69,7 +69,7 @@ function RichMarkdownEditor({
           markdownProseClasses,
           'outline-none',
           // 占位文字：只在空文档的第一段显示。
-          '[&_p.is-editor-empty:first-child]:before:text-fg-disabled [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
+          '[&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
         ),
       },
     },

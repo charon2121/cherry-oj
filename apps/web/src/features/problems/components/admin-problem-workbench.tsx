@@ -22,6 +22,7 @@ import { type ReactNode, useId, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -41,8 +42,8 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Container, Section } from '@/components/ui/layout';
 import { RichMarkdownEditor } from '@/components/ui/rich-markdown-editor';
 import { SelectField } from '@/components/ui/select';
-import { Text } from '@/components/ui/typography';
-import type { AdminProblem, ProblemDifficulty } from '@/generated/api';
+import { Heading, Text } from '@/components/ui/typography';
+import type { AdminProblem, ProblemDifficulty, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
@@ -52,6 +53,11 @@ import { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useProblemPublication } from '../hooks/use-problem-publication';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { codeModeLabels } from '../lib/code-mode';
+import {
+  getPublishCheckLanguage,
+  getPublishCheckStatus,
+  hasLocalLanguageIssue,
+} from '../lib/publish-check-status';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemAuthoringDialog } from './problem-authoring-dialog';
 import { ProblemLanguagesEditor } from './problem-languages-editor';
@@ -74,6 +80,19 @@ type MarkdownFieldName =
   'inputDescriptionMarkdown' | 'outputDescriptionMarkdown' | 'constraintsMarkdown' | 'hintMarkdown';
 
 const difficulties: ReadonlyArray<ProblemDifficulty> = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
+const readinessActions = new Map<PublishCheckItem['code'], string>([
+  ['CONTENT', '补全题面'],
+  ['SAMPLES', '补充样例'],
+  ['LANGUAGE', '配置语言'],
+  ['TEST_DATA', '准备测试数据'],
+  ['CALIBRATION', '运行标定'],
+]);
+
+function focusSection(target: HTMLElement) {
+  target.focus({ preventScroll: true });
+  const scrollTarget = target.closest('[data-slot="rich-markdown-editor"]') ?? target;
+  scrollTarget.scrollIntoView({ block: 'start' });
+}
 
 export function AdminProblemWorkbench({
   problemId,
@@ -222,32 +241,61 @@ function WorkbenchEditor({
   });
 
   const goToSection = (sectionId: string) => {
-    publicationFocus.current = document.getElementById(sectionId);
-    onPanelChange(undefined);
+    const target = document.getElementById(sectionId);
+    if (panel === 'publish') {
+      publicationFocus.current = target;
+      onPanelChange(undefined);
+    } else if (target) {
+      focusSection(target);
+    }
   };
 
-  const resolveCheck = (code: string) => {
+  const requiredContent = [
+    [titleId, title],
+    [statementId, form.getFieldValue('statementMarkdown')],
+    [`${ids}-inputDescriptionMarkdown`, form.getFieldValue('inputDescriptionMarkdown')],
+    [`${ids}-outputDescriptionMarkdown`, form.getFieldValue('outputDescriptionMarkdown')],
+  ] as const;
+  const incompleteContentId = requiredContent.find(([, value]) => !value.trim())?.[0];
+
+  const resolveCheck = (code: PublishCheckItem['code']) => {
     if (code === 'TEST_DATA') onPanelChange('test-data');
     else if (code === 'CALIBRATION') onPanelChange('calibration');
     else if (code === 'ONLINE_JUDGE_NODE') void navigate({ to: '/admin' });
     else if (code === 'SAMPLES') goToSection(samplesId);
     else if (code === 'LANGUAGE') goToSection(languagesId);
-    else if (code === 'CONTENT') goToSection(titleId);
+    else if (code === 'CONTENT') goToSection(incompleteContentId ?? titleId);
   };
 
   const readyToPublish = check?.ready && !publication.checkError && !unsavedReason;
-  const publishControl = (
-    <PropertyButton
-      aria-haspopup="dialog"
-      icon={
-        readyToPublish ? (
-          <CircleDot className="text-success" aria-hidden="true" />
-        ) : (
-          <CircleDashed aria-hidden="true" />
+  const waitsForTestData =
+    check?.checks.some((item) => item.code === 'TEST_DATA' && !item.passed) ?? false;
+  const hasLanguageIssue =
+    check !== undefined &&
+    hasLocalLanguageIssue(
+      problem.codeMode,
+      getPublishCheckLanguage(check, problem.allowedLanguages),
+    );
+  const nextCheck =
+    editable && !isPublic && !publication.checkError
+      ? check?.checks.find(
+          (item) =>
+            readinessActions.has(item.code) &&
+            (item.code !== 'CONTENT' || incompleteContentId !== undefined) &&
+            (item.code !== 'CALIBRATION' || !nodeUnavailable) &&
+            (item.code !== 'LANGUAGE' || !nodeUnavailable || hasLanguageIssue) &&
+            getPublishCheckStatus(item, waitsForTestData, hasLanguageIssue) === 'failed',
         )
-      }
+      : undefined;
+  const publishControl = (
+    <Button
+      aria-haspopup="dialog"
+      size="sm"
+      variant={readyToPublish && !isPublic ? 'primary' : 'secondary'}
+      className="w-fit tabular-nums"
       onClick={() => onPanelChange('publish')}
     >
+      {readyToPublish ? <CircleDot aria-hidden="true" /> : <CircleDashed aria-hidden="true" />}
       {publication.checkError
         ? '公开检查失败'
         : isPublic
@@ -259,15 +307,28 @@ function WorkbenchEditor({
               : check.ready && editable
                 ? '公开前先保存'
                 : `公开检查 ${passedChecks} / ${totalChecks}`}
-    </PropertyButton>
+    </Button>
+  );
+  const publicationActions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {nextCheck ? (
+        <Button size="sm" onClick={() => resolveCheck(nextCheck.code)}>
+          {readinessActions.get(nextCheck.code)}
+        </Button>
+      ) : null}
+      {publishControl}
+    </div>
   );
 
-  const markdownField = (name: MarkdownFieldName, label: string) => (
+  const markdownField = (name: MarkdownFieldName, label: string, placeholder: string) => (
     <form.Field name={name}>
       {(field) => (
         <EditorSection title={label}>
           <RichMarkdownEditor
+            id={`${ids}-${name}`}
             aria-label={label}
+            placeholder={placeholder}
+            className="scroll-mt-20 md:scroll-mt-6"
             value={field.state.value}
             disabled={!editable}
             onChange={(value) => {
@@ -378,7 +439,7 @@ function WorkbenchEditor({
                   ? ' · 这道题已公开，保存会立即对学生生效'
                   : null}
             </Text>
-            <div className="mt-3 lg:hidden">{publishControl}</div>
+            <div className="mt-3 lg:hidden">{publicationActions}</div>
 
             {saveError !== null ? (
               <div className="bg-danger-soft rounded-item mt-6 grid gap-2 p-4" role="alert">
@@ -415,7 +476,8 @@ function WorkbenchEditor({
                   <RichMarkdownEditor
                     id={statementId}
                     aria-label="题目正文"
-                    placeholder="题目正文"
+                    placeholder="编写题目正文"
+                    className="scroll-mt-20 md:scroll-mt-6"
                     value={field.state.value}
                     disabled={!editable}
                     onChange={(value) => {
@@ -425,10 +487,10 @@ function WorkbenchEditor({
                   />
                 )}
               </form.Field>
-              {markdownField('inputDescriptionMarkdown', '输入说明')}
-              {markdownField('outputDescriptionMarkdown', '输出说明')}
-              {markdownField('constraintsMarkdown', '数据范围')}
-              {markdownField('hintMarkdown', '提示')}
+              {markdownField('inputDescriptionMarkdown', '输入说明', '描述输入格式')}
+              {markdownField('outputDescriptionMarkdown', '输出说明', '描述输出格式')}
+              {markdownField('constraintsMarkdown', '数据范围', '填写数据范围')}
+              {markdownField('hintMarkdown', '提示', '添加解题提示')}
             </div>
 
             <EditorSection id={samplesId} title="样例">
@@ -462,12 +524,10 @@ function WorkbenchEditor({
           </div>
         </form>
 
-        <aside
-          aria-label="题目属性"
-          className="border-border-soft bg-panel shadow-subtle rounded-card mt-6 min-w-0 border p-5 lg:sticky lg:top-6 lg:mt-0"
-        >
-          <div className="grid gap-6">
-            <PropertyGroup title="属性">
+        <aside aria-label="题目设置" className="mt-6 grid min-w-0 gap-4 lg:sticky lg:top-6 lg:mt-0">
+          <Card padding="sm">
+            <Heading size="sm">题目属性</Heading>
+            <div className="grid justify-items-start gap-0.5">
               <form.Field name="difficulty">
                 {(field) => (
                   <DropdownMenu>
@@ -519,7 +579,7 @@ function WorkbenchEditor({
                   {problem.allowedLanguages.map((item) => item.displayName).join(' / ')}
                 </span>
               </Text>
-            </PropertyGroup>
+            </div>
 
             <PropertyGroup title="标签">
               <form.Field name="tags">
@@ -535,8 +595,12 @@ function WorkbenchEditor({
                 )}
               </form.Field>
             </PropertyGroup>
+          </Card>
 
-            <PropertyGroup title="判题准备">
+          <Card padding="sm">
+            <Heading size="sm">{isPublic ? '公开与判题' : '公开准备'}</Heading>
+            <div className="hidden lg:block">{publicationActions}</div>
+            <div className="grid justify-items-start gap-0.5">
               <PropertyButton
                 icon={<FlaskConical aria-hidden="true" />}
                 onClick={() => onPanelChange('authoring')}
@@ -545,7 +609,6 @@ function WorkbenchEditor({
               </PropertyButton>
               <PropertyButton
                 icon={<FileArchive aria-hidden="true" />}
-                muted={!problem.testData}
                 onClick={() => onPanelChange('test-data')}
               >
                 {problem.testData
@@ -563,7 +626,7 @@ function WorkbenchEditor({
                 muted={!calibrationReady}
                 onClick={() => onPanelChange('calibration')}
               >
-                {calibrationReady ? '已标定' : '运行标定'}
+                {calibrationReady ? '已标定' : '标定设置'}
               </PropertyButton>
               <Text size="sm" tone="meta" className="flex items-start gap-2 px-1.5 py-1">
                 <Server className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
@@ -579,12 +642,8 @@ function WorkbenchEditor({
                           : '正在检查判题节点…'}
                 </span>
               </Text>
-            </PropertyGroup>
-
-            <div className="hidden lg:block">
-              <PropertyGroup title="公开">{publishControl}</PropertyGroup>
             </div>
-          </div>
+          </Card>
         </aside>
       </div>
 
@@ -643,9 +702,13 @@ function WorkbenchEditor({
         languageId={calibration.language.id}
         languageName={calibration.language.displayName}
         referenceSource={calibration.referenceSource}
+        hasReferenceSource={calibration.hasReferenceSource}
         onReferenceSourceChange={calibration.setReferenceSource}
         editable={editable}
         blockedReason={calibration.blockedReason(unsavedReason)}
+        onOpenTestData={
+          !problem.testData && !unsavedReason ? () => onPanelChange('test-data') : undefined
+        }
         running={calibration.isRunning}
         resultMessage={calibration.resultMessage}
         errorMessage={calibration.errorMessage}
@@ -659,12 +722,10 @@ function WorkbenchEditor({
           publicationFocus.current = null;
           if (target === null) return;
           // 先让对话框完成焦点归还，再把键盘焦点和视口移到编辑区。
-          window.requestAnimationFrame(() => {
-            target.focus({ preventScroll: true });
-            target.scrollIntoView({ block: 'start' });
-          });
+          window.requestAnimationFrame(() => focusSection(target));
         }}
         check={check}
+        codeMode={problem.codeMode}
         languages={problem.allowedLanguages}
         checkPending={publication.isChecking}
         checkFetching={publication.isRefreshingCheck}
