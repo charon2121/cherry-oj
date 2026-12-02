@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LoaderCircle,
+  LogIn,
   LogOut,
   RotateCcw,
   UserRound,
@@ -31,15 +32,17 @@ import { cn } from '@/lib/utils';
 
 type AccountMenuProps = Readonly<{
   className?: string;
+  compact?: boolean;
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
-  /** `account`（默认）在顶栏右侧展示当前用户名；`workspace` 展示品牌入口；`sidebar-footer` 在侧栏底部展示头像与账号入口。 */
+  /** `account`（默认）展示当前用户名；`workspace` 展示品牌入口；`sidebar-footer` 放在侧栏底部。 */
   trigger?: 'account' | 'workspace' | 'sidebar-footer';
 }>;
 
 type AccountMenuViewProps = Readonly<{
   adminLink: ReactElement;
   className?: string;
+  compact?: boolean;
   defaultOpen?: boolean;
   logoutError: string | null;
   logoutState: 'error' | 'idle' | 'pending';
@@ -57,6 +60,7 @@ type AccountMenuViewProps = Readonly<{
 function AccountMenuView({
   adminLink,
   className,
+  compact = false,
   defaultOpen = false,
   logoutError,
   logoutState,
@@ -81,6 +85,7 @@ function AccountMenuView({
           : null;
   const triggerLabel = [
     `账号菜单，${username}`,
+    logoutState === 'pending' ? '正在退出' : null,
     passwordChangeRequired ? '需要修改密码' : null,
     hasLogoutError ? '上次退出失败' : null,
   ]
@@ -96,34 +101,34 @@ function AccountMenuView({
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-foreground hover:bg-surface-subtle rounded-field h-auto w-full justify-start gap-2.5 px-2 py-1.5 text-left"
+                className={cn(
+                  'text-foreground rounded-field',
+                  compact ? 'size-9 px-0' : 'h-9 w-full justify-start px-2.5 text-left',
+                )}
                 aria-label={triggerLabel}
+                title={compact ? triggerLabel : undefined}
               />
             }
           >
-            <span
-              aria-hidden="true"
-              className="rounded-circle bg-brand-soft text-on-brand-soft font-heading flex size-7 shrink-0 items-center justify-center text-xs uppercase"
-            >
-              {username.slice(0, 1)}
-            </span>
-            <span
-              className="text-foreground font-heading min-w-0 flex-1 truncate text-sm"
-              title={username}
-            >
-              {username}
-            </span>
-            {triggerStatus ? (
-              <span
-                className={cn(
-                  'text-fg-meta text-tiny shrink-0',
-                  hasLogoutError && 'text-destructive',
-                )}
-              >
-                {triggerStatus}
-              </span>
-            ) : null}
-            <ChevronsUpDown aria-hidden="true" className="text-fg-meta ml-auto size-3.5 shrink-0" />
+            <UserRound aria-hidden="true" className="text-fg-2" />
+            {compact ? null : (
+              <>
+                <span className="text-foreground min-w-0 truncate text-sm" title={username}>
+                  {username}
+                </span>
+                {triggerStatus ? (
+                  <span
+                    className={cn(
+                      'text-fg-meta text-tiny shrink-0',
+                      hasLogoutError && 'text-destructive',
+                    )}
+                  >
+                    {triggerStatus}
+                  </span>
+                ) : null}
+                <ChevronsUpDown aria-hidden="true" className="text-fg-meta size-3.5 shrink-0" />
+              </>
+            )}
           </DropdownMenuTrigger>
         ) : trigger === 'workspace' ? (
           <DropdownMenuTrigger
@@ -220,6 +225,7 @@ function AccountMenuView({
 
 function AccountMenu({
   className,
+  compact = false,
   showAdminEntry = false,
   showSiteEntry = false,
   trigger = 'account',
@@ -261,14 +267,14 @@ function AccountMenu({
   if (session.isError) {
     return (
       <Button
-        className={cn('ml-auto shrink-0', className)}
+        className={cn('ml-auto shrink-0', compact && 'size-9 px-0', className)}
         variant="secondary"
         size="sm"
         aria-label="登录状态加载失败，重试"
         onClick={() => void session.refetch()}
       >
         <RotateCcw aria-hidden="true" />
-        <span className="max-sm:sr-only">重试</span>
+        {compact ? null : <span className="max-sm:sr-only">重试</span>}
       </Button>
     );
   }
@@ -277,14 +283,15 @@ function AccountMenu({
     return (
       <Link
         to="/login"
+        aria-label={compact ? '登录' : undefined}
         search={{ returnTo: '/' }}
         className={buttonVariants({
           variant: 'secondary',
           size: 'sm',
-          className: cn('ml-auto px-3.5 no-underline', className),
+          className: cn('ml-auto no-underline', compact ? 'size-9 px-0' : 'px-3.5', className),
         })}
       >
-        登录
+        {compact ? <LogIn aria-hidden="true" /> : '登录'}
       </Link>
     );
   }
@@ -295,6 +302,7 @@ function AccountMenu({
     <AccountMenuView
       {...(className === undefined ? {} : { className })}
       adminLink={<Link to="/admin" />}
+      compact={compact}
       logoutError={mutation.isError ? authErrorMessage(mutation.error) : null}
       logoutState={mutation.isPending ? 'pending' : mutation.isError ? 'error' : 'idle'}
       onLogout={() => mutation.mutate()}

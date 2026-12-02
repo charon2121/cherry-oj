@@ -14,6 +14,7 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
 } from '@/components/ui/sidebar';
+import { cn } from '@/lib/utils';
 
 import {
   adminNavigationEntries,
@@ -25,14 +26,16 @@ import {
 } from './admin-navigation-model';
 
 const navigationItemClasses =
-  'min-h-10 gap-3 border-0 hover:bg-surface-hover data-[active]:bg-brand-soft data-[active]:text-on-brand-soft';
+  'min-h-10 gap-3 border-0 hover:bg-surface data-[active]:bg-surface-hover data-[active]:[&_svg]:text-current';
 
 type AdminNavigationProps = Readonly<{
+  collapsed?: boolean;
   onNavigate?: () => void;
 }>;
 
 type AdminNavigationLeafLinkProps = Readonly<{
   item: AdminNavigationLeaf;
+  collapsed?: boolean;
   nested?: boolean;
   onNavigate: (() => void) | undefined;
   pathname: string;
@@ -40,6 +43,7 @@ type AdminNavigationLeafLinkProps = Readonly<{
 
 function AdminNavigationLeafLink({
   item,
+  collapsed = false,
   nested = false,
   onNavigate,
   pathname,
@@ -59,7 +63,7 @@ function AdminNavigationLeafLink({
   const content = (
     <>
       {Icon ? <Icon aria-hidden="true" /> : null}
-      <span>{item.label}</span>
+      {collapsed ? null : <span>{item.label}</span>}
     </>
   );
 
@@ -83,9 +87,11 @@ function AdminNavigationLeafLink({
     <SidebarMenuItem>
       <SidebarMenuButton
         render={link}
-        className={navigationItemClasses}
+        className={cn(navigationItemClasses, collapsed && 'justify-center gap-0 px-0')}
         isActive={active}
         aria-current={active ? 'page' : undefined}
+        aria-label={collapsed ? item.label : undefined}
+        title={collapsed ? item.label : undefined}
         onClick={onNavigate}
       >
         {content}
@@ -149,7 +155,7 @@ function AdminNavigationGroupItem({ group, onNavigate, pathname }: AdminNavigati
   );
 }
 
-function AdminNavigation({ onNavigate }: AdminNavigationProps) {
+function AdminNavigation({ collapsed = false, onNavigate }: AdminNavigationProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const workspaceIds = new Set(['dashboard', 'problems']);
   const workspaceEntries = adminNavigationEntries.filter((entry) => workspaceIds.has(entry.id));
@@ -168,6 +174,7 @@ function AdminNavigation({ onNavigate }: AdminNavigationProps) {
         <AdminNavigationLeafLink
           key={entry.id}
           item={entry}
+          collapsed={collapsed}
           onNavigate={onNavigate}
           pathname={pathname}
         />

@@ -112,6 +112,7 @@
   --space-12: var(--ds-space-12);
   --layout-header: var(--ds-header-height);
   --layout-sidebar: var(--ds-sidebar-width);
+  --layout-admin-sidebar-collapsed: var(--ds-admin-sidebar-collapsed-width);
 
   --radius: var(--ds-radius);
   --field-radius: var(--ds-field-radius);

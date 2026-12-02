@@ -1,5 +1,5 @@
 import { Outlet } from '@tanstack/react-router';
-import { Menu } from 'lucide-react';
+import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useState } from 'react';
 
 import { HeaderActionsTarget, HeaderSlotProvider } from '@/components/ui/header-slot';
@@ -7,6 +7,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Container } from '@/components/ui/layout';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Sidebar } from '@/components/ui/sidebar';
+import { cn } from '@/lib/utils';
 
 import { AccountMenu } from './account-menu';
 import { AdminBreadcrumbs } from './admin-breadcrumbs';
@@ -14,12 +15,41 @@ import { AdminNavigation } from './admin-navigation';
 import { AppBrand } from './app-brand';
 import { ThemeSwitcher } from './theme-switcher';
 
+const sidebarPreferenceKey = 'cherry-oj.admin-sidebar-collapsed';
+
+function readSidebarPreference() {
+  try {
+    return window.localStorage.getItem(sidebarPreferenceKey) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 function AdminAppShell() {
   const [navigationOpen, setNavigationOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarPreference);
+  const SidebarToggleIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose;
+
+  const toggleSidebar = () => {
+    const collapsed = !sidebarCollapsed;
+    setSidebarCollapsed(collapsed);
+    try {
+      window.localStorage.setItem(sidebarPreferenceKey, String(collapsed));
+    } catch {
+      // 浏览器禁用存储时，仍允许在当前页面切换侧栏。
+    }
+  };
 
   return (
     <HeaderSlotProvider>
-      <div className="bg-background text-foreground grid min-h-svh grid-rows-1 md:h-svh md:grid-cols-[var(--layout-sidebar)_minmax(0,1fr)] md:overflow-hidden">
+      <div
+        className={cn(
+          'bg-background text-foreground duration-fast ease-standard grid min-h-svh grid-rows-1 transition-none md:h-svh md:overflow-hidden motion-safe:md:transition-[grid-template-columns]',
+          sidebarCollapsed
+            ? 'md:grid-cols-[var(--layout-admin-sidebar-collapsed)_minmax(0,1fr)]'
+            : 'md:grid-cols-[var(--layout-sidebar)_minmax(0,1fr)]',
+        )}
+      >
         <a
           href="#admin-main"
           className="bg-surface-raised text-foreground focus-visible:outline-ring border-border-strong fixed top-2 left-2 z-60 h-px w-px overflow-hidden rounded-sm border whitespace-nowrap [clip:rect(0,0,0,0)] focus-visible:h-auto focus-visible:w-auto focus-visible:overflow-visible focus-visible:px-3 focus-visible:py-2 focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:[clip:auto]"
@@ -28,21 +58,36 @@ function AdminAppShell() {
         </a>
 
         <Sidebar
+          id="admin-desktop-sidebar"
           aria-label="管理导航"
-          className="bg-panel border-border md:rounded-l-card hidden md:flex md:border"
+          className="bg-panel border-border md:rounded-l-card hidden w-full min-w-0 md:flex md:border"
         >
           <div className="h-header flex shrink-0 items-center px-3">
             <AppBrand
+              iconOnly={sidebarCollapsed}
               destination="admin"
-              className="rounded-field hover:bg-surface-subtle [&_img]:rounded-item [&_img]:bg-brand-soft w-full p-1.5 [&_img]:size-8 [&_img]:p-1.5"
+              className={cn(
+                'rounded-field hover:bg-surface-hover w-full px-2.5 py-1.5 [&_img]:size-6',
+                sidebarCollapsed && 'justify-center px-0',
+              )}
             />
           </div>
           <nav aria-label="管理侧栏导航" className="contents">
-            <AdminNavigation />
+            <AdminNavigation collapsed={sidebarCollapsed} />
           </nav>
-          <div className="bg-surface-subtle border-border-soft rounded-card m-3 mt-auto flex shrink-0 items-center gap-1.5 border p-1.5">
-            <AccountMenu className="min-w-0 flex-1" showSiteEntry trigger="sidebar-footer" />
-            <ThemeSwitcher className="shrink-0" />
+          <div
+            className={cn(
+              'mt-auto flex shrink-0 items-center gap-0.5 px-3 py-2',
+              sidebarCollapsed && 'flex-col gap-1.5',
+            )}
+          >
+            <AccountMenu
+              className={cn(!sidebarCollapsed && 'flex-1')}
+              compact={sidebarCollapsed}
+              showSiteEntry
+              trigger="sidebar-footer"
+            />
+            <ThemeSwitcher className="rounded-field size-9 shrink-0" />
           </div>
         </Sidebar>
 
@@ -66,6 +111,16 @@ function AdminAppShell() {
                 <div className="md:hidden">
                   <AppBrand destination="admin" />
                 </div>
+                <IconButton
+                  aria-controls="admin-desktop-sidebar"
+                  aria-expanded={!sidebarCollapsed}
+                  className="hidden shrink-0 md:inline-flex"
+                  label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+                  shape="square"
+                  onClick={toggleSidebar}
+                >
+                  <SidebarToggleIcon aria-hidden="true" />
+                </IconButton>
                 <AdminBreadcrumbs className="min-w-0 max-md:hidden" />
                 <HeaderActionsTarget className="ml-auto flex min-w-0 items-center gap-2" />
                 <div className="flex items-center gap-1 md:hidden">

@@ -330,6 +330,7 @@ export function renderFoundationCss(config) {
   --ds-breakpoint-desktop-sm: 1024px;
   --ds-breakpoint-desktop: 1280px;
   --ds-sidebar-width: 240px;
+  --ds-admin-sidebar-collapsed-width: 64px;
   --ds-header-height: 56px;
   --ds-shell-inset: 12px;
   --ds-item-height: 36px;

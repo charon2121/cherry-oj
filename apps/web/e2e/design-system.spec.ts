@@ -441,6 +441,58 @@ for (const theme of themeRegistry) {
   });
 }
 
+test('the admin sidebar remembers its collapsed state and keeps actions usable', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await mockAdminShell(page);
+  await page.goto('/admin');
+
+  const sidebar = page.getByRole('complementary', { name: '管理导航' });
+  const navigation = sidebar.getByRole('navigation', { name: '管理侧栏导航' });
+  const overview = navigation.getByRole('link', { name: '总览' });
+  const collapse = page.getByRole('button', { name: '收起侧栏' });
+  const expand = page.getByRole('button', { name: '展开侧栏' });
+
+  await expect(sidebar).toHaveCSS('width', '240px');
+  await expect(overview.getByText('总览')).toBeVisible();
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  await collapse.press('Enter');
+
+  await expect(expand).toBeFocused();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(sidebar).toHaveCSS('width', '64px');
+  await expect(overview.getByText('总览')).toHaveCount(0);
+  await expect(overview).toHaveAttribute('aria-current', 'page');
+  for (const name of ['题目', '语言', '账号']) {
+    await expect(navigation.getByRole('link', { name })).toBeVisible();
+  }
+
+  await sidebar.getByRole('button', { name: /账号菜单，root-admin/ }).click();
+  await expect(page.getByRole('menuitem', { name: '返回用户端' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await sidebar.getByRole('button', { name: `切换到 ${alternateTheme.label}` }).click();
+  await expectTheme(page, alternateTheme.id);
+
+  await page.reload();
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(sidebar).toHaveCSS('width', '64px');
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(expand).toBeHidden();
+  await page.getByRole('button', { name: '打开管理导航' }).click();
+  const mobileNavigation = page.getByRole('navigation', { name: '移动管理导航' });
+  const mobileOverview = mobileNavigation.getByRole('link', { name: '总览' });
+  await expect(mobileOverview.getByText('总览')).toBeVisible();
+  await mobileOverview.click();
+  await expect(mobileNavigation).toBeHidden();
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expand.press('Space');
+  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar).toHaveCSS('width', '240px');
+});
+
 test('the 320px admin header keeps navigation, theme, and account actions usable', async ({
   page,
 }) => {
