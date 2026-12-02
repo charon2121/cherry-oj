@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
-import type { AdminProblem, ProblemDifficulty, ProblemSample } from '@/generated/api';
+import type { AdminProblem, AdminProblemSample, ProblemDifficulty } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
 import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
@@ -51,6 +51,7 @@ function toFormValues(
       editorId: sampleEditorId(index),
       input: sample.input,
       output: sample.output,
+      intentionallyEmpty: sample.intentionallyEmpty ?? false,
       explanationMarkdown: sample.explanationMarkdown ?? '',
     })),
     starterCode: language.starterCode,
@@ -58,11 +59,12 @@ function toFormValues(
   };
 }
 
-function toProblemSamples(samples: EditableProblemSample[]): ProblemSample[] {
+function toProblemSamples(samples: EditableProblemSample[]): AdminProblemSample[] {
   return samples.map((sample, index) => ({
     ordinal: index + 1,
     input: sample.input,
     output: sample.output,
+    ...(sample.intentionallyEmpty ? { intentionallyEmpty: true } : {}),
     explanationMarkdown: sample.explanationMarkdown.trim() || null,
   }));
 }
@@ -74,10 +76,11 @@ function sameWorkbenchValues(left: WorkbenchValues, right: WorkbenchValues): boo
 function workbenchContent(value: WorkbenchValues) {
   return {
     ...value,
-    samples: value.samples.map(({ input, output, explanationMarkdown }) => ({
+    samples: value.samples.map(({ input, output, explanationMarkdown, intentionallyEmpty }) => ({
       input,
       output,
       explanationMarkdown,
+      ...(intentionallyEmpty ? { intentionallyEmpty: true } : {}),
     })),
   };
 }
@@ -213,7 +216,9 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
   let unsavedReason: string | undefined;
   if (!editable) unsavedReason = '题目已归档，不能再修改。';
   else if (hasUnsavedEdits) {
-    unsavedReason = autosave ? '正在保存修改，完成后即可继续。' : '先保存题目修改。';
+    if (titleMissing) unsavedReason = '填写标题后才能保存题目修改。';
+    else if (save.isError) unsavedReason = '保存失败，请返回工作台处理后再继续。';
+    else unsavedReason = autosave ? '正在保存修改，完成后即可继续。' : '先保存题目修改。';
   }
 
   const conflict =
@@ -237,6 +242,7 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
 
   return {
     form,
+    formValues,
     title: formValues.title,
     titleMissing,
     editable,

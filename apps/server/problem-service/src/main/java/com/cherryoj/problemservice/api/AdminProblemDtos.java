@@ -96,7 +96,11 @@ public final class AdminProblemDtos {
             @Min(1) @Max(100) int ordinal,
             @NotNull @Size(max = 1_048_576) String input,
             @NotNull @Size(max = 1_048_576) String output,
-            @Size(max = 1_048_576) String explanationMarkdown) {}
+            @Size(max = 1_048_576) String explanationMarkdown,
+            Boolean intentionallyEmpty) {}
+
+    public record AdminProblemSample(
+            int ordinal, String input, String output, String explanationMarkdown, boolean intentionallyEmpty) {}
 
     public record ProblemSummary(
             String id,
@@ -126,7 +130,7 @@ public final class AdminProblemDtos {
             String hintMarkdown,
             Difficulty difficulty,
             List<String> tags,
-            List<PublicProblemDtos.ProblemSample> samples,
+            List<AdminProblemSample> samples,
             List<Language> allowedLanguages,
             TestDataDtos.TestData testData,
             LocalDateTime createdAt,

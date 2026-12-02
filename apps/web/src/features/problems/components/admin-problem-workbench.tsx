@@ -3,10 +3,11 @@ import { useNavigate } from '@tanstack/react-router';
 import {
   Archive,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleDashed,
   CircleDot,
   Copy,
-  Cpu,
   FileArchive,
   FlaskConical,
   Gauge,
@@ -54,9 +55,12 @@ import { useProblemPublication } from '../hooks/use-problem-publication';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { codeModeLabels } from '../lib/code-mode';
 import {
+  getDraftPublishIssues,
+  getEffectivePublishCheck,
   getPublishCheckLanguage,
   getPublishCheckStatus,
   hasLocalLanguageIssue,
+  type PublishContentField,
 } from '../lib/publish-check-status';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemAuthoringDialog } from './problem-authoring-dialog';
@@ -89,8 +93,10 @@ const readinessActions = new Map<PublishCheckItem['code'], string>([
 ]);
 
 function focusSection(target: HTMLElement) {
+  if (!target.isConnected) return;
   target.focus({ preventScroll: true });
-  const scrollTarget = target.closest('[data-slot="rich-markdown-editor"]') ?? target;
+  const scrollTarget =
+    target.closest('[data-slot="rich-markdown-editor"], [data-slot="code-block-editor"]') ?? target;
   scrollTarget.scrollIntoView({ block: 'start' });
 }
 
@@ -188,10 +194,11 @@ function WorkbenchEditor({
   };
 
   const publication = useProblemPublication(problem.id, problem.rowVersion, refresh);
-  const { check, nodeUnavailable, calibrationReady, passedChecks, totalChecks } = publication;
-  const calibration = useProblemCalibration(problem, check, refresh);
+  const { nodeUnavailable, calibrationReady } = publication;
+  const calibration = useProblemCalibration(problem, publication.check, refresh);
   const {
     form,
+    formValues,
     title,
     titleMissing,
     editable,
@@ -214,6 +221,10 @@ function WorkbenchEditor({
     reloadLatest,
     copyLocalDraft,
   } = useProblemWorkbenchSave(problem, calibration.hasReferenceSource);
+  const draftIssues = getDraftPublishIssues(formValues);
+  const check = getEffectivePublishCheck(publication.check, draftIssues);
+  const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
+  const totalChecks = check?.checks.length ?? 0;
   usePageCrumb(title || problem.title);
 
   const upload = useTestDataUpload(problem.id, refresh);
@@ -230,6 +241,7 @@ function WorkbenchEditor({
         editorId: allocateSampleEditorId(),
         input: sample.input,
         output: sample.output,
+        intentionallyEmpty: false,
         explanationMarkdown: sample.explanationMarkdown ?? '',
       })),
     );
@@ -249,8 +261,7 @@ function WorkbenchEditor({
     },
   });
 
-  const goToSection = (sectionId: string) => {
-    const target = document.getElementById(sectionId);
+  const goToField = (target: HTMLElement | null) => {
     if (panel === 'publish') {
       publicationFocus.current = target;
       onPanelChange(undefined);
@@ -259,24 +270,35 @@ function WorkbenchEditor({
     }
   };
 
-  const requiredContent = [
-    [titleId, title],
-    [statementId, form.getFieldValue('statementMarkdown')],
-    [`${ids}-inputDescriptionMarkdown`, form.getFieldValue('inputDescriptionMarkdown')],
-    [`${ids}-outputDescriptionMarkdown`, form.getFieldValue('outputDescriptionMarkdown')],
-  ] as const;
-  const incompleteContentId = requiredContent.find(([, value]) => !value.trim())?.[0];
+  const contentFieldIds: Record<PublishContentField, string> = {
+    title: titleId,
+    statementMarkdown: statementId,
+    inputDescriptionMarkdown: `${ids}-inputDescriptionMarkdown`,
+    outputDescriptionMarkdown: `${ids}-outputDescriptionMarkdown`,
+  };
 
-  const resolveCheck = (code: PublishCheckItem['code']) => {
+  const resolveCheck = (code: PublishCheckItem['code'], target?: PublishContentField | number) => {
     if (code === 'TEST_DATA') onPanelChange('test-data');
     else if (code === 'CALIBRATION') onPanelChange('calibration');
     else if (code === 'ONLINE_JUDGE_NODE') void navigate({ to: '/admin' });
-    else if (code === 'SAMPLES') goToSection(samplesId);
-    else if (code === 'LANGUAGE') goToSection(languagesId);
-    else if (code === 'CONTENT') goToSection(incompleteContentId ?? titleId);
+    else if (code === 'SAMPLES') {
+      const ordinal = typeof target === 'number' ? target : draftIssues.emptySampleOrdinals[0];
+      const sample = ordinal === undefined ? undefined : formValues.samples[ordinal - 1];
+      const field = sample
+        ? document
+            .getElementById(`${samplesId}-${sample.editorId}`)
+            ?.querySelector<HTMLElement>('[role="textbox"]')
+        : document.getElementById(`${samplesId}-add`);
+      goToField(field ?? document.getElementById(samplesId));
+    } else if (code === 'LANGUAGE') goToField(document.getElementById(languagesId));
+    else if (code === 'CONTENT') {
+      const field = typeof target === 'string' ? target : draftIssues.missingFields[0];
+      if (field) goToField(document.getElementById(contentFieldIds[field]));
+    }
   };
 
   const readyToPublish = check?.ready && !publication.checkError && !unsavedReason;
+  const languageNames = problem.allowedLanguages.map((item) => item.displayName).join(' / ');
   const waitsForTestData =
     check?.checks.some((item) => item.code === 'TEST_DATA' && !item.passed) ?? false;
   const hasLanguageIssue =
@@ -290,7 +312,7 @@ function WorkbenchEditor({
       ? check?.checks.find(
           (item) =>
             readinessActions.has(item.code) &&
-            (item.code !== 'CONTENT' || incompleteContentId !== undefined) &&
+            (item.code !== 'CONTENT' || draftIssues.missingFields.length > 0) &&
             (item.code !== 'CALIBRATION' || !nodeUnavailable) &&
             (item.code !== 'LANGUAGE' || !nodeUnavailable || hasLanguageIssue) &&
             getPublishCheckStatus(item, waitsForTestData, hasLanguageIssue) === 'failed',
@@ -431,7 +453,7 @@ function WorkbenchEditor({
                       document.getElementById(statementId)?.focus();
                     }
                   }}
-                  className="text-foreground font-heading placeholder:text-fg-meta block field-sizing-content w-full resize-none scroll-mt-[calc(var(--layout-header)+var(--space-6))] bg-transparent text-2xl leading-[38px] tracking-[-0.1px] outline-none md:scroll-mt-6"
+                  className="text-foreground leading-heading font-heading tracking-heading placeholder:text-muted-foreground block field-sizing-content w-full resize-none scroll-mt-[calc(var(--layout-header)+var(--space-6))] bg-transparent py-1 text-2xl outline-none md:scroll-mt-6"
                 />
               )}
             </form.Field>
@@ -440,7 +462,7 @@ function WorkbenchEditor({
                 标题不能为空，填写之前修改不会保存。
               </Text>
             ) : null}
-            <Text size="sm" tone="meta" className="mt-1">
+            <Text size="xs" tone="meta" className="mt-1">
               {problem.slug}
               {!editable
                 ? ' · 这道题已归档，当前为只读状态'
@@ -486,7 +508,7 @@ function WorkbenchEditor({
                     id={statementId}
                     aria-label="题目正文"
                     placeholder="编写题目正文"
-                    className="scroll-mt-20 md:scroll-mt-6"
+                    className="scroll-mt-20 md:scroll-mt-6 [&_.tiptap]:min-h-12"
                     value={field.state.value}
                     disabled={!editable}
                     onChange={(value) => {
@@ -508,6 +530,7 @@ function WorkbenchEditor({
                   <ProblemSampleList
                     value={field.state.value}
                     allocateEditorId={allocateSampleEditorId}
+                    idPrefix={samplesId}
                     disabled={!editable}
                     onChange={(update) => {
                       field.handleChange(update);
@@ -535,61 +558,89 @@ function WorkbenchEditor({
         </form>
 
         <aside aria-label="题目设置" className="mt-6 grid min-w-0 gap-4 lg:sticky lg:top-6 lg:mt-0">
-          <Card padding="sm">
+          <Card padding="sm" className="shadow-none">
             <Heading size="sm">题目属性</Heading>
-            <div className="grid justify-items-start gap-0.5">
-              <form.Field name="difficulty">
-                {(field) => (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      disabled={!editable}
-                      render={
-                        <PropertyButton
-                          aria-label={`难度：${difficultyLabel(field.state.value)}`}
-                          icon={<DifficultyIcon difficulty={field.state.value} />}
-                          muted={field.state.value === 'UNRATED'}
-                        />
-                      }
-                    >
-                      {field.state.value === 'UNRATED'
-                        ? '设置难度'
-                        : difficultyLabel(field.state.value)}
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="min-w-48">
-                      {difficulties.map((value) => (
-                        <DropdownMenuItem
-                          key={value}
-                          onClick={() => {
-                            field.handleChange(value);
-                            markChanged();
-                          }}
+            <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
+              <PropertyRow label="难度">
+                <form.Field name="difficulty">
+                  {(field) =>
+                    editable ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="-ml-2 h-8 min-w-0 justify-start gap-1.5 px-2"
+                              aria-label={`难度：${difficultyLabel(field.state.value)}`}
+                            />
+                          }
                         >
-                          <DifficultyIcon difficulty={value} />
-                          <span className="flex-1">{difficultyLabel(value)}</span>
-                          {value === field.state.value ? (
-                            <Check className="text-fg-2" aria-hidden="true" />
-                          ) : null}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                          <DifficultyIcon difficulty={field.state.value} />
+                          {difficultyLabel(field.state.value)}
+                          <ChevronDown className="text-fg-meta" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="min-w-48">
+                          {difficulties.map((value) => (
+                            <DropdownMenuItem
+                              key={value}
+                              onClick={() => {
+                                field.handleChange(value);
+                                markChanged();
+                              }}
+                            >
+                              <DifficultyIcon difficulty={value} />
+                              <span className="flex-1">{difficultyLabel(value)}</span>
+                              {value === field.state.value ? (
+                                <Check className="text-fg-2" aria-hidden="true" />
+                              ) : null}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      difficultyLabel(field.state.value)
+                    )
+                  }
+                </form.Field>
+              </PropertyRow>
+              <PropertyRow label="可见性">
+                {editable ? (
+                  <Button
+                    aria-haspopup="dialog"
+                    size="sm"
+                    variant="ghost"
+                    className="-ml-2 h-8 justify-start gap-1.5 px-2"
+                    onClick={() => onPanelChange('publish')}
+                  >
+                    {isPublic ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}
+                    {isPublic ? '已公开' : '私有'}
+                    <ChevronRight className="text-fg-meta" aria-hidden="true" />
+                  </Button>
+                ) : isPublic ? (
+                  '已公开'
+                ) : (
+                  '私有'
                 )}
-              </form.Field>
-              <PropertyButton
-                icon={isPublic ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}
-                disabled={!editable}
-                onClick={() => onPanelChange('publish')}
-              >
-                {isPublic ? '已公开' : '私有'}
-              </PropertyButton>
-              <Text size="sm" tone="meta" className="flex items-start gap-2 px-1.5 py-1">
-                <Cpu className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {codeModeLabels[problem.codeMode]} ·{' '}
-                  {problem.allowedLanguages.map((item) => item.displayName).join(' / ')}
-                </span>
-              </Text>
-            </div>
+              </PropertyRow>
+              <PropertyRow label="代码模式">{codeModeLabels[problem.codeMode]}</PropertyRow>
+              <PropertyRow label="语言">
+                {editable ? (
+                  <Button
+                    aria-label={`配置语言，当前 ${languageNames}`}
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-2 h-auto min-h-8 max-w-full justify-start gap-1.5 px-2 py-1.5 text-left whitespace-normal"
+                    onClick={() => goToField(document.getElementById(languagesId))}
+                  >
+                    <span className="min-w-0 wrap-anywhere">{languageNames}</span>
+                    <ChevronRight className="text-fg-meta" aria-hidden="true" />
+                  </Button>
+                ) : (
+                  languageNames
+                )}
+              </PropertyRow>
+            </dl>
 
             <PropertyGroup title="标签">
               <form.Field name="tags">
@@ -607,7 +658,7 @@ function WorkbenchEditor({
             </PropertyGroup>
           </Card>
 
-          <Card padding="sm">
+          <Card padding="sm" className="shadow-none">
             <Heading size="sm">{isPublic ? '公开与判题' : '公开准备'}</Heading>
             <div className="hidden lg:block">{publicationActions}</div>
             <div className="grid justify-items-start gap-0.5">
@@ -625,19 +676,29 @@ function WorkbenchEditor({
                   ? `测试数据 ${problem.testData.testcaseCount} 组 · ${formatBytes(problem.testData.totalBytes)}`
                   : '上传测试数据'}
               </PropertyButton>
-              <PropertyButton
-                icon={
-                  calibrationReady ? (
-                    <Gauge className="text-success" aria-hidden="true" />
-                  ) : (
-                    <Gauge aria-hidden="true" />
-                  )
-                }
-                muted={!calibrationReady}
-                onClick={() => onPanelChange('calibration')}
-              >
-                {calibrationReady ? '已标定' : '标定设置'}
-              </PropertyButton>
+              {problem.testData ? (
+                <PropertyButton
+                  aria-haspopup="dialog"
+                  icon={
+                    <Gauge
+                      className={calibrationReady ? 'text-success' : undefined}
+                      aria-hidden="true"
+                    />
+                  }
+                  onClick={() => onPanelChange('calibration')}
+                >
+                  {calibration.isRunning
+                    ? '正在标定…'
+                    : calibrationReady
+                      ? '已标定 · 重新标定'
+                      : '开始标定'}
+                </PropertyButton>
+              ) : (
+                <Text size="sm" tone="meta" className="flex items-center gap-2 px-2.5 py-1">
+                  <Gauge className="size-4 shrink-0" aria-hidden="true" />
+                  标定 · 等待测试数据
+                </Text>
+              )}
               <Text size="sm" tone="meta" className="flex items-start gap-2 px-1.5 py-1">
                 <Server className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span>
@@ -671,7 +732,7 @@ function WorkbenchEditor({
         open={panel === 'authoring'}
         onOpenChange={(open) => onPanelChange(open ? 'authoring' : undefined)}
         problem={problem}
-        check={check}
+        check={publication.check}
         blockedReason={unsavedReason}
         refresh={refresh}
         onAdopt={adoptProposal}
@@ -680,6 +741,7 @@ function WorkbenchEditor({
       <CalibrationDialog
         open={panel === 'calibration'}
         onOpenChange={(open) => onPanelChange(open ? 'calibration' : undefined)}
+        hasTestData={Boolean(problem.testData)}
         configuration={
           <div className="grid min-w-0 grid-cols-2 gap-2 sm:w-fit">
             <SelectField
@@ -716,9 +778,7 @@ function WorkbenchEditor({
         onReferenceSourceChange={calibration.setReferenceSource}
         editable={editable}
         blockedReason={calibration.blockedReason(unsavedReason)}
-        onOpenTestData={
-          !problem.testData && !unsavedReason ? () => onPanelChange('test-data') : undefined
-        }
+        onOpenTestData={() => onPanelChange('test-data')}
         running={calibration.isRunning}
         resultMessage={calibration.resultMessage}
         errorMessage={calibration.errorMessage}
@@ -735,6 +795,7 @@ function WorkbenchEditor({
           window.requestAnimationFrame(() => focusSection(target));
         }}
         check={check}
+        draftIssues={draftIssues}
         codeMode={problem.codeMode}
         languages={problem.allowedLanguages}
         checkPending={publication.isChecking}
@@ -807,11 +868,11 @@ function EditorSection({
       id={id}
       tabIndex={id === undefined ? undefined : -1}
       aria-labelledby={headingId}
-      className="focus-visible:outline-ring mt-8 scroll-mt-[calc(var(--layout-header)+var(--space-6))] focus-visible:outline-1 md:scroll-mt-6"
+      className="focus-visible:outline-ring mt-6 grid min-w-0 scroll-mt-[calc(var(--layout-header)+var(--space-6))] gap-2 focus-visible:outline-1 sm:mt-8 md:scroll-mt-6"
     >
-      <h2 id={headingId} className="text-foreground font-heading text-15 mb-3">
+      <Heading id={headingId} size="lg">
         {title}
-      </h2>
+      </Heading>
       {children}
     </section>
   );
@@ -820,12 +881,24 @@ function EditorSection({
 function PropertyGroup({ title, children }: { title: string; children: ReactNode }) {
   const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="grid justify-items-start gap-0.5">
-      <h2 id={headingId} className="text-fg-meta font-body text-cap mb-1 px-1.5">
+    <section
+      aria-labelledby={headingId}
+      className="border-border-soft grid justify-items-start gap-1 border-t pt-3"
+    >
+      <h2 id={headingId} className="text-fg-meta font-body text-cap">
         {title}
       </h2>
       {children}
     </section>
+  );
+}
+
+function PropertyRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="col-span-full grid min-h-8 min-w-0 grid-cols-subgrid items-center text-sm">
+      <dt className="text-fg-meta">{label}</dt>
+      <dd className="text-fg-2 min-w-0 wrap-anywhere">{children}</dd>
+    </div>
   );
 }
 

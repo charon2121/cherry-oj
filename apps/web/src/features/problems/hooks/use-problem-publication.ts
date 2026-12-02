@@ -30,8 +30,6 @@ export function useProblemPublication(
   const calibrationReady = Boolean(
     check.data?.checks.some((item) => item.code === 'CALIBRATION' && item.passed),
   );
-  const passedChecks = check.data?.checks.filter((item) => item.passed).length ?? 0;
-  const totalChecks = check.data?.checks.length ?? 0;
 
   return {
     check: check.data,
@@ -43,8 +41,6 @@ export function useProblemPublication(
     refreshCheck: () => void check.refetch(),
     nodeUnavailable,
     calibrationReady,
-    passedChecks,
-    totalChecks,
     isChangingVisibility: publishing.isPending || unpublishing.isPending,
     actionError:
       publishing.isError || unpublishing.isError

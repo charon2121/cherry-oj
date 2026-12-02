@@ -184,7 +184,10 @@ public class AdminProblemService {
                     sample.ordinal(),
                     sample.input(),
                     sample.output(),
-                    sample.explanationMarkdown());
+                    sample.explanationMarkdown(),
+                    Boolean.TRUE.equals(sample.intentionallyEmpty())
+                            && sample.input().isEmpty()
+                            && sample.output().isEmpty());
         }
         LanguageRow language = mapper.findLanguages(problemId).getFirst();
         boolean templateChanged =
@@ -299,7 +302,10 @@ public class AdminProblemService {
                 value.outputDescriptionMarkdown(),
                 value.constraintsMarkdown(),
                 value.hintMarkdown(),
-                value.samples(),
+                value.samples().stream()
+                        .map(sample -> new PublicProblemDtos.ProblemSample(
+                                sample.ordinal(), sample.input(), sample.output(), sample.explanationMarkdown()))
+                        .toList(),
                 value.allowedLanguages().stream()
                         .map(language -> new PublicProblemDtos.ProblemLanguage(
                                 language.id(), language.displayName(), language.starterCode()))
@@ -307,12 +313,13 @@ public class AdminProblemService {
     }
 
     private Problem problem(ProblemRow row) {
-        List<PublicProblemDtos.ProblemSample> samples = mapper.findSamples(row.id()).stream()
-                .map((SampleRow sample) -> new PublicProblemDtos.ProblemSample(
+        List<AdminProblemDtos.AdminProblemSample> samples = mapper.findSamples(row.id()).stream()
+                .map((SampleRow sample) -> new AdminProblemDtos.AdminProblemSample(
                         sample.ordinal(),
                         sample.inputText(),
                         sample.expectedOutputText(),
-                        sample.explanationMarkdown()))
+                        sample.explanationMarkdown(),
+                        sample.intentionallyEmpty()))
                 .toList();
         List<AdminProblemDtos.Language> languages = mapper.findLanguages(row.id()).stream()
                 .map((LanguageRow language) -> new AdminProblemDtos.Language(

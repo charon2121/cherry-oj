@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -56,17 +57,22 @@ class ProblemReadinessChecks {
 
     static List<PublishCheckItem> localChecks(PublicationSnapshot local) {
         ProblemRow problem = local.problem();
-        boolean content = nonBlank(problem.title())
-                && nonBlank(problem.statementMarkdown())
-                && nonBlank(problem.inputDescriptionMarkdown())
-                && nonBlank(problem.outputDescriptionMarkdown());
-        boolean samples = !local.samples().isEmpty() && continuous(local.samples());
+        var missingContent = new ArrayList<String>(4);
+        if (!nonBlank(problem.title())) missingContent.add("标题");
+        if (!nonBlank(problem.statementMarkdown())) missingContent.add("题目正文");
+        if (!nonBlank(problem.inputDescriptionMarkdown())) missingContent.add("输入说明");
+        if (!nonBlank(problem.outputDescriptionMarkdown())) missingContent.add("输出说明");
+        String sampleProblem = sampleProblem(local.samples());
         String languageProblem = languageProblem(local);
         boolean language = languageProblem == null;
         boolean data = local.info() != null;
         ArrayList<PublishCheckItem> checks = new ArrayList<>(6);
-        checks.add(item(PublishCheckCode.CONTENT, content, content ? "题面必填章节完整。" : "标题、题面、输入或输出说明不完整。"));
-        checks.add(item(PublishCheckCode.SAMPLES, samples, samples ? "已有样例。" : "至少需要一个样例。"));
+        checks.add(item(
+                PublishCheckCode.CONTENT,
+                missingContent.isEmpty(),
+                missingContent.isEmpty() ? "题面必填章节完整。" : "请填写" + String.join("、", missingContent) + "。"));
+        checks.add(
+                item(PublishCheckCode.SAMPLES, sampleProblem == null, sampleProblem == null ? "样例完整。" : sampleProblem));
         checks.add(item(
                 PublishCheckCode.LANGUAGE,
                 language,
@@ -95,11 +101,18 @@ class ProblemReadinessChecks {
         return null;
     }
 
-    private static boolean continuous(List<SampleRow> samples) {
+    private static String sampleProblem(List<SampleRow> samples) {
+        if (samples.isEmpty()) return "至少需要一组样例。";
         for (int index = 0; index < samples.size(); index++) {
-            if (samples.get(index).ordinal() != index + 1) return false;
+            if (samples.get(index).ordinal() != index + 1) return "样例编号必须从 1 开始连续。";
         }
-        return true;
+        String unconfirmed = samples.stream()
+                .filter(sample -> sample.inputText().isEmpty()
+                        && sample.expectedOutputText().isEmpty()
+                        && !sample.intentionallyEmpty())
+                .map(sample -> Integer.toString(sample.ordinal()))
+                .collect(Collectors.joining("、"));
+        return unconfirmed.isEmpty() ? null : "样例 " + unconfirmed + " 的输入和输出均为空，请填写或确认留空。";
     }
 
     private static boolean nonBlank(String value) {

@@ -199,6 +199,7 @@ user_audit_event
 | `inputText` | 是 | stdin 文本 |
 | `expectedOutputText` | 是 | 期望 stdout |
 | `explanationMarkdown` | 否 | 样例解释 |
+| `intentionallyEmpty` | 是 | 两段文本都为空字符串时的管理端留空确认，默认 false |
 
 `(problemId, ordinal)` 唯一。ACM 与 CORE 都使用文本 stdin/stdout。
 

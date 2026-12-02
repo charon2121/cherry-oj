@@ -30,6 +30,7 @@
             <arg column="input_text" javaType="java.lang.String"/>
             <arg column="expected_output_text" javaType="java.lang.String"/>
             <arg column="explanation_markdown" javaType="java.lang.String"/>
+            <arg column="intentionally_empty" javaType="_boolean"/>
         </constructor>
     </resultMap>
     <resultMap id="languageRow" type="com.cherryoj.problemservice.persistence.AdminProblemRows$LanguageRow">
@@ -83,7 +84,7 @@
         SELECT <include refid="problemColumns"/> FROM problem WHERE id = UUID_TO_BIN(#{id}) FOR UPDATE
     </select>
     <select id="findSamples" resultMap="sampleRow">
-        SELECT ordinal, input_text, expected_output_text, explanation_markdown FROM problem_sample
+        SELECT ordinal, input_text, expected_output_text, explanation_markdown, intentionally_empty FROM problem_sample
         WHERE problem_id = UUID_TO_BIN(#{problemId}) ORDER BY ordinal
     </select>
     <select id="findLanguages" resultMap="languageRow">
@@ -120,8 +121,10 @@
             #{problem.createdAt}, #{problem.updatedAt}, #{problem.publishedAt}, #{problem.rowVersion})
     </insert>
     <insert id="insertSample">
-        INSERT INTO problem_sample (id, problem_id, ordinal, input_text, expected_output_text, explanation_markdown)
-        VALUES (UUID_TO_BIN(#{id}), UUID_TO_BIN(#{problemId}), #{ordinal}, #{inputText}, #{expectedOutputText}, #{explanationMarkdown})
+        INSERT INTO problem_sample (id, problem_id, ordinal, input_text, expected_output_text, explanation_markdown,
+            intentionally_empty)
+        VALUES (UUID_TO_BIN(#{id}), UUID_TO_BIN(#{problemId}), #{ordinal}, #{inputText}, #{expectedOutputText},
+            #{explanationMarkdown}, #{intentionallyEmpty})
     </insert>
     <insert id="insertLanguage">
         INSERT INTO problem_language (problem_id, language_id, display_order, starter_code, judge_template)

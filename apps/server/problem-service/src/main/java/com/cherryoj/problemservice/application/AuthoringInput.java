@@ -6,7 +6,6 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
-import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -32,11 +31,14 @@ final class AuthoringInput {
 
     record Language(LanguageRow row, String prefix) {}
 
+    // 留空确认仅用于公开检查，保持自动出题快照的样例内容与指纹口径。
+    record Sample(int ordinal, String inputText, String expectedOutputText, String explanationMarkdown) {}
+
     record Snapshot(
             CodeMode codeMode,
             String statementDigest,
             String digest,
-            List<SampleRow> samples,
+            List<Sample> samples,
             Map<String, Language> languages) {}
 
     record Frozen(String kind, String snapshotDigest, String json) {}
@@ -50,7 +52,13 @@ final class AuthoringInput {
     }
 
     Snapshot snapshot(ProblemRow row) {
-        var samples = problems.findSamples(row.id());
+        var samples = problems.findSamples(row.id()).stream()
+                .map(sample -> new Sample(
+                        sample.ordinal(),
+                        sample.inputText(),
+                        sample.expectedOutputText(),
+                        sample.explanationMarkdown()))
+                .toList();
         var languages = new TreeMap<String, Language>();
         var configured = problems.findLanguages(row.id());
         for (String id :
@@ -139,7 +147,7 @@ final class AuthoringInput {
             requiredText(candidate, field, MAX_SOURCE_BYTES);
         }
         text(candidate, "constraintsMarkdown", MAX_SOURCE_BYTES);
-        var samples = new java.util.ArrayList<SampleRow>();
+        var samples = new java.util.ArrayList<Sample>();
         for (JsonNode sample : array(candidate, "samples", 1, 64)) {
             fields(sample, "ordinal", "input", "output", "explanationMarkdown");
             if (!sample.has("explanationMarkdown")) throw invalid("样例缺少 explanationMarkdown。");
@@ -148,7 +156,7 @@ final class AuthoringInput {
                     : text(sample, "explanationMarkdown", MAX_SOURCE_BYTES);
             int ordinal = (int) integer(sample, "ordinal", 1, 100);
             if (ordinal != samples.size() + 1) throw invalid("样例编号必须连续。");
-            samples.add(new SampleRow(
+            samples.add(new Sample(
                     ordinal,
                     text(sample, "input", MAX_SOURCE_BYTES),
                     requiredText(sample, "output", MAX_SOURCE_BYTES),
@@ -194,7 +202,7 @@ final class AuthoringInput {
         String answer = requiredText(plan, "answerLanguageId", 32);
         runner.put("answerLanguageId", answer);
         var cases = new TreeMap<String, ObjectNode>();
-        var samples = snapshot.samples().stream().collect(Collectors.toMap(SampleRow::ordinal, Function.identity()));
+        var samples = snapshot.samples().stream().collect(Collectors.toMap(Sample::ordinal, Function.identity()));
         var ordinals = new HashSet<Integer>();
         boolean hasOracle = false;
         for (JsonNode item : array(plan, "cases", 1, 64)) {

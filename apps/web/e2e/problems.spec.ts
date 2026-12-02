@@ -548,6 +548,152 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     .toBeLessThanOrEqual(1);
 });
 
+test('publish checks locate only the missing sections and unconfirmed blank samples', async ({
+  page,
+}) => {
+  const timestamp = '2026-12-02T01:00:00Z';
+  let problem: AdminProblem = {
+    id: problemId,
+    slug: 'entry-checks',
+    visibility: 'PRIVATE',
+    status: 'ACTIVE',
+    codeMode: 'ACM',
+    title: 'A + B',
+    statementMarkdown: '',
+    inputDescriptionMarkdown: '',
+    outputDescriptionMarkdown: '输出计算结果。',
+    constraintsMarkdown: null,
+    hintMarkdown: null,
+    difficulty: 'EASY',
+    tags: [],
+    samples: [
+      { ordinal: 1, input: '', output: '', explanationMarkdown: null },
+      { ordinal: 2, input: '', output: '0', explanationMarkdown: null },
+      { ordinal: 3, input: ' \n', output: '', explanationMarkdown: null },
+    ],
+    allowedLanguages: [{ id: 'c', displayName: 'C', starterCode: 'int main() {}' }],
+    testData: null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    publishedAt: null,
+    rowVersion: 0,
+  };
+  await page.route('**/api/auth/session', (route) =>
+    success(route, {
+      authenticated: true,
+      user: {
+        id: 'd0e35399-6487-4ac8-8138-8d5bd60eb003',
+        username: 'root-admin',
+        role: 'ADMIN',
+        status: 'ACTIVE',
+        passwordChangeRequired: false,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        rowVersion: 0,
+      },
+    }),
+  );
+  await page.route('**/api/auth/csrf', (route) =>
+    success(route, { token: 'csrf-token-that-is-long-enough', headerName: 'X-CSRF-Token' }),
+  );
+  await page.route(`**/api/admin/problems/${problemId}`, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON() as Pick<
+        AdminProblem,
+        'statementMarkdown' | 'inputDescriptionMarkdown' | 'samples'
+      >;
+      problem = { ...problem, ...body, rowVersion: problem.rowVersion + 1 };
+    }
+    await success(route, problem);
+  });
+  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
+    const contentPassed = Boolean(problem.statementMarkdown && problem.inputDescriptionMarkdown);
+    const samplesPassed = problem.samples.every(
+      (sample) => sample.input !== '' || sample.output !== '' || sample.intentionallyEmpty,
+    );
+    return success(route, {
+      ready: false,
+      checks: [
+        {
+          code: 'CONTENT',
+          passed: contentPassed,
+          message: contentPassed ? '题面必填章节完整。' : '标题、题面、输入或输出说明不完整。',
+        },
+        {
+          code: 'SAMPLES',
+          passed: samplesPassed,
+          message: samplesPassed ? '已有样例。' : '有样例的输入和输出均为空。',
+        },
+        { code: 'TEST_DATA', passed: false, message: '还没有上传测试数据。' },
+        ...Object.values(publishChecksWaitingForData),
+      ],
+      languages: [
+        { languageId: 'c', ready: false, checks: Object.values(publishChecksWaitingForData) },
+      ],
+    });
+  });
+
+  await page.setViewportSize({ width: 640, height: 800 });
+  await page.goto(`/admin/problems/${problemId}`);
+  const openChecks = page.getByRole('button', { name: /^公开检查 \d/ });
+  const checks = page.getByRole('dialog', { name: '检查与公开' });
+  const fillStatement = checks.getByRole('button', { name: '填写题目正文', exact: true });
+  const fillInput = checks.getByRole('button', { name: '填写输入说明', exact: true });
+  const editSample = checks.getByRole('button', { name: '编辑样例 1', exact: true });
+  await expect(openChecks).toHaveText(/0 \/ 6/);
+  await openChecks.press('Enter');
+  await expect(fillStatement).toBeVisible();
+  await expect(fillInput).toBeVisible();
+  await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(2);
+  await expect(checks.getByRole('button', { name: /^编辑样例/ })).toHaveCount(1);
+  await expect(checks.getByRole('region', { name: '待检查', exact: true })).toContainText(
+    'C · 待检查',
+  );
+  await expect(checks.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
+
+  await fillStatement.press('Enter');
+  const statement = page.getByRole('textbox', { name: '题目正文', exact: true });
+  await expect(statement).toBeFocused();
+  await page.keyboard.insertText('计算 A + B。');
+  await expect.poll(() => problem.statementMarkdown).toBe('计算 A + B。');
+
+  await openChecks.press('Enter');
+  await expect(checks).toBeVisible();
+  await expect(fillStatement).toHaveCount(0);
+  await fillInput.click();
+  const input = page.getByRole('textbox', { name: '输入说明', exact: true });
+  await expect(input).toBeFocused();
+  await page.keyboard.insertText('可输入两个整数。');
+  await expect(openChecks).toHaveText(/1 \/ 6/);
+
+  await openChecks.press('Enter');
+  await expect(checks).toBeVisible();
+  await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(0);
+  await editSample.click();
+  const firstSample = page.getByRole('region', { name: '样例 1', exact: true });
+  await expect(firstSample.getByRole('textbox', { name: '样例 1输入', exact: true })).toBeFocused();
+  const confirmEmpty = firstSample.getByRole('checkbox', {
+    name: '确认样例 1 的输入和输出均为空',
+  });
+  await confirmEmpty.check();
+  await expect(openChecks).toHaveText(/2 \/ 6/);
+  expect(problem.samples.map(({ input, output }) => [input, output])).toEqual([
+    ['', ''],
+    ['', '0'],
+    [' \n', ''],
+  ]);
+
+  await page.reload();
+  await expect(confirmEmpty).toBeChecked();
+  await openChecks.press('Enter');
+  await expect(checks).toBeVisible();
+  await expect(editSample).toHaveCount(0);
+  await expect(checks.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
+});
+
 test('an admin creates a core problem, writes its driver and is told to recalibrate', async ({
   page,
 }) => {
@@ -689,7 +835,10 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await expect.poll(() => createdCodeMode).toBe('CORE');
 
   await expect(page).toHaveURL(new RegExp(`/admin/problems/${problemId}(?:\\?.*)?$`));
-  await expect(page.getByText('核心代码 · C++', { exact: true })).toBeVisible();
+  const settings = page.getByRole('complementary', { name: '题目设置', exact: true });
+  await expect(settings.getByText('代码模式', { exact: true })).toBeVisible();
+  await expect(settings.getByText('核心代码', { exact: true })).toBeVisible();
+  await expect(settings.getByRole('button', { name: '配置语言，当前 C++' })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 720 });
   const publishCheck = page.getByRole('button', { name: /^公开检查 \d/ });
   await expect(publishCheck).toBeInViewport();
@@ -904,7 +1053,7 @@ test('a published problem keeps its manual save reachable without widening a 320
   });
 });
 
-test('authoring review at 320px requires explicit confirmation before applying a fingerprint', async ({
+test('at 320px preparation offers a next step and requires confirmation before applying a fingerprint', async ({
   page,
 }) => {
   const timestamp = '2026-11-24T01:00:00Z';
@@ -912,6 +1061,7 @@ test('authoring review at 320px requires explicit confirmation before applying a
   const fingerprint = 'a'.repeat(64);
   const routeBase = `/api/admin/problems/${problemId}/authoring/jobs`;
   let applied = false;
+  let hasJobs = false;
   const job = () => ({
     id: jobId,
     kind: 'BUILD',
@@ -1020,7 +1170,7 @@ test('authoring review at 320px requires explicit confirmation before applying a
       ],
     }),
   );
-  await page.route(`**${routeBase}`, (route) => success(route, { items: [job()] }));
+  await page.route(`**${routeBase}`, (route) => success(route, { items: hasJobs ? [job()] : [] }));
   await page.route(`**${routeBase}/${jobId}`, (route) =>
     success(route, {
       job: job(),
@@ -1051,8 +1201,39 @@ test('authoring review at 320px requires explicit confirmation before applying a
     await success(route, asset);
   });
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.goto(`/admin/problems/${problemId}?panel=authoring`);
+  await page.goto(`/admin/problems/${problemId}?panel=calibration`);
+  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
+  await expect(calibration.getByText('先上传测试数据。')).toBeVisible();
+  await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
+  await calibration.getByRole('button', { name: '去上传测试数据' }).press('Enter');
+  const testData = page.getByRole('dialog', { name: '测试数据', exact: true });
+  await expect(testData.getByText('01.in', { exact: true })).toBeVisible();
+  await testData.getByRole('button', { name: '关闭对话框' }).click();
+  await expect(testData).toBeHidden();
+  await expect(page.getByText('标定 · 等待测试数据', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '上传测试数据', exact: true }).click();
+  await expect(testData.getByRole('button', { name: '选择 ZIP' })).toBeVisible();
+  await testData.getByRole('button', { name: '关闭对话框' }).click();
+  await expect(testData).toBeHidden();
+
+  const openAuthoring = page.getByRole('button', { name: '自动出题', exact: true });
+  await openAuthoring.click();
   const dialog = page.getByRole('dialog', { name: '自动出题' });
+  const history = dialog.getByRole('tab', { name: '任务记录' });
+  await expect(dialog.getByText('还没有出题任务。')).toBeVisible();
+  await dialog.getByRole('button', { name: '填写构建计划' }).press('Enter');
+  await expect(dialog.getByRole('textbox', { name: '构建计划 JSON' })).toBeVisible();
+  await expect(dialog.getByRole('tab', { name: '构建输入' })).toBeFocused();
+  await history.click();
+  await dialog.getByRole('button', { name: '创建 AI 提案' }).click();
+  await expect(dialog.getByRole('textbox', { name: '知识点' })).toBeVisible();
+  await expect(dialog.getByRole('tab', { name: 'AI 提案' })).toBeFocused();
+
+  hasJobs = true;
+  await dialog.getByRole('button', { name: '关闭对话框' }).click();
+  await expect(dialog).toBeHidden();
+  await openAuthoring.click();
+  await expect(history).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByText(/C\+\+ · 验题通过/)).toBeVisible();
   await expect(dialog.getByText('尚未标定')).toBeVisible();
   await expect(dialog.getByRole('link', { name: '查看报告' })).toHaveAttribute(
@@ -1070,4 +1251,12 @@ test('authoring review at 320px requires explicit confirmation before applying a
   await page.keyboard.press('Enter');
   await expect(dialog.getByRole('button', { name: '进入标定' })).toBeVisible();
   expect(applied).toBe(true);
+  await dialog.getByRole('button', { name: '关闭对话框' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: '开始标定', exact: true }).click();
+  await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toBeVisible();
+  await calibration.getByRole('button', { name: '关闭对话框' }).click();
+  await expect(calibration).toBeHidden();
+  await page.getByRole('button', { name: /测试数据 1 组/ }).click();
+  await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
 });

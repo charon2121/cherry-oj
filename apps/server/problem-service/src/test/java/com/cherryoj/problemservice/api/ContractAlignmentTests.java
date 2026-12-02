@@ -43,6 +43,24 @@ class ContractAlignmentTests {
         assertThat(contract).noneMatch(name -> name.contains("ersion") || name.startsWith("testData"));
     }
 
+    @Test
+    void sampleConfirmationIsAdminOnlyAndMayBeOmittedByOlderCallers() throws Exception {
+        var schemas = schema("web-api.openapi.json").get("components").get("schemas");
+        var adminSample = schemas.get("AdminProblemSample");
+        assertThat(required(adminSample)).doesNotContain("intentionallyEmpty");
+        assertThat(components(AdminProblemDtos.SampleInput.class)).isEqualTo(fieldNames(adminSample.get("properties")));
+        assertThat(components(AdminProblemDtos.AdminProblemSample.class))
+                .isEqualTo(fieldNames(adminSample.get("properties")));
+        assertThat(components(PublicProblemDtos.ProblemSample.class))
+                .isEqualTo(fieldNames(schemas.get("ProblemSample").get("properties")))
+                .doesNotContain("intentionallyEmpty");
+
+        var sample = JSON.readValue("""
+                {"ordinal":1,"input":"","output":"","explanationMarkdown":null}
+                """, AdminProblemDtos.SampleInput.class);
+        assertThat(Boolean.TRUE.equals(sample.intentionallyEmpty())).isFalse();
+    }
+
     /** problem-service 与 judging-service 各有一份标定 DTO：两份都以 calibration.schema.json 为准。 */
     @Test
     void calibrationDtosHaveExactlyTheContractFields() throws Exception {

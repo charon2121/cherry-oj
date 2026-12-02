@@ -55,6 +55,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.json.JsonMapper;
 
 @org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest
@@ -241,6 +242,71 @@ class ProblemPublicationIntegrationTests {
         assertThat(again.visibility()).isEqualTo(Visibility.PUBLIC);
         assertThat(again.publishedAt()).isEqualTo(published.publishedAt());
         assertThat(count(fixture.problemId(), "PROBLEM_UNPUBLISHED")).isEqualTo(1);
+    }
+
+    @Test
+    void publicationRequiresConfirmationOnlyForSamplesWithTwoExactlyEmptyStrings() throws Exception {
+        Fixture fixture = fixture("publish-samples");
+        var emptyInput = new SampleInput(1, "", "answer\n", null, false);
+        var whitespaceInput = new SampleInput(3, " \t\n", "\n ", null, true);
+        var draft = saveSamples(
+                fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null, false), whitespaceInput));
+
+        var check = publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null);
+        assertThat(check.ready()).isFalse();
+        assertThat(check.checks())
+                .filteredOn(item -> !item.passed())
+                .singleElement()
+                .satisfies(item -> {
+                    assertThat(item.code()).isEqualTo(AdminProblemDtos.PublishCheckCode.SAMPLES);
+                    assertThat(item.message()).contains("样例 2").doesNotContain("1、", "、3");
+                });
+        assertThatThrownBy(() ->
+                        publication.publish(fixture.problemId(), draft.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
+                    assertThat(error.getMessage()).contains("公开检查未通过");
+                });
+        assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
+
+        saveSamples(fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null, true), whitespaceInput));
+        var confirmed = admin.getProblem(fixture.problemId());
+        assertThat(confirmed.samples())
+                .containsExactly(
+                        new AdminProblemDtos.AdminProblemSample(1, "", "answer\n", null, false),
+                        new AdminProblemDtos.AdminProblemSample(2, "", "", null, true),
+                        new AdminProblemDtos.AdminProblemSample(3, " \t\n", "\n ", null, false));
+        assertThat(JsonMapper.builder().build().writeValueAsString(admin.preview(fixture.problemId())))
+                .doesNotContain("intentionallyEmpty");
+        assertThat(publication
+                        .publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null)
+                        .ready())
+                .isTrue();
+        assertThat(publication
+                        .publish(fixture.problemId(), confirmed.rowVersion(), TestCallTokens.ADMIN, null, ACTOR)
+                        .visibility())
+                .isEqualTo(Visibility.PUBLIC);
+    }
+
+    private AdminProblemDtos.Problem saveSamples(String problemId, List<SampleInput> samples) {
+        var current = admin.getProblem(problemId);
+        return admin.update(
+                problemId,
+                new UpdateProblemRequest(
+                        current.slug(),
+                        current.title(),
+                        current.statementMarkdown(),
+                        current.inputDescriptionMarkdown(),
+                        current.outputDescriptionMarkdown(),
+                        current.constraintsMarkdown(),
+                        current.hintMarkdown(),
+                        current.difficulty(),
+                        current.tags(),
+                        samples,
+                        current.allowedLanguages().getFirst().starterCode(),
+                        null,
+                        current.rowVersion()),
+                ACTOR);
     }
 
     @Test
@@ -626,7 +692,7 @@ class ProblemPublicationIntegrationTests {
                         null,
                         Difficulty.EASY,
                         List.of(),
-                        List.of(new SampleInput(1, "1 2\n", "3\n", null)),
+                        List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
                         starterCode,
                         driver,
                         0),
@@ -671,7 +737,7 @@ class ProblemPublicationIntegrationTests {
                         null,
                         Difficulty.EASY,
                         List.of("math"),
-                        List.of(new SampleInput(1, "1 2\n", "3\n", null)),
+                        List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
                         "int main() {}",
                         null,
                         0),

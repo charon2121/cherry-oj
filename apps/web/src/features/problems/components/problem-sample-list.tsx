@@ -10,6 +10,7 @@ type ProblemSampleContent = {
   input: string;
   output: string;
   explanationMarkdown: string;
+  intentionallyEmpty: boolean;
 };
 
 export type EditableProblemSample = ProblemSampleContent & { editorId: number };
@@ -18,25 +19,34 @@ const emptySample: ProblemSampleContent = {
   input: '',
   output: '',
   explanationMarkdown: '',
+  intentionallyEmpty: false,
 };
 
-// 样例长得像题面里的代码块，输入、输出左右并排，直接在块里打字；没有表单标签和必填报错，
-// 空着的样例由公开检查指出。
+// 输入输出直接在代码块内录入；全空的样例可以在本组明确确认留空。
 
 export function ProblemSampleList({
   value,
   onChange,
   allocateEditorId,
+  idPrefix,
   disabled = false,
 }: {
   value: EditableProblemSample[];
   onChange: (update: (value: EditableProblemSample[]) => EditableProblemSample[]) => void;
   allocateEditorId: () => number;
+  idPrefix: string;
   disabled?: boolean;
 }) {
   const update = (editorId: number, next: Partial<ProblemSampleContent>) =>
     onChange((samples) =>
-      samples.map((sample) => (sample.editorId === editorId ? { ...sample, ...next } : sample)),
+      samples.map((sample) => {
+        if (sample.editorId !== editorId) return sample;
+        const updated = { ...sample, ...next };
+        if (updated.input !== sample.input || updated.output !== sample.output) {
+          updated.intentionallyEmpty = false;
+        }
+        return updated;
+      }),
     );
   const move = (editorId: number, offset: -1 | 1) =>
     onChange((samples) => {
@@ -56,7 +66,11 @@ export function ProblemSampleList({
       const index = samples.findIndex((sample) => sample.editorId === sourceId);
       const source = samples[index];
       if (!source) return samples;
-      return [...samples.slice(0, index + 1), { ...source, editorId }, ...samples.slice(index + 1)];
+      return [
+        ...samples.slice(0, index + 1),
+        { ...source, editorId, intentionallyEmpty: false },
+        ...samples.slice(index + 1),
+      ];
     });
   };
 
@@ -65,6 +79,7 @@ export function ProblemSampleList({
       {value.map((sample, index) => (
         <SampleBlock
           key={sample.editorId}
+          id={`${idPrefix}-${sample.editorId}`}
           index={index}
           count={value.length}
           sample={sample}
@@ -79,9 +94,10 @@ export function ProblemSampleList({
       ))}
       {disabled ? null : (
         <Button
+          id={`${idPrefix}-add`}
           variant="ghost"
           size="sm"
-          className="text-fg-meta justify-self-start"
+          className="text-fg-meta scroll-mt-20 justify-self-start md:scroll-mt-6"
           onClick={() => {
             const sample = { ...emptySample, editorId: allocateEditorId() };
             onChange((samples) => [...samples, sample]);
@@ -96,6 +112,7 @@ export function ProblemSampleList({
 }
 
 function SampleBlock({
+  id,
   index,
   count,
   sample,
@@ -105,6 +122,7 @@ function SampleBlock({
   onDuplicate,
   onRemove,
 }: {
+  id: string;
   index: number;
   count: number;
   sample: EditableProblemSample;
@@ -117,9 +135,13 @@ function SampleBlock({
   const headingId = useId();
   const label = `样例 ${index + 1}`;
   return (
-    <section aria-labelledby={headingId} className="group/sample grid min-w-0 gap-2">
+    <section
+      id={id}
+      aria-labelledby={headingId}
+      className="group/sample grid min-w-0 scroll-mt-[calc(var(--layout-header)+var(--space-6))] gap-2 md:scroll-mt-6"
+    >
       <div className="flex min-h-7 items-center justify-between gap-2">
-        <h3 id={headingId} className={count > 1 ? 'text-fg-meta font-body text-sm' : 'sr-only'}>
+        <h3 id={headingId} className="text-fg-2 font-body text-sm">
           {label}
         </h3>
         {disabled ? null : (
@@ -169,6 +191,19 @@ function SampleBlock({
           onChange={(output) => onChange({ output })}
         />
       </div>
+      {sample.input === '' && sample.output === '' ? (
+        <label className="text-fg-2 flex min-h-8 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            aria-label={`确认${label} 的输入和输出均为空`}
+            checked={sample.intentionallyEmpty}
+            disabled={disabled}
+            className="accent-primary focus-visible:outline-ring rounded-field size-4 shrink-0 focus-visible:outline-1 focus-visible:outline-offset-2"
+            onChange={(event) => onChange({ intentionallyEmpty: event.currentTarget.checked })}
+          />
+          确认输入和输出均为空
+        </label>
+      ) : null}
       <RichMarkdownEditor
         aria-label={`${label}解释`}
         placeholder="样例解释"

@@ -104,7 +104,9 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of("入门", "数学"),
-                List.of(new SampleInput(1, "1 2\n", "3\n", null), new SampleInput(2, "4 5\n", "9\n", "解释")),
+                List.of(
+                        new SampleInput(1, "1 2\n", "3\n", null, false),
+                        new SampleInput(2, "4 5\n", "9\n", "解释", false)),
                 "int main() {}",
                 null,
                 0);
@@ -131,7 +133,7 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of(),
-                List.of(new SampleInput(2, "x", "y", null)),
+                List.of(new SampleInput(2, "x", "y", null, false)),
                 "",
                 null,
                 1);
@@ -263,7 +265,7 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of(),
-                List.of(new SampleInput(1, "1 2\n", "3\n", null)),
+                List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
                 "class Solution {};",
                 judgeTemplate,
                 rowVersion);
@@ -297,7 +299,7 @@ class AdminProblemPersistenceIntegrationTests {
                         null,
                         Difficulty.HARD,
                         List.of("live"),
-                        List.of(new SampleInput(1, "1", "1", null)),
+                        List.of(new SampleInput(1, "1", "1", null, false)),
                         "int main() {}",
                         null,
                         before.rowVersion()),
@@ -319,7 +321,7 @@ class AdminProblemPersistenceIntegrationTests {
                                 null,
                                 Difficulty.HARD,
                                 List.of(),
-                                List.of(new SampleInput(1, "1", "1", null)),
+                                List.of(new SampleInput(1, "1", "1", null, false)),
                                 "",
                                 null,
                                 edited.rowVersion()),

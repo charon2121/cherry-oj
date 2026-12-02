@@ -293,6 +293,17 @@ export type ProblemSample = {
     explanationMarkdown: string | null;
 };
 
+export type AdminProblemSample = {
+    ordinal: number;
+    input: string;
+    output: string;
+    explanationMarkdown: string | null;
+    /**
+     * 仅管理端使用。输入和输出都等于空字符串时，true 表示管理员明确确认留空。省略视为 false；输入或输出非空时按 false 保存。样例文本保留原值，包括空格和换行。
+     */
+    intentionallyEmpty?: boolean;
+};
+
 export type ProblemSummary = {
     problemId: string;
     slug: ProblemSlug;
@@ -353,7 +364,7 @@ export type AdminProblem = {
     hintMarkdown: string | null;
     difficulty: ProblemDifficulty;
     tags: Array<ProblemTag>;
-    samples: Array<ProblemSample>;
+    samples: Array<AdminProblemSample>;
     allowedLanguages: Array<AdminProblemLanguage>;
     testData: TestData | null;
     createdAt: string;
@@ -397,7 +408,7 @@ export type UpdateProblemRequest = {
     hintMarkdown: string | null;
     difficulty: ProblemDifficulty;
     tags: Array<ProblemTag>;
-    samples: Array<ProblemSample>;
+    samples: Array<AdminProblemSample>;
     starterCode: string;
     rowVersion: number;
     /**
@@ -494,7 +505,7 @@ export type PublishCheckItem = {
 };
 
 /**
- * ready = 题面、样例、测试数据均通过，且至少一门语言配置、在线节点与限制同时就绪。不能把不同语言分别通过的检查拼成一门可用语言。
+ * ready = 题面、样例、测试数据均通过，且至少一门语言配置、在线节点与限制同时就绪。公开要求至少一组连续编号的样例，每组输入或输出非空，或已明确确认双空。不能把不同语言分别通过的检查拼成一门可用语言。
  */
 export type PublishCheck = {
     ready: boolean;

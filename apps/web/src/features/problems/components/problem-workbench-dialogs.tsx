@@ -13,11 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { InlineNotice } from '@/components/ui/inline-notice';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/typography';
 import { editorSyntax } from '@/features/languages/language';
-import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
+import type { AdminProblem, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
@@ -26,6 +25,10 @@ import {
   getPublishCheckLanguage,
   getPublishCheckStatus,
   hasLocalLanguageIssue,
+  type PublishContentField,
+  publishContentLabels,
+  type PublishDraftIssues,
+  type WorkbenchPublishCheck,
 } from '../lib/publish-check-status';
 
 // 工作台中独立于题面撰写的运维动作（替换测试数据、标定、检查与公开）通过对话框承载，保持正文卡片专注编辑。
@@ -84,7 +87,6 @@ export function TestDataDialog({
           <DialogTitle>测试数据</DialogTitle>
           <DialogDescription>
             ZIP 内同名 .in/.out 必须成对，名称以英文字母或数字开头。
-            {testData ? '替换会使旧标定过期。' : null}
           </DialogDescription>
         </DialogHeader>
 
@@ -154,6 +156,11 @@ export function TestDataDialog({
               例如 <code className="font-mono">01.in</code> 和{' '}
               <code className="font-mono">01.out</code>
             </Text>
+            {testData ? (
+              <Text size="sm" tone="muted">
+                更换为不同内容后，旧标定将过期。
+              </Text>
+            ) : null}
           </div>
           <Button variant="secondary" disabled={disabled} onClick={() => inputRef.current?.click()}>
             选择 ZIP
@@ -223,6 +230,7 @@ export function CalibrationDialog({
   onReferenceSourceChange,
   editable,
   blockedReason,
+  hasTestData,
   onOpenTestData,
   running,
   resultMessage,
@@ -244,34 +252,28 @@ export function CalibrationDialog({
   onReferenceSourceChange: (value: string) => void;
   editable: boolean;
   blockedReason: string | undefined;
-  onOpenTestData?: (() => void) | undefined;
+  hasTestData: boolean;
+  onOpenTestData: () => void;
   running: boolean;
   resultMessage: string | undefined;
   errorMessage: string | undefined;
   onRun: () => void;
 }) {
-  const showForm = onOpenTestData === undefined || hasReferenceSource || running;
+  const showForm = hasTestData || hasReferenceSource || running;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size={showForm ? 'lg' : 'md'}>
         <DialogHeader>
           <DialogTitle>标定</DialogTitle>
+          {hasTestData ? null : <DialogDescription>先上传测试数据。</DialogDescription>}
         </DialogHeader>
-        {blockedReason ? (
-          <InlineNotice
-            variant="warning"
-            live="polite"
-            title={blockedReason}
-            action={
-              onOpenTestData && (
-                <Button size="sm" variant="secondary" onClick={onOpenTestData}>
-                  去上传测试数据
-                </Button>
-              )
-            }
-          >
-            {null}
-          </InlineNotice>
+        {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+        {!hasTestData ? (
+          <div>
+            <Button variant={showForm ? 'secondary' : 'primary'} onClick={onOpenTestData}>
+              去上传测试数据
+            </Button>
+          </div>
         ) : null}
         {showForm ? (
           <>
@@ -342,8 +344,7 @@ export function CalibrationDialog({
 }
 
 const publishCheckActions = new Map<PublishCheckItem['code'], string>([
-  ['CONTENT', '编辑题面'],
-  ['SAMPLES', '补充样例'],
+  ['SAMPLES', '添加样例'],
   ['LANGUAGE', '打开语言配置'],
   ['TEST_DATA', '管理测试数据'],
   ['CALIBRATION', '打开标定'],
@@ -356,14 +357,38 @@ const waitingCheckLabels: Partial<Record<PublishCheckItem['code'], string>> = {
   CALIBRATION: '标定',
 };
 
+type ResolvePublishCheck = (
+  code: PublishCheckItem['code'],
+  target?: PublishContentField | number,
+) => void;
+
+function detailedPublishActions(item: PublishCheckItem, draftIssues: PublishDraftIssues) {
+  if (item.passed) return [];
+  if (item.code === 'CONTENT') {
+    return draftIssues.missingFields.map((field) => ({
+      label: `填写${publishContentLabels[field]}`,
+      target: field,
+    }));
+  }
+  if (item.code === 'SAMPLES') {
+    return draftIssues.emptySampleOrdinals.map((ordinal) => ({
+      label: `编辑样例 ${ordinal}`,
+      target: ordinal,
+    }));
+  }
+  return [];
+}
+
 function PublishCheckGroup({
   title,
   checks,
+  draftIssues,
   onResolve,
 }: {
   title: string;
   checks: PublishCheckItem[];
-  onResolve: (code: PublishCheckItem['code']) => void;
+  draftIssues: PublishDraftIssues;
+  onResolve: ResolvePublishCheck;
 }) {
   if (checks.length === 0) return null;
 
@@ -372,26 +397,45 @@ function PublishCheckGroup({
       <h3 className="text-fg-muted font-heading text-xs">{title}</h3>
       <ul className="grid min-w-0">
         {checks.map((item) => {
-          const action = item.passed ? undefined : publishCheckActions.get(item.code);
+          const details = detailedPublishActions(item, draftIssues);
+          const action =
+            item.passed || details.length || (item.code === 'SAMPLES' && draftIssues.hasSamples)
+              ? undefined
+              : publishCheckActions.get(item.code);
           return (
-            <li
-              key={item.code}
-              className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 py-1 text-sm"
-            >
-              {item.passed ? (
-                <CheckCircle2 className="text-success size-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <XCircle className="text-danger size-4 shrink-0" aria-hidden="true" />
-              )}
-              <span className={cn('min-w-0 flex-1', item.passed ? 'text-fg-meta' : 'text-fg-2')}>
-                <span className="sr-only">{item.passed ? '已通过。' : '未通过。'}</span>
-                {item.message}
-              </span>
-              {action ? (
-                <Button size="sm" variant="ghost" onClick={() => onResolve(item.code)}>
-                  {action}
-                  <ChevronRight aria-hidden="true" />
-                </Button>
+            <li key={item.code} className="grid min-w-0 py-1">
+              <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 text-sm">
+                {item.passed ? (
+                  <CheckCircle2 className="text-success size-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <XCircle className="text-danger size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className={cn('min-w-0 flex-1', item.passed ? 'text-fg-meta' : 'text-fg-2')}>
+                  <span className="sr-only">{item.passed ? '已通过。' : '未通过。'}</span>
+                  {item.message}
+                </span>
+                {action ? (
+                  <Button size="sm" variant="ghost" onClick={() => onResolve(item.code)}>
+                    {action}
+                    <ChevronRight aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+              {details.length > 0 ? (
+                <ul className="grid justify-items-start gap-0.5 pl-4">
+                  {details.map(({ label, target }) => (
+                    <li key={target}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onResolve(item.code, target)}
+                      >
+                        {label}
+                        <ChevronRight aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
             </li>
           );
@@ -406,6 +450,7 @@ export function PublishDialog({
   onOpenChange,
   onCloseComplete,
   check,
+  draftIssues,
   codeMode,
   languages,
   checkPending,
@@ -423,7 +468,8 @@ export function PublishDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCloseComplete: () => void;
-  check: PublishCheck | undefined;
+  check: WorkbenchPublishCheck | undefined;
+  draftIssues: PublishDraftIssues;
   codeMode: AdminProblem['codeMode'];
   languages: AdminProblem['allowedLanguages'];
   checkPending: boolean;
@@ -436,7 +482,7 @@ export function PublishDialog({
   actionError: string | undefined;
   onPublish: () => void;
   onUnpublish: () => void;
-  onResolve: (code: PublishCheckItem['code']) => void;
+  onResolve: ResolvePublishCheck;
 }) {
   const waitsForTestData =
     check?.checks.some((item) => item.code === 'TEST_DATA' && !item.passed) ?? false;
@@ -451,6 +497,31 @@ export function PublishDialog({
     const status = getPublishCheckStatus(item, waitsForTestData, languageIssue);
     groups[status].push(item);
   }
+  const languageRows = (check?.languages ?? []).map((language) => {
+    const settings = languages.find((item) => item.id === language.languageId);
+    const hasIssue = hasLocalLanguageIssue(codeMode, settings);
+    const failures = language.checks.filter(
+      (item) => getPublishCheckStatus(item, waitsForTestData, hasIssue) === 'failed',
+    );
+    const waits =
+      !language.ready &&
+      failures.length === 0 &&
+      language.checks.some(
+        (item) => getPublishCheckStatus(item, waitsForTestData, hasIssue) === 'waiting',
+      );
+    const status = language.ready ? '可作答' : waits ? '待检查' : '尚未就绪';
+    return {
+      id: language.languageId,
+      label: `${settings?.displayName ?? language.languageId} · ${status}`,
+      failures,
+      waits,
+    };
+  });
+  const waitingLanguages = languageRows.filter((row) => row.waits);
+  const checkedLanguages = languageRows.filter((row) => !row.waits);
+  const waitingLabels = groups.waiting
+    .filter((item) => item.code !== 'LANGUAGE' || waitingLanguages.length === 0)
+    .map((item) => waitingCheckLabels[item.code]);
 
   return (
     <Dialog
@@ -481,56 +552,62 @@ export function PublishDialog({
               {null}
             </AsyncState>
           ) : null}
-          <PublishCheckGroup title="待处理" checks={groups.failed} onResolve={onResolve} />
-          {groups.waiting.length > 0 ? (
-            <div className="bg-surface-subtle rounded-item grid min-w-0 gap-1 px-3 py-2.5">
+          <PublishCheckGroup
+            title="待处理"
+            checks={groups.failed}
+            draftIssues={draftIssues}
+            onResolve={onResolve}
+          />
+          {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
+            <section
+              aria-label="待检查"
+              className="bg-surface-subtle rounded-item grid min-w-0 gap-1 px-3 py-2.5"
+            >
               <h3 className="text-fg-2 font-heading text-xs">待检查</h3>
-              <Text size="sm" tone="muted">
-                {groups.waiting.map((item) => waitingCheckLabels[item.code]).join('、')}
-              </Text>
+              {waitingLanguages.length > 0 ? (
+                <ul aria-label="待检查语言" className="text-fg-2 grid gap-1 text-sm">
+                  {waitingLanguages.map(({ id, label }) => (
+                    <li key={id}>{label}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {waitingLabels.length > 0 ? (
+                <Text size="sm" tone="muted">
+                  {waitingLabels.join('、')}
+                </Text>
+              ) : null}
               <Text size="xs" tone="meta">
                 测试数据就绪后继续检查。
               </Text>
-            </div>
+            </section>
           ) : null}
-          <PublishCheckGroup title="已通过" checks={groups.passed} onResolve={onResolve} />
+          <PublishCheckGroup
+            title="已通过"
+            checks={groups.passed}
+            draftIssues={draftIssues}
+            onResolve={onResolve}
+          />
         </div>
-        {check?.languages?.length ? (
+        {checkedLanguages.length > 0 ? (
           <ul aria-label="各语言检查" className="grid gap-1">
-            {check.languages.map((language) => {
-              const settings = languages.find((item) => item.id === language.languageId);
-              const hasIssue = hasLocalLanguageIssue(codeMode, settings);
-              const failures = language.checks.filter(
-                (item) => getPublishCheckStatus(item, waitsForTestData, hasIssue) === 'failed',
-              );
-              const waiting = language.checks.some(
-                (item) => getPublishCheckStatus(item, waitsForTestData, hasIssue) === 'waiting',
-              );
-              const status = language.ready
-                ? '可作答'
-                : failures.length === 0 && waiting
-                  ? '待检查'
-                  : '尚未就绪';
-              const label = `${settings?.displayName ?? language.languageId} · ${status}`;
-              return (
-                <li key={language.languageId} className="text-fg-2 text-xs">
-                  {failures.length === 0 ? (
-                    <span className="block px-2.5 py-1.5">{label}</span>
-                  ) : (
-                    <details>
-                      <summary className="hover:bg-surface-hover focus-visible:outline-ring rounded-field min-h-8 cursor-pointer px-2.5 py-2 focus-visible:outline-1">
-                        {label}
-                      </summary>
-                      <ul className="text-fg-meta grid gap-1 px-3 pt-1 pb-2">
-                        {failures.map((item) => (
-                          <li key={item.code}>{item.message}</li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                </li>
-              );
-            })}
+            {checkedLanguages.map(({ id, label, failures }) => (
+              <li key={id} className="text-fg-2 text-xs">
+                {failures.length === 0 ? (
+                  <span className="block px-2.5 py-1.5">{label}</span>
+                ) : (
+                  <details>
+                    <summary className="hover:bg-surface-hover focus-visible:outline-ring rounded-field min-h-8 cursor-pointer px-2.5 py-2 focus-visible:outline-1">
+                      {label}
+                    </summary>
+                    <ul className="text-fg-meta grid gap-1 px-3 pt-1 pb-2">
+                      {failures.map((item) => (
+                        <li key={item.code}>{item.message}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </li>
+            ))}
           </ul>
         ) : null}
         {checkError ? (
@@ -562,7 +639,9 @@ export function PublishDialog({
           ) : (
             <Button
               loading={acting}
-              disabled={blockedReason !== undefined || !check?.ready}
+              disabled={
+                blockedReason !== undefined || !!checkError || checkFetching || !check?.ready
+              }
               onClick={onPublish}
             >
               公开题目
