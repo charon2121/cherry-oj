@@ -4,7 +4,7 @@
  * Cherry OJ Web Design System — Parametric Theme Config Compiler (v3.0)
  *
  * Reads design-system/theme-config.json (HeroUI-style parametric levers:
- * accent OKLCH, base tint OKLCH, radius, formRadius, fontFamily, defaultTheme)
+ * accent OKLCH, base tint OKLCH, dark surface lightness, radius, formRadius, fontFamily, defaultTheme)
  * and deterministically compiles tokens.foundation.css, themes/*.css,
  * tokens.css, and design-tokens.json while guaranteeing WCAG 2.2 AA contrast.
  */
@@ -191,6 +191,15 @@ export function validateThemeConfig(config) {
   }
   if (typeof config.base.hue !== "number" || config.base.hue < 0 || config.base.hue > 360) {
     throw new Error("theme-config.json base.hue must be a number in [0, 360]");
+  }
+  const { darkSurfaceLightnessOffset } = config;
+  if (
+    darkSurfaceLightnessOffset !== undefined &&
+    (!Number.isFinite(darkSurfaceLightnessOffset) ||
+      darkSurfaceLightnessOffset < -0.1 ||
+      darkSurfaceLightnessOffset > 0)
+  ) {
+    throw new Error("theme-config.json darkSurfaceLightnessOffset must be a number in [-0.1, 0]");
   }
   if (!(config.radius in RADIUS_PRESETS)) {
     throw new Error(`theme-config.json radius must be one of: ${Object.keys(RADIUS_PRESETS).join(", ")}`);
@@ -403,13 +412,15 @@ export function renderDarkThemeCss(config) {
   const baseH = config.base.hue;
   const subtleC = baseC === 0 ? 0.004 : baseC;
   const effectiveH = baseC === 0 ? 285 : baseH;
+  const lightnessOffset = config.darkSurfaceLightnessOffset ?? 0;
+  const neutralSurface = (lightness) => oklchToHex(lightness + lightnessOffset, subtleC, effectiveH);
 
-  const canvas = oklchToHex(0.186, subtleC, effectiveH);
-  const surfaceSubtle = oklchToHex(0.218, subtleC, effectiveH);
-  const panel = oklchToHex(0.252, subtleC, effectiveH);
-  const surfaceRaised = oklchToHex(0.278, subtleC, effectiveH);
-  const surface = oklchToHex(0.296, subtleC, effectiveH);
-  const surfaceHover = oklchToHex(0.328, subtleC, effectiveH);
+  const canvas = neutralSurface(0.186);
+  const surfaceSubtle = neutralSurface(0.218);
+  const panel = neutralSurface(0.252);
+  const surfaceRaised = neutralSurface(0.278);
+  const surface = neutralSurface(0.296);
+  const surfaceHover = neutralSurface(0.328);
   const neutralSurfaces = [canvas, panel, surface, surfaceSubtle, surfaceRaised, surfaceHover];
 
   const fgC = subtleC * 0.55;
@@ -418,9 +429,9 @@ export function renderDarkThemeCss(config) {
   const fgMuted = ensureContrast(0.755, fgC, effectiveH, neutralSurfaces, 4.7, 1).hex;
   const fgMeta = ensureContrast(0.72, fgC, effectiveH, neutralSurfaces, 4.6, 1).hex;
   const fgDisabled = oklchToHex(0.51, fgC, effectiveH);
-  const borderSolid = oklchToHex(0.338, subtleC, effectiveH);
+  const borderSolid = neutralSurface(0.338);
   const borderStrong = ensureContrast(0.64, subtleC, effectiveH, neutralSurfaces, 3.1, 1).hex;
-  const lineTertiary = oklchToHex(0.282, subtleC, effectiveH);
+  const lineTertiary = neutralSurface(0.282);
 
   const brand = buildBrandTokens(config, "dark", neutralSurfaces);
   const selector =
@@ -429,8 +440,8 @@ export function renderDarkThemeCss(config) {
       : `:root[data-theme="cherry-black"]`;
 
   return `/*
- * Cherry OJ Web Design System — Cherry Black Theme (HeroSpace Dark)
- * Compiled from design-system/theme-config.json (accent L=${config.accent.lightness} C=${config.accent.chroma} H=${config.accent.hue}, base C=${config.base.chroma} H=${config.base.hue}).
+ * Cherry OJ Web Design System — Cherry Black Theme (Near-Black Neutral)
+ * Compiled from design-system/theme-config.json (accent L=${config.accent.lightness} C=${config.accent.chroma} H=${config.accent.hue}, base C=${config.base.chroma} H=${config.base.hue}, dark surface L offset=${lightnessOffset}).
  */
 
 ${selector} {

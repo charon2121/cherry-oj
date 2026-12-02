@@ -1,6 +1,6 @@
 /*
- * Cherry OJ Web Design System — Cherry Black Theme (HeroSpace Dark)
- * Compiled from design-system/theme-config.json (accent L=0.51 C=0.205 H=14.5, base C=0 H=255).
+ * Cherry OJ Web Design System — Cherry Black Theme (Near-Black Neutral)
+ * Compiled from design-system/theme-config.json (accent L=0.51 C=0.205 H=14.5, base C=0 H=255, dark surface L offset=-0.065).
  */
 
 :root,
@@ -8,12 +8,12 @@
   color-scheme: dark;
 
   /* Neutral surfaces */
-  --ds-canvas: #131315;
-  --ds-panel: #222224;
-  --ds-surface: #2c2d2f;
-  --ds-surface-subtle: #1a1a1c;
-  --ds-surface-raised: #28282a;
-  --ds-surface-hover: #343537;
+  --ds-canvas: #060607;
+  --ds-panel: #131315;
+  --ds-surface: #1d1d1f;
+  --ds-surface-subtle: #0c0c0d;
+  --ds-surface-raised: #19191b;
+  --ds-surface-hover: #242427;
   --ds-surface-translucent: rgba(255, 255, 255, 0.04);
   --ds-surface-translucent-hover: rgba(255, 255, 255, 0.06);
   --ds-surface-translucent-selected: rgba(255, 255, 255, 0.09);
@@ -29,17 +29,17 @@
   /* Subtle boundaries */
   --ds-border-soft: rgba(255, 255, 255, 0.05);
   --ds-border: rgba(255, 255, 255, 0.08);
-  --ds-border-solid: #373739;
+  --ds-border-solid: #272729;
   --ds-border-strong: #8c8c8e;
-  --ds-line-tertiary: #29292b;
+  --ds-line-tertiary: #1a1a1c;
 
   /* Accent / brand interaction */
   --ds-brand-surface: #be0040;
   --ds-brand-surface-hover: #cb1b49;
   --ds-brand-surface-active: #ad0039;
   --ds-on-brand: #ffffff;
-  --ds-brand-foreground: #ff7b8b;
-  --ds-brand-foreground-hover: #ff9ba4;
+  --ds-brand-foreground: #ff677d;
+  --ds-brand-foreground-hover: #ff8a96;
   --ds-brand-soft: #3b0c14;
   --ds-on-brand-soft: #ff7b8b;
   --ds-link: var(--ds-brand-foreground);

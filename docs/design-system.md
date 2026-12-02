@@ -7,8 +7,8 @@
 
 Cherry OJ 采用**参数化驱动、暗色优先的现代卡片化工作台界面（Parametric Card & Island Workspace）**：
 
-- **单一参数化配置入口**：`apps/web/design-system/theme-config.json` 集中暴露品牌主色（`accent` OKLCH）、中性基色色温（`base` OKLCH）、容器圆角（`radius`）、表单控件圆角（`formRadius`）与字体方案（`fontFamily`）；运行 `npm run theme:apply` 即可重新派生全套亮暗双主题与语义圆角，同时在编译阶段强制保障 WCAG 2.2 AA 对比度。
-- **清晰的空间层次**：暗色默认主题（`cherry-black`）以暖炭灰画布衬托柔和石墨卡片与悬停高光行；浅色主题（`cherry-white`）以暖瓷灰画布衬托纯白浮动卡片，两者完全同构、零分支切换。
+- `apps/web/design-system/theme-config.json` 集中配置品牌主色（`accent`）、中性色调（`base`）、暗色中性表面明度偏移（`darkSurfaceLightnessOffset`）、容器圆角（`radius`）、表单控件圆角（`formRadius`）和字体方案（`fontFamily`）。运行 `npm run theme:apply` 重新派生双主题和语义圆角，再运行设计系统门禁校验 WCAG 2.2 AA 对比度。
+- 两套主题共享组件结构。页面画布、卡片与悬停状态通过明度区分。
 - **中文友好的阅读尺度**：针对中文笔画密度标定 `14px` 标准界面字号与 `15px` 长文阅读字号，正文字重回归 `400` 常规体，标题使用 `600` 半粗体拉开层级。
 - **单一可执行真源**：`apps/web/design-system/` 持有 `theme-config.json`、`tokens.foundation.css`、`themes/*.css`、`theme-contract.json`、Tailwind v4 适配器与门禁脚本；`docs/design-system/` 仅存放面向人与智能体的设计说明与组件契约（[`PROMPT.md`](./design-system/PROMPT.md)、[`components.manifest.json`](./design-system/components.manifest.json)），不参与构建输入。
 
@@ -25,7 +25,7 @@ UI 代码按四层单向依赖组织：
 
 系统内置并正式登记两套完整主题，通过 `themes.manifest.json` 生成首屏零闪烁初始化脚本与运行时注册表：
 
-- **`cherry-black`（默认主题与安全回退主题，`dark`）**：暖炭灰主画布搭配柔和石墨卡片与清晰前景阶梯，兼顾长时间编码舒适度与卡片层级感。当本地存储缺失、为空、未知或不可读时，一律安全回退到 `cherry-black`。
+- 默认暗色主题 **`cherry-black`** 使用近黑的中性画布，卡片和悬停表面略亮。当本地存储缺失、为空、未知或不可读时，一律安全回退到 `cherry-black`。
 - **`cherry-white`（浅色主题，`light`）**：柔和浅瓷灰画布搭配纯白浮动卡片与清晰暗墨前景阶梯，适合高照度环境下的题面阅读与日常刷题。
 
 ### 跨主题硬性约束
@@ -93,7 +93,7 @@ UI 代码按四层单向依赖组织：
 
 1. **双端应用外壳与首页导览**：
    - 用户端采用 `56px` 顶栏 + 主内容画布；首页以导览卡片网格呈现核心工作流入口。
-   - 管理端采用左侧固定侧栏 + 顶部面包屑与操作槽 + 冷灰画布工作区；后台总览顶部展示核心 KPI 指标卡，下方按任务优先级排列带框分组列表。
+   - 管理端采用固定左侧栏、带面包屑与操作槽的顶栏，以及使用当前主题画布的工作区。后台总览顶部展示核心 KPI 指标卡，下方按任务优先级排列带框分组列表。
 2. **聚焦认证卡片**：登录页与修改密码页采用窄容器居中卡片（最大宽度约 `440px–460px`），标题、说明、表单字段、全宽主按钮与内联错误提示收纳于同一张卡片内，保证在 `1280×720` 标准视口与 `320px` 窄屏下均完整可达且无横向滚动。
 3. **卡片化列表与管理表（`ListPageTemplate` + `Toolbar` + `DataList`）**：
    - 工具条第一行放置页面标题、准确计数胶囊、搜索框与主操作按钮，第二行放置即时生效的筛选器。

@@ -6,7 +6,7 @@ export const themeRegistry = [
     label: 'Cherry Black',
     colorScheme: 'dark',
     file: 'themes/cherry-black.css',
-    version: 4,
+    version: 5,
   },
   {
     id: 'cherry-white',

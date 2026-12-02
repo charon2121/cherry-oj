@@ -10,6 +10,7 @@
     "chroma": 0,
     "hue": 255
   },
+  "darkSurfaceLightnessOffset": -0.065,
   "radius": "medium",
   "formRadius": "large",
   "fontFamily": "inter"
