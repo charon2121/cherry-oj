@@ -1,0 +1,122 @@
+import type { EditTestDataRequest, EditTestDataTestcase, TestData } from '@/generated/api';
+
+export const testcaseNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/;
+export const maxTestcases = 1000;
+
+export type TestDataSide = 'input' | 'output';
+export const fileExtensions = { input: 'in', output: 'out' } as const;
+
+export type DraftTestcase = {
+  key: string;
+  name: string;
+  source?: { name: string; inputBytes: number; outputBytes: number };
+  input?: TestDataFileEdit;
+  output?: TestDataFileEdit;
+};
+
+export type TestDataDraft = {
+  baseDigest: string | null;
+  baseCaseCount: number;
+  testcases: DraftTestcase[];
+};
+
+export function createTestDataDraft(data: TestData | null): TestDataDraft | undefined {
+  if (!data) return { baseDigest: null, baseCaseCount: 0, testcases: [] };
+
+  const files = data.manifest.files;
+  const pairs = new Map<string, { input?: number; output?: number }>();
+  for (const file of files) {
+    const separator = file.name.lastIndexOf('.');
+    const name = file.name.slice(0, separator);
+    const extension = file.name.slice(separator);
+    if (!testcaseNamePattern.test(name) || (extension !== '.in' && extension !== '.out')) {
+      return undefined;
+    }
+    const side = extension === '.in' ? 'input' : 'output';
+    const pair = pairs.get(name) ?? {};
+    if (pair[side] !== undefined) return undefined;
+    pairs.set(name, { ...pair, [side]: file.sizeBytes });
+  }
+  if (pairs.size !== data.testcaseCount) return undefined;
+
+  const testcases: DraftTestcase[] = [];
+  for (const [name, pair] of pairs) {
+    if (pair.input === undefined || pair.output === undefined) return undefined;
+    testcases.push({
+      key: `saved:${name}`,
+      name,
+      source: { name, inputBytes: pair.input, outputBytes: pair.output },
+    });
+  }
+  return { baseDigest: data.digest, baseCaseCount: testcases.length, testcases };
+}
+
+export function isTestDataDraftDirty(draft: TestDataDraft): boolean {
+  return (
+    draft.testcases.length !== draft.baseCaseCount ||
+    draft.testcases.some(
+      ({ name, source, input, output }) =>
+        name !== source?.name || input !== undefined || output !== undefined,
+    )
+  );
+}
+
+export function testDataEditRequest(draft: TestDataDraft): EditTestDataRequest {
+  return {
+    baseDigest: draft.baseDigest,
+    testcases: draft.testcases.map(({ name, source, input, output }): EditTestDataTestcase => {
+      if (source === undefined) {
+        return { name, input: encodeEdit(input) ?? '', output: encodeEdit(output) ?? '' };
+      }
+      return {
+        name,
+        sourceName: source.name,
+        ...(input === undefined ? {} : { input: encodeTestDataText(input.original, input.text) }),
+        ...(output === undefined
+          ? {}
+          : { output: encodeTestDataText(output.original, output.text) }),
+      };
+    }),
+  };
+}
+
+export type TestDataText = Readonly<{
+  text: string;
+  lineEnding: 'LF' | 'CRLF';
+  bom: boolean;
+}>;
+
+export type TestDataFileEdit = { original: TestDataText; text: string };
+
+function encodeEdit(edit: TestDataFileEdit | undefined): string | undefined {
+  return edit && encodeTestDataText(edit.original, edit.text);
+}
+
+export function decodeTestDataText(bytes: Uint8Array): TestDataText | undefined {
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+  const bom = content.startsWith('\uFEFF');
+  if (bom) content = content.slice(1);
+  const text = content.replaceAll('\r\n', '\n');
+  const crlf = text !== content;
+  // CodeMirror 的文档用统一换行存储。混合换行文件无法原样往返。
+  if (text.includes('\r') || (crlf && content.replaceAll('\r\n', '').includes('\n'))) {
+    return undefined;
+  }
+  return { text, lineEnding: crlf ? 'CRLF' : 'LF', bom };
+}
+
+export function encodeTestDataText(file: TestDataText, text: string): string {
+  return (
+    (file.bom ? '\uFEFF' : '') + (file.lineEnding === 'CRLF' ? text.replaceAll('\n', '\r\n') : text)
+  );
+}
+
+export const emptyTestDataFile: TestDataText = { text: '', lineEnding: 'LF', bom: false };
+
+const encoder = new TextEncoder();
+export const utf8Size = (text: string) => encoder.encode(text).byteLength;

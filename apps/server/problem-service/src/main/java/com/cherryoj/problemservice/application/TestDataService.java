@@ -10,6 +10,7 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
+import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
 import com.cherryoj.problemservice.storage.TestDataStore.Prepared;
 import java.io.InputStream;
 import java.time.Clock;
@@ -17,6 +18,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -29,7 +31,7 @@ import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 题目的测试数据：上传 ZIP 后按协议（docs/protocols/testdata.md）写成目录，数据库只记目录的地址。
+ * 题目的测试数据：上传 ZIP 或在线保存时按协议（docs/protocols/testdata.md）写成目录，数据库只记目录的地址。
  * 数据的指纹、测试点数和文件清单都从地址下的 testdata.json 读，不在数据库里再存一份。
  */
 @Service
@@ -65,6 +67,58 @@ public class TestDataService {
     public TestDataDtos.TestData get(String problemId) {
         ProblemRow problem = requireProblem(problemId, false);
         return TestDataDtos.TestData.from(describe(problem), problem.testDataUpdatedAt());
+    }
+
+    public OpenFile getFile(String problemId, String fileName, String digest) {
+        var problem = requireProblem(problemId, false);
+        var current = describeEditable(problem);
+        requireDigest(digest, current);
+        try {
+            return store.openFile(problemId, problem.testDataLocation(), current, fileName);
+        } catch (AssetException error) {
+            throw assetProblem(error);
+        }
+    }
+
+    public TestDataDtos.TestData edit(String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId) {
+        var problem = requireProblem(problemId, false);
+        requireActive(problem);
+        var original = describeEditable(problem);
+        requireDigest(request.baseDigest(), original);
+        Prepared prepared;
+        try {
+            prepared = store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases());
+        } catch (AssetException error) {
+            throw assetProblem(error);
+        }
+        return publishPrepared(
+                problemId,
+                prepared,
+                actorUserId,
+                locked -> {
+                    requireActive(locked);
+                    var current = describeEditable(locked);
+                    requireDigest(request.baseDigest(), current);
+                    return current != null && prepared.info().digest().equals(current.digest())
+                            ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
+                            : null;
+                },
+                result -> {});
+    }
+
+    private Info describeEditable(ProblemRow problem) {
+        if (problem.testDataLocation() == null) return null;
+        try {
+            return store.describeEditable(problem.id(), problem.testDataLocation());
+        } catch (AssetException error) {
+            throw assetProblem(error);
+        }
+    }
+
+    private static void requireDigest(String expected, Info current) {
+        if (!Objects.equals(expected, current == null ? null : current.digest())) {
+            throw new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据已更新，请重新加载后再编辑。");
+        }
     }
 
     /** ZIP 在事务外准备。题目行锁串行化目录交付与发布，提交事务才让新地址生效。 */
@@ -190,7 +244,7 @@ public class TestDataService {
     }
 
     private static void requireActive(ProblemRow problem) {
-        if (problem.status() != ProblemStatus.ACTIVE) throw state("归档题目不能上传测试数据。");
+        if (problem.status() != ProblemStatus.ACTIVE) throw state("归档题目不能修改测试数据。");
     }
 
     private void audit(
@@ -233,10 +287,26 @@ public class TestDataService {
             case INVALID_ARCHIVE ->
                 new ProblemApiException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_TEST_DATA_ARCHIVE", invalidArchiveDetail(error));
+            case INVALID_EDIT ->
+                new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", invalidEditDetail(error));
             case NOT_FOUND ->
                 new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目的测试数据读取不到，请重新上传。");
+            case FILE_NOT_FOUND ->
+                new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND", "当前测试数据中没有这个文件。");
             case STORAGE_UNAVAILABLE ->
                 new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时不可用。");
+        };
+    }
+
+    private static String invalidEditDetail(AssetException error) {
+        return switch (error.getMessage()) {
+            case "TEST_DATA_DUPLICATE_CASES" -> "测试点名称不能重复。";
+            case "TEST_DATA_DUPLICATE_SOURCES" -> "同一旧测试点只能引用一次。";
+            case "TEST_DATA_SOURCE_CASE_NOT_FOUND" -> "原测试点「" + error.entry() + "」不存在。";
+            case "TEST_DATA_EDIT_PAIR_REQUIRED" -> "新测试点「" + error.entry() + "」需要同时提供输入和输出。";
+            case "TEST_DATA_EDIT_NOT_UTF8" -> "「" + error.entry() + "」不能编码为 UTF-8 文本。";
+            case "TEST_DATA_TOO_MANY_FILES" -> "测试数据的文件数量超过上限。";
+            default -> "测试点清单无效。";
         };
     }
 
@@ -271,6 +341,8 @@ public class TestDataService {
             case "TEST_DATA_EXPANDED_SIZE_EXCEEDED" -> "解压后的总大小超过 " + limit + " 的上限。";
             case "TEST_DATA_COMPRESSION_RATIO_EXCEEDED" ->
                 "「" + entry + "」的压缩比超过 " + limit + " 倍的上限：内容重复度太高，会被当作压缩炸弹拦下。请让这组数据不那么重复后重试。";
+            case "TEST_DATA_EDIT_ENTRY_TOO_LARGE" -> "「" + entry + "」超过单个在线编辑文件 " + limit + " 的上限。";
+            case "TEST_DATA_EDIT_SIZE_EXCEEDED" -> "测试数据总大小超过 " + limit + " 的上限。";
             default -> "测试数据 ZIP 超过安全限额。";
         };
     }

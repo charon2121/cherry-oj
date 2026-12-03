@@ -7,20 +7,30 @@ import static com.cherryoj.identity.token.ServiceNames.SUBMISSION;
 import static com.cherryoj.identity.token.testing.TestCallTokens.ADMIN;
 import static com.cherryoj.identity.token.testing.TestCallTokens.USER;
 import static com.cherryoj.identity.token.testing.TestCallTokens.authorization;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallUser;
+import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LanguageSettingService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.PublicProblemService;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
+import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -86,6 +96,42 @@ class EndpointPolicyIntegrationTests {
             expect(get(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
             expect(get(path), SUBMISSION, ADMIN, rejected(403, "CALLER_FORBIDDEN"));
         }
+    }
+
+    @Test
+    void testDataEditingAndRawFilesRequireTheGatewayAdmin() throws Exception {
+        String path = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
+        String digest = "f".repeat(64);
+        byte[] bytes = "\uFEFF数据\r\n \t\n".getBytes(StandardCharsets.UTF_8);
+        when(testData.getFile(PROBLEM_ID, "01.in", digest))
+                .thenReturn(new OpenFile(new ByteArrayInputStream(bytes), bytes.length));
+        mvc.perform(get(path + "/files/01.in")
+                        .param("digest", digest)
+                        .header("Authorization", authorization(GATEWAY, PROBLEM, ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/octet-stream"))
+                .andExpect(content().bytes(bytes))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Length", String.valueOf(bytes.length)))
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"01.in\""));
+        expect(get(path + "/files/01.in").param("digest", digest), GATEWAY, USER, rejected(403, "FORBIDDEN"));
+        expect(get(path + "/files/01.in").param("digest", digest), JUDGING, null, rejected(403, "CALLER_FORBIDDEN"));
+
+        String payload = """
+                {"baseDigest":null,"testcases":[{"name":"01","input":"","output":""}]}
+                """;
+        expect(patch(path).contentType("application/json").content(payload), GATEWAY, USER, rejected(403, "FORBIDDEN"));
+        expect(patch(path).contentType("application/json").content(payload), GATEWAY, ADMIN, status().isOk());
+        verify(testData)
+                .edit(
+                        PROBLEM_ID,
+                        new EditTestDataRequest(null, List.of(new EditedCase("01", null, "", ""))),
+                        ADMIN.id());
+        expect(
+                patch(path).contentType("application/json").content(new byte[(2 << 20) + 1]),
+                GATEWAY,
+                ADMIN,
+                rejected(413, "PAYLOAD_TOO_LARGE"));
     }
 
     @Test

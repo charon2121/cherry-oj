@@ -5,7 +5,10 @@ import com.cherryoj.problemservice.storage.TestDataArchiveReader.ValidatedArchiv
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -20,10 +23,14 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.DigestInputStream;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -32,6 +39,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -53,11 +61,13 @@ public final class FileTestDataStore implements TestDataStore {
     private static final Pattern PROBLEM_ID = Pattern.compile(UUID_FORMAT);
     private static final Pattern PUBLISHED_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-" + UUID_FORMAT);
     private static final Pattern LEGACY_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-[0-9a-f]{16}");
+    private static final Pattern EDIT_FILE_NAME = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9._-]{0,123})\\.(in|out)$");
     private static final String STORE_DIRECTORY = ".store";
     private static final String TEMPORARY_DIRECTORY = "tmp";
     // 覆盖正式判题和标定的最长调用预算。计时始于在题目行锁内首次确认地址已退役。
     private static final Duration RETIRED_RETENTION = Duration.ofHours(24);
     private static final int MAX_METADATA_BYTES = 1 << 20;
+    private static final int MAX_EDIT_FILE_BYTES = 512 << 10;
     // judge 与 problem-service 通常不是同一个系统用户，所以测试数据目录要让其他用户可读；
     // 暂存的 ZIP 只有本服务自己读，保持私有。
     private static final Set<PosixFilePermission> SHARED_DIRECTORY = PosixFilePermissions.fromString("rwxr-xr-x");
@@ -125,6 +135,176 @@ public final class FileTestDataStore implements TestDataStore {
             deletePath(staged);
             if (!prepared) deleteTree(building);
         }
+    }
+
+    @Override
+    public Info describeEditable(String problemId, String location) throws AssetException {
+        return describeDirectory(editableDirectory(problemId, location));
+    }
+
+    @Override
+    public OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException {
+        var name = EDIT_FILE_NAME.matcher(fileName);
+        if (!name.matches()) throw new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND");
+        var testcase = info.testcases().stream()
+                .filter(entry -> entry.name().equals(name.group(1)))
+                .findFirst()
+                .orElseThrow(() -> new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND"));
+        long size = (name.group(2).equals("in") ? testcase.input() : testcase.output()).sizeBytes();
+        Path file = editableDirectory(problemId, location).resolve(fileName);
+        try {
+            return new OpenFile(openRegularFile(file, size), size);
+        } catch (IOException error) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+        }
+    }
+
+    @Override
+    public Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> edits)
+            throws AssetException {
+        requireProblemId(problemId);
+        if (edits.isEmpty() || edits.size() > TestDataMetadata.MAX_CASES) {
+            throw invalidEdit("TEST_DATA_CASE_COUNT_INVALID", null);
+        }
+        if (edits.size() * 2 > properties.maxFiles()) {
+            throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
+        }
+        var originalCases = new HashMap<String, TestDataMetadata.TestcaseEntry>();
+        Path sourceDirectory = original == null ? null : editableDirectory(problemId, location);
+        if (original != null) {
+            for (var testcase : original.testcases()) {
+                if (originalCases.put(testcase.name(), testcase) != null) {
+                    throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID");
+                }
+            }
+        }
+        var names = new HashSet<String>();
+        var sources = new HashSet<String>();
+        for (var edit : edits) {
+            if (!TestDataMetadata.NAME.matcher(edit.name()).matches()) {
+                throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+            }
+            if (!names.add(edit.name())) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", edit.name());
+            if (edit.sourceName() == null) {
+                if (edit.input() == null || edit.output() == null) {
+                    throw invalidEdit("TEST_DATA_EDIT_PAIR_REQUIRED", edit.name());
+                }
+            } else {
+                if (!TestDataMetadata.NAME.matcher(edit.sourceName()).matches()) {
+                    throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+                }
+                if (!originalCases.containsKey(edit.sourceName())) {
+                    throw invalidEdit("TEST_DATA_SOURCE_CASE_NOT_FOUND", edit.sourceName());
+                }
+                if (!sources.add(edit.sourceName()))
+                    throw invalidEdit("TEST_DATA_DUPLICATE_SOURCES", edit.sourceName());
+            }
+        }
+
+        String generation = problemId + "-" + UUID.randomUUID();
+        Path building = stagingDirectory(generation);
+        boolean prepared = false;
+        try {
+            Files.createDirectory(building);
+            setPermissions(building, PRIVATE_DIRECTORY);
+            var entries = new ArrayList<TestDataMetadata.TestcaseEntry>();
+            long remainingBytes = properties.maxExpandedSize().toBytes();
+            for (var edit : edits) {
+                var originalCase = originalCases.get(edit.sourceName());
+                var input = writeEditFile(building, sourceDirectory, originalCase, edit, true, remainingBytes);
+                remainingBytes -= input.sizeBytes();
+                var output = writeEditFile(building, sourceDirectory, originalCase, edit, false, remainingBytes);
+                remainingBytes -= output.sizeBytes();
+                entries.add(new TestDataMetadata.TestcaseEntry(edit.name(), input, output));
+            }
+            var document = TestDataMetadata.Document.of(entries);
+            writeMetadata(building, document);
+            prepared = true;
+            return new Prepared(problemId, generation, info(document));
+        } catch (IOException error) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_WRITE_FAILED", error);
+        } finally {
+            if (!prepared) deleteTree(building);
+        }
+    }
+
+    private TestDataMetadata.FileEntry writeEditFile(
+            Path building,
+            Path sourceDirectory,
+            TestDataMetadata.TestcaseEntry original,
+            EditedCase edit,
+            boolean input,
+            long remainingBytes)
+            throws IOException, AssetException {
+        String extension = input ? ".in" : ".out";
+        String name = edit.name() + extension;
+        String text = input ? edit.input() : edit.output();
+        Path target = building.resolve(name);
+        TestDataMetadata.FileEntry result;
+        if (text == null) {
+            result = input ? original.input() : original.output();
+            checkEditSize(name, result.sizeBytes(), properties.maxEntrySize().toBytes(), remainingBytes);
+            copyVerified(sourceDirectory.resolve(original.name() + extension), target, result);
+        } else {
+            var sizeLimit =
+                    Math.min(MAX_EDIT_FILE_BYTES, properties.maxEntrySize().toBytes());
+            byte[] bytes;
+            try {
+                var encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
+                checkEditSize(name, encoded.remaining(), sizeLimit, remainingBytes);
+                bytes = new byte[encoded.remaining()];
+                encoded.get(bytes);
+            } catch (CharacterCodingException error) {
+                throw invalidEdit("TEST_DATA_EDIT_NOT_UTF8", name);
+            }
+            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+            result = new TestDataMetadata.FileEntry(
+                    bytes.length,
+                    HexFormat.of().formatHex(TestDataMetadata.sha256().digest(bytes)));
+        }
+        sealFile(target);
+        return result;
+    }
+
+    private void checkEditSize(String fileName, long fileBytes, long maxBytes, long remainingBytes)
+            throws AssetException {
+        if (fileBytes > maxBytes) {
+            throw new AssetException(
+                    Kind.PAYLOAD_TOO_LARGE,
+                    "TEST_DATA_EDIT_ENTRY_TOO_LARGE",
+                    fileName,
+                    TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
+        }
+        if (fileBytes > remainingBytes) {
+            throw new AssetException(
+                    Kind.PAYLOAD_TOO_LARGE,
+                    "TEST_DATA_EDIT_SIZE_EXCEEDED",
+                    null,
+                    TestDataStorageProperties.readable(properties.maxExpandedSize()));
+        }
+    }
+
+    private static InputStream openRegularFile(Path path, long size) throws IOException {
+        var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile() || attributes.size() != size) {
+            throw new IOException("Test data file does not match the manifest");
+        }
+        return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static void copyVerified(Path source, Path target, TestDataMetadata.FileEntry entry) throws IOException {
+        var digest = TestDataMetadata.sha256();
+        try (var input = new DigestInputStream(openRegularFile(source, entry.sizeBytes()), digest)) {
+            long bytes = Files.copy(input, target);
+            if (bytes != entry.sizeBytes()
+                    || !HexFormat.of().formatHex(digest.digest()).equals(entry.sha256())) {
+                throw new IOException("Test data source file does not match the manifest");
+            }
+        }
+    }
+
+    private static AssetException invalidEdit(String reason, String entry) {
+        return new AssetException(Kind.INVALID_EDIT, reason, entry, null);
     }
 
     @Override
@@ -226,8 +406,50 @@ public final class FileTestDataStore implements TestDataStore {
         if (!directory.isAbsolute() || !directory.startsWith(root)) {
             throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_LOCATION_INVALID");
         }
+        return describeDirectory(directory);
+    }
+
+    private Path editableDirectory(String problemId, String location) throws AssetException {
+        requireProblemId(problemId);
+        try {
+            Path directory = Path.of(location).normalize();
+            Path alias = root.resolve(problemId);
+            if (directory.equals(alias) && Files.isSymbolicLink(alias)) {
+                directory = root.resolve(Files.readSymbolicLink(alias)).normalize();
+                if (!storeDirectory.equals(directory.getParent())
+                        || !belongsTo(problemId, directory.getFileName().toString(), LEGACY_GENERATION)) {
+                    throw invalidLocation();
+                }
+            }
+            if (!directory.equals(alias)) {
+                Path parent = directory.getParent();
+                if (parent == null
+                        || (!publishedDirectory.equals(parent) && !storeDirectory.equals(parent))
+                        || !belongsTo(
+                                problemId,
+                                directory.getFileName().toString(),
+                                publishedDirectory.equals(parent) ? PUBLISHED_GENERATION : LEGACY_GENERATION)) {
+                    throw invalidLocation();
+                }
+            }
+            Path expected = root.toRealPath().resolve(root.relativize(directory));
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !expected.equals(directory.toRealPath())) {
+                throw invalidLocation();
+            }
+            return directory;
+        } catch (InvalidPathException | IOException | NullPointerException error) {
+            throw invalidLocation();
+        }
+    }
+
+    private static AssetException invalidLocation() {
+        return new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_LOCATION_INVALID");
+    }
+
+    private Info describeDirectory(Path directory) throws AssetException {
         byte[] bytes;
-        try (InputStream input = Files.newInputStream(directory.resolve(TestDataMetadata.FILE_NAME))) {
+        try (InputStream input =
+                Files.newInputStream(directory.resolve(TestDataMetadata.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
             bytes = input.readNBytes(MAX_METADATA_BYTES + 1);
         } catch (NoSuchFileException error) {
             throw new AssetException(Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND");
@@ -268,6 +490,10 @@ public final class FileTestDataStore implements TestDataStore {
             sealFile(building.resolve(testcase.name() + ".in"));
             sealFile(building.resolve(testcase.name() + ".out"));
         }
+        writeMetadata(building, document);
+    }
+
+    private void writeMetadata(Path building, TestDataMetadata.Document document) throws IOException {
         // 元数据最后写；数据与目录都落盘后，数据库才能发布这个地址。
         Path metadata = building.resolve(TestDataMetadata.FILE_NAME);
         Files.write(metadata, json.writeValueAsBytes(document), StandardOpenOption.CREATE_NEW);

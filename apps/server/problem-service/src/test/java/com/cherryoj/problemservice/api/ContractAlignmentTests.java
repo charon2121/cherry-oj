@@ -1,8 +1,10 @@
 package com.cherryoj.problemservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +43,29 @@ class ContractAlignmentTests {
 
         assertThat(dto).isEqualTo(contract);
         assertThat(contract).noneMatch(name -> name.contains("ersion") || name.startsWith("testData"));
+    }
+
+    @Test
+    void testDataEditorKeepsEmptyTextSeparateFromAnOmittedSourceFile() throws Exception {
+        var schemas = schema("web-api.openapi.json").get("components").get("schemas");
+        assertThat(components(TestDataDtos.EditTestDataRequest.class))
+                .isEqualTo(fieldNames(schemas.get("EditTestDataRequest").get("properties")));
+        assertThat(components(EditedCase.class))
+                .isEqualTo(fieldNames(schemas.get("EditTestDataTestcase").get("properties")));
+
+        var edit = TestDataDtos.EditTestDataRequest.parse(JSON.readTree("""
+                {"baseDigest":null,"testcases":[{"name":"01","input":"","output":""}]}
+                """));
+        assertThat(edit.baseDigest()).isNull();
+        assertThat(edit.testcases()).containsExactly(new EditedCase("01", null, "", ""));
+        assertThatThrownBy(() -> TestDataDtos.EditTestDataRequest.parse(JSON.readTree("""
+                {"testcases":[{"name":"01","input":"","output":""}]}
+                """)))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(() -> TestDataDtos.EditTestDataRequest.parse(JSON.readTree("""
+                {"baseDigest":null,"testcases":[{"name":"01","input":null,"output":""}]}
+                """)))
+                .isInstanceOf(ProblemApiException.class);
     }
 
     @Test

@@ -8,12 +8,14 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.UuidV7;
 import com.cherryoj.problemservice.storage.TestDataStore;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -266,6 +268,84 @@ class TestDataPersistenceIntegrationTests {
     }
 
     @Test
+    void onlineEditsPublishAnOrderedNewDirectoryAndKeepOriginalBytesAvailable() throws Exception {
+        var problem = createProblem("online-edit");
+        var uploaded = testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var old = testData.forJudging(problem.id());
+        String input = "\uFEFF原文\r\n  \t\n";
+        var edited = testData.edit(
+                problem.id(),
+                new EditTestDataRequest(
+                        uploaded.digest(),
+                        List.of(new EditedCase("renamed", "2", input, null), new EditedCase("empty", null, "", ""))),
+                ACTOR);
+        var current = testData.forJudging(problem.id());
+
+        assertThat(current.location()).isNotEqualTo(old.location());
+        assertThat(edited.digest()).isNotEqualTo(uploaded.digest());
+        assertThat(edited.manifest().files())
+                .extracting(file -> file.name())
+                .containsExactly("renamed.in", "renamed.out", "empty.in", "empty.out");
+        assertThat(Files.readString(Path.of(old.location()).resolve("2.out"))).isEqualTo("93\n");
+        assertThat(Files.readString(Path.of(current.location()).resolve("renamed.out")))
+                .isEqualTo("93\n");
+        try (var file = testData.getFile(problem.id(), "renamed.in", edited.digest())) {
+            assertThat(file.sizeBytes()).isEqualTo(bytes(input).length);
+            assertThat(file.content().readAllBytes()).isEqualTo(bytes(input));
+        }
+        try (var file = testData.getFile(problem.id(), "empty.out", edited.digest())) {
+            assertThat(file.sizeBytes()).isZero();
+            assertThat(file.content().read()).isEqualTo(-1);
+        }
+        assertThatThrownBy(() -> testData.getFile(problem.id(), "2.out", edited.digest()))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_FILE_NOT_FOUND"));
+        assertThatThrownBy(() -> testData.getFile(problem.id(), "2.out", uploaded.digest()))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
+
+        var noChanges = new EditTestDataRequest(
+                edited.digest(),
+                List.of(
+                        new EditedCase("renamed", "renamed", null, null),
+                        new EditedCase("empty", "empty", null, null)));
+        assertThat(testData.edit(problem.id(), noChanges, ACTOR)).isEqualTo(edited);
+        assertThat(testData.forJudging(problem.id())).isEqualTo(current);
+        assertThat(admin.getProblem(problem.id()).rowVersion()).isEqualTo(problem.rowVersion());
+        assertThat(uploadDigests(problem.id())).containsExactlyInAnyOrder(uploaded.digest(), edited.digest());
+    }
+
+    @Test
+    void onlyOneEditorCanPublishFromAnEmptyBase() throws Exception {
+        var problem = createProblem("online-race");
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var one = pool.submit(() -> editAfter(start, problem.id(), "one"));
+            var two = pool.submit(() -> editAfter(start, problem.id(), "two"));
+            start.countDown();
+            assertThat(List.of(one.get(), two.get()))
+                    .containsExactlyInAnyOrder(testData.get(problem.id()).digest(), "TEST_DATA_CHANGED");
+        }
+        assertThat(uploadDigests(problem.id()))
+                .containsExactly(testData.get(problem.id()).digest());
+    }
+
+    private String editAfter(CountDownLatch start, String problemId, String content) throws InterruptedException {
+        start.await();
+        try {
+            return testData.edit(
+                            problemId,
+                            new EditTestDataRequest(null, List.of(new EditedCase("1", null, content, ""))),
+                            ACTOR)
+                    .digest();
+        } catch (ProblemApiException error) {
+            return error.code();
+        }
+    }
+
+    @Test
     void aLegacyAddressRemainsReadableDuringAndAfterTheFirstReplacement() throws Exception {
         var problem = createProblem("legacy");
         testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
@@ -277,6 +357,9 @@ class TestDataPersistenceIntegrationTests {
         jdbc.update(
                 "UPDATE problem SET test_data_location = ? WHERE id = UUID_TO_BIN(?)", legacy.toString(), problem.id());
         assertThat(testData.forJudging(problem.id()).location()).isEqualTo(legacy.toString());
+        try (var file = testData.getFile(problem.id(), "2.out", GOLDEN_DIGEST)) {
+            assertThat(file.content().readAllBytes()).isEqualTo(bytes("93\n"));
+        }
 
         testData.upload(problem.id(), multipart(zip(Map.of("1.in", bytes("4\n"), "1.out", bytes("9\n")))), ACTOR);
         var current = testData.forJudging(problem.id());

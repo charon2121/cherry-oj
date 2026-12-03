@@ -181,7 +181,7 @@ user_audit_event
 | `createdBy` | 是 | user-service 的 userId，仅作外部引用 |
 | `publishedAt` | 否 | **首次**公开的时间；为空表示从未公开过（只有这样的题目允许删除） |
 | `createdAt` / `updatedAt` | 是 | 创建与最近修改时间 |
-| `rowVersion` | 是 | 乐观锁（与「题目版本」无关；测试数据上传不递增它） |
+| `rowVersion` | 是 | 乐观锁（与「题目版本」无关；测试数据保存不递增它） |
 
 不变量：
 
@@ -641,7 +641,8 @@ judging-service trial API（CORE 带上驱动文件、用户文件与前缀行�
 
 ### 8.5 更换测试数据
 
-管理员上传 ZIP：problem-service 校验后写成新的协议目录并原子切换地址，立即生效。旧标定因指纹不同而过期，
+管理员可上传 ZIP 或在工作台按当前指纹明确保存文件修改。problem-service 校验后写成新的协议目录并原子切换地址，立即生效。
+在线编辑未改动的文件保留原始字节。旧标定因指纹不同而过期，
 新提交被挡住（`JUDGING_NOT_READY`）直到重新标定；已冻结的 JudgeInput 不变，进行中的判题读到的是完整的旧数据或新数据，
 不会读到半份。
 

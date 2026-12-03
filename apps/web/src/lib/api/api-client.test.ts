@@ -4,10 +4,46 @@ import { z } from 'zod';
 
 import { server } from '@/test/mocks/server';
 
-import { ApiError, requestJson, requestVoid } from './api-client';
+import { ApiError, requestBytes, requestJson, requestVoid } from './api-client';
 
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 const itemSchema = z.object({ id: z.string() }).loose();
+
+test.each([
+  { name: 'empty file', values: [] },
+  { name: 'BOM and CRLF', values: [239, 187, 191, 32, 13, 10, 10] },
+])('returns original bytes for $name with a bounded negotiated response', async ({ values }) => {
+  const bytes = Uint8Array.from(values);
+  server.use(
+    http.get('/api/test-file', ({ request }) => {
+      expect(request.headers.get('accept')).toContain('application/octet-stream');
+      return HttpResponse.arrayBuffer(bytes.buffer, {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(bytes.byteLength),
+          'X-Request-Id': requestId,
+        },
+      });
+    }),
+  );
+  await expect(requestBytes('/api/test-file', 20)).resolves.toEqual(bytes);
+});
+
+test('rejects bytes beyond the online-file limit or the declared response length', async () => {
+  server.use(
+    http.get('/api/test-file', () =>
+      HttpResponse.arrayBuffer(Uint8Array.from([1, 2, 3]).buffer, {
+        headers: {
+          'Content-Length': '2',
+          'Content-Type': 'application/octet-stream',
+          'X-Request-Id': requestId,
+        },
+      }),
+    ),
+  );
+  await expect(requestBytes('/api/test-file', 1)).rejects.toMatchObject({ kind: 'contract' });
+  await expect(requestBytes('/api/test-file', 3)).rejects.toMatchObject({ kind: 'contract' });
+});
 
 test('accepts additive response fields and returns validated data and meta', async () => {
   server.use(

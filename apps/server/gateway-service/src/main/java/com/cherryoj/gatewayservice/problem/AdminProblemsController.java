@@ -20,6 +20,8 @@ import java.util.function.Function;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -46,6 +48,8 @@ import reactor.core.publisher.Mono;
 public class AdminProblemsController {
 
     private static final String UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+    private static final String TEST_DATA_FILE = "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\\.(?:in|out)$";
+    private static final String TEST_DATA_DIGEST = "^[a-f0-9]{64}$";
     private static final MediaType APPLICATION_ZIP = MediaType.parseMediaType("application/zip");
 
     private final AdminGatewayAccess adminAccess;
@@ -137,6 +141,42 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
         String requestId = requestId(exchange);
         return admin(exchange, requestId, identity -> problemService.getTestData(identity, problemId))
+                .map(testData -> ok(testData, requestId));
+    }
+
+    @GetMapping(path = "/{problemId}/test-data/files/{fileName}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    Mono<ResponseEntity<Flux<DataBuffer>>> getTestDataFile(
+            @PathVariable @Pattern(regexp = UUID) String problemId,
+            @PathVariable @Pattern(regexp = TEST_DATA_FILE) String fileName,
+            @RequestParam @Pattern(regexp = TEST_DATA_DIGEST) String digest,
+            ServerWebExchange exchange) {
+        String requestId = requestId(exchange);
+        return admin(
+                        exchange,
+                        requestId,
+                        identity -> problemService.getTestDataFile(identity, problemId, fileName, digest))
+                .map(file -> ResponseEntity.ok()
+                        .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                        .contentLength(file.sizeBytes())
+                        .header(
+                                HttpHeaders.CONTENT_DISPOSITION,
+                                ContentDisposition.attachment()
+                                        .filename(fileName)
+                                        .build()
+                                        .toString())
+                        .cacheControl(CacheControl.noStore())
+                        .body(file.content()));
+    }
+
+    @PatchMapping(path = "/{problemId}/test-data", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<ResponseEntity<ApiSuccess<ProblemDtos.TestData>>> editTestData(
+            @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
+        String requestId = requestId(exchange);
+        return admin(
+                        exchange,
+                        requestId,
+                        identity -> TestDataEditBody.read(exchange.getRequest().getBody())
+                                .flatMap(body -> problemService.editTestData(identity, problemId, body)))
                 .map(testData -> ok(testData, requestId));
     }
 

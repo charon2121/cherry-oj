@@ -447,6 +447,36 @@ export type TestDataManifest = {
     files: Array<TestDataManifestFile>;
 };
 
+export type EditTestDataRequest = {
+    /**
+     * 编辑时的测试数据指纹，只有题目尚未上传测试数据时才传 null。
+     */
+    baseDigest: string | null;
+    /**
+     * 最终的测试点顺序。未引用的旧测试点被删除。name 不重复，sourceName 至多引用一次。
+     */
+    testcases: Array<EditTestDataTestcase>;
+};
+
+/**
+ * 已有测试点须带 sourceName，可用不同 name 改名，新测试点须同时提供 input 和 output。
+ */
+export type EditTestDataTestcase = {
+    name: string;
+    /**
+     * 在 baseDigest 对应清单中的旧测试点名；新建时省略。
+     */
+    sourceName?: string;
+    /**
+     * UTF-8 编码后最多 524288 字节。空字符串是有效内容，省略则复用源文件的原始字节。
+     */
+    input?: string;
+    /**
+     * UTF-8 编码后最多 524288 字节。空字符串是有效内容，省略则复用源文件的原始字节。
+     */
+    output?: string;
+};
+
 export type UploadTestDataRequest = {
     /**
      * 配置上限内的 ZIP；首版默认最大压缩大小 100 MiB。
@@ -1516,6 +1546,44 @@ export type GetTestDataResponses = {
 
 export type GetTestDataResponse = GetTestDataResponses[keyof GetTestDataResponses];
 
+export type EditTestDataData = {
+    body: EditTestDataRequest;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/test-data';
+};
+
+export type EditTestDataErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type EditTestDataError = EditTestDataErrors[keyof EditTestDataErrors];
+
+export type EditTestDataResponses = {
+    /**
+     * 当前测试数据
+     */
+    200: TestDataSuccess;
+};
+
+export type EditTestDataResponse = EditTestDataResponses[keyof EditTestDataResponses];
+
 export type ReplaceTestDataData = {
     body: UploadTestDataRequest;
     headers: {
@@ -1549,6 +1617,44 @@ export type ReplaceTestDataResponses = {
 };
 
 export type ReplaceTestDataResponse = ReplaceTestDataResponses[keyof ReplaceTestDataResponses];
+
+export type GetTestDataFileData = {
+    body?: never;
+    path: {
+        problemId: string;
+        fileName: string;
+    };
+    query: {
+        digest: string;
+    };
+    url: '/api/admin/problems/{problemId}/test-data/files/{fileName}';
+};
+
+export type GetTestDataFileErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type GetTestDataFileError = GetTestDataFileErrors[keyof GetTestDataFileErrors];
+
+export type GetTestDataFileResponses = {
+    /**
+     * 文件原始字节
+     */
+    200: Blob | File;
+};
+
+export type GetTestDataFileResponse = GetTestDataFileResponses[keyof GetTestDataFileResponses];
 
 export type ListUsersData = {
     body?: never;

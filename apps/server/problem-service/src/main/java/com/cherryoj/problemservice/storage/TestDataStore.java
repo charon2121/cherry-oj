@@ -14,6 +14,13 @@ public interface TestDataStore {
 
     Prepared prepare(String problemId, InputStream zip) throws AssetException;
 
+    Info describeEditable(String problemId, String location) throws AssetException;
+
+    Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> testcases)
+            throws AssetException;
+
+    OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException;
+
     /** 写好目录后返回其绝对地址，供调用方写入数据库。 */
     String seal(Prepared prepared) throws AssetException;
 
@@ -39,6 +46,15 @@ public interface TestDataStore {
             List<TestDataMetadata.TestcaseEntry> testcases) {}
 
     record Prepared(String problemId, String generation, Info info) {}
+
+    record EditedCase(String name, String sourceName, String input, String output) {}
+
+    record OpenFile(InputStream content, long sizeBytes) implements AutoCloseable {
+        @Override
+        public void close() throws java.io.IOException {
+            content.close();
+        }
+    }
 
     record StoredDirectory(String problemId, String generation, boolean legacy) {}
 
@@ -87,7 +103,9 @@ public interface TestDataStore {
     enum Kind {
         PAYLOAD_TOO_LARGE,
         INVALID_ARCHIVE,
+        INVALID_EDIT,
         STORAGE_UNAVAILABLE,
-        NOT_FOUND
+        NOT_FOUND,
+        FILE_NOT_FOUND
     }
 }

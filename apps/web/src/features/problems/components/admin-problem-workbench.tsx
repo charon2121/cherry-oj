@@ -72,9 +72,9 @@ import {
   ConfirmationDialog,
   formatBytes,
   PublishDialog,
-  TestDataDialog,
 } from './problem-workbench-dialogs';
 import { PropertyButton } from './property-button';
+import { TestDataDialog } from './test-data-dialog';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
 
 /** 工作台上可以直接链接打开的对话框。 */
@@ -88,7 +88,7 @@ const readinessActions = new Map<PublishCheckItem['code'], string>([
   ['CONTENT', '补全题面'],
   ['SAMPLES', '补充样例'],
   ['LANGUAGE', '配置语言'],
-  ['TEST_DATA', '准备测试数据'],
+  ['TEST_DATA', '编辑测试数据'],
   ['CALIBRATION', '运行标定'],
 ]);
 
@@ -185,6 +185,7 @@ function WorkbenchEditor({
   const languagesId = `${ids}-languages`;
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
+  const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: problemKeys.adminProblem(problem.id) }),
@@ -220,7 +221,7 @@ function WorkbenchEditor({
     markChanged,
     reloadLatest,
     copyLocalDraft,
-  } = useProblemWorkbenchSave(problem, calibration.hasReferenceSource);
+  } = useProblemWorkbenchSave(problem, calibration.hasReferenceSource, hasTestDataDraft);
   const draftIssues = getDraftPublishIssues(formValues);
   const check = getEffectivePublishCheck(publication.check, draftIssues);
   const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
@@ -674,7 +675,7 @@ function WorkbenchEditor({
               >
                 {problem.testData
                   ? `测试数据 ${problem.testData.testcaseCount} 组 · ${formatBytes(problem.testData.totalBytes)}`
-                  : '上传测试数据'}
+                  : '准备测试数据'}
               </PropertyButton>
               {problem.testData ? (
                 <PropertyButton
@@ -703,7 +704,7 @@ function WorkbenchEditor({
                 <Server className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {!problem.testData
-                    ? '上传测试数据后检查判题节点'
+                    ? '准备测试数据后检查判题节点'
                     : publication.checkError
                       ? '判题节点状态未确认'
                       : nodeUnavailable
@@ -721,8 +722,10 @@ function WorkbenchEditor({
       <TestDataDialog
         open={panel === 'test-data'}
         onOpenChange={(open) => onPanelChange(open ? 'test-data' : undefined)}
-        testData={problem.testData}
+        problem={problem}
         blockedReason={unsavedReason}
+        refresh={refresh}
+        onDirtyChange={setHasTestDataDraft}
         isUploading={upload.isUploading}
         uploadMessage={upload.uploadMessage}
         onUpload={upload.startUpload}
@@ -836,6 +839,7 @@ function WorkbenchEditor({
             <DialogDescription>
               {hasUnsavedEdits ? '题目修改尚未保存。' : ''}
               {calibration.hasReferenceSource ? '参考程序只在当前页面内存中，离开后会丢失。' : ''}
+              {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

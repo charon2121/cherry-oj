@@ -18,6 +18,8 @@ final class ProblemApiErrors {
             "PROBLEM_NOT_FOUND",
             "LANGUAGE_NOT_FOUND",
             "TEST_DATA_NOT_FOUND",
+            "TEST_DATA_FILE_NOT_FOUND",
+            "TEST_DATA_CHANGED",
             "ROW_VERSION_CONFLICT",
             "RESOURCE_STATE_CONFLICT",
             "SLUG_CONFLICT",

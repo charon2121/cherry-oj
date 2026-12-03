@@ -1189,6 +1189,151 @@
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
+      },
+      "patch": {
+        "operationId": "editTestData",
+        "summary": "一次保存题目测试数据的文件编辑",
+        "description": "仅 ADMIN，归档题只读。baseDigest 须匹配当前数据的指纹；没有数据时传 null。仅提交改动文本，按清单顺序写入新的完整协议目录并原子切换。指纹变化时旧标定过期，指纹不变时保留当前地址和时间。并发替换返回 409 TEST_DATA_CHANGED。测试点须为 1–1000 组；文件和数据集还受测试数据存储限额约束。JSON 请求体最多 2097152 字节。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProblemId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditTestDataRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "当前测试数据",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestDataSuccess"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/test-data/files/{fileName}": {
+      "get": {
+        "operationId": "getTestDataFile",
+        "summary": "读取当前测试数据中的一个原始文件",
+        "description": "仅 ADMIN，按清单中的文件名读取当前数据。digest 与当前指纹不一致返回 409 TEST_DATA_CHANGED。文件不在清单中返回 404 TEST_DATA_FILE_NOT_FOUND。原始字节用于在线编辑或下载，不返回存储地址。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProblemId"
+          },
+          {
+            "name": "fileName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\\.(?:in|out)$"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件原始字节",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store",
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                },
+                "description": "attachment，文件名为清单中的原文件名。"
+              },
+              "Content-Length": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "description": "原始文件的字节数。"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
       }
     },
     "/api/admin/users": {
@@ -4758,6 +4903,62 @@
             "items": {
               "$ref": "#/components/schemas/TestDataManifestFile"
             }
+          }
+        }
+      },
+      "EditTestDataRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "baseDigest",
+          "testcases"
+        ],
+        "properties": {
+          "baseDigest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "编辑时的测试数据指纹，只有题目尚未上传测试数据时才传 null。"
+          },
+          "testcases": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/EditTestDataTestcase"
+            },
+            "description": "最终的测试点顺序。未引用的旧测试点被删除。name 不重复，sourceName 至多引用一次。"
+          }
+        }
+      },
+      "EditTestDataTestcase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "description": "已有测试点须带 sourceName，可用不同 name 改名，新测试点须同时提供 input 和 output。",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+          },
+          "sourceName": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$",
+            "description": "在 baseDigest 对应清单中的旧测试点名；新建时省略。"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 524288,
+            "description": "UTF-8 编码后最多 524288 字节。空字符串是有效内容，省略则复用源文件的原始字节。"
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 524288,
+            "description": "UTF-8 编码后最多 524288 字节。空字符串是有效内容，省略则复用源文件的原始字节。"
           }
         }
       },

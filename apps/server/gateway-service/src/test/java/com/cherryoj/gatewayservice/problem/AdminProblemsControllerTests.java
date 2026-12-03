@@ -2,9 +2,12 @@ package com.cherryoj.gatewayservice.problem;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.cherryoj.gatewayservice.api.ApiProblemException;
@@ -13,12 +16,21 @@ import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import org.springframework.web.server.ServerWebExchange;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 class AdminProblemsControllerTests {
+    private static final String PROBLEM_ID = "019c8e42-7f70-7000-8000-000000000101";
+    private static final String TEST_DATA_PATH = "/api/admin/problems/" + PROBLEM_ID + "/test-data";
+    private static final String DIGEST = "a".repeat(64);
 
     @Test
     void readUsesExactlyOneActingUserAndNeverOwnsRecovery() {
@@ -59,6 +71,78 @@ class AdminProblemsControllerTests {
                     assertThat(error.code()).isEqualTo("SERVICE_UNAVAILABLE");
                 });
         verify(problemService, times(1)).createProblem(identity, request);
+    }
+
+    @Test
+    void fileResponsePreservesOriginalBytesAndIsAnUncachedAttachment() {
+        var adminAccess = mock(AdminGatewayAccess.class);
+        var problemService = mock(ProblemServiceClient.class);
+        var identity = identity("req_0123456789abcdef0123456789abcdef");
+        byte[] bytes = {(byte) 0xef, (byte) 0xbb, (byte) 0xbf, 'a', '\r', '\n', ' '};
+        when(adminAccess.actingUser(any(ServerWebExchange.class), anyString())).thenReturn(Mono.just(identity));
+        when(problemService.getTestDataFile(identity, PROBLEM_ID, "01.in", DIGEST))
+                .thenReturn(Mono.just(new ProblemServiceClient.DownloadedTestDataFile(
+                        bytes.length, Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(bytes)))));
+        var browser = WebTestClient.bindToController(new AdminProblemsController(adminAccess, problemService))
+                .build();
+
+        browser.get()
+                .uri(TEST_DATA_PATH + "/files/01.in?digest=" + DIGEST)
+                .accept(MediaType.APPLICATION_OCTET_STREAM)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .expectHeader()
+                .contentLength(bytes.length)
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectHeader()
+                .valueEquals(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"01.in\"")
+                .expectBody(byte[].class)
+                .isEqualTo(bytes);
+    }
+
+    @Test
+    void fileReadAndSaveRequireAdminBeforeContactingProblemService() {
+        var adminAccess = mock(AdminGatewayAccess.class);
+        var problemService = mock(ProblemServiceClient.class);
+        var controller = new AdminProblemsController(adminAccess, problemService);
+        var exchange = exchange();
+        when(adminAccess.actingUser(exchange, requestId(exchange)))
+                .thenReturn(Mono.error(new ApiProblemException(HttpStatus.FORBIDDEN, "FORBIDDEN", "无权访问", "需要管理员权限。")));
+
+        for (var action : List.of(
+                controller.getTestDataFile(PROBLEM_ID, "01.in", DIGEST, exchange),
+                controller.editTestData(PROBLEM_ID, exchange))) {
+            assertThatThrownBy(action::block)
+                    .isInstanceOfSatisfying(
+                            ApiProblemException.class,
+                            error -> assertThat(error.code()).isEqualTo("FORBIDDEN"));
+        }
+        verifyNoInteractions(problemService);
+    }
+
+    @Test
+    void fileEditRejectsOversizedChunkedBodiesBeforeContactingProblemService() {
+        var adminAccess = mock(AdminGatewayAccess.class);
+        var problemService = mock(ProblemServiceClient.class);
+        var buffers = DefaultDataBufferFactory.sharedInstance;
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.patch(TEST_DATA_PATH)
+                .header(HttpHeaders.TRANSFER_ENCODING, "chunked")
+                .body(Flux.just(buffers.wrap(new byte[1 << 20]), buffers.wrap(new byte[(1 << 20) + 1]))));
+        String requestId = requestId(exchange);
+        when(adminAccess.actingUser(exchange, requestId)).thenReturn(Mono.just(identity(requestId)));
+
+        assertThatThrownBy(() -> new AdminProblemsController(adminAccess, problemService)
+                        .editTestData(PROBLEM_ID, exchange)
+                        .block())
+                .isInstanceOfSatisfying(ApiProblemException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+                    assertThat(error.code()).isEqualTo("PAYLOAD_TOO_LARGE");
+                });
+        verifyNoInteractions(problemService);
     }
 
     private static MockServerWebExchange exchange() {

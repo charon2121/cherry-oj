@@ -525,6 +525,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await checks.getByRole('button', { name: '管理测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
   const testData = page.getByRole('dialog', { name: '测试数据', exact: true });
+  await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   const dropZone = testData.getByRole('region', { name: 'ZIP 拖放区' });
   await expect(dropZone.getByRole('button', { name: '选择 ZIP', exact: true })).toBeEnabled();
   await expect(dropZone.getByText('01.in', { exact: true })).toBeVisible();
@@ -923,8 +924,8 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await driverSection.getByRole('button', { name: '重新标定' }).click();
   await expect(page).toHaveURL(/panel=calibration/);
   const calibration = page.getByRole('dialog', { name: '标定', exact: true });
-  await expect(calibration.getByText('先上传测试数据。')).toBeVisible();
-  await calibration.getByRole('button', { name: '去上传测试数据' }).click();
+  await expect(calibration.getByText('先准备测试数据。')).toBeVisible();
+  await calibration.getByRole('button', { name: '去准备测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
   await expect(page.getByRole('dialog', { name: '测试数据', exact: true })).toBeVisible();
 });
@@ -1212,15 +1213,18 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
   const calibration = page.getByRole('dialog', { name: '标定', exact: true });
-  await expect(calibration.getByText('先上传测试数据。')).toBeVisible();
+  await expect(calibration.getByText('先准备测试数据。')).toBeVisible();
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
-  await calibration.getByRole('button', { name: '去上传测试数据' }).press('Enter');
+  await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
   const testData = page.getByRole('dialog', { name: '测试数据', exact: true });
+  await expect(testData.getByRole('button', { name: '新增测试点', exact: true })).toBeVisible();
+  await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByText('01.in', { exact: true })).toBeVisible();
   await testData.getByRole('button', { name: '关闭对话框' }).click();
   await expect(testData).toBeHidden();
   await expect(page.getByText('标定 · 等待测试数据', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '上传测试数据', exact: true }).click();
+  await page.getByRole('button', { name: '准备测试数据', exact: true }).click();
+  await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByRole('button', { name: '选择 ZIP' })).toBeVisible();
   await testData.getByRole('button', { name: '关闭对话框' }).click();
   await expect(testData).toBeHidden();
@@ -1267,5 +1271,6 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await calibration.getByRole('button', { name: '关闭对话框' }).click();
   await expect(calibration).toBeHidden();
   await page.getByRole('button', { name: /测试数据 1 组/ }).click();
+  await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
 });

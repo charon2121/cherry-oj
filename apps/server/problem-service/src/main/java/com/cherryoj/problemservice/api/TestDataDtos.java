@@ -1,13 +1,70 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.problemservice.storage.TestDataMetadata;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import tools.jackson.databind.JsonNode;
 
 public final class TestDataDtos {
 
     private TestDataDtos() {}
+
+    static final String FILE_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\\.(?:in|out)$";
+    static final String DIGEST_PATTERN = "^[a-f0-9]{64}$";
+
+    public record EditTestDataRequest(String baseDigest, List<EditedCase> testcases) {
+        static EditTestDataRequest parse(JsonNode body) {
+            fields(body, Set.of("baseDigest", "testcases"));
+            var baseDigest = body.get("baseDigest");
+            var cases = body.get("testcases");
+            if (baseDigest == null
+                    || (!baseDigest.isNull()
+                            && (!baseDigest.isTextual()
+                                    || !baseDigest.asString().matches(DIGEST_PATTERN)))) {
+                throw invalid("baseDigest 必须是测试数据指纹或 null。");
+            }
+            if (cases == null || !cases.isArray() || cases.isEmpty() || cases.size() > TestDataMetadata.MAX_CASES) {
+                throw invalid("需要 1–1000 组测试点。");
+            }
+            var entries = new ArrayList<EditedCase>();
+            for (JsonNode testcase : cases) {
+                fields(testcase, Set.of("name", "sourceName", "input", "output"));
+                String name = optionalText(testcase, "name");
+                String sourceName = optionalText(testcase, "sourceName");
+                if (name == null
+                        || !TestDataMetadata.NAME.matcher(name).matches()
+                        || (sourceName != null
+                                && !TestDataMetadata.NAME.matcher(sourceName).matches())) {
+                    throw invalid("测试点名称须以英文字母或数字开头，只能包含英文字母、数字、点、下划线和连字符，最多 124 字符。");
+                }
+                entries.add(new EditedCase(
+                        name, sourceName, optionalText(testcase, "input"), optionalText(testcase, "output")));
+            }
+            return new EditTestDataRequest(baseDigest.isNull() ? null : baseDigest.asString(), List.copyOf(entries));
+        }
+
+        private static String optionalText(JsonNode parent, String field) {
+            var value = parent.get(field);
+            if (value == null) return null;
+            if (!value.isTextual()) throw invalid(field + " 必须是文本。");
+            return value.asString();
+        }
+
+        private static void fields(JsonNode object, Set<String> allowed) {
+            if (!object.isObject() || !allowed.containsAll(object.propertyNames())) {
+                throw invalid("测试数据请求包含无效字段。");
+            }
+        }
+
+        private static ProblemApiException invalid(String message) {
+            return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", message);
+        }
+    }
 
     public record ManifestFile(String name, long sizeBytes, String sha256) {}
 

@@ -4,9 +4,13 @@ import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.codec.DecodingException;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -211,6 +215,55 @@ final class ProblemServiceClient {
                 ProblemDtos.TestData.class);
     }
 
+    Mono<DownloadedTestDataFile> getTestDataFile(
+            ActingUser identity, String problemId, String fileName, String digest) {
+        return Mono.defer(() -> {
+            long startedAt = System.nanoTime();
+            Duration timeout = properties.streamingTimeout();
+            return requests.authenticated(
+                            client.get()
+                                    .uri(builder -> builder.path(
+                                                    "/internal/admin/problems/{problemId}/test-data/files/{fileName}")
+                                            .queryParam("digest", digest)
+                                            .build(problemId, fileName)),
+                            identity)
+                    .accept(MediaType.APPLICATION_OCTET_STREAM)
+                    .retrieve()
+                    .onStatus(
+                            status -> status.value() != 200,
+                            response -> error(response.statusCode(), response.bodyToMono(InternalError.class)))
+                    .toEntityFlux(DataBuffer.class)
+                    .timeout(timeout)
+                    .flatMap(response -> {
+                        long sizeBytes = response.getHeaders().getContentLength();
+                        Flux<DataBuffer> content = response.getBody();
+                        var remaining =
+                                Duration.ofNanos(Math.max(0, timeout.toNanos() - (System.nanoTime() - startedAt)));
+                        var deadline = Mono.delay(remaining).then(Mono.error(TimeoutException::new));
+                        content = content.takeUntilOther(deadline)
+                                .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
+                        if (sizeBytes < 0
+                                || !MediaType.APPLICATION_OCTET_STREAM.equals(
+                                        response.getHeaders().getContentType())) {
+                            return content.take(1)
+                                    .doOnNext(DataBufferUtils::release)
+                                    .then(Mono.error(new DecodingException("invalid test data file headers")));
+                        }
+                        return Mono.just(new DownloadedTestDataFile(sizeBytes, content));
+                    });
+        });
+    }
+
+    Mono<ProblemDtos.TestData> editTestData(ActingUser identity, String problemId, byte[] body) {
+        return streamingJson(
+                requests.authenticated(
+                                client.patch().uri("/internal/admin/problems/{problemId}/test-data", problemId),
+                                identity)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(body),
+                ProblemDtos.TestData.class);
+    }
+
     Mono<ProblemDtos.TestData> replaceTestData(ActingUser identity, String problemId, Flux<DataBuffer> content) {
         Flux<PartEvent> parts = FilePartEvent.create("file", "test-data.zip", APPLICATION_ZIP, content)
                 .cast(PartEvent.class);
@@ -309,6 +362,8 @@ final class ProblemServiceClient {
         }
         return candidate;
     }
+
+    record DownloadedTestDataFile(long sizeBytes, Flux<DataBuffer> content) {}
 
     private record InternalError(String code, String detail) {
         private InternalError(String code) {

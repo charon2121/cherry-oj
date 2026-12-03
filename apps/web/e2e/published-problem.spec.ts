@@ -1,11 +1,13 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 
+import type { EditTestDataRequest, TestData } from '../src/generated/api/types.gen.js';
+
 const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
 const time = '2026-10-07T01:00:00Z';
 const digest = '6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4';
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 
-const testData = {
+const testData: TestData = {
   digest,
   testcaseCount: 2,
   totalBytes: 16,
@@ -254,6 +256,7 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
   await mockBackend(page, state);
   await page.goto(`/admin/problems/${problemId}?panel=test-data`);
 
+  await page.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(page.getByText('当前测试数据', { exact: true })).toBeVisible();
   await page.getByLabel('测试数据 ZIP').setInputFiles({
     name: 'data.zip',
@@ -268,6 +271,155 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
   await expect(page.getByText('旧的标定已过期，请重新标定')).toBeVisible();
 });
 
+test('edits paired files atomically and preserves the draft when the server has newer test data', async ({
+  page,
+}) => {
+  const path = `/api/admin/problems/${problemId}/test-data`;
+  const files: Record<string, string> = {
+    '01.in': '\uFEFF1 \t\r\n',
+    '01.out': '1\n',
+    '02.in': '',
+    '02.out': 'ignored',
+  };
+  const data = (value: string, names: string[]): TestData => {
+    const entries = names.map((name) => ({
+      name,
+      sizeBytes: Buffer.byteLength(files[name] ?? ''),
+      sha256: value,
+    }));
+    const testcaseCount = entries.length / 2;
+    const totalBytes = entries.reduce((sum, file) => sum + file.sizeBytes, 0);
+    return {
+      digest: value,
+      testcaseCount,
+      totalBytes,
+      updatedAt: time,
+      manifest: { testcaseCount, totalBytes, files: entries },
+    };
+  };
+  const state = {
+    problem: adminProblem({ testData: data(digest, Object.keys(files)) }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  const reads: string[] = [];
+  const writes: EditTestDataRequest[] = [];
+  await mockBackend(page, state);
+  await page.route(`**${path}/files/*?digest=*`, (route) => {
+    const url = new URL(route.request().url());
+    const name = decodeURIComponent(url.pathname.slice(url.pathname.lastIndexOf('/') + 1));
+    reads.push(name);
+    expect(url.searchParams.get('digest')).toBe(state.problem.testData.digest);
+    const body = Buffer.from(files[name] ?? '');
+    return route.fulfill({
+      contentType: 'application/octet-stream',
+      headers: { 'X-Request-Id': requestId, 'Content-Length': String(body.length) },
+      body,
+    });
+  });
+  await page.route(`**${path}`, (route) => {
+    const request = route.request().postDataJSON() as EditTestDataRequest;
+    writes.push(request);
+    if (writes.length === 2) {
+      state.problem = {
+        ...state.problem,
+        testData: data('c'.repeat(64), ['first.in', 'first.out', '03.in', '03.out']),
+      };
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: '数据已改变',
+          status: 409,
+          code: 'TEST_DATA_CHANGED',
+          meta: { requestId },
+        }),
+      });
+    }
+    files['first.in'] = request.testcases[0]?.input ?? '';
+    files['first.out'] = files['01.out'] ?? '';
+    state.problem = {
+      ...state.problem,
+      testData: data('b'.repeat(64), ['first.in', 'first.out', '03.in', '03.out']),
+    };
+    return success(route, state.problem.testData);
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+
+  const dialog = page.getByRole('dialog', { name: '测试数据', exact: true });
+  const input = dialog.getByRole('textbox', { name: '01.in', exact: true });
+  await expect(input).toBeVisible();
+  expect(reads).toEqual(['01.in']);
+  await expect(dialog.getByText(/UTF-8 BOM · CRLF/)).toBeVisible();
+  await input.press('ControlOrMeta+A');
+  await page.keyboard.insertText('2 \t\n\n');
+  const fileTabs = dialog.getByRole('tablist', { name: '选择文件' });
+  const inputTab = fileTabs.getByRole('tab', { name: '01.in', exact: true });
+  const outputTab = fileTabs.getByRole('tab', { name: '01.out', exact: true });
+  await inputTab.press('ArrowRight');
+  await expect(outputTab).toBeFocused();
+  await outputTab.press('Enter');
+  await expect(dialog.getByRole('textbox', { name: '01.out', exact: true })).toBeVisible();
+  await inputTab.click();
+
+  await dialog.getByRole('button', { name: 'ZIP 导入' }).click();
+  await expect(dialog.getByRole('button', { name: '选择 ZIP', exact: true })).toBeDisabled();
+  await dialog.getByRole('button', { name: '返回文件编辑' }).click();
+  await expect(input).toContainText('2');
+
+  const actions = dialog.getByRole('button', { name: '测试点操作', exact: true });
+  await actions.click();
+  await page.getByRole('menuitem', { name: '重命名测试点', exact: true }).click();
+  await page.getByLabel('测试点名称').fill('first');
+  await page
+    .getByRole('dialog', { name: '重命名测试点' })
+    .getByRole('button', { name: '确定' })
+    .click();
+  const list = dialog.getByRole('complementary', { name: '测试点列表' });
+  await list.getByRole('button', { name: '02', exact: true }).click();
+  await actions.click();
+  await page.getByRole('menuitem', { name: '移除测试点', exact: true }).click();
+  await dialog.getByRole('button', { name: '新增测试点', exact: true }).click();
+  await page.getByLabel('测试点名称').fill('03');
+  await page
+    .getByRole('dialog', { name: '新增测试点' })
+    .getByRole('button', { name: '确定' })
+    .click();
+  await dialog.getByRole('textbox', { name: '03.in', exact: true }).press('ControlOrMeta+s');
+  const confirm = page.getByRole('dialog', { name: '保存公开题目的测试数据' });
+  await expect(confirm).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await expect(dialog.getByText(/已保存 2 组测试数据/)).toBeVisible();
+  expect(writes[0]).toEqual({
+    baseDigest: digest,
+    testcases: [
+      { name: 'first', sourceName: '01', input: '\uFEFF2 \t\r\n\r\n' },
+      { name: '03', input: '', output: '' },
+    ],
+  });
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(dialog.getByRole('combobox', { name: '测试点' })).toBeVisible();
+  const newInput = dialog.getByRole('textbox', { name: '03.in', exact: true });
+  await newInput.click();
+  await page.keyboard.insertText('未保存输入');
+  await dialog.getByRole('button', { name: '保存修改' }).click();
+  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await expect(dialog.getByText(/服务器上的测试数据已更新/)).toBeVisible();
+  await expect(newInput).toContainText('未保存输入');
+  await expect(dialog.getByRole('button', { name: '保存修改' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  const discard = page.getByRole('dialog', { name: '放弃测试数据修改' });
+  await expect(discard).toBeVisible();
+  await discard.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(newInput).toContainText('未保存输入');
+  expect(
+    await dialog.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(1);
+});
+
 test('an archived problem is read-only', async ({ page }) => {
   const state = {
     problem: adminProblem({ status: 'ARCHIVED', visibility: 'PRIVATE' }),
@@ -276,6 +428,7 @@ test('an archived problem is read-only', async ({ page }) => {
   await mockBackend(page, state);
   await page.goto(`/admin/problems/${problemId}?panel=test-data`);
 
+  await page.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(page.getByText('这道题已归档，当前为只读状态')).toBeVisible();
   await expect(page.getByLabel('测试数据 ZIP')).toBeDisabled();
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);

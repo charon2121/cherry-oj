@@ -12,12 +12,14 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -34,6 +36,8 @@ import reactor.core.publisher.Mono;
 class ProblemServiceStreamingTests {
 
     private static final DefaultDataBufferFactory BUFFERS = new DefaultDataBufferFactory();
+    private static final String PROBLEM_ID = "019c8e42-7f70-7000-8000-000000000101";
+    private static final String TEST_DATA_PATH = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
 
     @Test
     void multipartUploadConsumesFilePublisherWithoutJoiningItInGatewayCode() throws IOException {
@@ -78,6 +82,82 @@ class ProblemServiceStreamingTests {
     }
 
     @Test
+    void fileDownloadExposesHeadersBeforeSubscribingToTheBodyAndHandlesCancellation() {
+        var subscriptions = new AtomicInteger();
+        var cancelled = new AtomicBoolean();
+        var outgoing = new AtomicReference<ClientRequest>();
+        byte[] first = {(byte) 0xff, 'a', '\r', '\n'};
+        Flux<DataBuffer> content = Flux.defer(() -> {
+                    subscriptions.incrementAndGet();
+                    return Flux.concat(Flux.<DataBuffer>just(BUFFERS.wrap(first)), Flux.never());
+                })
+                .doOnCancel(() -> cancelled.set(true));
+        var builder = WebClient.builder().exchangeFunction(request -> {
+            outgoing.set(request);
+            return Mono.just(ClientResponse.create(HttpStatus.OK)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_OCTET_STREAM_VALUE)
+                    .header(HttpHeaders.CONTENT_LENGTH, "67108864")
+                    .body(content)
+                    .build());
+        });
+        var client = new ProblemServiceClient(builder, properties(), TestCalls.SIGNER);
+        String digest = "b".repeat(64);
+
+        var file =
+                client.getTestDataFile(identity(), PROBLEM_ID, "01.out", digest).block(Duration.ofSeconds(5));
+
+        assertThat(file).isNotNull();
+        assertThat(file.sizeBytes()).isEqualTo(67108864);
+        assertThat(subscriptions).hasValue(0);
+        var request = outgoing.get();
+        assertThat(request.method()).isEqualTo(HttpMethod.GET);
+        assertThat(request.url().getPath()).isEqualTo(TEST_DATA_PATH + "/files/01.out");
+        assertThat(request.url().getQuery()).isEqualTo("digest=" + digest);
+        var call = TestCalls.verify(request.headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+
+        byte[] downloaded = file.content()
+                .take(1)
+                .map(ProblemServiceStreamingTests::copyBytes)
+                .blockLast(Duration.ofSeconds(5));
+
+        assertThat(downloaded).containsExactly(first);
+        assertThat(subscriptions).hasValue(1);
+        assertThat(cancelled).isTrue();
+    }
+
+    @Test
+    void fileEditForwardsTheJsonBytesWithoutCoercingOmittedNullOrEmptyFields() {
+        var outgoing = new AtomicReference<ClientRequest>();
+        var bodyText = new AtomicReference<String>();
+        var strategies = ExchangeStrategies.withDefaults();
+        var builder = WebClient.builder().exchangeStrategies(strategies).exchangeFunction(request -> {
+            outgoing.set(request);
+            var sink = new MockClientHttpRequest(request.method(), request.url());
+            return request.writeTo(sink, strategies)
+                    .then(Mono.defer(sink::getBodyAsString))
+                    .doOnNext(bodyText::set)
+                    .thenReturn(ClientResponse.create(HttpStatus.OK)
+                            .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                            .body(testDataJson())
+                            .build());
+        });
+        String body = """
+                {"baseDigest":null,"testcases":[{"name":"01","input":""},{"name":"02","sourceName":"002","output":" \\r\\n"}]}
+                """;
+
+        var result = new ProblemServiceClient(builder, properties(), TestCalls.SIGNER)
+                .editTestData(identity(), PROBLEM_ID, body.getBytes(StandardCharsets.UTF_8))
+                .block(Duration.ofSeconds(5));
+
+        assertThat(result).isNotNull();
+        assertThat(outgoing.get().method()).isEqualTo(HttpMethod.PATCH);
+        assertThat(outgoing.get().url().getPath()).isEqualTo(TEST_DATA_PATH);
+        assertThat(outgoing.get().headers().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(bodyText).hasValue(body);
+    }
+
+    @Test
     void upstreamClientErrorKeepsOnlyBoundedControlFreeDetail() {
         WebClient.Builder safeUpstream = WebClient.builder()
                 .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_ENTITY)
@@ -114,6 +194,16 @@ class ProblemServiceStreamingTests {
 
     private static ActingUser identity() {
         return new ActingUser(TestCallTokens.ADMIN, "req_0123456789abcdef0123456789abcdef");
+    }
+
+    private static byte[] copyBytes(DataBuffer buffer) {
+        try {
+            byte[] data = new byte[buffer.readableByteCount()];
+            buffer.read(data);
+            return data;
+        } finally {
+            DataBufferUtils.release(buffer);
+        }
     }
 
     private static byte[] zipBytes() throws IOException {

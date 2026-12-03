@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -165,7 +164,7 @@ final class TestDataArchiveReader {
     }
 
     private EntryDigest digestEntry(ZipFile archive, ZipArchiveEntry entry) throws IOException, AssetException {
-        MessageDigest digest = sha256();
+        MessageDigest digest = TestDataMetadata.sha256();
         var decoder = StandardCharsets.UTF_8
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -289,7 +288,7 @@ final class TestDataArchiveReader {
                     throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_ARCHIVE_CHANGED");
                 }
                 Path output = directory.resolve(file.name());
-                MessageDigest digest = sha256();
+                MessageDigest digest = TestDataMetadata.sha256();
                 long size = 0;
                 try (InputStream input = archive.getInputStream(entry);
                         OutputStream out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
@@ -330,14 +329,6 @@ final class TestDataArchiveReader {
 
     private static TestDataMetadata.FileEntry entry(ValidatedFile file) {
         return new TestDataMetadata.FileEntry(file.size(), file.sha256());
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
     }
 
     private static AssetException invalid(String code, String entry, String limit) {

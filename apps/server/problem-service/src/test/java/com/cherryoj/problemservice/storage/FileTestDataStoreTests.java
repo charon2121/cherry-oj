@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -78,6 +79,59 @@ class FileTestDataStoreTests {
         assertThat(described.testcases())
                 .extracting(TestDataMetadata.TestcaseEntry::name)
                 .containsExactly("1", "2");
+    }
+
+    @Test
+    void onlineEditCannotCrossProblemFoldersOrReadFileSymlinks() throws Exception {
+        var store = store(temporary.resolve("editor-paths"), 100);
+        String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));
+        var info = store.describeEditable(PROBLEM, location);
+        assertThatThrownBy(() -> store.describeEditable(OTHER_PROBLEM, location))
+                .isInstanceOf(AssetException.class);
+        assertThatThrownBy(() -> store.openFile(PROBLEM, location, info, "../1.in"))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.FILE_NOT_FOUND));
+
+        Path target = Files.writeString(temporary.resolve("outside"), "1 2\n");
+        Path input = Path.of(location).resolve("1.in");
+        Files.delete(input);
+        Files.createSymbolicLink(input, target);
+        assertThatThrownBy(() -> store.openFile(PROBLEM, location, info, "1.in"))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.STORAGE_UNAVAILABLE));
+        assertThatThrownBy(() -> store.prepareEdits(
+                        PROBLEM, location, info, List.of(new EditedCase("1", "1", null, "new output"))))
+                .isInstanceOf(AssetException.class);
+        assertThat(Files.readString(target)).isEqualTo("1 2\n");
+    }
+
+    @Test
+    void onlineEditValidatesPairingAndUtf8ByteLimitsBeforePublishing() throws Exception {
+        var store = store(temporary.resolve("editor-limits"), 100);
+        String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));
+        var info = store.describeEditable(PROBLEM, location);
+        assertThatThrownBy(() -> store.prepareEdits(
+                        PROBLEM,
+                        location,
+                        info,
+                        List.of(new EditedCase("a", "1", null, null), new EditedCase("b", "1", null, null))))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.getMessage()).isEqualTo("TEST_DATA_DUPLICATE_SOURCES"));
+        assertThatThrownBy(() -> store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("1", null, "", null))))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.getMessage()).isEqualTo("TEST_DATA_EDIT_PAIR_REQUIRED"));
+        String tooManyBytes = "字".repeat(175_000);
+        assertThatThrownBy(() ->
+                        store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("1", null, tooManyBytes, ""))))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.PAYLOAD_TOO_LARGE));
+        assertThat(store.storedDirectories()).hasSize(1);
+        assertThat(store.describeEditable(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
     }
 
     @Test

@@ -136,10 +136,12 @@ function failureMessage(kind: 'aborted' | 'network' | 'timeout') {
   }
 }
 
-async function send(path: ApiPath, options: ApiRequestOptions) {
-  const headers = new Headers({
-    Accept: 'application/json, application/problem+json',
-  });
+async function send(
+  path: ApiPath,
+  options: ApiRequestOptions,
+  accept = 'application/json, application/problem+json',
+) {
+  const headers = new Headers({ Accept: accept });
   let body: string | undefined;
 
   if (options.body !== undefined) {
@@ -258,6 +260,54 @@ export async function requestVoid(
   }
 
   return { requestId: requireRequestId(response) };
+}
+
+/** 在线浏览只读取有明确上限的文件，下载由浏览器直接流式处理。 */
+export async function requestBytes(path: ApiPath, maxBytes: number, signal?: AbortSignal) {
+  const response = await send(
+    path,
+    signal === undefined ? {} : { signal },
+    'application/octet-stream, application/problem+json',
+  );
+  if (!response.ok) return throwProblem(response);
+  requireRequestId(response);
+  const length = response.headers.get('content-length');
+  const size = length !== null && /^\d+$/.test(length) ? Number(length) : Number.NaN;
+  if (
+    response.status !== 200 ||
+    mediaType(response) !== 'application/octet-stream' ||
+    !Number.isSafeInteger(size) ||
+    size > maxBytes
+  ) {
+    void response.body?.cancel().catch(() => undefined);
+    throw contractError('文件响应无效或超出在线编辑大小上限。', response);
+  }
+
+  const bytes = new Uint8Array(size);
+  const reader = response.body?.getReader();
+  let offset = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        if (chunk.value.byteLength > bytes.byteLength - offset) {
+          void reader.cancel().catch(() => undefined);
+          throw contractError('文件字节数与响应声明的长度不一致。', response);
+        }
+        bytes.set(chunk.value, offset);
+        offset += chunk.value.byteLength;
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      const kind = failureKind(error, signal);
+      throw new ApiError(failureMessage(kind), { kind });
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  if (offset !== size) throw contractError('文件字节数与响应声明的长度不一致。', response);
+  return bytes;
 }
 
 export async function requestMultipart<T>(

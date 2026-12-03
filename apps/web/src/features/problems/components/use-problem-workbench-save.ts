@@ -94,7 +94,11 @@ function cloneWorkbenchValues(value: WorkbenchValues): WorkbenchValues {
 }
 
 // 题面和语言配置共享题目行版本。保存题面成功后，用返回的版本继续保存语言配置。
-export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSource: boolean) {
+export function useProblemWorkbenchSave(
+  problem: AdminProblem,
+  hasReferenceSource: boolean,
+  hasTestDataDraft: boolean,
+) {
   const queryClient = useQueryClient();
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
   const [languagesDirty, setLanguagesDirty] = useState(false);
@@ -186,7 +190,7 @@ export function useProblemWorkbenchSave(problem: AdminProblem, hasReferenceSourc
   ]);
 
   const hasUnsavedEdits = isDirty || languagesDirty;
-  const hasUnsavedContent = hasUnsavedEdits || hasReferenceSource;
+  const hasUnsavedContent = hasUnsavedEdits || hasReferenceSource || hasTestDataDraft;
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && hasUnsavedContent,
     enableBeforeUnload: hasUnsavedContent,

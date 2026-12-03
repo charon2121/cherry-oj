@@ -17,7 +17,7 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { closeSearchPanel, searchKeymap } from '@codemirror/search';
+import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, type Extension, Prec, Transaction } from '@codemirror/state';
 import {
   crosshairCursor,
@@ -50,11 +50,12 @@ import { editorSearch } from './text-editor-search';
 type TextEditorLanguage = 'plain' | 'markdown' | 'cpp' | 'python' | 'java';
 type TextEditorSize = 'compact' | 'default' | 'code' | 'fill' | 'auto' | 'expanded';
 type TextEditorAppearance = 'boxed' | 'bare';
-type TextEditorMode = 'default' | 'sample' | 'code';
+type TextEditorMode = 'default' | 'sample' | 'code' | 'test-data';
 
 type TextEditorHandle = Readonly<{
   getContentElement: () => HTMLElement | null;
   captureScroll: () => (() => void) | undefined;
+  openSearch: () => void;
 }>;
 
 const editorHeights: Record<TextEditorSize, string> = {
@@ -74,6 +75,15 @@ const dismissSearch = Prec.high(
 const editorSetups: Record<TextEditorMode, Extension> = {
   default: basicSetup,
   sample: [minimalSetup, keymap.of(searchKeymap), editorSearch, dismissSearch],
+  'test-data': [
+    minimalSetup,
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightActiveLine(),
+    keymap.of(searchKeymap),
+    editorSearch,
+    dismissSearch,
+  ],
   // Keep document editing commands while leaving the find shortcut to the browser.
   code: [
     keymap.of(closeBracketsKeymap),
@@ -162,14 +172,14 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
     '.cm-lineNumbers .cm-gutterElement': { paddingInline: '16px 12px', minWidth: '2ch' },
     '.cm-foldGutter': { display: 'none' },
     // 样例沿标题对齐，源码使用行号定位。
-    ...(bare && mode !== 'code'
+    ...(bare && mode !== 'code' && mode !== 'test-data'
       ? {
           '.cm-gutters': { display: 'none' },
           '&.cm-focused .cm-activeLine': { backgroundColor: 'transparent' },
           '.cm-line': { paddingInline: '16px' },
         }
       : {}),
-    ...(sample
+    ...(sample || mode === 'test-data'
       ? {
           '.cm-searchMatch': { backgroundColor: 'var(--ds-warning-surface)' },
           '.cm-searchMatch.cm-searchMatch-selected': {
@@ -273,6 +283,9 @@ function TextEditor({
     () => ({
       getContentElement() {
         return viewRef.current?.contentDOM ?? null;
+      },
+      openSearch() {
+        if (viewRef.current) openSearchPanel(viewRef.current);
       },
       captureScroll() {
         const view = viewRef.current;
