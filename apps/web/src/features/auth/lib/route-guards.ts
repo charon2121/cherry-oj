@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { redirect } from '@tanstack/react-router';
 
 import { sessionQueryOptions } from '../api/session-query';
-import { safeReturnPath } from './safe-return-path';
+import { isPasswordChangePath, passwordChangeSearch, safeReturnPath } from './safe-return-path';
 
 export async function requireUser(queryClient: QueryClient, returnTo: string) {
   const session = await queryClient.ensureQueryData(sessionQueryOptions());
@@ -11,9 +11,9 @@ export async function requireUser(queryClient: QueryClient, returnTo: string) {
     // eslint-disable-next-line @typescript-eslint/only-throw-error
     throw redirect({ to: '/login', search: { returnTo: safeReturnPath(returnTo) } });
   }
-  if (session.user.passwordChangeRequired && returnTo !== '/account/password') {
+  if (session.user.passwordChangeRequired && !isPasswordChangePath(returnTo)) {
     // eslint-disable-next-line @typescript-eslint/only-throw-error
-    throw redirect({ to: '/account/password' });
+    throw redirect({ to: '/account/password', search: passwordChangeSearch(returnTo) });
   }
   return session.user;
 }

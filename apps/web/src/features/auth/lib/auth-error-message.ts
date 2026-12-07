@@ -23,6 +23,7 @@ export function authErrorMessage(error: unknown) {
       return '请检查填写内容。';
     case 'USER_NAME_CONFLICT':
     case 'USERNAME_CONFLICT':
+    case 'USERNAME_ALREADY_EXISTS':
       return '该用户名已存在。';
     default:
       return error.kind === 'network' || error.kind === 'timeout'

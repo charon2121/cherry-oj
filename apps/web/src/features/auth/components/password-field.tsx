@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from 'lucide-react';
-import { useState } from 'react';
+import { type Ref, useState } from 'react';
 
 import { FieldDescription } from '@/components/ui/field';
 import { IconButton } from '@/components/ui/icon-button';
@@ -15,6 +15,7 @@ type PasswordFieldProps = {
   minLength?: number;
   invalid?: boolean;
   errorDescriptionId?: string;
+  inputRef?: Ref<HTMLInputElement>;
 };
 
 export function PasswordField({
@@ -26,6 +27,7 @@ export function PasswordField({
   minLength = 1,
   invalid = false,
   errorDescriptionId,
+  inputRef,
 }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
@@ -39,6 +41,7 @@ export function PasswordField({
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
         <Input
+          ref={inputRef}
           id={id}
           name={id}
           type={visible ? 'text' : 'password'}

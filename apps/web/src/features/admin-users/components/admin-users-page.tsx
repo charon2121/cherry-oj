@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Badge } from '@/components/ui/badge';
@@ -106,15 +106,34 @@ function CreateUserDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [username, setUsername] = useState('');
+  const [error, setError] = useState<unknown>();
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const usernameExists = error instanceof ApiError && error.code === 'USERNAME_ALREADY_EXISTS';
+  useEffect(() => {
+    if (usernameExists) usernameRef.current?.focus();
+  }, [usernameExists]);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (creating) return;
-    await onCreate(username);
-    setUsername('');
-    setOpen(false);
+    setError(undefined);
+    try {
+      await onCreate(username);
+      setUsername('');
+      setOpen(false);
+    } catch (cause) {
+      setError(cause);
+    }
   };
   return (
-    <Dialog open={open} onOpenChange={(next) => !creating && setOpen(next)}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (creating) return;
+        setOpen(next);
+        if (!next) setError(undefined);
+      }}
+    >
       <DialogTrigger render={<Button size="sm" />}>
         <Plus aria-hidden="true" />
         新建账号
@@ -128,16 +147,24 @@ function CreateUserDialog({
             label="用户名"
             required
             description="3–64 位，以字母或数字开头，可用点、下划线和连字符。"
+            error={usernameExists ? authErrorMessage(error) : undefined}
           >
             <Input
+              ref={usernameRef}
               minLength={3}
               maxLength={64}
               pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,63}"
               value={username}
               autoComplete="off"
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                if (usernameExists) setError(undefined);
+              }}
             />
           </FormField>
+          <ErrorNotice
+            message={error !== undefined && !usernameExists ? authErrorMessage(error) : undefined}
+          />
           <DialogFooter>
             <DialogClose render={<Button variant="secondary" />} disabled={creating}>
               取消
@@ -302,8 +329,8 @@ export function AdminUsersPage({ page }: { page: number }) {
     },
     onError: () => setPendingAction(undefined),
   });
-  const mutationError = create.error ?? status.error ?? reset.error;
-  const unauthenticated = [users.error, mutationError].some(
+  const actionError = status.error ?? reset.error;
+  const unauthenticated = [users.error, create.error, actionError].some(
     (error) => error instanceof ApiError && error.status === 401,
   );
   useEffect(() => {
@@ -375,9 +402,9 @@ export function AdminUsersPage({ page }: { page: number }) {
         />
       }
     >
-      {mutationError ? (
+      {actionError ? (
         <div className="mb-4">
-          <ErrorNotice message={authErrorMessage(mutationError)} />
+          <ErrorNotice message={authErrorMessage(actionError)} />
         </div>
       ) : null}
 
@@ -458,12 +485,14 @@ export function AdminUsersPage({ page }: { page: number }) {
                         ) : null}
                       </span>
                       <span role="cell" className="flex justify-end">
-                        <UserRowActions
-                          user={user}
-                          busy={status.isPending || reset.isPending}
-                          onReset={() => resetPassword(user)}
-                          onToggleStatus={() => toggleStatus(user)}
-                        />
+                        {isAdmin ? null : (
+                          <UserRowActions
+                            user={user}
+                            busy={status.isPending || reset.isPending}
+                            onReset={() => resetPassword(user)}
+                            onToggleStatus={() => toggleStatus(user)}
+                          />
+                        )}
                       </span>
                     </div>
                   );

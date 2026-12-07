@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useLocation } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ChevronDown,
@@ -27,6 +27,11 @@ import {
 import { logout } from '@/features/auth/api/auth-api';
 import { authKeys, sessionQueryOptions } from '@/features/auth/api/session-query';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
+import {
+  isPasswordChangePath,
+  passwordChangeSearch,
+  safeReturnPath,
+} from '@/features/auth/lib/safe-return-path';
 import { ApiError } from '@/lib/api/api-client';
 import { cn } from '@/lib/utils';
 
@@ -230,6 +235,7 @@ function AccountMenu({
   showSiteEntry = false,
   trigger = 'account',
 }: AccountMenuProps) {
+  const location = useLocation();
   const queryClient = useQueryClient();
   const session = useQuery(sessionQueryOptions());
   const mutation = useMutation({
@@ -284,7 +290,11 @@ function AccountMenu({
       <Link
         to="/login"
         aria-label={compact ? '登录' : undefined}
-        search={{ returnTo: '/' }}
+        search={{
+          returnTo: safeReturnPath(
+            location.pathname === '/login' ? location.search.returnTo : location.href,
+          ),
+        }}
         className={buttonVariants({
           variant: 'secondary',
           size: 'sm',
@@ -307,7 +317,14 @@ function AccountMenu({
       logoutState={mutation.isPending ? 'pending' : mutation.isError ? 'error' : 'idle'}
       onLogout={() => mutation.mutate()}
       passwordChangeRequired={user.passwordChangeRequired}
-      passwordLink={<Link to="/account/password" />}
+      passwordLink={
+        <Link
+          to="/account/password"
+          search={passwordChangeSearch(
+            isPasswordChangePath(location.href) ? location.search.returnTo : location.href,
+          )}
+        />
+      }
       role={user.role}
       showAdminEntry={showAdminEntry}
       showSiteEntry={showSiteEntry}

@@ -6,18 +6,30 @@ import { LoginPageView } from '@/app/pages/login-page';
 import { login } from '@/features/auth/api/auth-api';
 import { authKeys, sessionQueryOptions } from '@/features/auth/api/session-query';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
-import { safeReturnPath } from '@/features/auth/lib/safe-return-path';
+import {
+  isPasswordChangePath,
+  passwordChangeHref,
+  safeReturnPath,
+} from '@/features/auth/lib/safe-return-path';
+
+function loginDestination(returnTo: string, passwordChangeRequired: boolean) {
+  return passwordChangeRequired && !isPasswordChangePath(returnTo)
+    ? passwordChangeHref(returnTo)
+    : returnTo;
+}
 
 export const Route = createFileRoute('/_site/login')({
   validateSearch: (search: Record<string, unknown>) => ({
     returnTo: safeReturnPath(search.returnTo),
   }),
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, search }) => {
     const session = await context.queryClient.ensureQueryData(sessionQueryOptions());
     if (session.authenticated) {
       // TanStack Router represents redirects as throwable navigation instructions, not Error.
       // eslint-disable-next-line @typescript-eslint/only-throw-error
-      throw redirect({ to: session.user.passwordChangeRequired ? '/account/password' : '/' });
+      throw redirect({
+        href: loginDestination(search.returnTo, session.user.passwordChangeRequired),
+      });
     }
   },
   component: LoginPage,
@@ -33,11 +45,7 @@ function LoginPage() {
     onSuccess: (session) => {
       queryClient.setQueryData(authKeys.session(), session);
       setPassword('');
-      window.location.assign(
-        session.authenticated && session.user.passwordChangeRequired
-          ? '/account/password'
-          : returnTo,
-      );
+      window.location.assign(loginDestination(returnTo, session.user.passwordChangeRequired));
     },
   });
 
