@@ -343,7 +343,7 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await expect(referenceEditor).toHaveText(c.starterCode);
   await page.getByRole('button', { name: '运行参考程序标定', exact: true }).click();
   await expect.poll(() => state.calibration).toMatchObject({ languageId: 'c', kind: 'OVERRIDE' });
-  await expect(page.getByRole('status').filter({ hasText: '标定状态' })).toContainText('VALID');
+  await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
   state.ready = ['c'];
   await page.goto(`/admin/problems/${problemId}?panel=publish`);
   await expect(
@@ -383,6 +383,169 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
   await expect(page.getByRole('button', { name: '保存语言', exact: true })).toBeVisible();
   await page.screenshot({ path: '/tmp/cherry-multilang-admin-320-forced.png' });
+});
+
+test('published workbench reports partial saves and retries just the language draft', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = { ...state.problem, visibility: 'PUBLIC', publishedAt: time };
+  const endpoint = `/api/admin/problems/${problemId}`;
+  const titleWrites: number[] = [];
+  const languageWrites: number[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && new URL(request.url()).pathname === endpoint) {
+      const body = request.postDataJSON() as { rowVersion: number };
+      titleWrites.push(body.rowVersion);
+    }
+  });
+  await page.route(`**${endpoint}/languages`, (route) => {
+    const body = route.request().postDataJSON() as { rowVersion: number };
+    languageWrites.push(body.rowVersion);
+    if (languageWrites.length > 1) return route.fallback();
+    return route.fulfill({
+      status: 503,
+      contentType: 'application/problem+json',
+      headers: { 'X-Request-Id': requestId },
+      json: {
+        type: 'about:blank',
+        title: '服务不可用',
+        status: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        meta: { requestId },
+      },
+    });
+  });
+
+  await page.goto(`/admin/problems/${problemId}`);
+  const title = '同题多语言求和 · 题面更新';
+  const starter = 'int main() { return 1; }';
+  const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+  await page.getByRole('textbox', { name: '题目标题', exact: true }).fill(title);
+  await editor.fill(starter);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+
+  const failure = page.getByRole('alert').filter({ hasText: '题面已保存并生效，语言配置保存失败' });
+  await expect(failure).toBeVisible();
+  await expect(editor).toHaveText(starter);
+  const published = await page.evaluate(async () => {
+    const response = await fetch('/api/problems/multi-sum');
+    const payload = (await response.json()) as { data: AdminProblem };
+    return payload.data;
+  });
+  expect(published.title).toBe(title);
+  expect(state.problem.allowedLanguages[0]?.starterCode).toBe(cpp.starterCode);
+  expect(titleWrites).toEqual([0]);
+  expect(languageWrites).toEqual([1]);
+
+  await failure.getByRole('button', { name: '重试保存语言' }).click();
+  await expect(failure).toBeHidden();
+  await expect(page.getByRole('status').filter({ hasText: '语言配置已保存' })).toBeVisible();
+  expect(state.problem.allowedLanguages[0]?.starterCode).toBe(starter);
+  expect(titleWrites).toEqual([0]);
+  expect(languageWrites).toEqual([1, 1]);
+});
+
+test('calibration isolates limit drafts and preserves a failed reference for retry', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = { ...state.problem, allowedLanguages: [cpp, c] };
+  await page.route(`**/api/admin/problems/${problemId}/limits`, async (route) => {
+    await success(route, {
+      languages: [
+        { languageId: 'cpp', limitSource: 'BASE', cpuNs: 1_200_000_000 },
+        { languageId: 'c', limitSource: 'DERIVED', cpuNs: 1_001_000_000 },
+      ].map((limit) => ({
+        ...limit,
+        memoryBytes: 268435456,
+        clockNs: null,
+        calibrationId,
+        cpuCapped: false,
+        memoryCapped: false,
+        unavailableReason: null,
+      })),
+    });
+  });
+  const sent: unknown[] = [];
+  let releaseFailure = () => {};
+  const pendingFailure = new Promise<void>((resolve) => {
+    releaseFailure = resolve;
+  });
+  await page.route(`**/api/admin/problems/${problemId}/calibration`, async (route) => {
+    sent.push(route.request().postDataJSON());
+    const failed = sent.length === 1;
+    if (failed) await pendingFailure;
+    await success(route, {
+      id: calibrationId,
+      problemId,
+      languageId: 'c',
+      kind: 'OVERRIDE',
+      status: failed ? 'FAILED' : 'VALID',
+      cpuNs: 1_001_000_000,
+      memoryBytes: 268435456,
+      clockNs: 4_000_000_000,
+      testDataDigest: 'a'.repeat(64),
+      benchmarkSummary: {
+        sourceSha256: 'b'.repeat(64),
+        verdict: failed ? 'WA' : 'AC',
+        maxCpuNs: null,
+        maxMemoryBytes: null,
+        maxClockNs: null,
+      },
+      errorMessage: failed ? 'REFERENCE_WA' : null,
+      createdAt: time,
+      updatedAt: time,
+      rowVersion: 0,
+    });
+  });
+
+  await page.goto(`/admin/problems/${problemId}?panel=calibration`);
+  const dialog = page.getByRole('dialog', { name: '标定', exact: true });
+  const cpu = dialog.getByLabel('CPU 时间 (秒)');
+  const clock = dialog.getByLabel('墙钟时间 (秒)');
+  await expect(dialog.getByText(/当前生效限制（基础标定）/)).toBeVisible();
+  await expect(cpu).toHaveValue('1.2');
+  await cpu.fill('2.5');
+
+  await choose(page, '标定语言', 'C');
+  await expect(dialog.getByText(/当前生效限制（推导）/)).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: '标定方式' })).toContainText('覆盖标定');
+  await expect(cpu).toHaveValue('1.001');
+  await clock.fill('4');
+  await choose(page, '标定方式', '基础标定');
+  await expect(clock).toHaveValue('');
+  await choose(page, '标定语言', 'C++');
+  await expect(cpu).toHaveValue('2.5');
+  await choose(page, '标定语言', 'C');
+  await choose(page, '标定方式', '覆盖标定');
+  await expect(clock).toHaveValue('4');
+  await expect(cpu).toHaveValue('1.001');
+
+  const reference = dialog.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true });
+  const run = dialog.getByRole('button', { name: '运行参考程序标定', exact: true });
+  await reference.fill(c.starterCode);
+  await run.click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(dialog.getByRole('combobox', { name: '标定语言' })).toBeDisabled();
+  await expect(dialog.getByRole('combobox', { name: '标定方式' })).toBeDisabled();
+  await expect(cpu).toBeDisabled();
+  releaseFailure();
+  await expect(dialog.getByRole('alert')).toContainText('参考代码判定为答案错误');
+  await expect(reference).toHaveText(c.starterCode);
+  await run.click();
+  await expect(dialog.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
+  await expect(reference).toHaveText('');
+  expect(sent).toEqual(
+    Array.from({ length: 2 }, () => ({
+      languageId: 'c',
+      kind: 'OVERRIDE',
+      cpuNs: 1_001_000_000,
+      memoryBytes: 268435456,
+      clockNs: 4_000_000_000,
+      referenceSource: c.starterCode,
+    })),
+  );
 });
 
 test('language switching restores separate drafts and sends the selected language to run and submit', async ({

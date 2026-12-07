@@ -1,5 +1,6 @@
+import { Toolbar as KeyboardToolbar } from '@base-ui/react/toolbar';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Archive,
   Check,
@@ -9,19 +10,23 @@ import {
   CircleDot,
   Copy,
   FileArchive,
+  FileText,
   FlaskConical,
   Gauge,
   Globe,
+  ListChecks,
   Lock,
   MoreHorizontal,
   RotateCcw,
   Save,
   Server,
+  Terminal,
   Trash2,
 } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import {
@@ -66,6 +71,7 @@ import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemAuthoringDialog } from './problem-authoring-dialog';
 import { ProblemLanguagesEditor } from './problem-languages-editor';
 import { ProblemSampleList } from './problem-sample-list';
+import { ProblemStatementPreview } from './problem-statement-preview';
 import { ProblemTagProperty } from './problem-tag-property';
 import {
   CalibrationDialog,
@@ -76,6 +82,7 @@ import {
 import { PropertyButton } from './property-button';
 import { TestDataDialog } from './test-data-dialog';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
+import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 
 /** 工作台上可以直接链接打开的对话框。 */
 export type ProblemWorkbenchPanel = 'test-data' | 'calibration' | 'publish' | 'authoring';
@@ -88,8 +95,6 @@ const readinessActions = new Map<PublishCheckItem['code'], string>([
   ['CONTENT', '补全题面'],
   ['SAMPLES', '补充样例'],
   ['LANGUAGE', '配置语言'],
-  ['TEST_DATA', '编辑测试数据'],
-  ['CALIBRATION', '运行标定'],
 ]);
 
 function focusSection(target: HTMLElement) {
@@ -178,19 +183,39 @@ function WorkbenchEditor({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { list } = useSearch({ from: '/admin/problems/$problemId' });
   const ids = useId();
   const titleId = `${ids}-title`;
   const statementId = `${ids}-statement`;
   const samplesId = `${ids}-samples`;
   const languagesId = `${ids}-languages`;
+  const preparationId = `${ids}-preparation`;
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
   const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
+  const [toolTrail, setToolTrail] = useState<ProblemWorkbenchPanel[]>([]);
+  const previousTool = toolTrail.at(-1);
+
+  function openPanel(next: ProblemWorkbenchPanel | undefined) {
+    setToolTrail([]);
+    onPanelChange(next);
+  }
+
+  function openPrerequisite(next: ProblemWorkbenchPanel) {
+    if (panel) setToolTrail((trail) => [...trail, panel]);
+    onPanelChange(next);
+  }
+
+  function returnToPreviousTool() {
+    if (!previousTool) return;
+    setToolTrail((trail) => trail.slice(0, -1));
+    onPanelChange(previousTool);
+  }
   const refresh = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: problemKeys.adminProblem(problem.id) }),
       queryClient.invalidateQueries({ queryKey: problemKeys.admin }),
-      queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) }),
+      queryClient.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) }),
+      queryClient.invalidateQueries({ queryKey: problemKeys.readyLanguages(problem.slug) }),
     ]);
   };
 
@@ -211,6 +236,8 @@ function WorkbenchEditor({
     isSaving,
     saveError,
     conflict,
+    languageSaveFailure,
+    onLanguageSaveSettled,
     lastSavedAt,
     languageEditor,
     blockLanguageSave,
@@ -265,7 +292,7 @@ function WorkbenchEditor({
   const goToField = (target: HTMLElement | null) => {
     if (panel === 'publish') {
       publicationFocus.current = target;
-      onPanelChange(undefined);
+      openPanel(undefined);
     } else if (target) {
       focusSection(target);
     }
@@ -279,9 +306,10 @@ function WorkbenchEditor({
   };
 
   const resolveCheck = (code: PublishCheckItem['code'], target?: PublishContentField | number) => {
-    if (code === 'TEST_DATA') onPanelChange('test-data');
-    else if (code === 'CALIBRATION') onPanelChange('calibration');
-    else if (code === 'ONLINE_JUDGE_NODE') void navigate({ to: '/admin' });
+    if (code === 'TEST_DATA') openPrerequisite('test-data');
+    else if (code === 'CALIBRATION') openPrerequisite('calibration');
+    else if (code === 'ONLINE_JUDGE_NODE')
+      void navigate({ to: '/admin', search: { problemId: problem.id, list } });
     else if (code === 'SAMPLES') {
       const ordinal = typeof target === 'number' ? target : draftIssues.emptySampleOrdinals[0];
       const sample = ordinal === undefined ? undefined : formValues.samples[ordinal - 1];
@@ -314,7 +342,6 @@ function WorkbenchEditor({
           (item) =>
             readinessActions.has(item.code) &&
             (item.code !== 'CONTENT' || draftIssues.missingFields.length > 0) &&
-            (item.code !== 'CALIBRATION' || !nodeUnavailable) &&
             (item.code !== 'LANGUAGE' || !nodeUnavailable || hasLanguageIssue) &&
             getPublishCheckStatus(item, waitsForTestData, hasLanguageIssue) === 'failed',
         )
@@ -325,7 +352,8 @@ function WorkbenchEditor({
       size="sm"
       variant={readyToPublish && !isPublic ? 'primary' : 'secondary'}
       className="w-fit tabular-nums"
-      onClick={() => onPanelChange('publish')}
+      aria-busy={publication.isChecking}
+      onClick={() => openPanel('publish')}
     >
       {readyToPublish ? <CircleDot aria-hidden="true" /> : <CircleDashed aria-hidden="true" />}
       {publication.checkError
@@ -333,7 +361,7 @@ function WorkbenchEditor({
         : isPublic
           ? '公开设置'
           : !check
-            ? '正在运行公开检查…'
+            ? '公开检查'
             : readyToPublish
               ? '可以公开'
               : check.ready && editable
@@ -341,16 +369,12 @@ function WorkbenchEditor({
                 : `公开检查 ${passedChecks} / ${totalChecks}`}
     </Button>
   );
-  const publicationActions = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {nextCheck ? (
-        <Button size="sm" onClick={() => resolveCheck(nextCheck.code)}>
-          {readinessActions.get(nextCheck.code)}
-        </Button>
-      ) : null}
-      {publishControl}
-    </div>
-  );
+  const sections = [
+    { label: '题面', id: titleId, icon: FileText },
+    { label: '样例', id: samplesId, icon: ListChecks },
+    { label: '语言', id: languagesId, icon: Terminal },
+    { label: '判题准备', id: preparationId, icon: Gauge },
+  ];
 
   const markdownField = (name: MarkdownFieldName, label: string, placeholder: string) => (
     <form.Field name={name}>
@@ -360,7 +384,7 @@ function WorkbenchEditor({
             id={`${ids}-${name}`}
             aria-label={label}
             placeholder={placeholder}
-            className="scroll-mt-20 md:scroll-mt-6"
+            className="scroll-mt-44 md:scroll-mt-20"
             value={field.state.value}
             disabled={!editable}
             onChange={(value) => {
@@ -380,7 +404,7 @@ function WorkbenchEditor({
           autosave={autosave}
           isDirty={hasUnsavedEdits}
           isSaving={isSaving}
-          isError={saveError !== null}
+          isError={saveError !== null || languageSaveFailure !== null}
           titleMissing={titleMissing}
           lastSavedAt={lastSavedAt}
         />
@@ -424,15 +448,51 @@ function WorkbenchEditor({
         </DropdownMenu>
       </HeaderActions>
 
-      <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto w-full max-w-[76rem] min-w-0 flex-1 py-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:items-start lg:gap-6">
+      <div className="border-border-soft bg-background sticky top-[var(--layout-header)] z-20 border-b md:top-0">
+        <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto flex w-full max-w-[76rem] min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2">
+          <nav aria-label="工作台分区">
+            <KeyboardToolbar.Root
+              aria-label="定位编辑区"
+              className="flex min-w-0 flex-wrap items-center gap-0.5"
+            >
+              {sections.map(({ label, id, icon: Icon }) => (
+                <KeyboardToolbar.Button
+                  key={id}
+                  render={<Button type="button" variant="ghost" size="sm" className="px-2" />}
+                  onClick={() => goToField(document.getElementById(id))}
+                >
+                  <Icon aria-hidden="true" className="max-sm:hidden" />
+                  {label}
+                </KeyboardToolbar.Button>
+              ))}
+            </KeyboardToolbar.Root>
+          </nav>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            <WorkbenchKeyboardHelp editable={editable} />
+            <ProblemStatementPreview problem={problem} variant="ghost" />
+            {publishControl}
+          </div>
+        </div>
+      </div>
+
+      <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto w-full max-w-[76rem] min-w-0 flex-1 py-4 sm:py-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:items-start lg:gap-6">
         <form
-          className="border-border-soft bg-panel shadow-subtle rounded-card min-w-0 border p-5 pb-16 sm:p-8 xl:p-10"
+          className="border-border-soft bg-panel shadow-subtle rounded-card min-w-0 border p-4 pb-12 sm:p-8 xl:p-10"
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
           }}
         >
           <div className="mx-auto max-w-[44rem] min-w-0">
+            <h1 className="sr-only">{title || '题目工作台'}</h1>
+            <div className="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <Badge variant={isPublic && editable ? 'success' : 'neutral'} dot>
+                {!editable ? '已归档' : isPublic ? '已公开' : '私有草稿'}
+              </Badge>
+              <Text size="xs" tone="meta" className="font-mono wrap-anywhere">
+                {problem.slug}
+              </Text>
+            </div>
             <form.Field name="title">
               {(field) => (
                 <textarea
@@ -454,7 +514,7 @@ function WorkbenchEditor({
                       document.getElementById(statementId)?.focus();
                     }
                   }}
-                  className="text-foreground leading-heading font-heading tracking-heading placeholder:text-muted-foreground block field-sizing-content w-full resize-none scroll-mt-[calc(var(--layout-header)+var(--space-6))] bg-transparent py-1 text-2xl outline-none md:scroll-mt-6"
+                  className="text-foreground leading-heading font-heading tracking-heading placeholder:text-muted-foreground block field-sizing-content w-full resize-none scroll-mt-44 bg-transparent py-1 text-2xl outline-none sm:text-3xl md:scroll-mt-20"
                 />
               )}
             </form.Field>
@@ -463,15 +523,11 @@ function WorkbenchEditor({
                 标题不能为空，填写之前修改不会保存。
               </Text>
             ) : null}
-            <Text size="xs" tone="meta" className="mt-1">
-              {problem.slug}
-              {!editable
-                ? ' · 这道题已归档，当前为只读状态'
-                : isPublic
-                  ? ' · 这道题已公开，保存会立即对学生生效'
-                  : null}
-            </Text>
-            <div className="mt-3 lg:hidden">{publicationActions}</div>
+            {!editable || isPublic ? (
+              <Text size="xs" tone="meta" className="mt-1">
+                {!editable ? '这道题已归档，当前为只读状态' : '这道题已公开，保存会立即对学生生效'}
+              </Text>
+            ) : null}
 
             {saveError !== null ? (
               <div className="bg-danger-soft rounded-item mt-6 grid gap-2 p-4" role="alert">
@@ -502,14 +558,47 @@ function WorkbenchEditor({
               </div>
             ) : null}
 
-            <div className="mt-6">
+            {languageSaveFailure ? (
+              <div className="bg-danger-soft rounded-item mt-6 grid gap-2 p-4" role="alert">
+                <Text weight="medium">
+                  {languageSaveFailure.statementSaved
+                    ? isPublic
+                      ? '题面已保存并生效，语言配置保存失败'
+                      : '题面已保存，语言配置保存失败'
+                    : '语言配置保存失败'}
+                </Text>
+                <Text className="text-danger" size="sm">
+                  {languageSaveFailure.conflict
+                    ? '服务端版本已更新，语言草稿仍保留。请核对最新版本后再保存。'
+                    : '语言草稿仍保留在此页面。'}
+                </Text>
+                {languageSaveFailure.conflict ? null : (
+                  <div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={blockLanguageSave || isSaving}
+                      onClick={() => void form.handleSubmit()}
+                    >
+                      <RotateCcw aria-hidden="true" />
+                      重试保存语言
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <section aria-label="题面" className="border-border-soft mt-6 min-w-0 border-t pt-5">
+              <Heading size="base" className="mb-2">
+                题面
+              </Heading>
               <form.Field name="statementMarkdown">
                 {(field) => (
                   <RichMarkdownEditor
                     id={statementId}
                     aria-label="题目正文"
                     placeholder="编写题目正文"
-                    className="scroll-mt-20 md:scroll-mt-6 [&_.tiptap]:min-h-12"
+                    className="scroll-mt-44 md:scroll-mt-20 [&_.tiptap]:min-h-12"
                     value={field.state.value}
                     disabled={!editable}
                     onChange={(value) => {
@@ -521,9 +610,11 @@ function WorkbenchEditor({
               </form.Field>
               {markdownField('inputDescriptionMarkdown', '输入说明', '描述输入格式')}
               {markdownField('outputDescriptionMarkdown', '输出说明', '描述输出格式')}
-              {markdownField('constraintsMarkdown', '数据范围', '填写数据范围')}
-              {markdownField('hintMarkdown', '提示', '添加解题提示')}
-            </div>
+              <div className="grid min-w-0 gap-x-7 xl:grid-cols-2">
+                {markdownField('constraintsMarkdown', '数据范围', '填写数据范围')}
+                {markdownField('hintMarkdown', '提示', '添加解题提示')}
+              </div>
+            </section>
 
             <EditorSection id={samplesId} title="样例">
               <form.Field name="samples">
@@ -549,16 +640,20 @@ function WorkbenchEditor({
               onDirtyChange={setLanguagesDirty}
               saveRef={languageEditor}
               onSavingChange={setLanguageSaving}
+              onSaveSettled={onLanguageSaveSettled}
               onCalibrate={(id) => {
-                calibration.setLanguageId(id);
-                onPanelChange('calibration');
+                calibration.selectLanguage(id);
+                openPanel('calibration');
               }}
-              calibration={calibration.result}
+              validatedCalibrations={calibration.validated}
             />
           </div>
         </form>
 
-        <aside aria-label="题目设置" className="mt-6 grid min-w-0 gap-4 lg:sticky lg:top-6 lg:mt-0">
+        <aside
+          aria-label="题目设置"
+          className="mt-4 grid min-w-0 gap-4 lg:sticky lg:top-20 lg:mt-0"
+        >
           <Card padding="sm" className="shadow-none">
             <Heading size="sm">题目属性</Heading>
             <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
@@ -612,7 +707,7 @@ function WorkbenchEditor({
                     size="sm"
                     variant="ghost"
                     className="-ml-2 h-8 justify-start gap-1.5 px-2"
-                    onClick={() => onPanelChange('publish')}
+                    onClick={() => openPanel('publish')}
                   >
                     {isPublic ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}
                     {isPublic ? '已公开' : '私有'}
@@ -659,19 +754,32 @@ function WorkbenchEditor({
             </PropertyGroup>
           </Card>
 
-          <Card padding="sm" className="shadow-none">
-            <Heading size="sm">{isPublic ? '公开与判题' : '公开准备'}</Heading>
-            <div className="hidden lg:block">{publicationActions}</div>
-            <div className="grid justify-items-start gap-0.5">
-              <PropertyButton
-                icon={<FlaskConical aria-hidden="true" />}
-                onClick={() => onPanelChange('authoring')}
-              >
-                自动出题
-              </PropertyButton>
+          <Card
+            id={preparationId}
+            role="region"
+            aria-label="判题准备"
+            tabIndex={-1}
+            padding="sm"
+            className="focus-visible:outline-ring row-start-1 scroll-mt-44 shadow-none focus-visible:outline-1 md:scroll-mt-20"
+          >
+            <Heading size="base">判题准备</Heading>
+            {nextCheck ? (
+              <div className="bg-surface-subtle rounded-item flex min-w-0 flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5">
+                <Text size="xs" tone="meta" className="pl-1">
+                  建议下一步
+                </Text>
+                <Button size="sm" variant="secondary" onClick={() => resolveCheck(nextCheck.code)}>
+                  {readinessActions.get(nextCheck.code)}
+                  <ChevronRight aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
+            <div className="border-border-soft grid min-w-0 gap-1 border-b pb-2">
               <PropertyButton
                 icon={<FileArchive aria-hidden="true" />}
-                onClick={() => onPanelChange('test-data')}
+                aria-haspopup="dialog"
+                className="justify-start"
+                onClick={() => openPanel('test-data')}
               >
                 {problem.testData
                   ? `测试数据 ${problem.testData.testcaseCount} 组 · ${formatBytes(problem.testData.totalBytes)}`
@@ -686,7 +794,7 @@ function WorkbenchEditor({
                       aria-hidden="true"
                     />
                   }
-                  onClick={() => onPanelChange('calibration')}
+                  onClick={() => openPanel('calibration')}
                 >
                   {calibration.isRunning
                     ? '正在标定…'
@@ -715,13 +823,29 @@ function WorkbenchEditor({
                 </span>
               </Text>
             </div>
+            <PropertyButton
+              icon={<FlaskConical aria-hidden="true" />}
+              aria-haspopup="dialog"
+              className="justify-start"
+              onClick={() => openPanel('authoring')}
+            >
+              自动出题
+            </PropertyButton>
           </Card>
         </aside>
       </div>
 
       <TestDataDialog
         open={panel === 'test-data'}
-        onOpenChange={(open) => onPanelChange(open ? 'test-data' : undefined)}
+        onOpenChange={(open) => openPanel(open ? 'test-data' : undefined)}
+        returnAction={
+          panel === 'test-data' && previousTool
+            ? {
+                label: previousTool === 'calibration' ? '返回标定' : '返回公开检查',
+                onReturn: returnToPreviousTool,
+              }
+            : undefined
+        }
         problem={problem}
         blockedReason={unsavedReason}
         refresh={refresh}
@@ -733,17 +857,17 @@ function WorkbenchEditor({
       />
       <ProblemAuthoringDialog
         open={panel === 'authoring'}
-        onOpenChange={(open) => onPanelChange(open ? 'authoring' : undefined)}
+        onOpenChange={(open) => openPanel(open ? 'authoring' : undefined)}
         problem={problem}
         check={publication.check}
         blockedReason={unsavedReason}
         refresh={refresh}
         onAdopt={adoptProposal}
-        onCalibrate={() => onPanelChange('calibration')}
+        onCalibrate={() => openPanel('calibration')}
       />
       <CalibrationDialog
         open={panel === 'calibration'}
-        onOpenChange={(open) => onPanelChange(open ? 'calibration' : undefined)}
+        onOpenChange={(open) => openPanel(open ? 'calibration' : undefined)}
         hasTestData={Boolean(problem.testData)}
         configuration={
           <div className="grid min-w-0 grid-cols-2 gap-2 sm:w-fit">
@@ -772,6 +896,7 @@ function WorkbenchEditor({
           </div>
         }
         limits={calibration.limits}
+        limitsContext={calibration.limitsContext}
         onLimitsChange={calibration.setLimits}
         referenceLabel={calibration.referenceLabel}
         languageId={calibration.language.id}
@@ -781,7 +906,10 @@ function WorkbenchEditor({
         onReferenceSourceChange={calibration.setReferenceSource}
         editable={editable}
         blockedReason={calibration.blockedReason(unsavedReason)}
-        onOpenTestData={() => onPanelChange('test-data')}
+        onOpenTestData={() => openPrerequisite('test-data')}
+        onReturnToCheck={
+          panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
+        }
         running={calibration.isRunning}
         resultMessage={calibration.resultMessage}
         errorMessage={calibration.errorMessage}
@@ -789,7 +917,7 @@ function WorkbenchEditor({
       />
       <PublishDialog
         open={panel === 'publish'}
-        onOpenChange={(open) => onPanelChange(open ? 'publish' : undefined)}
+        onOpenChange={(open) => openPanel(open ? 'publish' : undefined)}
         onCloseComplete={() => {
           const target = publicationFocus.current;
           publicationFocus.current = null;
@@ -805,12 +933,13 @@ function WorkbenchEditor({
         checkFetching={publication.isRefreshingCheck}
         checkError={publication.checkError}
         onRecheck={publication.refreshCheck}
+        previewAction={<ProblemStatementPreview problem={problem} />}
         isPublic={isPublic}
         blockedReason={unsavedReason}
         acting={publication.isChangingVisibility}
         actionError={publication.actionError}
-        onPublish={() => publication.publish(() => onPanelChange(undefined))}
-        onUnpublish={() => publication.unpublish(() => onPanelChange(undefined))}
+        onPublish={() => publication.publish(() => openPanel(undefined))}
+        onUnpublish={() => publication.unpublish(() => openPanel(undefined))}
         onResolve={resolveCheck}
       />
       <ConfirmationDialog
@@ -872,9 +1001,12 @@ function EditorSection({
       id={id}
       tabIndex={id === undefined ? undefined : -1}
       aria-labelledby={headingId}
-      className="focus-visible:outline-ring mt-6 grid min-w-0 scroll-mt-[calc(var(--layout-header)+var(--space-6))] gap-2 focus-visible:outline-1 sm:mt-8 md:scroll-mt-6"
+      className={cn(
+        'mt-4 grid min-w-0 scroll-mt-44 gap-1.5 sm:mt-5 md:scroll-mt-20',
+        id && 'border-border-soft mt-6 border-t pt-5 outline-none sm:mt-8',
+      )}
     >
-      <Heading id={headingId} size="lg">
+      <Heading id={headingId} size={id ? 'base' : 'md'} level={id ? 2 : 3}>
         {title}
       </Heading>
       {children}

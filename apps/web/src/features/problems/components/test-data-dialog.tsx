@@ -42,22 +42,26 @@ import { TestDataFilePane } from './test-data-file-pane';
 type TestDataDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  returnAction?: { label: string; onReturn: () => void } | undefined;
   problem: AdminProblem;
   blockedReason: string | undefined;
   refresh: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   isUploading: boolean;
   uploadMessage: string | undefined;
-  onUpload: (file: File) => void;
+  onUpload: (file: File, baseDigest: string | null) => void;
   onCancelUpload: () => void;
 };
 
 const emptyCases: DraftTestcase[] = [];
-type Confirmation = 'close' | 'discard' | 'reload' | 'public-save';
+type Confirmation = 'close' | 'return' | 'discard' | 'reload' | 'public-save';
+const publicTestDataImpact =
+  '变更生效后，判题将使用新测试数据。指纹变化时旧标定将过期，重新标定前学生无法提交。';
 
 export function TestDataDialog({
   open,
   onOpenChange,
+  returnAction,
   problem,
   blockedReason,
   refresh,
@@ -73,6 +77,7 @@ export function TestDataDialog({
   const [filter, setFilter] = useState('');
   const [nameAction, setNameAction] = useState<'add' | 'rename'>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [archive, setArchive] = useState<{ file: File; baseDigest: string | null }>();
   const [status, setStatus] = useState<string>();
   const [validationError, setValidationError] = useState<string>();
   const [draft, setDraft] = useState<TestDataDraft>();
@@ -109,6 +114,10 @@ export function TestDataDialog({
   const canEdit =
     current !== undefined && blockedReason === undefined && !isUploading && !save.isPending;
   const canSave = canEdit && dirty && testcases.length > 0 && !conflict;
+  const archiveBlockedReason = dirty ? '请先保存或放弃在线编辑的修改。' : blockedReason;
+  const canImport = archiveBlockedReason === undefined && !isUploading && !save.isPending;
+  const savedDigest = problem.testData?.digest ?? null;
+  const archiveIsStale = archive !== undefined && archive.baseDigest !== savedDigest;
 
   function updateCases(update: (cases: DraftTestcase[]) => DraftTestcase[]) {
     setDraft((previous) => {
@@ -123,7 +132,12 @@ export function TestDataDialog({
 
   function choose(key: string) {
     setSelectedKey(key);
-    setSide('input');
+  }
+
+  function selectArchive(file: File) {
+    if (!canImport) return;
+    if (problem.visibility === 'PUBLIC') setArchive({ file, baseDigest: savedDigest });
+    else onUpload(file, savedDigest);
   }
 
   function updateText(original: TestDataText, value: string) {
@@ -171,17 +185,18 @@ export function TestDataDialog({
     save.reset();
   }
 
-  function close() {
+  function close(onExit: () => void = () => onOpenChange(false)) {
     resetDraft();
+    setArchive(undefined);
     setView('files');
     setFilter('');
-    onOpenChange(false);
+    onExit();
   }
 
-  function requestClose() {
+  function requestClose(action: 'close' | 'return' = 'close') {
     if (save.isPending) return;
-    if (dirty) setConfirmation('close');
-    else close();
+    if (dirty) setConfirmation(action);
+    else close(action === 'return' ? returnAction?.onReturn : undefined);
   }
 
   function renameOrAdd(name: string) {
@@ -193,6 +208,7 @@ export function TestDataDialog({
       const key = `new:${nextKey.current++}`;
       updateCases((cases) => [...cases, { key, name }]);
       choose(key);
+      setSide('input');
       setFilter('');
     }
     setNameAction(undefined);
@@ -251,6 +267,19 @@ export function TestDataDialog({
             />
           </div>
         </DialogHeader>
+        {returnAction ? (
+          <div className="border-border-soft shrink-0 border-b px-3 py-1 sm:px-5">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={save.isPending || isUploading}
+              onClick={() => requestClose('return')}
+            >
+              <ArrowLeft aria-hidden="true" />
+              {returnAction.label}
+            </Button>
+          </div>
+        ) : null}
         {view === 'files' ? (
           <>
             <div className="flex min-h-0 grow flex-col sm:grid sm:grid-cols-[13rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]">
@@ -394,10 +423,10 @@ export function TestDataDialog({
           <div className="min-h-0 grow overflow-y-auto p-4 sm:p-5">
             <TestDataArchivePanel
               testData={problem.testData}
-              blockedReason={dirty ? '请先保存或放弃在线编辑的修改。' : blockedReason}
+              blockedReason={archiveBlockedReason}
               isUploading={isUploading}
               uploadMessage={uploadMessage}
-              onUpload={onUpload}
+              onUpload={selectArchive}
               onCancelUpload={onCancelUpload}
             />
           </div>
@@ -415,20 +444,37 @@ export function TestDataDialog({
         />
       ) : null}
       <ConfirmationDialog
+        open={open && archive !== undefined}
+        onOpenChange={(next) => {
+          if (!next) setArchive(undefined);
+        }}
+        title="导入公开题目的测试数据"
+        description={
+          archiveIsStale
+            ? '当前测试数据已更新。请取消并核对数据后重新选择 ZIP。'
+            : (archiveBlockedReason ??
+              `将导入 ${archive?.file.name ?? ''}。${publicTestDataImpact}`)
+        }
+        confirmLabel="确认导入"
+        confirmDisabled={!canImport || archiveIsStale}
+        onConfirm={() => {
+          if (archive && canImport && !archiveIsStale) onUpload(archive.file, archive.baseDigest);
+        }}
+      />
+      <ConfirmationDialog
         open={confirmation !== undefined}
         onOpenChange={(next) => {
           if (!next) setConfirmation(undefined);
         }}
         title={confirmation === 'public-save' ? '保存公开题目的测试数据' : '放弃测试数据修改'}
         description={
-          confirmation === 'public-save'
-            ? '保存后，判题将使用新数据。指纹变化时旧标定过期，需要重新标定。'
-            : '当前未保存的文件修改将丢失。'
+          confirmation === 'public-save' ? publicTestDataImpact : '当前未保存的文件修改将丢失。'
         }
         confirmLabel={confirmation === 'public-save' ? '确认保存' : '放弃修改'}
         onConfirm={async () => {
           if (confirmation === 'public-save') saveDraft();
-          else if (confirmation === 'close') close();
+          else if (confirmation === 'close' || confirmation === 'return')
+            close(confirmation === 'return' ? returnAction?.onReturn : undefined);
           else {
             if (conflict || confirmation === 'reload') await refresh();
             resetDraft();

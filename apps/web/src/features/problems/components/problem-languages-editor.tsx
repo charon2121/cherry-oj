@@ -9,15 +9,11 @@ import {
   listLanguageSettings,
 } from '@/features/admin-languages/api/admin-languages-api';
 import { driverSkeleton, editorSyntax } from '@/features/languages/language';
-import type {
-  AdminProblem,
-  LanguageCalibration,
-  ProblemLanguageInput,
-  ProblemLanguageLimits,
-} from '@/generated/api';
+import type { AdminProblem, ProblemLanguageInput } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { languageLimitsQuery, problemKeys, replaceProblemLanguages } from '../api/problems-api';
+import { problemLimitSource } from '../lib/problem-language-limits';
 import { ConfirmationDialog } from './problem-workbench-dialogs';
 
 function values(problem: AdminProblem): ProblemLanguageInput[] {
@@ -27,21 +23,6 @@ function values(problem: AdminProblem): ProblemLanguageInput[] {
     judgeTemplate: language.judgeTemplate ?? null,
   }));
 }
-
-const limitSourceLabels: Record<NonNullable<ProblemLanguageLimits['limitSource']>, string> = {
-  BASE: '基础标定',
-  OVERRIDE: '覆盖标定',
-  DERIVED: '推导',
-};
-
-const unavailableLimitLabels: Record<
-  NonNullable<ProblemLanguageLimits['unavailableReason']>,
-  string
-> = {
-  NO_CALIBRATION: '尚未标定',
-  NO_LIMIT_MODEL: '需要覆盖标定',
-  BASE_LIMIT_MODEL_REMOVED: '需要重新基础标定',
-};
 
 export type ProblemLanguagesHandle = {
   save: (rowVersion: number) => Promise<AdminProblem>;
@@ -55,8 +36,9 @@ export function ProblemLanguagesEditor({
   onDirtyChange,
   saveRef,
   onSavingChange,
+  onSaveSettled,
   onCalibrate,
-  calibration,
+  validatedCalibrations,
 }: {
   sectionId: string;
   problem: AdminProblem;
@@ -64,8 +46,9 @@ export function ProblemLanguagesEditor({
   onDirtyChange: (dirty: boolean) => void;
   saveRef: Ref<ProblemLanguagesHandle>;
   onSavingChange: (saving: boolean) => void;
+  onSaveSettled: (error: Error | null) => void;
   onCalibrate: (languageId: string) => void;
-  calibration: LanguageCalibration | undefined;
+  validatedCalibrations: Record<string, string>;
 }) {
   const client = useQueryClient();
   const catalog = useQuery({
@@ -108,6 +91,7 @@ export function ProblemLanguagesEditor({
         client.invalidateQueries({ queryKey: problemKeys.readyLanguages(problem.slug) }),
       ]);
     },
+    onSettled: (_, error) => onSaveSettled(error),
   });
   useImperativeHandle(saveRef, () => ({
     save: (rowVersion) => save.mutateAsync({ languages: drafts, rowVersion }),
@@ -139,7 +123,10 @@ export function ProblemLanguagesEditor({
     if (!current) return;
     save.reset();
     if (field === 'judgeTemplate')
-      setEdited((previous) => ({ ...previous, [current.id]: calibration?.id ?? '' }));
+      setEdited((previous) => ({
+        ...previous,
+        [current.id]: validatedCalibrations[current.id] ?? '',
+      }));
     setDrafts((previous) =>
       previous.map((language) =>
         language.id === current.id
@@ -153,11 +140,11 @@ export function ProblemLanguagesEditor({
     <section
       id={sectionId}
       tabIndex={-1}
-      className="focus-visible:outline-ring mt-8 grid min-w-0 scroll-mt-[calc(var(--layout-header)+var(--space-6))] grid-cols-1 gap-6 focus-visible:outline-1 md:scroll-mt-6"
+      className="border-border-soft mt-6 grid min-w-0 scroll-mt-44 grid-cols-1 gap-4 border-t pt-5 outline-none sm:mt-8 md:scroll-mt-20"
       aria-label="题目语言配置"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-foreground text-sm">语言配置</h2>
+        <h2 className="text-foreground font-heading text-base">语言配置</h2>
         <span className="text-fg-meta text-xs" role="status">
           {save.isPending ? '正在保存语言…' : dirty ? '语言配置未保存' : '语言配置已保存'}
         </span>
@@ -275,11 +262,7 @@ export function ProblemLanguagesEditor({
                   </Button>
                 ) : null}
                 {Object.hasOwn(edited, current.id) &&
-                !(
-                  calibration?.languageId === current.id &&
-                  calibration.status === 'VALID' &&
-                  calibration.id !== edited[current.id]
-                ) ? (
+                (validatedCalibrations[current.id] ?? '') === edited[current.id] ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <span role="status" className="text-warning text-xs">
                       已修改，建议重新标定
@@ -329,13 +312,7 @@ export function ProblemLanguagesEditor({
                 {problem.allowedLanguages.find((item) => item.id === limit.languageId)
                   ?.displayName ?? limit.languageId}
               </span>
-              <span>
-                {limit.limitSource
-                  ? limitSourceLabels[limit.limitSource]
-                  : limit.unavailableReason
-                    ? unavailableLimitLabels[limit.unavailableReason]
-                    : '尚无有效限制'}
-              </span>
+              <span>{problemLimitSource(limit)}</span>
               {limit.cpuNs !== null && limit.memoryBytes !== null ? (
                 <span className="font-mono">
                   {limit.cpuNs / 1_000_000} ms · {limit.memoryBytes / 1_048_576} MiB

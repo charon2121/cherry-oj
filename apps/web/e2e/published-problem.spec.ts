@@ -57,101 +57,104 @@ async function mockBackend(
     requests: { method: string; path: string; body: unknown }[];
   },
 ) {
-  await page.route('**/api/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === '/api/auth/session')
-      return success(route, {
-        authenticated: true,
-        user: {
-          id: problemId,
-          username: 'admin',
-          role: 'ADMIN',
-          status: 'ACTIVE',
-          passwordChangeRequired: false,
-          createdAt: time,
-          updatedAt: time,
-          rowVersion: 0,
-        },
-      });
-    if (path === '/api/admin/languages')
-      return success(route, {
-        items: [
-          {
-            id: 'cpp',
-            displayName: 'C++',
-            solutionPrefix: '#include <bits/stdc++.h>\nusing namespace std;\n',
+  await page.route(
+    (url) => url.pathname.startsWith('/api/'),
+    async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/auth/session')
+        return success(route, {
+          authenticated: true,
+          user: {
+            id: problemId,
+            username: 'admin',
+            role: 'ADMIN',
+            status: 'ACTIVE',
+            passwordChangeRequired: false,
+            createdAt: time,
             updatedAt: time,
+            rowVersion: 0,
           },
-        ],
-      });
-    if (path === `/api/admin/problems/${problemId}/limits`)
-      return success(route, {
-        languages: [
-          {
-            languageId: 'cpp',
-            limitSource: 'BASE',
-            cpuNs: 1000000000,
-            memoryBytes: 268435456,
-            clockNs: null,
-            calibrationId: problemId,
-            cpuCapped: false,
-            memoryCapped: false,
-            unavailableReason: null,
-          },
-        ],
-      });
-    if (path === '/api/auth/csrf')
-      return success(route, {
-        token: 'csrf-token-that-is-long-enough',
-        headerName: 'X-CSRF-Token',
-      });
-    if (request.method() !== 'GET') {
-      state.requests.push({
-        method: request.method(),
-        path,
-        body: path.endsWith('/test-data') ? undefined : (request.postDataJSON() as unknown),
-      });
-    }
-    if (path === `/api/admin/problems/${problemId}/publish-check`)
-      return success(route, {
-        ready: true,
-        checks: [
-          'CONTENT',
-          'SAMPLES',
-          'LANGUAGE',
-          'TEST_DATA',
-          'CALIBRATION',
-          'ONLINE_JUDGE_NODE',
-        ].map((code) => ({ code, passed: true, message: code })),
-      });
-    if (path === `/api/admin/problems/${problemId}/test-data` && request.method() === 'PUT')
-      return success(route, { ...testData, digest: 'b'.repeat(64), testcaseCount: 3 });
-    if (path === `/api/admin/problems/${problemId}/unpublish`) {
-      state.problem = adminProblem({ visibility: 'PRIVATE', rowVersion: 5 });
-      return success(route, state.problem);
-    }
-    if (path === `/api/admin/problems/${problemId}` && request.method() === 'PATCH') {
-      const body = request.postDataJSON() as { title: string; rowVersion: number };
-      if (body.rowVersion !== state.problem.rowVersion)
-        return route.fulfill({
-          status: 409,
-          contentType: 'application/problem+json',
-          headers: { 'X-Request-Id': requestId },
-          body: JSON.stringify({
-            type: 'about:blank',
-            title: '资源已改变',
-            status: 409,
-            code: 'ROW_VERSION_CONFLICT',
-            meta: { requestId },
-          }),
         });
-      state.problem = { ...state.problem, title: body.title, rowVersion: body.rowVersion + 1 };
-      return success(route, state.problem);
-    }
-    if (path === `/api/admin/problems/${problemId}`) return success(route, state.problem);
-    throw new Error(`Unexpected API ${request.method()} ${path}`);
-  });
+      if (path === '/api/admin/languages')
+        return success(route, {
+          items: [
+            {
+              id: 'cpp',
+              displayName: 'C++',
+              solutionPrefix: '#include <bits/stdc++.h>\nusing namespace std;\n',
+              updatedAt: time,
+            },
+          ],
+        });
+      if (path === `/api/admin/problems/${problemId}/limits`)
+        return success(route, {
+          languages: [
+            {
+              languageId: 'cpp',
+              limitSource: 'BASE',
+              cpuNs: 1000000000,
+              memoryBytes: 268435456,
+              clockNs: null,
+              calibrationId: problemId,
+              cpuCapped: false,
+              memoryCapped: false,
+              unavailableReason: null,
+            },
+          ],
+        });
+      if (path === '/api/auth/csrf')
+        return success(route, {
+          token: 'csrf-token-that-is-long-enough',
+          headerName: 'X-CSRF-Token',
+        });
+      if (request.method() !== 'GET') {
+        state.requests.push({
+          method: request.method(),
+          path,
+          body: path.endsWith('/test-data') ? undefined : (request.postDataJSON() as unknown),
+        });
+      }
+      if (path === `/api/admin/problems/${problemId}/publish-check`)
+        return success(route, {
+          ready: true,
+          checks: [
+            'CONTENT',
+            'SAMPLES',
+            'LANGUAGE',
+            'TEST_DATA',
+            'CALIBRATION',
+            'ONLINE_JUDGE_NODE',
+          ].map((code) => ({ code, passed: true, message: code })),
+        });
+      if (path === `/api/admin/problems/${problemId}/test-data` && request.method() === 'PUT')
+        return success(route, { ...testData, digest: 'b'.repeat(64), testcaseCount: 3 });
+      if (path === `/api/admin/problems/${problemId}/unpublish`) {
+        state.problem = adminProblem({ visibility: 'PRIVATE', rowVersion: 5 });
+        return success(route, state.problem);
+      }
+      if (path === `/api/admin/problems/${problemId}` && request.method() === 'PATCH') {
+        const body = request.postDataJSON() as { title: string; rowVersion: number };
+        if (body.rowVersion !== state.problem.rowVersion)
+          return route.fulfill({
+            status: 409,
+            contentType: 'application/problem+json',
+            headers: { 'X-Request-Id': requestId },
+            body: JSON.stringify({
+              type: 'about:blank',
+              title: '资源已改变',
+              status: 409,
+              code: 'ROW_VERSION_CONFLICT',
+              meta: { requestId },
+            }),
+          });
+        state.problem = { ...state.problem, title: body.title, rowVersion: body.rowVersion + 1 };
+        return success(route, state.problem);
+      }
+      if (path === `/api/admin/problems/${problemId}`) return success(route, state.problem);
+      throw new Error(`Unexpected API ${request.method()} ${path}`);
+    },
+  );
 }
 
 test('a public problem is edited in place and the change is saved without any draft step', async ({
@@ -186,6 +189,8 @@ test('a public problem is edited in place and the change is saved without any dr
 test('an autosave conflict keeps local edits and asks before leaving until the latest version is loaded', async ({
   page,
 }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
   const state = {
     problem: adminProblem({ visibility: 'PRIVATE', publishedAt: null }),
     requests: [] as { method: string; path: string; body: unknown }[],
@@ -218,6 +223,7 @@ test('an autosave conflict keeps local edits and asks before leaving until the l
   await title.fill('合并后的修改');
   await expect.poll(() => state.problem.title).toBe('合并后的修改');
   expect(state.problem.rowVersion).toBe(6);
+  expect(pageErrors).toEqual([]);
 });
 
 test('an admin can take a public problem back to private', async ({ page }) => {
@@ -263,12 +269,106 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
     mimeType: 'application/zip',
     buffer: Buffer.from('PK'),
   });
+  const confirm = page.getByRole('dialog', { name: '导入公开题目的测试数据' });
+  await expect(confirm).toContainText('data.zip');
+  await expect(confirm).toContainText('重新标定前学生无法提交');
+  expect(state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
+  await confirm.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirm).toBeHidden();
+  expect(state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
+
+  const archive = await page.evaluateHandle(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['PK'], 'replacement.zip', { type: 'application/zip' }));
+    return files;
+  });
+  await page.getByRole('region', { name: 'ZIP 拖放区' }).dispatchEvent('drop', {
+    dataTransfer: archive,
+  });
+  await archive.dispose();
+  await expect(confirm).toContainText('replacement.zip');
+  expect(state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
+  await confirm.getByRole('button', { name: '确认导入', exact: true }).click();
 
   await expect.poll(() => state.requests.find((item) => item.method === 'PUT')).toBeTruthy();
   expect(state.requests.find((item) => item.method === 'PUT')?.path).toBe(
     `/api/admin/problems/${problemId}/test-data`,
   );
-  await expect(page.getByText('旧的标定已过期，请重新标定')).toBeVisible();
+  await expect(page.getByText(/测试数据指纹已变化，请检查并重新标定/)).toBeVisible();
+});
+
+test('diagnoses an offline judge node and returns to the same problem check', async ({ page }) => {
+  const state = {
+    problem: adminProblem({ visibility: 'PRIVATE', publishedAt: null }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.route('**/publish-check', (route) =>
+    success(route, {
+      ready: false,
+      checks: [
+        ...['CONTENT', 'SAMPLES', 'LANGUAGE', 'TEST_DATA', 'CALIBRATION'].map((code) => ({
+          code,
+          passed: true,
+          message: code,
+        })),
+        {
+          code: 'ONLINE_JUDGE_NODE',
+          passed: false,
+          message: '当前没有在线判题节点。',
+        },
+      ],
+    }),
+  );
+  let online = false;
+  let unavailable = false;
+  await page.route('**/api/admin/judging/judge-nodes', (route) =>
+    unavailable
+      ? route.abort('failed')
+      : success(route, {
+          items: [
+            { nodeId: 'judge-test', languages: ['cpp', 'c', 'cpp'], lastSeenAt: time, online },
+            { nodeId: 'judge-archive', languages: ['pypy'], lastSeenAt: time, online: false },
+          ],
+        }),
+  );
+  await page.setViewportSize({ width: 320, height: 720 });
+  const list = { page: 2, q: '合数', status: 'ACTIVE' };
+  await page.goto(
+    `/admin/problems/${problemId}?${new URLSearchParams({ panel: 'publish', list: JSON.stringify(list) })}`,
+  );
+  await page.getByRole('button', { name: '查看判题节点', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '判题节点' })).toBeVisible();
+  await expect(page.getByText('当前没有在线节点', { exact: true })).toBeVisible();
+  const row = page.getByRole('listitem').filter({ hasText: 'judge-test' });
+  await expect(row).toContainText('离线');
+  await expect(row).toContainText('cpp');
+  await expect(row.locator('time').filter({ visible: true })).toHaveAttribute('datetime', time);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  online = true;
+  const refresh = page.getByRole('button', { name: '刷新状态', exact: true });
+  await refresh.click();
+  await expect(row).toContainText('在线');
+  const onlineLanguages = page.getByRole('list', { name: '在线语言', exact: true });
+  await expect(onlineLanguages.getByRole('listitem')).toHaveText(['c', 'cpp']);
+  await expect(page.getByText('1 个节点离线', { exact: true })).toBeVisible();
+
+  unavailable = true;
+  await refresh.click();
+  await expect(page.getByText('暂时无法读取判题节点')).toBeVisible();
+  await expect(onlineLanguages).toHaveCount(0);
+  unavailable = false;
+  await refresh.click();
+  await expect(onlineLanguages.getByRole('listitem')).toHaveText(['c', 'cpp']);
+  await page.getByRole('link', { name: '返回题目检查' }).click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `/admin/problems/${problemId}` &&
+      url.searchParams.get('panel') === 'publish' &&
+      url.searchParams.get('list') === JSON.stringify(list),
+  );
+  await expect(page.getByRole('dialog', { name: '检查与公开' })).toBeVisible();
 });
 
 test('edits paired files atomically and preserves the draft when the server has newer test data', async ({
@@ -377,7 +477,9 @@ test('edits paired files atomically and preserves the draft when the server has 
     .getByRole('button', { name: '确定' })
     .click();
   const list = dialog.getByRole('complementary', { name: '测试点列表' });
+  await dialog.getByRole('tab', { name: 'first.out', exact: true }).click();
   await list.getByRole('button', { name: '02', exact: true }).click();
+  await expect(dialog.getByRole('tab', { name: '02.out', selected: true })).toBeVisible();
   await actions.click();
   await page.getByRole('menuitem', { name: '移除测试点', exact: true }).click();
   await dialog.getByRole('button', { name: '新增测试点', exact: true }).click();
@@ -442,4 +544,49 @@ test('an archived problem is read-only', async ({ page }) => {
     'contenteditable',
     'false',
   );
+});
+
+test('previews the saved statement of a private problem from the workbench and publish check', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({
+      title: '两数之和',
+      statementMarkdown: '给定 **两个整数**，计算它们的和。',
+      visibility: 'PRIVATE',
+      publishedAt: null,
+    }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`/admin/problems/${problemId}`);
+
+  const title = page.getByRole('textbox', { name: '题目标题' });
+  await title.fill('');
+  const openPreview = page.getByRole('button', { name: '预览题面', exact: true });
+  await openPreview.press('Enter');
+  const preview = page.getByRole('dialog', { name: '学生视角预览' });
+  await expect(preview.getByRole('heading', { name: '学生视角预览' })).toBeFocused();
+  await expect(preview.getByText(/最近一次保存/)).toBeVisible();
+  await expect(preview.getByRole('heading', { name: '两数之和' })).toBeVisible();
+  await expect(preview.locator('strong').getByText('两个整数')).toBeVisible();
+  const sample = preview.getByRole('region', { name: '样例 1', exact: true });
+  await expect(sample.locator('code')).toHaveText(['1 2', '3']);
+  expect(
+    await preview.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Escape');
+  await expect(openPreview).toBeFocused();
+  await expect(title).toHaveValue('');
+
+  await page.getByRole('button', { name: /^(公开检查 \d|公开前先保存)/ }).press('Enter');
+  const checks = page.getByRole('dialog', { name: '检查与公开' });
+  const nestedPreview = checks.getByRole('button', { name: '预览题面' });
+  await nestedPreview.press('Enter');
+  await expect(preview.getByRole('heading', { name: '两数之和' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(nestedPreview).toBeFocused();
+  await expect(checks).toBeVisible();
+  expect(state.requests).toEqual([]);
 });

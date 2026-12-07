@@ -21,10 +21,10 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
 import { createProblem, listAdminProblems, problemKeys } from '../api/problems-api';
+import { type AdminProblemSearch, defaultAdminProblemSearch } from '../lib/admin-problem-search';
 import { AdminProblemCreateDialog } from './admin-problem-create-dialog';
 import { DifficultyBadge, DifficultyIcon } from './difficulty-icon';
-
-export type AdminProblemSearch = { page: number; q: string; status: 'ALL' | 'ACTIVE' | 'ARCHIVED' };
+import { ProblemResultKeyboardHint, problemResultKeyboardProps } from './problem-result-keyboard';
 
 const updatedAtFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
 const updatedAtTooltipFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' });
@@ -68,7 +68,14 @@ export function AdminProblemListPage({
     queryFn: ({ signal }) => listLanguageSettings(signal),
   });
   const routeNavigate = useNavigate();
-  const [keyword, setKeyword] = useState(search.q);
+  const [keyword, setKeyword] = useState({ applied: search.q, value: search.q });
+  if (keyword.applied !== search.q) {
+    setKeyword({ applied: search.q, value: search.q });
+  }
+  const hasFilters =
+    search.q !== defaultAdminProblemSearch.q || search.status !== defaultAdminProblemSearch.status;
+  const detailSearch =
+    hasFilters || search.page !== defaultAdminProblemSearch.page ? { list: search } : {};
   const problems = useQuery({
     queryKey: problemKeys.adminList(search.q, search.status, search.page),
     queryFn: ({ signal }) => listAdminProblems(search.q, search.status, search.page, signal),
@@ -78,52 +85,58 @@ export function AdminProblemListPage({
     mutationFn: createProblem,
     onSuccess: async (created) => {
       await queryClient.invalidateQueries({ queryKey: problemKeys.admin });
-      await routeNavigate({ to: '/admin/problems/$problemId', params: { problemId: created.id } });
+      await routeNavigate({
+        to: '/admin/problems/$problemId',
+        params: { problemId: created.id },
+        search: detailSearch,
+      });
     },
   });
 
   const items = problems.data?.items ?? [];
   const pagination = problems.data?.pagination;
-  const hasFilters = search.q !== '' || search.status !== 'ALL';
-
-  const state = problems.isPending ? (
-    <AsyncState variant="loading" size="page" title="正在加载题目…" progressLabel="正在加载题目…">
-      {null}
-    </AsyncState>
-  ) : problems.isError ? (
-    <AsyncState
-      variant="error"
-      size="page"
-      title="题目列表加载失败"
-      action={
-        <Button variant="secondary" onClick={() => void problems.refetch()}>
-          <RotateCcw aria-hidden="true" />
-          重试
-        </Button>
-      }
-    >
-      {apiErrorMessage(problems.error, '请稍后重试。')}
-    </AsyncState>
-  ) : items.length === 0 ? (
-    <AsyncState
-      variant="empty"
-      size="page"
-      title={hasFilters ? '没有符合条件的题目' : '还没有题目'}
-      action={
-        hasFilters ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => navigate({ page: 1, q: '', status: 'ALL' })}
-          >
-            清除筛选
+  const state =
+    problems.isPending || problems.isPlaceholderData ? (
+      <AsyncState variant="loading" size="page" title="正在加载题目…" progressLabel="正在加载题目…">
+        {null}
+      </AsyncState>
+    ) : problems.isError ? (
+      <AsyncState
+        variant="error"
+        size="page"
+        title="题目列表加载失败"
+        action={
+          <Button variant="secondary" onClick={() => void problems.refetch()}>
+            <RotateCcw aria-hidden="true" />
+            重试
           </Button>
-        ) : undefined
-      }
-    >
-      {null}
-    </AsyncState>
-  ) : undefined;
+        }
+      >
+        {apiErrorMessage(problems.error, '请稍后重试。')}
+      </AsyncState>
+    ) : items.length === 0 ? (
+      <AsyncState
+        variant="empty"
+        size="page"
+        title={hasFilters ? '没有符合条件的题目' : '还没有题目'}
+        action={
+          hasFilters ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setKeyword({ applied: search.q, value: '' });
+                navigate(defaultAdminProblemSearch);
+              }}
+            >
+              清除筛选
+            </Button>
+          ) : undefined
+        }
+      >
+        {null}
+      </AsyncState>
+    ) : undefined;
 
   return (
     <ListPageTemplate
@@ -161,6 +174,7 @@ export function AdminProblemListPage({
                   共 {pagination.totalElements} 道题
                 </Text>
               ) : null}
+              {!state && items.length > 1 ? <ProblemResultKeyboardHint /> : null}
             </div>
           }
           search={
@@ -169,16 +183,16 @@ export function AdminProblemListPage({
               className="flex min-w-0 flex-1 basis-full items-center gap-2 @xl:max-w-96 @xl:basis-64"
               onSubmit={(event) => {
                 event.preventDefault();
-                navigate({ ...search, page: 1, q: keyword.trim() });
+                navigate({ ...search, page: 1, q: keyword.value.trim() });
               }}
             >
               <SearchInput
                 aria-label="搜索题目"
-                value={keyword}
+                value={keyword.value}
                 maxLength={100}
                 placeholder="标题或标识"
                 containerClassName="min-h-8 flex-1"
-                onChange={(event) => setKeyword(event.target.value)}
+                onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
               />
               <Button type="submit" variant="secondary" size="sm">
                 搜索
@@ -270,8 +284,10 @@ export function AdminProblemListPage({
             title: (
               <span className="flex min-w-0 flex-col gap-0.5">
                 <Link
+                  {...problemResultKeyboardProps}
                   to="/admin/problems/$problemId"
                   params={{ problemId: problem.id }}
+                  search={detailSearch}
                   className={cn(
                     dataListRowLinkClasses,
                     'font-heading line-clamp-2 wrap-anywhere whitespace-normal lg:line-clamp-1',

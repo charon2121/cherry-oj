@@ -5,14 +5,15 @@ import {
   AdminProblemWorkbench,
   type ProblemWorkbenchPanel,
 } from '@/features/problems/components/admin-problem-workbench';
+import { adminProblemSearchSchema } from '@/features/problems/lib/admin-problem-search';
 
-// 工作台是一页到底的编辑页；panel 只记录当前打开的对话框（测试数据、标定、公开），便于直接链接。
-const panelSchema = z.object({
+const searchSchema = z.object({
   panel: z.enum(['test-data', 'calibration', 'publish', 'authoring']).optional().catch(undefined),
+  list: adminProblemSearchSchema.optional().catch(undefined),
 });
 
 export const Route = createFileRoute('/admin/problems/$problemId')({
-  validateSearch: panelSchema,
+  validateSearch: searchSchema,
   component: ProblemWorkbenchRoute,
 });
 
@@ -25,7 +26,7 @@ function ProblemWorkbenchRoute() {
       problemId={problemId}
       panel={panel}
       onPanelChange={(next: ProblemWorkbenchPanel | undefined) =>
-        void navigate({ search: { panel: next }, replace: true })
+        void navigate({ search: (previous) => ({ ...previous, panel: next }), replace: true })
       }
     />
   );

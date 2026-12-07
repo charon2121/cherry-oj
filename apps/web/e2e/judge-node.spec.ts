@@ -44,31 +44,33 @@ test('real node offline and recovery are shown in the workbench', async ({ page 
     });
     await route.fulfill({ response });
   });
-  // 测试数据由节点按地址读取，没有部署动作：节点离线时，标定区显示“没有在线判题节点”并禁用标定。
   await page.goto(`/admin/problems/${evidence.problemId}?panel=calibration`);
   const calibrate = page.getByRole('button', { name: '运行参考程序标定', exact: true });
-  const offline = page.getByRole('status').filter({ hasText: '在线判题节点' });
-  await expect(offline).toHaveCount(0);
+  const reference = page.getByRole('textbox', { name: 'C++ 参考程序编辑器' });
+  const offline = page.getByRole('status').filter({ hasText: '没有在线节点支持该语言。' });
+  const source = 'int main() { return 0; }';
+  await reference.fill(source);
+  await expect(calibrate).toBeEnabled({ timeout: 20_000 });
   try {
     compose('stop', 'judge');
     await expect(offline).toBeVisible({ timeout: 20_000 });
     await expect(calibrate).toBeDisabled();
-    await expect(page.getByRole('status').filter({ hasText: '在线判题节点' })).toBeVisible();
     for (const theme of themeRegistry) {
       await page.evaluate(({ key, id }) => localStorage.setItem(key, id), {
         key: themeStorageKey,
         id: theme.id,
       });
       await page.reload();
+      await reference.fill(source);
       await expect(calibrate).toBeDisabled();
-      await expect(page.getByRole('status').filter({ hasText: '在线判题节点' })).toBeVisible();
+      await expect(offline).toBeVisible();
       await calibrate.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: testInfo.outputPath(`offline-${theme.id}.png`),
         fullPage: true,
       });
       await page.setViewportSize({ width: 320, height: 900 });
-      await expect(page.getByRole('status').filter({ hasText: '在线判题节点' })).toBeVisible();
+      await expect(offline).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         320,
       );
@@ -80,7 +82,7 @@ test('real node offline and recovery are shown in the workbench', async ({ page 
     }
     await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
     await page.evaluate(() => (document.documentElement.style.zoom = '2'));
-    await expect(page.getByRole('status').filter({ hasText: '在线判题节点' })).toBeVisible();
+    await expect(offline).toBeVisible();
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
     await page.screenshot({ path: testInfo.outputPath('forced-colors-zoom.png'), fullPage: true });
@@ -89,6 +91,6 @@ test('real node offline and recovery are shown in the workbench', async ({ page 
   } finally {
     compose('start', 'judge');
   }
-  // 节点恢复后，提示消失；不需要重新部署任何东西。
   await expect(offline).toHaveCount(0, { timeout: 20_000 });
+  await expect(calibrate).toBeEnabled();
 });

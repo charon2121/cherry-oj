@@ -31,11 +31,11 @@ test('a superseded upload cannot clear the cancellation of its replacement', asy
   );
   const { client, result, refreshTestData } = renderUpload();
 
-  act(() => result.current.startUpload(new File(['first'], 'first.zip')));
+  act(() => result.current.startUpload(new File(['first'], 'first.zip'), null));
   await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
   const [firstUpload] = client.getMutationCache().getAll();
 
-  act(() => result.current.startUpload(new File(['second'], 'second.zip')));
+  act(() => result.current.startUpload(new File(['second'], 'second.zip'), null));
   await waitFor(() => {
     expect(replace).toHaveBeenCalledTimes(2);
     expect(firstUpload?.state.status).toBe('error');
@@ -45,9 +45,9 @@ test('a superseded upload cannot clear the cancellation of its replacement', asy
   act(() => result.current.cancelUpload());
   await waitFor(() => {
     expect(result.current.isUploading).toBe(false);
-    expect(result.current.uploadMessage).toBe('上传已取消。');
+    expect(result.current.uploadMessage).toBe('已停止等待上传结果。请核对当前测试数据。');
   });
-  expect(refreshTestData).not.toHaveBeenCalled();
+  expect(refreshTestData).toHaveBeenCalledOnce();
 });
 
 test('a lost upload response refreshes the current test data', async () => {
@@ -56,7 +56,7 @@ test('a lost upload response refreshes the current test data', async () => {
     .mockRejectedValue(new ApiError('连接中断。', { kind: 'network' }));
   const { result, refreshTestData } = renderUpload();
 
-  act(() => result.current.startUpload(new File(['data'], 'data.zip')));
+  act(() => result.current.startUpload(new File(['data'], 'data.zip'), null));
 
   await waitFor(() => {
     expect(result.current.uploadMessage).toBe('连接中断。 请核对当前测试数据。');

@@ -19,13 +19,24 @@ export function useTestDataUpload(problemId: string, refreshTestData: () => Prom
   );
 
   const upload = useMutation({
-    mutationFn: ({ file, controller }: { file: File; controller: AbortController }) =>
-      replaceTestData(problemId, file, controller.signal),
-    onSuccess: async (uploaded, { controller }) => {
+    mutationFn: ({
+      file,
+      controller,
+    }: {
+      file: File;
+      baseDigest: string | null;
+      controller: AbortController;
+    }) => replaceTestData(problemId, file, controller.signal),
+    onSuccess: async (uploaded, { controller, baseDigest }) => {
       if (activeUpload.current === controller) {
         activeUpload.current = undefined;
+        const summary = `已导入测试数据，共 ${uploaded.testcaseCount} 组。`;
         setUploadMessage(
-          `已替换测试数据，共 ${uploaded.testcaseCount} 组。旧的标定已过期，请重新标定。`,
+          baseDigest === null
+            ? summary
+            : uploaded.digest === baseDigest
+              ? `${summary}内容与原测试数据一致。`
+              : `${summary}测试数据指纹已变化，请检查并重新标定。`,
         );
       }
       await refreshTestData();
@@ -34,7 +45,8 @@ export function useTestDataUpload(problemId: string, refreshTestData: () => Prom
       if (activeUpload.current !== controller) return;
       activeUpload.current = undefined;
       if (error instanceof ApiError && error.kind === 'aborted') {
-        setUploadMessage('上传已取消。');
+        setUploadMessage('已停止等待上传结果。请核对当前测试数据。');
+        await refreshTestData();
         return;
       }
       const message = apiErrorMessage(error, '上传失败。');
@@ -47,12 +59,12 @@ export function useTestDataUpload(problemId: string, refreshTestData: () => Prom
     },
   });
 
-  function startUpload(file: File) {
+  function startUpload(file: File, baseDigest: string | null) {
     activeUpload.current?.abort();
     const controller = new AbortController();
     activeUpload.current = controller;
     setUploadMessage('正在上传并检查 ZIP…');
-    upload.mutate({ file, controller });
+    upload.mutate({ file, baseDigest, controller });
   }
 
   function cancelUpload() {

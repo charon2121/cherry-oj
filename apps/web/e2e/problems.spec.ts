@@ -97,22 +97,29 @@ test('anonymous URL filters restore and a real detail link stays safe at 320px',
     }),
   );
 
-  await page.goto('/problems?q=%E4%B8%A4%E6%95%B0&difficulty=EASY&sort=TITLE_ASC&size=20');
-  await expect(page.getByLabel('关键词')).toBeVisible();
-  await expect(page.getByLabel('关键词')).toHaveValue('两数');
-  // 难度筛选器已从原生 <select> 换成 Base UI Select：trigger 是 button，
-  // 当前值读 trigger 的可见文本，不再是表单控件的 value。
-  const difficulty = page.getByRole('combobox', { name: '难度' });
-  await expect(difficulty).toContainText('简单');
-  await difficulty.press('Shift+Tab');
+  const catalog = new URLSearchParams({
+    q: '两数',
+    tag: '数组',
+    difficulty: 'EASY',
+    sort: 'TITLE_ASC',
+    size: '20',
+    cursor: 'next-batch',
+  });
+  await page.goto(`/problems?${catalog}`);
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toHaveValue('两数');
+  const difficulties = page.getByRole('group', { name: '难度筛选', exact: true });
+  const easy = difficulties.getByRole('button', { name: '简单', exact: true });
+  await expect(easy).toHaveAttribute('aria-pressed', 'true');
+  await easy.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(difficulty).toBeFocused();
-  await expect(difficulty).toHaveCSS('outline-style', 'solid');
-  await expect(difficulty).toHaveCSS('outline-width', '1px');
-  await expect(difficulty).toHaveCSS('outline-offset', '-1px');
+  await expect(easy).toBeFocused();
+  await expect(easy).toHaveCSS('outline-style', 'solid');
+  await expect(easy).toHaveCSS('outline-width', '1px');
+  await expect(easy).toHaveCSS('outline-offset', '-1px');
   await expect(page.getByRole('link', { name: /两数之和/ })).toHaveAttribute(
     'href',
-    '/problems/two-sum',
+    /^\/problems\/two-sum\?catalog=/,
   );
   await page.getByRole('link', { name: /两数之和/ }).focus();
   await page.keyboard.press('Enter');
@@ -137,6 +144,125 @@ test('anonymous URL filters restore and a real detail link stays safe at 320px',
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
+
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题库' })
+    .click();
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toHaveValue('两数');
+  await expect(easy).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('combobox', { name: '排序' })).toContainText('标题');
+  await expect(page).toHaveURL(/cursor=next-batch/);
+  await expect(page).toHaveURL(/#problem-two-sum$/);
+  await expect(page.getByRole('link', { name: /两数之和/ })).toBeFocused();
+
+  await page.getByRole('button', { name: '更多筛选', exact: true }).press('Enter');
+  await expect(page.getByRole('searchbox', { name: '标签' })).toHaveValue('数组');
+  await page.getByRole('searchbox', { name: '关键词' }).fill('数组练习');
+  await page.getByRole('searchbox', { name: '标签' }).fill('哈希表');
+  await difficulties.getByRole('button', { name: '中等', exact: true }).click();
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toHaveValue('数组练习');
+  await expect(page.getByRole('searchbox', { name: '标签' })).toHaveValue('哈希表');
+  expect(new URL(page.url()).searchParams.get('q')).toBe('两数');
+  const [searchRequest] = await Promise.all([
+    page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/problems' && url.searchParams.get('q') === '数组练习';
+    }),
+    page.getByRole('button', { name: '搜索', exact: true }).click(),
+  ]);
+  expect(new URL(searchRequest.url()).searchParams.getAll('tag')).toEqual(['哈希表']);
+  await expect(page).toHaveURL(/difficulty=MEDIUM/);
+  await expect(page).not.toHaveURL(/cursor=/);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
+});
+
+test('opens more catalog filters by keyboard and retains the narrowing after returning at 320px', async ({
+  page,
+}) => {
+  await anonymous(page);
+  await page.setViewportSize({ width: 320, height: 720 });
+  const other = {
+    ...summary,
+    problemId: 'e27f407a-7d10-4615-b392-b13e249af918',
+    slug: 'count-paths',
+    title: '路径统计',
+    allowedLanguages: [{ id: 'c', displayName: 'C' }],
+  };
+  await page.route('**/api/problems?**', (route) => {
+    const language = new URL(route.request().url()).searchParams.get('language');
+    const items = language === 'cpp' ? [summary] : [summary, other];
+    return success(
+      route,
+      { items },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    );
+  });
+  await page.route(`**/api/problems/${summary.slug}`, (route) =>
+    success(route, {
+      ...summary,
+      statementMarkdown: '给定两个整数，求它们的和。',
+      inputDescriptionMarkdown: '两个整数。',
+      outputDescriptionMarkdown: '输出和。',
+      constraintsMarkdown: null,
+      hintMarkdown: null,
+      samples: [{ ordinal: 1, input: '1 2', output: '3', explanationMarkdown: null }],
+      allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: '' }],
+    }),
+  );
+  await page.goto('/problems');
+  const moreFilters = page.getByRole('button', { name: '更多筛选', exact: true });
+  const easy = page.getByRole('button', { name: '简单', exact: true });
+  const language = page.getByRole('combobox', { name: '语言', exact: true });
+  const result = page.getByRole('link', { name: summary.title, exact: true });
+  const otherResult = page.getByRole('link', { name: other.title, exact: true });
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toBeInViewport();
+  await expect(easy).toBeInViewport();
+  await expect(moreFilters).toHaveAttribute('aria-expanded', 'false');
+  await expect(language).toBeHidden();
+  await expect(otherResult).toBeVisible();
+
+  await moreFilters.press('Enter');
+  await expect(moreFilters).toHaveAttribute('aria-expanded', 'true');
+  await expect(moreFilters).toBeFocused();
+  await expect(language).toBeVisible();
+  const tags = page.getByRole('searchbox', { name: '标签', exact: true });
+  await tags.fill('未应用标签');
+  await moreFilters.press('Enter');
+  await expect(moreFilters).toHaveAttribute('aria-expanded', 'false');
+  await expect(tags).toBeHidden();
+  await moreFilters.press('Enter');
+  await expect(tags).toHaveValue('未应用标签');
+  await language.press('Enter');
+  await page.getByRole('option', { name: 'C++', exact: true }).press('Enter');
+  await expect(otherResult).toBeHidden();
+  await easy.press('Enter');
+  await expect(easy).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('language') === 'cpp' && url.searchParams.get('difficulty') === 'EASY',
+  );
+
+  await result.press('Enter');
+  await expect(page).toHaveURL(/\/problems\/two-sum\?catalog=/);
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题库', exact: true })
+    .click();
+  await expect(easy).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '移除语言筛选 C++' })).toBeVisible();
+  await expect(language).toBeHidden();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('language') === 'cpp' &&
+      url.searchParams.get('difficulty') === 'EASY' &&
+      url.hash === '#problem-two-sum',
+  );
+  await expect(result).toBeFocused();
+  await expect(result).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test('invalid cursor is rendered as an error instead of an empty library', async ({ page }) => {
@@ -161,16 +287,180 @@ test('invalid cursor is rendered as an error instead of an empty library', async
   await expect(page.getByText('题库还没有公开题目')).toHaveCount(0);
 });
 
+test('switches problems by keyboard inside the current catalog page at 320px', async ({ page }) => {
+  await anonymous(page);
+  await page.setViewportSize({ width: 320, height: 720 });
+  const next = {
+    ...summary,
+    problemId: 'e27f407a-7d10-4615-b392-b13e249af918',
+    slug: 'array-sum',
+    title: '数组求和',
+  };
+  for (const problem of [summary, next]) {
+    await page.route(`**/api/problems/${problem.slug}`, (route) =>
+      success(route, {
+        ...problem,
+        statementMarkdown: '求整数之和。',
+        inputDescriptionMarkdown: '两个整数。',
+        outputDescriptionMarkdown: '输出和。',
+        constraintsMarkdown: null,
+        hintMarkdown: null,
+        samples: [{ ordinal: 1, input: '1 2', output: '3', explanationMarkdown: null }],
+        allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: '' }],
+      }),
+    );
+  }
+  const calls: URLSearchParams[] = [];
+  await page.route('**/api/problems?**', (route) => {
+    calls.push(new URL(route.request().url()).searchParams);
+    return success(
+      route,
+      { items: [summary, next] },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    );
+  });
+
+  const catalog = { q: '和', tag: ['数组'], sort: 'TITLE_ASC', size: 20, cursor: 'next-batch' };
+  const search = new URLSearchParams({
+    catalog: JSON.stringify(catalog),
+    submissionId: '83a090aa-b769-4bcc-bbd3-3230a02f7834',
+  });
+  await page.goto(`/problems/two-sum?${search}`);
+  const trigger = page.getByRole('button', { name: /^切换题目，当前题目 两数之和/ });
+  await expect(trigger).toBeVisible();
+  expect(calls).toHaveLength(0);
+  await trigger.press('Enter');
+
+  const menu = page.getByRole('menu', { name: /^切换题目，当前题目 两数之和/ });
+  await expect(menu.getByRole('menuitem', { name: /两数之和/ })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  expect(calls).toHaveLength(1);
+  expect(Object.fromEntries(calls[0] ?? [])).toEqual({ ...catalog, size: '20', tag: '数组' });
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.press('ArrowDown');
+  await expect(menu.getByRole('menuitem', { name: next.title })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/problems\/array-sum\?catalog=/);
+  await expect(page).not.toHaveURL(/submissionId=/);
+  expect(JSON.parse(new URL(page.url()).searchParams.get('catalog') ?? '{}')).toEqual(catalog);
+  await expect(page.getByRole('button', { name: '切换题目，当前题目 数组求和' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('a catalog return link finds its row after the batch finishes loading', async ({ page }) => {
+  await anonymous(page);
+  const items = [
+    ...Array.from({ length: 12 }, (_, index) => ({
+      ...summary,
+      problemId: `5f16b8c1-9c31-4d46-a2aa-${String(index).padStart(12, '0')}`,
+      slug: `catalog-practice-${index}`,
+      title: `练习题 ${index}`,
+    })),
+    summary,
+  ];
+  let showBatch = () => {};
+  const pending = new Promise<void>((resolve) => {
+    showBatch = resolve;
+  });
+  await page.route('**/api/problems?**', async (route) => {
+    await pending;
+    await success(
+      route,
+      { items },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    );
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/problems?cursor=second#problem-two-sum');
+  await expect(
+    page.getByText('正在加载题库…', { exact: true }).filter({ visible: true }).first(),
+  ).toBeVisible();
+  showBatch();
+  const originalRow = page.getByRole('link', { name: summary.title });
+  await expect(originalRow).toBeInViewport();
+  await expect(originalRow).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(originalRow).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByRole('link', { name: '练习题 11' })).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.getByRole('link', { name: '练习题 0' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: '练习题 1', exact: true })).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(originalRow).toBeFocused();
+  const keywords = page.getByRole('searchbox', { name: '关键词' });
+  await keywords.fill('未应用的关键词');
+  await page.keyboard.press('Home');
+  await expect(keywords).toBeFocused();
+  await expect(keywords).toHaveValue('未应用的关键词');
+  await page.getByRole('combobox', { name: '排序' }).click();
+  await page.getByRole('option', { name: '标题', exact: true }).click();
+  await expect(page).not.toHaveURL(/#problem-two-sum/);
+  await expect(page.getByRole('combobox', { name: '排序' })).toBeFocused();
+});
+
+test('catalog tag shortcuts combine with applied filters while preserving unfinished search text', async ({
+  page,
+}) => {
+  await anonymous(page);
+  await page.route('**/api/problems?**', (route) =>
+    success(
+      route,
+      { items: [summary] },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    ),
+  );
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto('/problems?tag=数组&cursor=second&sort=TITLE_ASC');
+
+  await page.getByRole('button', { name: '更多筛选', exact: true }).press('Enter');
+  await page.getByRole('searchbox', { name: '关键词' }).fill('草稿关键词');
+  await page.getByRole('searchbox', { name: '标签' }).fill('树，图');
+  const tag = page.getByRole('group', { name: '本批标签' }).getByRole('button', { name: '哈希表' });
+  await tag.focus();
+  await tag.press('Enter');
+  await expect(tag).toHaveAttribute('aria-pressed', 'true');
+  const appliedFilters = page.getByRole('group', { name: '已应用筛选' });
+  await expect(appliedFilters.getByRole('button', { name: '移除标签筛选 数组' })).toBeVisible();
+  await expect(appliedFilters.getByRole('button', { name: '移除标签筛选 哈希表' })).toBeVisible();
+  await expect(page).not.toHaveURL(/cursor=/);
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toHaveValue('草稿关键词');
+  await expect(page.getByRole('searchbox', { name: '标签' })).toHaveValue('树，图');
+
+  await appliedFilters.getByRole('button', { name: '移除标签筛选 数组' }).press('Enter');
+  await expect(page.getByRole('heading', { name: '搜索结果' })).toBeFocused();
+  await expect(appliedFilters.getByRole('button', { name: '移除标签筛选 数组' })).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: '标签' })).toHaveValue('树，图');
+
+  const [searchRequest] = await Promise.all([
+    page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/problems' && url.searchParams.get('q') === '草稿关键词';
+    }),
+    page.getByRole('searchbox', { name: '关键词' }).press('Enter'),
+  ]);
+  expect(new URL(searchRequest.url()).searchParams.getAll('tag')).toEqual(['树', '图']);
+  await appliedFilters.getByRole('button', { name: '清除筛选' }).click();
+  await expect(page.getByRole('combobox', { name: '排序' })).toContainText('标题');
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toBeEmpty();
+});
+
 test('the 320px admin problem list keeps long rows readable and clears an empty search', async ({
   page,
 }) => {
   const timestamp = '2026-11-26T01:00:00Z';
-  const problems: AdminProblemSummary[] = Array.from({ length: 21 }, (_, index) => ({
+  const problems: AdminProblemSummary[] = Array.from({ length: 22 }, (_, index) => ({
     id: `5f16b8c1-9c31-4d46-a2aa-${String(index).padStart(12, '0')}`,
     slug: `admin-problem-${index}`,
     title: index === 0 ? summary.title : `样例题目 ${index}`,
-    visibility: 'PRIVATE',
-    status: index === 20 ? 'ACTIVE' : 'ARCHIVED',
+    visibility: index === 19 ? 'PUBLIC' : 'PRIVATE',
+    status: index === 21 ? 'ACTIVE' : 'ARCHIVED',
     difficulty: 'EASY',
     hasTestData: index !== 0,
     updatedAt: timestamp,
@@ -192,12 +482,17 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
       },
     }),
   );
-  await page.route('**/api/admin/problems?**', (route) => {
+  let releaseArchived = () => {};
+  const archivedResponse = new Promise<void>((resolve) => {
+    releaseArchived = resolve;
+  });
+  await page.route('**/api/admin/problems?**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     const keyword = params.get('q') ?? '';
     const status = params.get('status');
     const page = Number(params.get('page') ?? 1);
     const size = 20;
+    if (status === 'ARCHIVED') await archivedResponse;
     const matches = problems.filter(
       (problem) =>
         (status === null || problem.status === status) &&
@@ -217,6 +512,26 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
       },
     );
   });
+  const lastArchived = problems[20]!;
+  await page.route(`**/api/admin/problems/${lastArchived.id}`, (route) =>
+    success(route, {
+      ...lastArchived,
+      codeMode: 'ACM',
+      statementMarkdown: '题目正文',
+      inputDescriptionMarkdown: '',
+      outputDescriptionMarkdown: '',
+      constraintsMarkdown: null,
+      hintMarkdown: null,
+      tags: [],
+      samples: [],
+      allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: 'int main() {}' }],
+      testData: null,
+      createdAt: timestamp,
+    } satisfies AdminProblem),
+  );
+  await page.route(`**/api/admin/problems/${lastArchived.id}/publish-check`, (route) =>
+    success(route, { ready: false, languages: [], checks: [] }),
+  );
 
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/admin/problems?page=1&q=&status=ALL');
@@ -228,10 +543,11 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   const filter = page.getByRole('group', { name: '题目状态' });
   const search = page.getByRole('searchbox', { name: '搜索题目' });
   await expect(problemLink).toBeVisible();
+  await expect(problemLink).toHaveAttribute('href', `/admin/problems/${problems[0]!.id}`);
   await expect(
     row.getByText('没有测试数据', { exact: true }).filter({ visible: true }),
   ).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('共 21 道题', { exact: true })).toBeVisible();
+  await expect(page.getByText('共 22 道题', { exact: true })).toBeVisible();
   expect(
     await page.getByRole('main').evaluate((main) => {
       return Math.max(
@@ -241,10 +557,24 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
     }),
   ).toBeLessThanOrEqual(1);
 
+  await problemLink.focus();
+  await page.keyboard.press('End');
+  await expect(list.getByRole('link', { name: '样例题目 19', exact: true })).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(problemLink).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('link', { name: '样例题目 1', exact: true })).toBeFocused();
+
   const archived = filter.getByRole('button', { name: '已归档', exact: true });
-  await archived.click();
+  await search.fill('待应用关键词');
+  await archived.press('Enter');
   await expect(archived).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('共 20 道题', { exact: true })).toBeVisible();
+  await expect(archived).toBeFocused();
+  await expect(search).toHaveValue('待应用关键词');
+  await expect(page.getByRole('status').filter({ hasText: '正在加载题目…' })).toHaveCount(1);
+  await expect(problemLink).toHaveCount(0);
+  releaseArchived();
+  await expect(page.getByText('共 21 道题', { exact: true })).toBeVisible();
 
   const searchRequest = page.waitForRequest((request) => {
     const url = new URL(request.url());
@@ -273,6 +603,35 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
     'true',
   );
   await expect(problemLink).toBeVisible();
+
+  await archived.click();
+  await expect(archived).toHaveAttribute('aria-pressed', 'true');
+  await search.fill('admin-problem-');
+  await submit.click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('q') === 'admin-problem-');
+  await page.getByRole('button', { name: '下一页', exact: true }).click();
+  const lastLink = list.getByRole('link', { name: lastArchived.title, exact: true });
+  await lastLink.press('Enter');
+  await expect(page).toHaveURL(
+    (url) => url.pathname.endsWith(lastArchived.id) && url.searchParams.has('list'),
+  );
+  await page.goBack();
+  await expect(lastLink).toBeVisible();
+  await lastLink.click();
+  await page.reload();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expect(page.getByRole('textbox', { name: '题目标题' })).toHaveValue(lastArchived.title);
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题目', exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get('page') === '2' &&
+      url.searchParams.get('q') === 'admin-problem-' &&
+      url.searchParams.get('status') === 'ARCHIVED',
+  );
+  await expect(lastLink).toBeVisible();
 });
 
 test('an admin creates a problem and restores the complete workbench', async ({ page }) => {
@@ -425,6 +784,8 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   expect(adminListUrl.searchParams.get('status')).toBeNull();
   expect(adminListUrl.searchParams.get('page')).toBe('1');
   expect(adminListUrl.searchParams.get('size')).toBe('20');
+  const originList = new URLSearchParams({ page: '1', q: '待归档', status: 'ARCHIVED' });
+  await page.goto(`/admin/problems?${originList}`);
   await page.getByRole('button', { name: '新建题目' }).click();
   await expect(page.getByRole('dialog', { name: '新建题目' })).toBeVisible();
   await page.getByLabel('题目标题').fill('两数之和');
@@ -445,6 +806,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await page.getByRole('button', { name: '创建题目' }).click();
 
   await expect(page).toHaveURL(new RegExp(`/admin/problems/${problemId}(?:\\?.*)?$`));
+  await expect(page).toHaveURL((url) => url.searchParams.has('list'));
   expect(createdLanguageId).toBe('cpp');
   // 一页到底：标题、题面、样例、起始代码都在同一页，没有步骤切换。
   await expect(page.getByRole('textbox', { name: '题目正文' })).toBeVisible();
@@ -539,14 +901,54 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await dropZone.dispatchEvent('drop', { dataTransfer });
   await dataTransfer.dispose();
   await expect(testData.getByText('当前测试数据', { exact: true })).toBeVisible();
+  await testData.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
+  await expect(checks).toBeVisible();
+  await expect(page).toHaveURL(/panel=publish/);
+  await expect(page).toHaveURL((url) => url.searchParams.has('list'));
+  const shortcuts = page.getByRole('dialog', { name: '工作台快捷键', exact: true });
+  await page.keyboard.press('Alt+Slash');
+  await expect(shortcuts).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await page.setViewportSize({ width: 320, height: 720 });
+  const workbenchNav = page.getByRole('navigation', { name: '工作台分区' });
+  const statementShortcut = workbenchNav.getByRole('button', { name: '题面', exact: true });
+  const sampleShortcut = workbenchNav.getByRole('button', { name: '样例', exact: true });
+  const readinessShortcut = workbenchNav.getByRole('button', { name: '判题准备', exact: true });
+  await statementShortcut.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(readinessShortcut).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(statementShortcut).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(sampleShortcut).toBeFocused();
+  await page.keyboard.press('Alt+Slash');
+  await expect(shortcuts.getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(shortcuts).toBeHidden();
+  await expect(sampleShortcut).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: '样例', exact: true })).toBeFocused();
+  await expect(workbenchNav).toBeInViewport();
+  await statementShortcut.press('Enter');
+  await expect(page.getByLabel('题目标题')).toBeFocused();
+  await page.keyboard.press('Alt+Slash');
+  await expect(shortcuts).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '题目正文' })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题目', exact: true })
+    .click();
+  await expect(page.getByRole('searchbox', { name: '搜索题目' })).toHaveValue('待归档');
+  await expect(page.getByRole('button', { name: '已归档', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 });
 
 test('publish checks locate only the missing sections and unconfirmed blank samples', async ({
@@ -1217,7 +1619,20 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
   await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
   const testData = page.getByRole('dialog', { name: '测试数据', exact: true });
-  await expect(testData.getByRole('button', { name: '新增测试点', exact: true })).toBeVisible();
+  await testData.getByRole('button', { name: '新增测试点', exact: true }).click();
+  const addTestcase = page.getByRole('dialog', { name: '新增测试点', exact: true });
+  await addTestcase.getByLabel('测试点名称').fill('draft');
+  await addTestcase.getByRole('button', { name: '确定', exact: true }).click();
+  const returnToCalibration = testData.getByRole('button', { name: '返回标定', exact: true });
+  const discardTestData = page.getByRole('dialog', { name: '放弃测试数据修改', exact: true });
+  await returnToCalibration.press('Enter');
+  await discardTestData.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(testData.getByRole('tab', { name: 'draft.in', exact: true })).toBeVisible();
+  await returnToCalibration.press('Enter');
+  await discardTestData.getByRole('button', { name: '放弃修改', exact: true }).click();
+  await expect(calibration.getByText('先准备测试数据。')).toBeVisible();
+  await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
+  await expect(testData.getByRole('tab', { name: 'draft.in', exact: true })).toHaveCount(0);
   await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByText('01.in', { exact: true })).toBeVisible();
   await testData.getByRole('button', { name: '关闭对话框' }).click();

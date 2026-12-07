@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronRight, RotateCcw, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, ChevronRight, RotateCcw, XCircle } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
@@ -20,7 +20,7 @@ import type { AdminProblem, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
-import type { CalibrationLimits } from '../hooks/use-problem-calibration';
+import type { CalibrationLimits, CalibrationLimitsContext } from '../hooks/use-problem-calibration';
 import {
   getPublishCheckLanguage,
   getPublishCheckStatus,
@@ -83,6 +83,7 @@ export function CalibrationDialog({
   open,
   onOpenChange,
   limits,
+  limitsContext,
   onLimitsChange,
   referenceLabel,
   configuration,
@@ -95,6 +96,7 @@ export function CalibrationDialog({
   blockedReason,
   hasTestData,
   onOpenTestData,
+  onReturnToCheck,
   running,
   resultMessage,
   errorMessage,
@@ -103,6 +105,7 @@ export function CalibrationDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   limits: CalibrationLimits;
+  limitsContext: CalibrationLimitsContext;
   onLimitsChange: (limits: CalibrationLimits) => void;
   /** ACM 为"参考程序"；CORE 为"参考核心代码"，服务端会加上前缀并配合驱动代码运行。 */
   referenceLabel: string;
@@ -117,18 +120,26 @@ export function CalibrationDialog({
   blockedReason: string | undefined;
   hasTestData: boolean;
   onOpenTestData: () => void;
+  onReturnToCheck?: (() => void) | undefined;
   running: boolean;
   resultMessage: string | undefined;
   errorMessage: string | undefined;
   onRun: () => void;
 }) {
   const showForm = hasTestData || hasReferenceSource || running;
+  const canEditLimits = editable && !running && !limitsContext.loading;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size={showForm ? 'lg' : 'md'}>
         <DialogHeader>
           <DialogTitle>标定</DialogTitle>
           {hasTestData ? null : <DialogDescription>先准备测试数据。</DialogDescription>}
+          {onReturnToCheck ? (
+            <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onReturnToCheck}>
+              <ArrowLeft aria-hidden="true" />
+              返回公开检查
+            </Button>
+          ) : null}
         </DialogHeader>
         {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
         {!hasTestData ? (
@@ -141,19 +152,36 @@ export function CalibrationDialog({
         {showForm ? (
           <>
             {configuration}
+            <div className="grid gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Text size="sm" role="status">
+                  {limitsContext.current}
+                </Text>
+                {limitsContext.retry ? (
+                  <Button type="button" size="sm" variant="ghost" onClick={limitsContext.retry}>
+                    重试读取当前限制
+                  </Button>
+                ) : null}
+              </div>
+              {!limitsContext.loading ? (
+                <Text size="sm" tone="meta">
+                  {limitsContext.origin}
+                </Text>
+              ) : null}
+            </div>
             <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
               <LimitInput
                 label="CPU 时间"
                 unit="秒"
                 value={limits.cpuSeconds}
-                disabled={!editable}
+                disabled={!canEditLimits}
                 onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
               />
               <LimitInput
                 label="内存"
                 unit="MiB"
                 value={limits.memoryMib}
-                disabled={!editable}
+                disabled={!canEditLimits}
                 onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
               />
               <LimitInput
@@ -161,7 +189,7 @@ export function CalibrationDialog({
                 unit="秒"
                 placeholder="可选"
                 value={limits.clockSeconds}
-                disabled={!editable}
+                disabled={!canEditLimits}
                 onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
               />
             </div>
@@ -173,7 +201,7 @@ export function CalibrationDialog({
                 language={editorSyntax(languageId)}
                 size="compact"
                 value={referenceSource}
-                readOnly={!editable}
+                readOnly={!editable || running}
                 aria-label={`${languageName} ${referenceLabel}编辑器`}
                 onChange={onReferenceSourceChange}
               />
@@ -192,9 +220,14 @@ export function CalibrationDialog({
         ) : null}
         {showForm ? (
           <DialogFooter>
+            {hasTestData && editable ? (
+              <Text size="sm" tone="meta" className="mr-auto self-center">
+                {limitsContext.impact}
+              </Text>
+            ) : null}
             <Button
               loading={running}
-              disabled={blockedReason !== undefined || !referenceSource.trim()}
+              disabled={blockedReason !== undefined || !canEditLimits || !referenceSource.trim()}
               onClick={onRun}
             >
               运行{referenceLabel}标定
@@ -256,9 +289,9 @@ function PublishCheckGroup({
   if (checks.length === 0) return null;
 
   return (
-    <div className="grid min-w-0 gap-1">
-      <h3 className="text-fg-muted font-heading text-xs">{title}</h3>
-      <ul className="grid min-w-0">
+    <section className="border-border-soft rounded-item grid min-w-0 overflow-hidden border">
+      <h3 className="bg-surface-subtle text-fg-2 font-heading px-3 py-2 text-sm">{title}</h3>
+      <ul className="divide-border-soft grid min-w-0 divide-y px-3">
         {checks.map((item) => {
           const details = detailedPublishActions(item, draftIssues);
           const action =
@@ -266,7 +299,7 @@ function PublishCheckGroup({
               ? undefined
               : publishCheckActions.get(item.code);
           return (
-            <li key={item.code} className="grid min-w-0 py-1">
+            <li key={item.code} className="grid min-w-0 py-1.5">
               <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 text-sm">
                 {item.passed ? (
                   <CheckCircle2 className="text-success size-4 shrink-0" aria-hidden="true" />
@@ -304,7 +337,7 @@ function PublishCheckGroup({
           );
         })}
       </ul>
-    </div>
+    </section>
   );
 }
 
@@ -320,6 +353,7 @@ export function PublishDialog({
   checkFetching,
   checkError,
   onRecheck,
+  previewAction,
   isPublic,
   blockedReason,
   acting,
@@ -339,6 +373,7 @@ export function PublishDialog({
   checkFetching: boolean;
   checkError: string | undefined;
   onRecheck: () => void;
+  previewAction: ReactNode;
   isPublic: boolean;
   blockedReason: string | undefined;
   acting: boolean;
@@ -394,8 +429,8 @@ export function PublishDialog({
         if (!isOpen) onCloseComplete();
       }}
     >
-      <DialogContent size="md">
-        <DialogHeader>
+      <DialogContent size="md" className="flex flex-col gap-0 overflow-hidden p-0 sm:p-0">
+        <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-4 pr-14 sm:px-6 sm:pr-14">
           <DialogTitle>{isPublic ? '公开设置' : '检查与公开'}</DialogTitle>
           <DialogDescription>
             {isPublic
@@ -404,7 +439,7 @@ export function PublishDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-h-0 min-w-0 gap-4 overflow-y-auto px-4 py-4 sm:px-6">
           {checkPending ? (
             <AsyncState
               variant="loading"
@@ -450,46 +485,49 @@ export function PublishDialog({
             draftIssues={draftIssues}
             onResolve={onResolve}
           />
+          {checkedLanguages.length > 0 ? (
+            <ul aria-label="各语言检查" className="grid gap-1">
+              {checkedLanguages.map(({ id, label, failures }) => (
+                <li key={id} className="text-fg-2 text-xs">
+                  {failures.length === 0 ? (
+                    <span className="block px-2.5 py-1.5">{label}</span>
+                  ) : (
+                    <details>
+                      <summary className="hover:bg-surface-hover focus-visible:outline-ring rounded-field min-h-8 cursor-pointer px-2.5 py-2 focus-visible:outline-1">
+                        {label}
+                      </summary>
+                      <ul className="text-fg-meta grid gap-1 px-3 pt-1 pb-2">
+                        {failures.map((item) => (
+                          <li key={item.code}>{item.message}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {checkError ? (
+            <Text className="text-danger" size="sm" role="alert">
+              {checkError}
+            </Text>
+          ) : null}
+          {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+          {actionError ? (
+            <Text className="text-danger" size="sm" role="alert">
+              {actionError}
+            </Text>
+          ) : null}
         </div>
-        {checkedLanguages.length > 0 ? (
-          <ul aria-label="各语言检查" className="grid gap-1">
-            {checkedLanguages.map(({ id, label, failures }) => (
-              <li key={id} className="text-fg-2 text-xs">
-                {failures.length === 0 ? (
-                  <span className="block px-2.5 py-1.5">{label}</span>
-                ) : (
-                  <details>
-                    <summary className="hover:bg-surface-hover focus-visible:outline-ring rounded-field min-h-8 cursor-pointer px-2.5 py-2 focus-visible:outline-1">
-                      {label}
-                    </summary>
-                    <ul className="text-fg-meta grid gap-1 px-3 pt-1 pb-2">
-                      {failures.map((item) => (
-                        <li key={item.code}>{item.message}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {checkError ? (
-          <Text className="text-danger" size="sm" role="alert">
-            {checkError}
-          </Text>
-        ) : null}
-        {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-        {actionError ? (
-          <Text className="text-danger" size="sm" role="alert">
-            {actionError}
-          </Text>
-        ) : null}
 
-        <DialogFooter className="sm:justify-between">
-          <Button variant="ghost" size="sm" loading={checkFetching} onClick={onRecheck}>
-            <RotateCcw aria-hidden="true" />
-            重新检查
-          </Button>
+        <DialogFooter className="border-border-soft shrink-0 border-t px-4 py-3 sm:justify-between sm:px-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" loading={checkFetching} onClick={onRecheck}>
+              <RotateCcw aria-hidden="true" />
+              重新检查
+            </Button>
+            {previewAction}
+          </div>
           {isPublic ? (
             <Button
               variant="secondary"
@@ -522,6 +560,7 @@ export function ConfirmationDialog({
   title,
   description,
   confirmLabel,
+  confirmDisabled = false,
   onConfirm,
   loading = false,
 }: {
@@ -530,7 +569,8 @@ export function ConfirmationDialog({
   title: string;
   description: string;
   confirmLabel: string;
-  onConfirm: () => Promise<void>;
+  confirmDisabled?: boolean;
+  onConfirm: () => void | Promise<void>;
   loading?: boolean;
 }) {
   const [error, setError] = useState<string>();
@@ -557,6 +597,7 @@ export function ConfirmationDialog({
           <DialogClose render={<Button variant="secondary" disabled={loading} />}>取消</DialogClose>
           <Button
             variant="danger"
+            disabled={confirmDisabled}
             loading={loading}
             onClick={() => {
               void (async () => {
