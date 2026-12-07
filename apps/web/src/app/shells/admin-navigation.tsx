@@ -1,6 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -26,7 +26,12 @@ import {
 } from './admin-navigation-model';
 
 const navigationItemClasses =
-  'min-h-10 gap-3 border-0 hover:bg-surface data-[active]:bg-surface-hover data-[active]:[&_svg]:text-current';
+  'relative min-h-10 gap-3 border-0 hover:bg-surface-translucent data-[active]:bg-surface data-[active]:[&_svg]:text-current focus-visible:outline-offset-[-1px] after:pointer-events-none after:absolute after:inset-y-3 after:left-0 after:hidden after:border-l-2 after:border-current after:content-[""] aria-[current=page]:after:block [&_svg]:size-4.5';
+
+const workspaceIds = new Set(['dashboard', 'problems']);
+const workspaceEntries = adminNavigationEntries.filter((entry) => workspaceIds.has(entry.id));
+const platformEntries = adminNavigationEntries.filter((entry) => !workspaceIds.has(entry.id));
+const sectionActiveOptions = { includeSearch: false };
 
 type AdminNavigationProps = Readonly<{
   collapsed?: boolean;
@@ -52,13 +57,17 @@ function AdminNavigationLeafLink({
   const Icon = item.icon;
   const link =
     item.to === '/admin' ? (
-      <Link to="/admin" />
+      <Link to="/admin" activeOptions={{ ...sectionActiveOptions, exact: true }} />
     ) : item.to === '/admin/users' ? (
-      <Link to="/admin/users" search={{ page: 1 }} />
+      <Link to="/admin/users" search={{ page: 1 }} activeOptions={sectionActiveOptions} />
     ) : item.to === '/admin/languages' ? (
-      <Link to="/admin/languages" />
+      <Link to="/admin/languages" activeOptions={sectionActiveOptions} />
     ) : (
-      <Link to="/admin/problems" search={{ page: 1, q: '', status: 'ALL' }} />
+      <Link
+        to="/admin/problems"
+        search={{ page: 1, q: '', status: 'ALL' }}
+        activeOptions={sectionActiveOptions}
+      />
     );
   const content = (
     <>
@@ -157,9 +166,12 @@ function AdminNavigationGroupItem({ group, onNavigate, pathname }: AdminNavigati
 
 function AdminNavigation({ collapsed = false, onNavigate }: AdminNavigationProps) {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const workspaceIds = new Set(['dashboard', 'problems']);
-  const workspaceEntries = adminNavigationEntries.filter((entry) => workspaceIds.has(entry.id));
-  const platformEntries = adminNavigationEntries.filter((entry) => !workspaceIds.has(entry.id));
+  const workspaceLabel = useId();
+  const platformLabel = useId();
+  const groupLabelClasses = cn(
+    'px-3 py-0 text-xs tracking-normal normal-case',
+    collapsed && 'sr-only',
+  );
 
   const renderEntries = (entries: readonly (typeof adminNavigationEntries)[number][]) =>
     entries.map((entry) =>
@@ -182,18 +194,18 @@ function AdminNavigation({ collapsed = false, onNavigate }: AdminNavigationProps
     );
 
   return (
-    <SidebarContent className="gap-3 pt-2">
-      <SidebarGroup aria-labelledby="admin-navigation-workspace">
-        <SidebarGroupLabel id="admin-navigation-workspace" className="sr-only">
+    <SidebarContent className={cn('gap-5 pt-5', collapsed && 'gap-3 pt-3')}>
+      <SidebarGroup role="group" aria-labelledby={workspaceLabel}>
+        <SidebarGroupLabel id={workspaceLabel} className={groupLabelClasses}>
           工作台
         </SidebarGroupLabel>
         <SidebarMenu>{renderEntries(workspaceEntries)}</SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup
-        aria-labelledby="admin-navigation-platform"
-        className="border-border-soft border-t pt-3"
-      >
-        <SidebarGroupLabel id="admin-navigation-platform" className="sr-only">
+      {collapsed ? (
+        <div className="border-border-soft mx-2 shrink-0 border-t" aria-hidden="true" />
+      ) : null}
+      <SidebarGroup role="group" aria-labelledby={platformLabel}>
+        <SidebarGroupLabel id={platformLabel} className={groupLabelClasses}>
           平台配置
         </SidebarGroupLabel>
         <SidebarMenu>{renderEntries(platformEntries)}</SidebarMenu>

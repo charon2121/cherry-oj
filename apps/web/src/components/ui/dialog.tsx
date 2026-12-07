@@ -58,6 +58,7 @@ type DialogContentProps = Omit<DialogPrimitive.Popup.Props, 'className'> &
     closeLabel?: string;
     showCloseButton?: boolean;
     size?: DialogSize;
+    placement?: 'center' | 'top';
   };
 
 function DialogContent({
@@ -66,12 +67,15 @@ function DialogContent({
   closeLabel = '关闭对话框',
   showCloseButton = true,
   size = 'md',
+  placement = 'center',
   ...props
 }: DialogContentProps) {
   return (
     <DialogPortal>
       <DialogBackdrop />
-      <DialogViewport>
+      <DialogViewport
+        className={cn(placement === 'top' && 'items-start pt-10 sm:pt-[min(16dvh,9rem)]')}
+      >
         <DialogPrimitive.Popup
           data-slot="dialog-content"
           className={cn(

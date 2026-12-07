@@ -8,9 +8,10 @@
 
 | 页面类型 | 标准骨架 | 构图要点 |
 | --- | --- | --- |
-| 列表与管理页（题库、题目管理、语言、账号、后台总览） | `ListPageTemplate`（通常 `width="column"`）+ `Toolbar` + `DataList`（或带框分组表） | 页面水平边距由模板统一负责；列表包裹在 `rounded-card bg-panel shadow-subtle` 卡片中，分组时每组独立成卡并配分组头 |
+| 公开题库 | `ListPageTemplate width="column"` + `SearchInput` + `Pill` + `DataList` | 搜索和常用难度筛选在首屏，次要筛选可展开。排序与已应用的条件留在结果上方。宽屏按列浏览，窄屏把元信息放到题名下方 |
+| 管理列表（题目管理、语言、账号、后台总览） | `ListPageTemplate`（通常 `width="column"`）+ `Toolbar` + `DataList`（或带框分组表） | 页面水平边距由模板统一负责；列表包裹在 `rounded-card bg-panel shadow-subtle` 卡片中，分组时每组独立成卡并配分组头 |
 | 居中表单与单列详情页（登录、改密、语言前缀编辑） | `Container` + `Section` + `Card padding="lg"` 或 `DetailPageTemplate width="narrow"` | 标题、辅助说明、表单控件、主按钮与错误提示收进同一张居中卡片，不在卡片外散落孤立操作 |
-| 编码工作台（用户端做题页） | `WorkbenchPageTemplate variant="coding"` + `SplitPane variant="island"` + `Pane` | 宽屏为左题面岛 + 右上代码岛 + 右下自测/提交岛三卡分栏，窄屏降级为 `Tabs` 切换且保留草稿状态 |
+| 编码工作台（用户端做题页） | `WorkbenchPageTemplate variant="coding"` + `SplitPane variant="line"` + `Pane` | 宽屏左侧读题，右侧编辑代码和查看测试结果。测试区收起后保留操作栏。窄屏用 `Tabs` 切换题目与代码，保留编辑和测试会话 |
 | 文档与属性双栏编辑（后台出题工作台） | 宽容器双栏网格：左侧 `bg-panel` 文档卡片 + 右侧 `sticky` 属性卡片 | 正文撰写一页到底，测试数据、自动出题、标定与公开检查从右侧属性卡片弹窗打开 |
 
 ---

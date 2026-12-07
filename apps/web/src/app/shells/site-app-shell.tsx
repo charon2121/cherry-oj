@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 
 import { AccountMenu } from './account-menu';
 import { AppBrand } from './app-brand';
+import { QuickNavigation } from './quick-navigation';
 import { SitePrimaryNavigation } from './site-primary-navigation';
 import { ThemeSwitcher } from './theme-switcher';
 
@@ -32,7 +33,7 @@ function SiteAppShell({ children }: SiteAppShellProps) {
       >
         跳到主要内容
       </a>
-      <header className="h-header border-border-soft bg-background sticky top-0 z-40 border-b">
+      <header className="h-header border-border bg-panel sticky top-0 z-40 border-b">
         <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop h-full">
           <div className="flex h-full min-w-0 flex-nowrap items-center gap-2 sm:gap-6">
             <AppBrand />
@@ -50,8 +51,13 @@ function SiteAppShell({ children }: SiteAppShellProps) {
               <Menu aria-hidden="true" />
               <span className="sr-only">导航</span>
             </Button>
-            <ThemeSwitcher className="ml-auto" />
-            <AccountMenu className="ml-0" showAdminEntry />
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+              <QuickNavigation scope="site" />
+              <ThemeSwitcher />
+              <div className="sm:border-border-soft sm:border-l sm:pl-2">
+                <AccountMenu className="ml-0" showAdminEntry />
+              </div>
+            </div>
           </div>
         </div>
       </header>

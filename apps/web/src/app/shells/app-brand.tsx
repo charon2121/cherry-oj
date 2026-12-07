@@ -34,7 +34,12 @@ function AppBrand({ className, destination = 'site', iconOnly = false }: AppBran
 
   if (destination === 'admin') {
     return (
-      <Link to="/admin" className={classes} aria-label="Cherry OJ 管理中心">
+      <Link
+        to="/admin"
+        activeOptions={{ exact: true }}
+        className={classes}
+        aria-label="Cherry OJ 管理中心"
+      >
         <BrandName iconOnly={iconOnly} plainMark />
       </Link>
     );

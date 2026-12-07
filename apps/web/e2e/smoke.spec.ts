@@ -226,9 +226,7 @@ test('keeps empty login submission in native validation without sending credenti
   expect(loginCalls).toBe(0);
 });
 
-test('renders the empty admin dashboard inside the admin shell at both routes', async ({
-  page,
-}) => {
+test('renders judge-node status inside the admin shell at both routes', async ({ page }) => {
   const admin = account({ username: 'root-admin', role: 'ADMIN' });
   const requestedApiPaths: string[] = [];
   page.on('request', (request) => {
@@ -236,13 +234,16 @@ test('renders the empty admin dashboard inside the admin shell at both routes', 
     if (url.pathname.startsWith('/api/')) requestedApiPaths.push(url.pathname);
   });
   await mockSession(page, () => ({ authenticated: true, user: admin }));
+  await page.route('**/api/admin/judging/judge-nodes', (route) => apiSuccess(route, { items: [] }));
 
   for (const path of ['/admin', '/admin/dashborad']) {
     await page.goto(path);
     await expect(page).toHaveURL(path);
     await expect(page.getByRole('link', { name: '总览' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('navigation', { name: '管理侧栏导航' })).toBeVisible();
-    await expect(page.locator('#admin-main')).toBeEmpty();
+    const main = page.locator('#admin-main');
+    await expect(main.getByRole('heading', { name: '判题节点' })).toBeVisible();
+    await expect(main.getByText('还没有登记的判题节点')).toBeVisible();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
     const headerLinkDecorations = await page
       .locator('header a')
@@ -300,7 +301,9 @@ test('renders the empty admin dashboard inside the admin shell at both routes', 
   await expect(page.getByRole('menuitem', { name: '返回用户端' })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  expect(new Set(requestedApiPaths)).toEqual(new Set(['/api/auth/session']));
+  expect(new Set(requestedApiPaths)).toEqual(
+    new Set(['/api/auth/session', '/api/admin/judging/judge-nodes']),
+  );
 });
 
 test('keeps the desktop admin sidebar fixed and scrolls only the main content', async ({
@@ -462,41 +465,78 @@ test('recovers from rate limiting, prevents duplicate login, and keeps secrets o
   await expect(page.locator('body')).not.toContainText('server-must-never-send-this');
 });
 
-test('routes a first-login account to password change and logs out every session after success', async ({
+test('returns a first-login user to their task after retrying password change', async ({
   page,
 }) => {
   let session: Session = { authenticated: false };
+  let passwordChanged = false;
+  const task = '/problems?difficulty=EASY&sort=UPDATED_DESC&size=20#problem-set';
   await mockSession(page, () => session);
   await mockCsrf(page);
   await page.route('**/api/auth/login', async (route) => {
-    session = { authenticated: true, user: account({ passwordChangeRequired: true }) };
+    expect(await route.request().postDataJSON()).toEqual({
+      username: 'alice',
+      password: passwordChanged ? 'A-New-Password-42!' : temporaryPassword,
+    });
+    session = {
+      authenticated: true,
+      user: account({ passwordChangeRequired: !passwordChanged }),
+    };
     await apiSuccess(route, session);
   });
   await page.route('**/api/auth/password/change', async (route) => {
     expect(route.request().headers()['x-csrf-token']).toBe(csrfToken);
-    expect(await route.request().postDataJSON()).toEqual({
+    const request = (await route.request().postDataJSON()) as object;
+    if ('currentPassword' in request && request.currentPassword === 'wrong-password') {
+      await apiProblem(route, 401, 'AUTHENTICATION_FAILED', '认证失败');
+      return;
+    }
+    expect(request).toEqual({
       currentPassword: temporaryPassword,
       newPassword: 'A-New-Password-42!',
     });
+    passwordChanged = true;
     session = { authenticated: false };
     await route.fulfill({ status: 204, headers: { 'X-Request-Id': requestId } });
   });
 
-  await page.goto('/login');
+  await page.goto(task);
+  await page.getByRole('link', { name: '登录' }).click();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/login' && url.searchParams.get('returnTo') === task,
+  );
   await page.getByLabel('用户名').fill('alice');
   await page.getByLabel('密码', { exact: true }).fill(temporaryPassword);
   await page.getByRole('button', { name: '登录' }).click();
-  await expect(page).toHaveURL('/account/password');
+  const passwordForm = (url: URL) =>
+    url.pathname === '/account/password' && url.searchParams.get('returnTo') === task;
+  await expect(page).toHaveURL(passwordForm);
 
-  await page.getByLabel('当前密码').fill(temporaryPassword);
-  await page.getByLabel('新密码（至少 12 位）').fill('A-New-Password-42!');
+  const currentPassword = page.getByLabel('当前密码');
+  const newPassword = page.getByLabel('新密码（至少 12 位）');
+  const submit = page.getByRole('button', { name: '修改密码并退出' });
+  await currentPassword.fill('wrong-password');
+  await newPassword.fill('A-New-Password-42!');
   await page.getByLabel('确认新密码').fill('different-password');
   await expect(page.getByText('两次输入的新密码不一致。')).toBeVisible();
   await page.getByLabel('确认新密码').fill('A-New-Password-42!');
-  await page.getByRole('button', { name: '修改密码并退出' }).click();
+  await submit.click();
+  await expect(page.getByText('当前密码验证失败，请重新输入。')).toBeVisible();
+  await expect(currentPassword).toBeFocused();
+  await expect(currentPassword).toBeEmpty();
+  await expect(newPassword).toHaveValue('A-New-Password-42!');
+  await expect(page).toHaveURL(passwordForm);
 
-  await expect(page).toHaveURL('/login?returnTo=%2F');
+  await currentPassword.fill(temporaryPassword);
+  await submit.click();
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/login' && url.searchParams.get('returnTo') === task,
+  );
   await expect(page.getByRole('heading', { name: '登录 Cherry OJ' })).toBeVisible();
+  await page.getByLabel('用户名').fill('alice');
+  await page.getByLabel('密码', { exact: true }).fill('A-New-Password-42!');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page).toHaveURL(task);
 });
 
 test('lets an admin manage users and reveals a temporary password only once', async ({ page }) => {
@@ -525,7 +565,12 @@ test('lets an admin manage users and reveals a temporary password only once', as
   );
   await page.route('**/api/admin/users', async (route) => {
     expect(route.request().headers()['x-csrf-token']).toBe(csrfToken);
-    expect(await route.request().postDataJSON()).toEqual({ username: 'new-user' });
+    const input = (await route.request().postDataJSON()) as { username: string };
+    if (input.username === 'disabled-user') {
+      await apiProblem(route, 409, 'USERNAME_ALREADY_EXISTS', '用户名已经存在');
+      return;
+    }
+    expect(input).toEqual({ username: 'new-user' });
     await apiSuccess(
       route,
       { user: account({ username: 'new-user' }), temporaryPassword },
@@ -558,6 +603,7 @@ test('lets an admin manage users and reveals a temporary password only once', as
   );
   await page.getByRole('button', { name: '关闭管理导航' }).click();
   await expect(navigationTrigger).toBeFocused();
+  await expect(page.getByRole('button', { name: 'root-admin 的更多操作' })).toHaveCount(0);
 
   const disabledRowActions = page.getByRole('button', { name: 'disabled-user 的更多操作' });
   await disabledRowActions.click();
@@ -580,8 +626,18 @@ test('lets an admin manage users and reveals a temporary password only once', as
   await page.getByRole('button', { name: '我已保存，关闭' }).click();
 
   await page.getByRole('button', { name: '新建账号' }).click();
-  await page.getByRole('dialog', { name: '新建账号' }).getByLabel('用户名').fill('new-user');
-  await page.getByRole('button', { name: '创建账号' }).click();
+  const createDialog = page.getByRole('dialog', { name: '新建账号' });
+  const username = createDialog.getByLabel('用户名');
+  const createAccount = createDialog.getByRole('button', { name: '创建账号' });
+  await username.fill('disabled-user');
+  await createAccount.click();
+  await expect(createDialog.getByRole('alert')).toHaveText('该用户名已存在。');
+  await expect(username).toBeFocused();
+  await expect(username).toHaveValue('disabled-user');
+  await expect(username).toHaveAttribute('aria-invalid', 'true');
+  await username.fill('new-user');
+  await expect(createDialog.getByRole('alert')).toHaveCount(0);
+  await createAccount.click();
   const dialog = page.getByRole('dialog', { name: '一次性临时密码' });
   await expect(dialog).toContainText(temporaryPassword);
   await dialog.getByRole('button', { name: '我已保存，关闭' }).click();

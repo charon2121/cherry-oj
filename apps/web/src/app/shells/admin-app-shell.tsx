@@ -13,6 +13,7 @@ import { AccountMenu } from './account-menu';
 import { AdminBreadcrumbs } from './admin-breadcrumbs';
 import { AdminNavigation } from './admin-navigation';
 import { AppBrand } from './app-brand';
+import { QuickNavigation } from './quick-navigation';
 import { ThemeSwitcher } from './theme-switcher';
 
 const sidebarPreferenceKey = 'cherry-oj.admin-sidebar-collapsed';
@@ -23,6 +24,25 @@ function readSidebarPreference() {
   } catch {
     return false;
   }
+}
+
+function AdminSidebarFooter({ collapsed = false }: Readonly<{ collapsed?: boolean }>) {
+  return (
+    <div
+      className={cn(
+        'border-border-soft mx-3 flex shrink-0 items-center gap-1 border-t py-2.5',
+        collapsed && 'flex-col gap-1.5',
+      )}
+    >
+      <AccountMenu
+        className={cn(!collapsed && 'flex-1')}
+        compact={collapsed}
+        showSiteEntry
+        trigger="sidebar-footer"
+      />
+      <ThemeSwitcher className="rounded-field size-9 shrink-0" />
+    </div>
+  );
 }
 
 function AdminAppShell() {
@@ -60,44 +80,30 @@ function AdminAppShell() {
         <Sidebar
           id="admin-desktop-sidebar"
           aria-label="管理导航"
-          className="bg-panel border-border md:rounded-l-card hidden w-full min-w-0 md:flex md:border"
+          className="bg-panel border-border hidden w-full min-w-0 md:flex"
         >
-          <div className="h-header flex shrink-0 items-center px-3">
+          <div className="h-header border-border-soft flex shrink-0 items-center border-b px-3">
             <AppBrand
               iconOnly={sidebarCollapsed}
               destination="admin"
               className={cn(
-                'rounded-field hover:bg-surface-hover w-full px-2.5 py-1.5 [&_img]:size-6',
+                'rounded-field hover:bg-surface-translucent min-h-9 w-full px-2.5 [&_img]:size-6',
                 sidebarCollapsed && 'justify-center px-0',
               )}
             />
           </div>
-          <nav aria-label="管理侧栏导航" className="contents">
+          <nav aria-label="管理侧栏导航" className="flex min-h-0 flex-1 flex-col">
             <AdminNavigation collapsed={sidebarCollapsed} />
           </nav>
-          <div
-            className={cn(
-              'mt-auto flex shrink-0 items-center gap-0.5 px-3 py-2',
-              sidebarCollapsed && 'flex-col gap-1.5',
-            )}
-          >
-            <AccountMenu
-              className={cn(!sidebarCollapsed && 'flex-1')}
-              compact={sidebarCollapsed}
-              showSiteEntry
-              trigger="sidebar-footer"
-            />
-            <ThemeSwitcher className="rounded-field size-9 shrink-0" />
-          </div>
+          <AdminSidebarFooter collapsed={sidebarCollapsed} />
         </Sidebar>
 
-        <div className="bg-surface-subtle border-border md:rounded-r-card grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-header)_minmax(0,1fr)] md:overflow-hidden md:border-y md:border-r">
+        <div className="bg-surface-subtle grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[var(--layout-header)_minmax(0,1fr)] md:overflow-hidden">
           <header className="border-border-soft bg-panel sticky top-0 z-40 border-b">
             <Container className="h-full max-w-none">
               <div className="flex h-full min-w-0 flex-nowrap items-center gap-2">
                 <IconButton
                   type="button"
-                  variant="secondary"
                   size="lg"
                   shape="square"
                   className="shrink-0 md:hidden"
@@ -122,7 +128,10 @@ function AdminAppShell() {
                   <SidebarToggleIcon aria-hidden="true" />
                 </IconButton>
                 <AdminBreadcrumbs className="min-w-0 max-md:hidden" />
-                <HeaderActionsTarget className="ml-auto flex min-w-0 items-center gap-2" />
+                <div className="ml-auto flex min-w-0 items-center gap-1 md:gap-2">
+                  <HeaderActionsTarget className="flex min-w-0 items-center gap-2" />
+                  <QuickNavigation scope="admin" />
+                </div>
                 <div className="flex items-center gap-1 md:hidden">
                   <ThemeSwitcher />
                   <AccountMenu className="ml-0" showSiteEntry />
@@ -141,7 +150,7 @@ function AdminAppShell() {
 
         <Sheet open={navigationOpen} onOpenChange={setNavigationOpen}>
           <SheetContent aria-labelledby="admin-navigation-title" closeLabel="关闭管理导航">
-            <SheetHeader>
+            <SheetHeader className="border-border-soft border-b pr-12">
               <SheetTitle id="admin-navigation-title">管理导航</SheetTitle>
             </SheetHeader>
             <nav
@@ -151,6 +160,7 @@ function AdminAppShell() {
             >
               <AdminNavigation onNavigate={() => setNavigationOpen(false)} />
             </nav>
+            <AdminSidebarFooter />
           </SheetContent>
         </Sheet>
       </div>

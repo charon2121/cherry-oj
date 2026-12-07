@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
 import {
@@ -36,12 +36,12 @@ if (
   throw new Error('The design-system browser matrix requires dark and light themes.');
 }
 
-async function apiSuccess(route: Route, data: object) {
+async function apiSuccess(route: Route, data: object, metadata: object = {}) {
   await route.fulfill({
     status: 200,
     contentType: 'application/json',
     headers: { 'X-Request-Id': 'req_design_system_e2e' },
-    body: JSON.stringify({ data, meta: { requestId: 'req_design_system_e2e' } }),
+    body: JSON.stringify({ data, meta: { requestId: 'req_design_system_e2e', ...metadata } }),
   });
 }
 
@@ -223,7 +223,12 @@ test('the global theme switcher persists its choice and synchronizes another tab
   await page.keyboard.press('Enter');
 
   await expectTheme(page, alternateTheme.id);
-  await expect(page.getByRole('status')).toHaveText(`已切换到 ${alternateTheme.label}`);
+  await expect(
+    page
+      .locator('header')
+      .getByRole('status')
+      .filter({ hasText: /^已切换到/ }),
+  ).toHaveText(`已切换到 ${alternateTheme.label}`);
   await expect
     .poll(() =>
       page.evaluate((storageKey) => window.localStorage.getItem(storageKey), themeStorageKey),
@@ -271,9 +276,12 @@ test('the theme switcher still applies a choice when preference storage rejects 
   await page.getByRole('button', { name: `切换到 ${alternateTheme.label}` }).click();
 
   await expectTheme(page, alternateTheme.id);
-  await expect(page.getByRole('status')).toHaveText(
-    `已切换到 ${alternateTheme.label}，但浏览器未能记住选择`,
-  );
+  await expect(
+    page
+      .locator('header')
+      .getByRole('status')
+      .filter({ hasText: /^已切换到/ }),
+  ).toHaveText(`已切换到 ${alternateTheme.label}，但浏览器未能记住选择`);
 });
 
 test('reduced motion collapses design-system durations without changing theme', async ({
@@ -406,15 +414,94 @@ test('disabled button colors win when a control is also pressed', async ({ page 
   for (const { idle, pressed } of snapshots) expect(pressed).toEqual(idle);
 });
 
+async function expectPublicHeader(page: Page) {
+  const header = page.getByRole('banner');
+  await expect(header).toHaveCSS('border-bottom-width', /^(0\.5|1)px$/);
+  const colors = await header.evaluate((element) => {
+    const reference = document.createElement('span');
+    reference.style.cssText =
+      'position:absolute;background-color:var(--ds-panel);border-bottom-color:var(--ds-border)';
+    element.append(reference);
+    try {
+      const headerStyles = getComputedStyle(element);
+      const expectedStyles = getComputedStyle(reference);
+      return {
+        background: headerStyles.backgroundColor,
+        border: headerStyles.borderBottomColor,
+        panel: expectedStyles.backgroundColor,
+        separator: expectedStyles.borderBottomColor,
+      };
+    } finally {
+      reference.remove();
+    }
+  });
+  expect(colors.background).toBe(colors.panel);
+  expect(colors.border).toBe(colors.separator);
+}
+
+async function expectCurrentCatalogLink(page: Page, mode: 'desktop' | 'mobile') {
+  const nav = page.getByRole('navigation', {
+    name: mode === 'mobile' ? '移动主导航' : '主导航',
+    exact: true,
+  });
+  const current = nav.getByRole('link', { name: '题库', exact: true });
+  const home = nav.getByRole('link', { name: '首页', exact: true });
+  await expect(current).toHaveAttribute('aria-current', 'page');
+  await expect(home).not.toHaveAttribute('aria-current', 'page');
+  const inactive = await home.evaluate((element) => ({
+    background: getComputedStyle(element).backgroundColor,
+    marker: getComputedStyle(element, '::after').display,
+  }));
+  await expect(current).toHaveCSS('background-color', inactive.background);
+  expect(inactive.marker).toBe('none');
+  const marker = await current.evaluate(
+    (element, side) => {
+      const linkStyles = getComputedStyle(element);
+      const markerStyles = getComputedStyle(element, '::after');
+      return {
+        content: markerStyles.content,
+        display: markerStyles.display,
+        width: markerStyles.getPropertyValue(`border-${side}-width`),
+        style: markerStyles.getPropertyValue(`border-${side}-style`),
+        border: markerStyles.getPropertyValue(`border-${side}-color`),
+        foreground: linkStyles.color,
+      };
+    },
+    mode === 'mobile' ? 'left' : 'bottom',
+  );
+  expect(marker.content).not.toMatch(/^(none|normal)$/);
+  expect(marker.display).not.toBe('none');
+  expect(marker.width).toBe('2px');
+  expect(marker.style).toBe('solid');
+  expect(marker.border).toBe(marker.foreground);
+
+  await current.press('Shift+Tab');
+  await expect(home).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(current).toBeFocused();
+  await expect(current).toHaveCSS('outline-style', 'solid');
+  await expect(current).toHaveCSS('outline-width', '1px');
+}
+
 for (const theme of themeRegistry) {
   test(`${theme.label} keeps the 320px shell and login usable`, async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 720 });
+    await page.setViewportSize({ width: 1280, height: 720 });
     await installPreferenceAndFirstFrameProbe(page, { value: theme.id });
     await mockAnonymousShell(page);
+    await page.route('**/api/problems?**', (route) =>
+      apiSuccess(
+        route,
+        { items: [] },
+        { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+      ),
+    );
 
-    await page.goto('/');
-
+    await page.goto('/problems?sort=TITLE_ASC&size=40');
     await expectTheme(page, theme.id);
+    await expectPublicHeader(page);
+    await expectCurrentCatalogLink(page, 'desktop');
+
+    await page.setViewportSize({ width: 320, height: 720 });
     const navigationTrigger = page.getByRole('button', { name: '打开主导航' });
     await expect(
       page.getByRole('button', {
@@ -422,12 +509,14 @@ for (const theme of themeRegistry) {
       }),
     ).toBeVisible();
     await expect(navigationTrigger).toBeVisible();
-    await navigationTrigger.click();
-    await expect(page.getByRole('navigation', { name: '移动主导航' })).toBeVisible();
-    await page.getByRole('button', { name: '关闭主导航' }).click();
+    await navigationTrigger.press('Enter');
+    await expectCurrentCatalogLink(page, 'mobile');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('navigation', { name: '移动主导航' })).toBeHidden();
+    await expect(navigationTrigger).toBeFocused();
     await expect(page.locator('main')).toBeInViewport();
     await expect(page.getByRole('contentinfo')).toHaveCount(0);
-    await expect(page.locator('header')).toHaveCSS('border-bottom-width', /^(0\.5|1)px$/);
+    await expectPublicHeader(page);
 
     await page.goto('/login');
     await expectTheme(page, theme.id);
@@ -441,11 +530,88 @@ for (const theme of themeRegistry) {
   });
 }
 
+async function expectAdminNavigationGroups(navigation: Locator) {
+  const workspace = navigation.getByRole('group', { name: '工作台', exact: true });
+  const platform = navigation.getByRole('group', { name: '平台配置', exact: true });
+  for (const name of ['总览', '题目']) {
+    await expect(workspace.getByRole('link', { name, exact: true })).toBeVisible();
+  }
+  for (const name of ['语言', '账号']) {
+    await expect(platform.getByRole('link', { name, exact: true })).toBeVisible();
+  }
+}
+
+async function expectNeutralAdminCurrentLink(link: Locator) {
+  await expect(link).toHaveAttribute('aria-current', 'page');
+  const appearance = await link.evaluate((element) => {
+    const reference = document.createElement('span');
+    reference.style.cssText =
+      'position:absolute;background-color:var(--ds-surface);color:var(--ds-fg)';
+    element.append(reference);
+    try {
+      const linkStyles = getComputedStyle(element);
+      const marker = getComputedStyle(element, '::after');
+      const icon = element.querySelector('svg');
+      const expected = getComputedStyle(reference);
+      return {
+        background: linkStyles.backgroundColor,
+        surface: expected.backgroundColor,
+        foreground: expected.color,
+        text: linkStyles.color,
+        icon: icon ? getComputedStyle(icon).color : undefined,
+        markerColor: marker.borderLeftColor,
+        markerStyle: marker.borderLeftStyle,
+        markerWidth: marker.borderLeftWidth,
+        markerDisplay: marker.display,
+      };
+    } finally {
+      reference.remove();
+    }
+  });
+  expect(appearance.background).toBe(appearance.surface);
+  expect(appearance.text).toBe(appearance.foreground);
+  expect(appearance.icon).toBe(appearance.foreground);
+  expect(appearance.markerDisplay).not.toBe('none');
+  expect(appearance.markerColor).toBe(appearance.foreground);
+  expect(appearance.markerStyle).toBe('solid');
+  expect(appearance.markerWidth).toBe('2px');
+}
+
+async function expectAdminFooter(surface: Locator, navigation: Locator, nextTheme: string) {
+  const account = surface.getByRole('button', { name: '账号菜单，root-admin', exact: true });
+  const themeSwitch = surface.getByRole('button', { name: `切换到 ${nextTheme}`, exact: true });
+  const lastLink = navigation.getByRole('link', { name: '账号', exact: true });
+  for (const action of [account, themeSwitch]) {
+    await expect(action).toBeInViewport();
+    await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
+  const [surfaceRect, linkRect, accountRect, themeRect] = await Promise.all([
+    surface.boundingBox(),
+    lastLink.boundingBox(),
+    account.boundingBox(),
+    themeSwitch.boundingBox(),
+  ]);
+  if (!surfaceRect || !linkRect || !accountRect || !themeRect)
+    throw new Error('The navigation and footer actions must have a visible layout.');
+  const footerTop = Math.min(accountRect.y, themeRect.y);
+  const footerBottom = Math.max(accountRect.y + accountRect.height, themeRect.y + themeRect.height);
+  expect(footerTop - (linkRect.y + linkRect.height)).toBeGreaterThan(
+    surfaceRect.y + surfaceRect.height - footerBottom,
+  );
+}
+
 test('the admin sidebar remembers its collapsed state and keeps actions usable', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await mockAdminShell(page);
+  await page.route('**/api/admin/users?page=1&size=20', (route) =>
+    apiSuccess(
+      route,
+      { items: [] },
+      { pagination: { kind: 'page', page: 1, size: 20, totalElements: 0, totalPages: 0 } },
+    ),
+  );
   await page.goto('/admin');
 
   const sidebar = page.getByRole('complementary', { name: '管理导航' });
@@ -456,6 +622,9 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
 
   await expect(sidebar).toHaveCSS('width', '240px');
   await expect(overview.getByText('总览')).toBeVisible();
+  await expectAdminNavigationGroups(navigation);
+  await expectNeutralAdminCurrentLink(overview);
+  await expectAdminFooter(sidebar, navigation, alternateTheme.label);
   await expect(collapse).toHaveAttribute('aria-expanded', 'true');
   await collapse.press('Enter');
 
@@ -463,9 +632,15 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect(sidebar).toHaveCSS('width', '64px');
   await expect(overview.getByText('总览')).toHaveCount(0);
-  await expect(overview).toHaveAttribute('aria-current', 'page');
+  await expectNeutralAdminCurrentLink(overview);
+  await expectAdminFooter(sidebar, navigation, alternateTheme.label);
+  await overview.focus();
   for (const name of ['题目', '语言', '账号']) {
-    await expect(navigation.getByRole('link', { name })).toBeVisible();
+    await page.keyboard.press('Tab');
+    const link = navigation.getByRole('link', { name, exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).toBeFocused();
+    await expect(link).toHaveCSS('outline-width', '1px');
   }
 
   await sidebar.getByRole('button', { name: /账号菜单，root-admin/ }).click();
@@ -477,14 +652,40 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
   await page.reload();
   await expect(expand).toHaveAttribute('aria-expanded', 'false');
   await expect(sidebar).toHaveCSS('width', '64px');
+  await expectNeutralAdminCurrentLink(overview);
 
   await page.setViewportSize({ width: 320, height: 720 });
   await expect(expand).toBeHidden();
-  await page.getByRole('button', { name: '打开管理导航' }).click();
-  const mobileNavigation = page.getByRole('navigation', { name: '移动管理导航' });
+  const mobileTrigger = page.getByRole('button', { name: '打开管理导航', exact: true });
+  await page.mouse.move(319, 0);
+  await mobileTrigger.press('Enter');
+  const mobileDrawer = page.getByRole('dialog', { name: '管理导航', exact: true });
+  const mobileNavigation = mobileDrawer.getByRole('navigation', { name: '移动管理导航' });
   const mobileOverview = mobileNavigation.getByRole('link', { name: '总览' });
   await expect(mobileOverview.getByText('总览')).toBeVisible();
+  await expectAdminNavigationGroups(mobileNavigation);
+  await expectNeutralAdminCurrentLink(mobileOverview);
+  await expectAdminFooter(mobileDrawer, mobileNavigation, defaultTheme.label);
+  await page.keyboard.press('Escape');
+  await expect(mobileDrawer).toBeHidden();
+  await expect(mobileTrigger).toBeFocused();
+  await mobileTrigger.press('Enter');
   await mobileOverview.click();
+  await expect(mobileNavigation).toBeHidden();
+
+  await mobileTrigger.press('Enter');
+  const mobileUsers = mobileNavigation.getByRole('link', { name: '账号', exact: true });
+  await mobileUsers.press('Enter');
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/admin/users' && url.searchParams.get('page') === '1',
+  );
+  await expect(page.getByRole('heading', { level: 1, name: '账号', exact: true })).toBeVisible();
+  await expect(mobileNavigation).toBeHidden();
+  await mobileTrigger.press('Enter');
+  await expect(mobileUsers).toHaveAttribute('aria-current', 'page');
+  await expect(mobileOverview).not.toHaveAttribute('aria-current', 'page');
+  await expect(mobileNavigation.locator('[aria-current="page"]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await expect(mobileNavigation).toBeHidden();
 
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -505,7 +706,9 @@ test('the 320px admin header keeps navigation, theme, and account actions usable
     return window.innerHeight - main.getBoundingClientRect().bottom;
   });
   expect(Math.abs(canvasGap)).toBeLessThanOrEqual(1);
-  await expect(page.getByRole('button', { name: '打开管理导航' })).toBeVisible();
+  const navigationTrigger = page.getByRole('button', { name: '打开管理导航' });
+  await expect(navigationTrigger).toBeVisible();
+  await expect(navigationTrigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByRole('link', { name: 'Cherry OJ 管理中心' })).toBeVisible();
   await expect(page.locator('header').getByRole('link', { name: /用户端/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: `切换到 ${alternateTheme.label}` })).toBeVisible();
