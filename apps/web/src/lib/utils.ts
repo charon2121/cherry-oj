@@ -4,8 +4,7 @@ import { extendTailwindMerge } from 'tailwind-merge';
 // tailwind-merge 只认识 Tailwind 自带的刻度名。设计系统在 adapter 里注册的自定义键
 // （text-cap、text-fg-2、font-body、leading-h2 …）对它是未知词，它会按前缀猜分组，
 // 把 `text-cap`（字号）和 `text-fg-2`（颜色）当成同一组互相覆盖——结果是后写的赢，
-// 字号被静默丢弃。改写前用的是 `text-[length:var(…)]` 与 `text-[var(…)]`，
-// 带 length: 前缀，它能区分，所以此前没有暴露。
+// 字号被静默丢弃。旧的任意值写法给字号标了 length 类型，因此能正确分组。
 //
 // 这里把设计系统的自定义键逐组登记回去。新增 alias 时必须同步登记，否则同样会静默失效。
 const twMerge = extendTailwindMerge({

@@ -1,16 +1,23 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import { RotateCcw, SlidersHorizontal, Tag } from 'lucide-react';
-import { useState } from 'react';
+import { Link, useLocation } from '@tanstack/react-router';
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataList, dataListRowLinkClasses } from '@/components/ui/data-list';
+import { ListPageTemplate } from '@/components/ui/page-templates';
 import { Pill } from '@/components/ui/pill';
 import { SearchInput } from '@/components/ui/search-input';
 import { SelectField } from '@/components/ui/select';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Heading, Text } from '@/components/ui/typography';
 import type { ProblemSummary } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
@@ -18,162 +25,257 @@ import { cn } from '@/lib/utils';
 
 import { listProblems, problemKeys, type ProblemSearch } from '../api/problems-api';
 import { codeModeLabels } from '../lib/code-mode';
-import { DifficultyBadge, DifficultyIcon, difficultyLabel } from './difficulty-icon';
+import {
+  defaultProblemCatalogSearch,
+  problemCatalogRowAnchor,
+} from '../lib/problem-catalog-search';
+import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
+import { ProblemResultKeyboardHint, problemResultKeyboardProps } from './problem-result-keyboard';
 
-type Props = {
+type ProblemListPageProps = {
   search: ProblemSearch;
   navigate: (search: ProblemSearch) => void;
 };
 
-const difficultyIconTint: Record<string, string> = {
-  EASY: 'bg-success-soft',
-  MEDIUM: 'bg-warning-soft',
-  HARD: 'bg-danger-soft',
-  UNRATED: 'bg-surface',
+const difficultyTone: Record<ProblemSummary['difficulty'], string> = {
+  EASY: 'bg-success-soft text-success',
+  MEDIUM: 'bg-warning-soft text-warning',
+  HARD: 'bg-danger-soft text-danger',
+  UNRATED: 'bg-surface text-fg-muted',
 };
+const difficulties = [undefined, 'EASY', 'MEDIUM', 'HARD', 'UNRATED'] as const;
+const catalogMetadataColumns =
+  'grid w-84 shrink-0 grid-cols-[4.5rem_5rem_minmax(0,1fr)_1rem] items-center gap-x-3';
 
-const difficultyBarColor: Record<'EASY' | 'MEDIUM' | 'HARD', string> = {
-  EASY: 'bg-success',
-  MEDIUM: 'bg-warning',
-  HARD: 'bg-danger',
-};
+function useFilterDraft(applied: string) {
+  const [draft, setDraft] = useState<{ applied: string; value: string; keepFor?: string }>({
+    applied,
+    value: applied,
+  });
+  if (draft.applied !== applied) {
+    setDraft({
+      applied,
+      value: draft.keepFor === applied ? draft.value : applied,
+    });
+  }
+  return {
+    value: draft.value,
+    setValue: (value: string) => setDraft({ applied, value }),
+    keepDraftWhenAppliedChangesTo: (next: string) => {
+      if (draft.value !== applied) setDraft({ ...draft, keepFor: next });
+    },
+  };
+}
 
-const difficultyBadgeTone: Record<'EASY' | 'MEDIUM' | 'HARD', 'success' | 'warning' | 'danger'> = {
-  EASY: 'success',
-  MEDIUM: 'warning',
-  HARD: 'danger',
-};
+function parseTags(value: string) {
+  return [
+    ...new Set(
+      value
+        .split(/[,，]/u)
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 10);
+}
 
-export function ProblemListPage({ search, navigate }: Props) {
-  const [keyword, setKeyword] = useState(search.q ?? '');
-  const [tagText, setTagText] = useState(search.tag?.join(', ') ?? '');
+export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
+  const appliedTags = search.tag ?? [];
+  const appliedTagText = appliedTags.join(', ');
+  const keyword = useFilterDraft(search.q ?? '');
+  const tagText = useFilterDraft(appliedTagText);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  const moreFiltersId = useId();
+  const moreFiltersStatusId = useId();
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const returnRow = useRef<HTMLAnchorElement>(null);
+  const restoredAnchor = useRef('');
+  const rowAnchor = useLocation({ select: (location) => location.hash });
+
   const result = useQuery({
     queryKey: problemKeys.publicList(search),
     queryFn: ({ signal }) => listProblems(search, signal),
     placeholderData: keepPreviousData,
   });
-  const items = result.data?.items ?? [];
-  const filtered = Boolean(
-    search.q || search.difficulty || search.codeMode || search.language || search.tag?.length,
-  );
-  // 公开接口没有平台语言列表：筛选项取本批题目开放的语言，再补上当前选中的那项，前端不写死语言名单。
+  const isLoading = result.isPending || result.isPlaceholderData;
+  const items = isLoading ? [] : (result.data?.items ?? []);
+
+  // 返回的游标可能需要重新请求，等该批次的目标行实际挂载后再交还焦点。
+  useEffect(() => {
+    if (!rowAnchor) {
+      restoredAnchor.current = '';
+      return;
+    }
+    const row = returnRow.current;
+    if (!row || restoredAnchor.current === rowAnchor) return;
+    restoredAnchor.current = rowAnchor;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }, [rowAnchor, result.data, isLoading]);
   const languageOptions = new Map<string, string>();
-  const tagCounts = new Map<string, number>();
-  const difficultyCounts = { EASY: 0, MEDIUM: 0, HARD: 0 };
-  for (const problem of items) {
-    if (
-      problem.difficulty === 'EASY' ||
-      problem.difficulty === 'MEDIUM' ||
-      problem.difficulty === 'HARD'
-    ) {
-      difficultyCounts[problem.difficulty] += 1;
-    }
-    for (const tag of problem.tags) {
-      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-    }
+  const availableTags = new Set<string>();
+  for (const problem of result.data?.items ?? []) {
     for (const language of problem.allowedLanguages) {
       languageOptions.set(language.id, language.displayName);
     }
+    for (const tag of problem.tags) {
+      availableTags.add(tag);
+    }
   }
+  // 公共接口仅返回本批配置的语言。恢复已应用的条件时始终保留该选项。
   if (search.language && !languageOptions.has(search.language)) {
     languageOptions.set(search.language, search.language);
   }
-  const popularTags = [...tagCounts.entries()]
-    .sort((left, right) => right[1] - left[1])
-    .slice(0, 10);
 
-  const applyText = () => {
-    navigate({
-      ...search,
-      q: keyword.trim() || undefined,
-      tag: tagText
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-        .slice(0, 10),
-      cursor: undefined,
-    });
-  };
+  const appliedFilters = [
+    ...(search.q ? [{ key: 'q', value: search.q, label: '关键词' }] : []),
+    ...(search.difficulty
+      ? [{ key: 'difficulty', value: difficultyLabel(search.difficulty), label: '难度' }]
+      : []),
+    ...(search.language
+      ? [
+          {
+            key: 'language',
+            value: languageOptions.get(search.language) ?? search.language,
+            label: '语言',
+          },
+        ]
+      : []),
+    ...(search.codeMode
+      ? [{ key: 'codeMode', value: codeModeLabels[search.codeMode], label: '模式' }]
+      : []),
+    ...[...new Set(appliedTags)].map((tag) => ({ key: 'tag', value: tag, label: '标签' })),
+  ];
+  const filtered = appliedFilters.length > 0;
+  const hasCatalogContext =
+    filtered ||
+    search.cursor !== undefined ||
+    search.sort !== defaultProblemCatalogSearch.sort ||
+    search.size !== defaultProblemCatalogSearch.size;
+  const draftTags = tagText.value === appliedTagText ? appliedTags : parseTags(tagText.value);
+  const hasTagDraft = draftTags.join(', ') !== appliedTagText;
+  const hasTextDraft = keyword.value.trim() !== (search.q ?? '') || hasTagDraft;
+  const moreFilterCount =
+    appliedTags.length + Number(Boolean(search.language)) + Number(Boolean(search.codeMode));
+  const moreFiltersStatus = [
+    moreFilterCount ? `已应用 ${moreFilterCount} 项` : '',
+    hasTagDraft ? '有待应用的标签' : '',
+  ]
+    .filter(Boolean)
+    .join('，');
+  const suggestedTags = [...availableTags].slice(0, 8);
+
+  const changeFilters = (patch: Partial<ProblemSearch>) =>
+    navigate({ ...search, ...patch, cursor: undefined });
 
   const clearFilters = () => {
-    setKeyword('');
-    setTagText('');
-    navigate({ sort: 'UPDATED_DESC', size: search.size });
+    keyword.setValue('');
+    tagText.setValue('');
+    changeFilters({
+      q: undefined,
+      difficulty: undefined,
+      codeMode: undefined,
+      language: undefined,
+      tag: undefined,
+    });
+    resultsHeading.current?.focus();
   };
 
-  const toggleTagFilter = (tag: string) => {
-    const active = search.tag?.includes(tag) ?? false;
-    const nextTags = active ? (search.tag ?? []).filter((item) => item !== tag) : [tag];
-    setTagText(nextTags.join(', '));
-    navigate({
-      ...search,
-      tag: nextTags.length > 0 ? nextTags : undefined,
-      cursor: undefined,
-    });
+  const applyTags = (tags: string[]) => {
+    tagText.keepDraftWhenAppliedChangesTo(tags.join(', '));
+    changeFilters({ tag: tags.length ? tags : undefined });
+  };
+
+  const removeFilter = ({ key, value }: { key: string; value: string }) => {
+    if (key === 'tag') {
+      applyTags(appliedTags.filter((tag) => tag !== value));
+    } else {
+      if (key === 'q') keyword.keepDraftWhenAppliedChangesTo('');
+      changeFilters({ [key]: undefined });
+    }
+    resultsHeading.current?.focus();
+  };
+
+  const changeBatch = (cursor: string | undefined) => {
+    navigate({ ...search, cursor });
+    resultsHeading.current?.focus();
   };
 
   const renderRow = (problem: ProblemSummary) => {
-    const firstTag = problem.tags[0];
-    const tags = problem.tags.slice(0, 2).join(' · ');
+    const anchor = problemCatalogRowAnchor(problem.slug);
+    const visibleTags = problem.tags.slice(0, 3).join(' · ');
+    const extraTags = problem.tags.length - 3;
     const languages = problem.allowedLanguages.map((language) => language.displayName).join(' / ');
-    return {
-      leading: (
-        <span
-          className={cn(
-            'rounded-item flex size-8 shrink-0 items-center justify-center',
-            difficultyIconTint[problem.difficulty] ?? 'bg-surface',
-          )}
-        >
+    const mode = codeModeLabels[problem.codeMode];
+    const difficulty = (
+      <span
+        className={cn(
+          'rounded-badge inline-flex w-fit shrink-0 items-center gap-1.5 px-2 py-1 text-xs leading-none',
+          difficultyTone[problem.difficulty],
+        )}
+      >
+        <span aria-hidden="true" className="inline-flex">
           <DifficultyIcon difficulty={problem.difficulty} />
         </span>
-      ),
+        {difficultyLabel(problem.difficulty)}
+      </span>
+    );
+    return {
       title: (
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-          <Link
-            to="/problems/$slug"
-            params={{ slug: problem.slug }}
-            search={{}}
-            className={cn(dataListRowLinkClasses, 'font-heading truncate')}
-          >
-            {problem.title}
-          </Link>
-          <span className="text-fg-meta hidden truncate font-mono text-xs sm:inline">
-            {problem.slug}
+        <span className="block min-w-0 whitespace-normal">
+          <span className="flex min-w-0 items-start justify-between gap-3">
+            <Link
+              {...problemResultKeyboardProps}
+              id={anchor}
+              ref={rowAnchor === anchor ? returnRow : undefined}
+              to="/problems/$slug"
+              params={{ slug: problem.slug }}
+              search={hasCatalogContext ? { catalog: search } : {}}
+              className={cn(
+                dataListRowLinkClasses,
+                'font-heading scroll-mt-header min-w-0 text-base leading-snug wrap-anywhere',
+              )}
+            >
+              {problem.title}
+            </Link>
+            <ChevronRight
+              className="text-fg-meta mt-0.5 size-4 shrink-0 md:hidden"
+              aria-hidden="true"
+            />
+          </span>
+          {visibleTags ? (
+            <span
+              className="text-fg-meta mt-1.5 flex min-w-0 items-center gap-2 text-xs"
+              title={problem.tags.join(' · ')}
+            >
+              <span className="min-w-0 truncate">{visibleTags}</span>
+              {extraTags > 0 ? (
+                <span className="shrink-0 tabular-nums" aria-label={`还有 ${extraTags} 个标签`}>
+                  +{extraTags}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+          <span className="text-fg-meta mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
+            {difficulty}
+            <span>{mode}</span>
+            {languages ? <span className="font-mono wrap-anywhere">{languages}</span> : null}
           </span>
         </span>
       ),
       trailing: (
-        <>
-          <DifficultyBadge difficulty={problem.difficulty} className="shrink-0" />
-          <span className="flex w-36 shrink-0 items-center gap-1.5 overflow-hidden" title={tags}>
-            {problem.tags.slice(0, 2).map((tag) => (
-              <Badge key={tag} variant="neutral" className="max-w-20 truncate whitespace-nowrap">
-                {tag}
-              </Badge>
-            ))}
+        <div className={catalogMetadataColumns}>
+          {difficulty}
+          <span className="text-fg-2 whitespace-nowrap">{mode}</span>
+          <span className="text-fg-meta truncate font-mono text-xs" title={languages}>
+            {languages || '—'}
           </span>
-          <span
-            className="text-fg-meta w-32 shrink-0 truncate text-right font-mono text-xs"
-            title={languages}
-          >
-            {languages}
-          </span>
-        </>
-      ),
-      meta: (
-        <>
-          <span>{difficultyLabel(problem.difficulty)}</span>
-          {firstTag ? (
-            <span className="max-w-24 truncate" title={firstTag}>
-              {firstTag}
-            </span>
-          ) : null}
-        </>
+          <ChevronRight className="text-fg-meta size-4 shrink-0" aria-hidden="true" />
+        </div>
       ),
     };
   };
 
-  const pageState = result.isPending ? (
+  const pageState = isLoading ? (
     <AsyncState variant="loading" size="page" title="正在加载题库…" progressLabel="正在加载题库…">
       {null}
     </AsyncState>
@@ -185,7 +287,7 @@ export function ProblemListPage({ search, navigate }: Props) {
       title={isInvalidCursor(result.error) ? '题库游标已失效' : '题库暂时无法加载'}
       action={
         isInvalidCursor(result.error) ? (
-          <Button variant="secondary" onClick={() => navigate({ ...search, cursor: undefined })}>
+          <Button variant="secondary" onClick={() => changeBatch(undefined)}>
             返回首批
           </Button>
         ) : (
@@ -205,315 +307,318 @@ export function ProblemListPage({ search, navigate }: Props) {
       variant="empty"
       size="page"
       title={filtered ? '没有符合筛选的题目' : '题库还没有公开题目'}
-      action={
-        filtered ? (
-          <Button variant="secondary" onClick={clearFilters}>
-            清除筛选
-          </Button>
-        ) : undefined
-      }
     >
-      {null}
+      {filtered ? '移除一个条件即可扩大搜索范围。' : null}
     </AsyncState>
   ) : undefined;
 
-  const summaryText =
-    result.data === undefined
-      ? '按难度、作答模式与编程语言筛选公开题目，点击进入编码工作台。'
-      : `当前展示 ${items.length} 道公开题目${result.isFetching ? ' · 正在更新…' : ''} · 支持多语言在线自测与评测`;
+  const nextCursor = result.data?.pagination.nextCursor;
+  const showNextBatch = Boolean(result.data?.pagination.hasMore && nextCursor);
 
   return (
-    <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto max-w-[74rem] min-w-0 py-6 sm:py-8">
-      {/* 顶部大留白标题头 + 右侧全胶囊模式分段切换（对应 HeroSpace 顶部 Today | This week 结构） */}
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <Heading level={1} size="2xl">
-            题库
-          </Heading>
-          <Text size="sm" tone="muted">
-            {summaryText}
-          </Text>
-        </div>
-        <Tabs
-          value={search.codeMode ?? 'ALL'}
-          onValueChange={(value) =>
-            navigate({
-              ...search,
-              codeMode: value === 'ALL' ? undefined : (String(value) as ProblemSearch['codeMode']),
-              cursor: undefined,
-            })
-          }
-        >
-          <TabsList aria-label="快捷切换作答模式">
-            <TabsTrigger value="ALL">全部模式</TabsTrigger>
-            <TabsTrigger value="CORE">{codeModeLabels.CORE}</TabsTrigger>
-            <TabsTrigger value="ACM">{codeModeLabels.ACM}</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-
-      {/* 主辅双栏布局：左侧搜索条卡片 + 公开题目大卡片，右侧难度分布与标签速览卡片 */}
-      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_19.5rem] lg:items-start">
-        <div className="min-w-0 space-y-4">
-          {/* 集成搜索与筛选卡片 */}
-          <div className="bg-panel shadow-subtle rounded-card flex min-w-0 flex-col gap-3 p-3.5 sm:p-4">
-            <form
-              className="flex min-w-0 flex-wrap items-center gap-2.5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                applyText();
-              }}
-            >
+    <ListPageTemplate
+      title="题库"
+      titleVisible
+      width="column"
+      className="[&_h1]:font-heading [&_h1]:tracking-display sm:py-10 [&_h1]:text-3xl sm:[&_h1]:text-4xl"
+      toolbar={
+        <>
+          <form
+            role="search"
+            aria-label="搜索公开题目"
+            className="mb-6 min-w-0 space-y-3 sm:mb-8"
+            onSubmit={(event) => {
+              event.preventDefault();
+              changeFilters({
+                q: keyword.value.trim() || undefined,
+                tag: draftTags.length ? draftTags : undefined,
+              });
+            }}
+          >
+            <div className="border-border bg-panel rounded-card flex min-w-0 items-center gap-1.5 border p-1.5 sm:gap-2 sm:p-2">
               <SearchInput
                 aria-label="关键词"
-                value={keyword}
+                value={keyword.value}
                 maxLength={100}
                 placeholder="搜索题目标题或标识…"
-                containerClassName="min-w-44 flex-1"
-                onChange={(event) => setKeyword(event.target.value)}
+                containerClassName="min-h-9 flex-1 bg-transparent px-2.5 hover:bg-transparent sm:min-h-10 sm:px-3.5"
+                className="sm:text-base"
+                onChange={(event) => keyword.setValue(event.target.value)}
               />
-              <SearchInput
-                aria-label="标签"
-                value={tagText}
-                maxLength={200}
-                placeholder="标签：数组, 哈希表"
-                containerClassName="w-full sm:w-52"
-                onChange={(event) => setTagText(event.target.value)}
-              />
-              <button type="submit" className="sr-only">
-                应用关键词与标签筛选
-              </button>
-            </form>
+              <Button
+                type="submit"
+                className="shrink-0 px-3.5 sm:px-5"
+                variant={hasTextDraft ? 'primary' : 'subtle'}
+              >
+                搜索
+              </Button>
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <div
+                role="group"
+                aria-label="难度筛选"
+                className="flex min-w-0 flex-wrap items-center gap-1.5"
+              >
+                {difficulties.map((difficulty) => (
+                  <Pill
+                    key={difficulty ?? 'all'}
+                    selected={search.difficulty === difficulty}
+                    className="px-2.5 focus-visible:outline-offset-[-1px] sm:px-3.5"
+                    onClick={() => {
+                      if (search.difficulty !== difficulty) changeFilters({ difficulty });
+                    }}
+                  >
+                    {difficulty ? difficultyLabel(difficulty) : '全部'}
+                  </Pill>
+                ))}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="toolbar"
+                className="max-w-full shrink-0"
+                aria-label="更多筛选"
+                aria-expanded={moreFiltersOpen}
+                aria-controls={moreFiltersId}
+                aria-describedby={moreFiltersStatus ? moreFiltersStatusId : undefined}
+                onClick={() => setMoreFiltersOpen((open) => !open)}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                更多筛选
+                {moreFilterCount ? (
+                  <span
+                    className="bg-surface-hover rounded-circle min-w-5 px-1 text-xs tabular-nums"
+                    aria-hidden="true"
+                  >
+                    {moreFilterCount}
+                  </span>
+                ) : null}
+                <ChevronDown className={cn(moreFiltersOpen && 'rotate-180')} aria-hidden="true" />
+              </Button>
+            </div>
+            <span id={moreFiltersStatusId} className="sr-only">
+              {moreFiltersStatus}
+            </span>
+            {!moreFiltersOpen && hasTagDraft ? (
+              <Text size="xs" tone="meta">
+                有待应用的标签，搜索时一并生效。
+              </Text>
+            ) : null}
+            <div id={moreFiltersId} hidden={!moreFiltersOpen}>
+              <div className="border-border-soft bg-panel rounded-card space-y-4 border p-3 sm:p-4">
+                <div className="grid min-w-0 grid-cols-2 items-start gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] md:gap-3">
+                  <SelectField
+                    label="语言"
+                    value={search.language ?? ''}
+                    onValueChange={(value) => changeFilters({ language: value || undefined })}
+                    items={[
+                      { value: '', label: '全部语言' },
+                      ...[...languageOptions].map(([value, label]) => ({ value, label })),
+                    ]}
+                    description="候选来自本批题目。"
+                  />
+                  <SelectField
+                    label="模式"
+                    value={search.codeMode ?? ''}
+                    onValueChange={(value) =>
+                      changeFilters({ codeMode: (value || undefined) as ProblemSearch['codeMode'] })
+                    }
+                    items={[
+                      { value: '', label: '全部模式' },
+                      { value: 'ACM', label: codeModeLabels.ACM },
+                      { value: 'CORE', label: codeModeLabels.CORE },
+                    ]}
+                  />
+                  <div className="col-span-2 min-w-0 md:col-span-1">
+                    <label
+                      htmlFor={`${moreFiltersId}-tags`}
+                      className="font-heading mb-1.5 block text-sm"
+                    >
+                      标签
+                    </label>
+                    <div className="flex min-w-0 gap-2">
+                      <SearchInput
+                        id={`${moreFiltersId}-tags`}
+                        value={tagText.value}
+                        maxLength={200}
+                        placeholder="用逗号分隔多个标签"
+                        containerClassName="flex-1 px-2.5"
+                        onChange={(event) => tagText.setValue(event.target.value)}
+                      />
+                      <Button
+                        type="submit"
+                        variant="secondary"
+                        className="shrink-0"
+                        disabled={!hasTextDraft}
+                      >
+                        应用
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+                {suggestedTags.length > 0 ? (
+                  <div
+                    role="group"
+                    aria-label="本批标签"
+                    className="border-border-soft flex min-w-0 flex-wrap items-center gap-1.5 border-t pt-3"
+                  >
+                    <Text as="span" size="xs" tone="meta" className="mr-1 shrink-0">
+                      本批标签
+                    </Text>
+                    {suggestedTags.map((tag) => {
+                      const selected = appliedTags.includes(tag);
+                      return (
+                        <Pill
+                          key={tag}
+                          selected={selected}
+                          className="disabled:text-fg-disabled min-h-7 px-2.5 focus-visible:outline-offset-[-1px] disabled:cursor-not-allowed"
+                          disabled={!selected && appliedTags.length >= 10}
+                          onClick={() =>
+                            applyTags(
+                              selected
+                                ? appliedTags.filter((item) => item !== tag)
+                                : [...appliedTags, tag],
+                            )
+                          }
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            {selected ? (
+                              <Check className="size-3 shrink-0" aria-hidden="true" />
+                            ) : null}
+                            <span className="min-w-0 wrap-anywhere">{tag}</span>
+                          </span>
+                        </Pill>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </form>
 
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <SelectField
-                labelPlacement="hidden"
-                label="难度"
-                value={search.difficulty ?? ''}
-                onValueChange={(value) =>
-                  navigate({
-                    ...search,
-                    difficulty: (value || undefined) as ProblemSearch['difficulty'],
-                    cursor: undefined,
-                  })
-                }
-                items={[
-                  { value: '', label: '全部难度' },
-                  { value: 'UNRATED', label: '未评级' },
-                  { value: 'EASY', label: '简单' },
-                  { value: 'MEDIUM', label: '中等' },
-                  { value: 'HARD', label: '困难' },
-                ]}
-              />
-              <SelectField
-                labelPlacement="hidden"
-                label="语言"
-                value={search.language ?? ''}
-                onValueChange={(value) =>
-                  navigate({ ...search, language: value || undefined, cursor: undefined })
-                }
-                items={[
-                  { value: '', label: '全部语言' },
-                  ...[...languageOptions].map(([value, label]) => ({ value, label })),
-                ]}
-              />
-              <SelectField
-                labelPlacement="hidden"
-                label="模式"
-                value={search.codeMode ?? ''}
-                onValueChange={(value) =>
-                  navigate({
-                    ...search,
-                    codeMode: (value || undefined) as ProblemSearch['codeMode'],
-                    cursor: undefined,
-                  })
-                }
-                items={[
-                  { value: '', label: '全部模式' },
-                  { value: 'ACM', label: codeModeLabels.ACM },
-                  { value: 'CORE', label: codeModeLabels.CORE },
-                ]}
-              />
+          <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <Heading
+                ref={resultsHeading}
+                tabIndex={-1}
+                level={2}
+                size="lg"
+                className="focus-visible:outline-ring rounded-item focus-visible:outline-1"
+              >
+                {filtered ? '搜索结果' : '公开题目'}
+              </Heading>
+              <Text role="status" size="xs" tone="meta" className="tabular-nums">
+                {!isLoading && result.data ? `本批 ${items.length} 道题` : null}
+              </Text>
+            </div>
+            <div className="ml-auto flex shrink-0 items-center gap-3">
+              {items.length > 1 ? <ProblemResultKeyboardHint className="sm:mr-1" /> : null}
               <SelectField
                 labelPlacement="hidden"
                 label="排序"
                 value={search.sort}
-                onValueChange={(value) =>
-                  navigate({ ...search, sort: value as ProblemSearch['sort'], cursor: undefined })
-                }
+                onValueChange={(value) => changeFilters({ sort: value as ProblemSearch['sort'] })}
                 items={[
                   { value: 'UPDATED_DESC', label: '最近更新' },
                   { value: 'UPDATED_ASC', label: '最早更新' },
                   { value: 'TITLE_ASC', label: '标题' },
                 ]}
               />
-              {filtered ? (
-                <Button variant="ghost" size="sm" className="ml-auto" onClick={clearFilters}>
-                  清除筛选
-                </Button>
-              ) : null}
             </div>
           </div>
-
-          {result.isError && result.data ? (
+          {filtered ? (
             <div
-              role="alert"
-              className="bg-panel rounded-card flex flex-wrap items-center gap-3 p-4"
+              role="group"
+              aria-label="已应用筛选"
+              className="mb-3 flex min-w-0 flex-wrap items-center gap-2"
             >
-              <Text size="sm" className="text-danger">
-                下一批加载失败，当前结果已保留。
-              </Text>
-              <Button size="sm" variant="secondary" onClick={() => void result.refetch()}>
-                重试当前批次
+              {appliedFilters.map(({ key, label, value }) => (
+                <Button
+                  key={`${key}-${value}`}
+                  variant="subtle"
+                  size="sm"
+                  aria-label={`移除${label}筛选 ${value}`}
+                  className="h-auto min-h-8 min-w-0"
+                  onClick={() => removeFilter({ key, value })}
+                >
+                  <span className="text-fg-meta shrink-0">{label}</span>
+                  <span className="text-foreground min-w-0 wrap-anywhere">{value}</span>
+                  <X className="size-3.5" aria-hidden="true" />
+                </Button>
+              ))}
+              <Button variant="ghost" size="sm" onClick={clearFilters}>
+                清除筛选
               </Button>
             </div>
           ) : null}
-
-          {pageState ?? (
-            <DataList
-              caption="题库"
-              groups={[
-                {
-                  key: 'public-problems',
-                  label: '公开题目',
-                  count: items.length,
-                  action: filtered ? (
-                    <button
-                      type="button"
-                      className="text-fg-meta hover:text-foreground cursor-pointer text-xs transition-colors"
-                      onClick={clearFilters}
-                    >
-                      重置条件
-                    </button>
-                  ) : (
-                    <span className="text-fg-meta text-xs">点击进入做题</span>
-                  ),
-                  rows: items,
-                },
-              ]}
-              rowKey={(problem) => problem.problemId}
-              renderRow={renderRow}
-              rowInteractive
-              align="spread"
-              aria-busy={result.isFetching || undefined}
-            />
-          )}
-
-          {result.data && (search.cursor || result.data.pagination.hasMore) ? (
-            <nav aria-label="题库分页" className="flex flex-wrap items-center gap-2 pt-1">
-              {search.cursor ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => navigate({ ...search, cursor: undefined })}
-                >
-                  返回首批
-                </Button>
-              ) : null}
-              {result.data.pagination.hasMore ? (
-                <Button
-                  variant="secondary"
-                  disabled={result.isFetching}
-                  onClick={() =>
-                    navigate({
-                      ...search,
-                      cursor: result.data?.pagination.nextCursor ?? undefined,
-                    })
-                  }
-                >
-                  下一批
-                </Button>
-              ) : null}
-            </nav>
-          ) : null}
+        </>
+      }
+      state={pageState}
+      pagination={
+        result.data && (search.cursor || showNextBatch) ? (
+          <nav aria-label="题库分页" className="flex flex-wrap items-center justify-end gap-2">
+            {search.cursor ? (
+              <Button variant="secondary" onClick={() => changeBatch(undefined)}>
+                返回首批
+              </Button>
+            ) : null}
+            {showNextBatch && nextCursor ? (
+              <Button
+                variant="secondary"
+                disabled={result.isFetching}
+                onClick={() => changeBatch(nextCursor)}
+              >
+                下一批
+                <ArrowRight aria-hidden="true" />
+              </Button>
+            ) : null}
+          </nav>
+        ) : undefined
+      }
+    >
+      {result.isError && result.data ? (
+        <div
+          role="alert"
+          className="border-border bg-panel rounded-card mb-3 flex flex-wrap items-center gap-3 border p-3"
+        >
+          <Text size="sm" className="text-danger">
+            刷新失败，已保留本批结果。
+          </Text>
+          <Button size="sm" variant="secondary" onClick={() => void result.refetch()}>
+            重试
+          </Button>
         </div>
-
-        {/* 右侧辅栏卡片：对应 HeroSpace 右侧 Meetings 卡片节奏 */}
-        <aside aria-label="题库概览" className="min-w-0 space-y-4 lg:sticky lg:top-6">
-          <section className="bg-panel shadow-subtle rounded-card space-y-3 p-4 sm:p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal aria-hidden="true" className="text-fg-meta size-4" />
-                <span className="text-foreground font-heading text-sm">按难度浏览</span>
-              </div>
-              <span className="text-fg-meta text-xs">本批统计</span>
+      ) : null}
+      <DataList
+        caption="题目列表"
+        className="[&_ul]:divide-border-soft [&_[data-slot=data-list-row]:has(:focus-visible)]:bg-surface-subtle [&_[data-slot=data-list-row]]:min-h-16 [&_[data-slot=data-list-row]]:rounded-none [&_ul]:space-y-0 [&_ul]:divide-y"
+        header={
+          <div
+            className="text-fg-meta border-border-soft hidden items-center justify-between gap-4 border-b py-2 text-xs md:flex"
+            aria-hidden="true"
+          >
+            <span className="min-w-0">题目</span>
+            <div className={catalogMetadataColumns}>
+              <span>难度</span>
+              <span>代码模式</span>
+              <span>配置语言</span>
             </div>
-
-            <div className="space-y-1">
-              {(['EASY', 'MEDIUM', 'HARD'] as const).map((level) => {
-                const selected = search.difficulty === level;
-                const count = difficultyCounts[level];
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() =>
-                      navigate({
-                        ...search,
-                        difficulty: selected ? undefined : level,
-                        cursor: undefined,
-                      })
-                    }
-                    className={cn(
-                      'hover:bg-surface-translucent focus-visible:outline-ring duration-fast rounded-item flex w-full cursor-pointer items-stretch gap-3 px-2.5 py-2.5 text-left transition-colors outline-none focus-visible:outline-1 motion-reduce:transition-none',
-                      selected && 'bg-surface-translucent-hover',
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn('w-0.5 shrink-0 rounded-full', difficultyBarColor[level])}
-                    />
-                    <span className="min-w-0 flex-1 space-y-1.5">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-foreground font-heading text-sm">
-                          {difficultyLabel(level)}
-                        </span>
-                        <span className="text-fg-meta font-mono text-xs tabular-nums">
-                          {count} 道
-                        </span>
-                      </span>
-                      <Badge dot variant={difficultyBadgeTone[level]}>
-                        {selected ? '当前筛选中' : `筛选${difficultyLabel(level)}题目`}
-                      </Badge>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {popularTags.length > 0 ? (
-            <section className="bg-panel shadow-subtle rounded-card space-y-3 p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Tag aria-hidden="true" className="text-fg-meta size-4" />
-                  <span className="text-foreground font-heading text-sm">热门标签</span>
-                </div>
-                <span className="text-fg-meta text-xs tabular-nums">{popularTags.length} 个</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {popularTags.map(([tag, count]) => (
-                  <Pill
-                    key={tag}
-                    selected={search.tag?.includes(tag) ?? false}
-                    onClick={() => toggleTagFilter(tag)}
-                  >
-                    {tag} · {count}
-                  </Pill>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </aside>
-      </div>
-    </div>
+          </div>
+        }
+        rows={items}
+        rowKey={(problem) => problem.problemId}
+        renderRow={renderRow}
+        rowInteractive
+        aria-busy={result.isFetching || undefined}
+      />
+    </ListPageTemplate>
   );
 }
 
 function problemError(error: unknown) {
   return error instanceof ApiError && error.kind === 'contract'
     ? '题库服务返回了无效数据，请稍后重试。'
-    : '网络或题库服务异常，已有内容不会被清空。';
+    : '题库暂时不可用，请检查网络连接后重试。';
 }
 
 function isInvalidCursor(error: unknown) {

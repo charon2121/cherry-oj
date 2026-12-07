@@ -90,6 +90,10 @@ test('runs every sample against its expected output; edits during execution neve
     await success(route, result);
   });
   await setup(page);
+  await customCase(page).click();
+  await expect(page.getByRole('button', { name: '运行', exact: true })).toHaveAccessibleDescription(
+    '自定义输入为空，运行将执行全部样例。',
+  );
   await page.getByRole('button', { name: '运行', exact: true }).click();
   await expect.poll(() => count).toBe(1);
   await expect(page.getByRole('button', { name: '正在运行…', exact: true })).toBeDisabled();
@@ -117,6 +121,22 @@ test('runs every sample against its expected output; edits during execution neve
   await page.emulateMedia({ forcedColors: 'none' });
   await page.setViewportSize({ width: 320, height: 720 });
   await page.getByRole('tab', { name: '代码', exact: true }).click();
+  const consoleBar = page.getByRole('tablist', { name: '测试与提交', exact: true });
+  const runButton = page.getByRole('button', { name: '运行', exact: true });
+  const submitButton = page.getByRole('button', { name: '提交', exact: true });
+  await expect(consoleBar).toBeVisible();
+  await expect(runButton).toBeVisible();
+  await expect(submitButton).toBeVisible();
+  const [tabsBox, runBox, submitBox] = await Promise.all([
+    consoleBar.boundingBox(),
+    runButton.boundingBox(),
+    submitButton.boundingBox(),
+  ]);
+  expect(tabsBox && runBox && tabsBox.x + tabsBox.width <= runBox.x).toBe(true);
+  expect(
+    tabsBox && runBox && Math.abs(tabsBox.y + tabsBox.height / 2 - runBox.y - runBox.height / 2),
+  ).toBeLessThanOrEqual(2);
+  expect(runBox && submitBox && runBox.y === submitBox.y).toBe(true);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
@@ -124,7 +144,7 @@ test('runs every sample against its expected output; edits during execution neve
   await page.reload();
   await page.getByRole('tab', { name: '代码', exact: true }).click();
   await customCase(page).click();
-  await expect(input(page)).toHaveText('');
+  await expect(input(page).locator('.cm-placeholder')).toBeVisible();
 });
 test('replace and clear require confirmation; errors show retry delay without automatic POST', async ({
   page,
@@ -188,7 +208,7 @@ test('switching accounts clears private input and discards a late result', async
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await customCase(page).click();
   await expect(input(page)).toBeVisible();
-  await expect(input(page)).toHaveText('');
+  await expect(input(page).locator('.cm-placeholder')).toBeVisible();
   release();
   await page.getByRole('tab', { name: '运行结果', exact: true }).click();
   await expect(page.getByText('尚未运行', { exact: true })).toBeVisible();
@@ -219,10 +239,52 @@ test('a wrong sample is selected first and custom input runs after the samples',
   await expect(report.getByText('WA · 答案错误', { exact: true })).toBeVisible();
   await expect(report.getByRole('textbox', { name: '实际输出', exact: true })).toContainText('4');
   await expect(report.getByRole('textbox', { name: '预期输出', exact: true })).toContainText('3');
+  await report.getByRole('button', { name: '查看测试用例', exact: true }).click();
+  await expect(page.getByRole('button', { name: '样例 1', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: '预期输出', exact: true })).toContainText('3');
+  await page.getByRole('tab', { name: '运行结果', exact: true }).click();
   await page.getByRole('button', { name: '自定义 （运行完成）', exact: true }).click();
   const own = page.getByRole('region', { name: '自定义结果', exact: true });
   await expect(own.getByRole('textbox', { name: '实际输出', exact: true })).toContainText('own');
   await expect(own.getByRole('textbox', { name: '预期输出', exact: true })).toHaveCount(0);
+  await own.getByRole('button', { name: '编辑自定义输入', exact: true }).click();
+  await expect(input(page)).toBeFocused();
+  await expect(input(page)).toContainText('5 6');
+});
+
+test('completing a run keeps the case the student opened to inspect', async ({ page }) => {
+  let finishCustom: () => void = () => {};
+  const customPending = new Promise<void>((resolve) => {
+    finishCustom = resolve;
+  });
+  await page.route('**/api/custom-runs', async (route) => {
+    const { inputText } = route.request().postDataJSON() as { inputText: string };
+    if (inputText === '5 6') await customPending;
+    const text = inputText === '1 2' ? '4\n' : '11\n';
+    await success(route, {
+      ...result,
+      stdout: { text, capturedBytes: text.length, truncated: false },
+    });
+  });
+  await setup(page);
+  await customCase(page).click();
+  await input(page).fill('5 6');
+  await page.getByRole('button', { name: '样例 1', exact: true }).click();
+  await page.getByRole('button', { name: '运行', exact: true }).click();
+
+  try {
+    const runningCustom = page.getByRole('button', { name: '自定义 （运行中）', exact: true });
+    await runningCustom.click();
+    await expect(runningCustom).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    finishCustom();
+  }
+
+  const own = page.getByRole('region', { name: '自定义结果', exact: true });
+  await expect(own.getByRole('textbox', { name: '实际输出', exact: true })).toContainText('11');
+  await expect(
+    page.getByRole('button', { name: '自定义 （运行完成）', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Ctrl+Enter runs from inside the code editor without inserting a newline', async ({

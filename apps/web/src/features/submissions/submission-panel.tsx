@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { Play, Upload } from 'lucide-react';
+import { LoaderCircle, Play, Upload } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { problemLanguage } from '@/features/languages/language';
+import { languageName, problemLanguage } from '@/features/languages/language';
 import type { ProblemDetail, SubmissionData } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
@@ -19,9 +19,15 @@ import {
 } from './submission-recovery';
 import { createSubmission, findSubmission, getSubmission } from './submissions-api';
 
+const submissionTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
 export function SubmissionPanel({
   userId,
   problem,
+  resultLanguages = problem.allowedLanguages,
   source,
   disabled,
   runControl,
@@ -31,6 +37,7 @@ export function SubmissionPanel({
 }: {
   userId: string;
   problem: ProblemDetail;
+  resultLanguages?: ProblemDetail['allowedLanguages'];
   source: string;
   disabled: boolean;
   runControl?: ReactNode;
@@ -210,7 +217,12 @@ export function SubmissionPanel({
         {notice ? <p className="break-words">{notice}</p> : null}
         {queryError && !submit.isPending ? <p className="break-words">{queryError}</p> : null}
         {!shown && (id || requestKey) && result.isFetching ? <p>正在确认提交结果…</p> : null}
-        {shown ? <SubmissionResult value={shown} /> : null}
+        {shown ? (
+          <SubmissionResult
+            value={shown}
+            language={languageName({ allowedLanguages: resultLanguages }, shown.languageId)}
+          />
+        ) : null}
       </div>
       {idle && !invalidSource ? <p className="text-fg-muted text-sm">暂无提交结果</p> : null}
       {(unknown || result.isError) && !disabled && !submit.isPending ? (
@@ -256,14 +268,21 @@ export function SubmissionPanel({
       )}
       <Button
         size="sm"
+        className="h-7 px-1.5 @md/console:px-2.5 [&_svg]:size-3.5 [&>span]:gap-1"
         disabled={submitDisabled}
         onClick={() => send()}
+        aria-label={submit.isPending ? '正在提交…' : undefined}
+        aria-busy={submit.isPending || undefined}
         aria-describedby="submission-notice"
         aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
         title={`提交（${modKey} Shift Enter）`}
       >
-        <Upload aria-hidden="true" />
-        {submit.isPending ? '正在提交…' : '提交'}
+        {submit.isPending ? (
+          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        ) : (
+          <Upload aria-hidden="true" />
+        )}
+        提交
       </Button>
     </>
   );
@@ -287,30 +306,30 @@ export function SubmissionPanel({
   );
 }
 
-export function SubmissionResult({ value }: { value: SubmissionData }) {
+export function SubmissionResult({ value, language }: { value: SubmissionData; language: string }) {
   const finished = value.status === 'DONE';
   const accepted = finished && value.verdict === 'AC';
   return (
     <section aria-label="本次提交结果" className="space-y-2">
       {/* 判定同时展示缩写与中文名称，并配形状点与有序生命周期阶段，不只靠颜色传达。 */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          aria-hidden="true"
-          className={cn(
-            'block size-2 shrink-0',
-            !finished
-              ? 'rounded-circle border-warning border bg-transparent'
-              : accepted
-                ? 'rounded-circle bg-success'
-                : 'bg-danger rounded-[2px]',
-          )}
-        />
+      <div className="bg-surface-subtle rounded-item flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
         <p
           className={cn(
-            'font-heading text-sm',
+            'font-heading flex min-w-0 items-center gap-2 text-sm',
             !finished ? 'text-fg-2' : accepted ? 'text-success' : 'text-danger',
           )}
         >
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-2 shrink-0',
+              !finished
+                ? 'rounded-circle border-warning border bg-transparent'
+                : accepted
+                  ? 'rounded-circle bg-success'
+                  : 'bg-danger rounded-[2px]',
+            )}
+          />
           {finished && value.verdict
             ? `${value.verdict} · ${verdictLabels[value.verdict]}`
             : value.status === 'JUDGING'
@@ -319,14 +338,18 @@ export function SubmissionResult({ value }: { value: SubmissionData }) {
                 : '正在判题'
               : '等待判题'}
         </p>
-        {!finished ? (
-          <span className="text-fg-meta text-xs">
-            {value.status === 'PENDING' ? '排队中 → 判题 → 完成' : '排队 → 判题中 → 完成'}
+        <div className="text-fg-meta ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
+          <span className="wrap-anywhere">{language}</span>
+          <span>
+            提交于{' '}
+            <time dateTime={value.createdAt}>
+              {submissionTimeFormat.format(new Date(value.createdAt))}
+            </time>
           </span>
-        ) : null}
+        </div>
       </div>
-      <div className="text-fg-meta flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
-        <span>#{value.id.slice(-8)}</span>
+      <div className="text-fg-meta flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
+        <span title={value.id}>#{value.id.slice(-8)}</span>
         {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
           <span>
             通过 {value.passedTestcaseCount} / {value.testcaseCount}
@@ -336,7 +359,7 @@ export function SubmissionResult({ value }: { value: SubmissionData }) {
         {value.memoryBytes !== undefined ? <span>内存 {value.memoryBytes / 1024} KiB</span> : null}
       </div>
       {value.message && (value.verdict === 'CE' || value.verdict === 'SE') ? (
-        <pre className="border-border bg-surface-subtle max-h-40 overflow-auto rounded-lg border p-3 font-mono text-xs break-words whitespace-pre-wrap">
+        <pre className="border-border bg-surface-subtle rounded-item max-h-40 overflow-auto border p-3 font-mono text-xs break-words whitespace-pre-wrap">
           {value.message}
         </pre>
       ) : null}

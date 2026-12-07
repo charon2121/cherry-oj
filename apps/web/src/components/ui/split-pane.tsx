@@ -24,6 +24,8 @@ type SplitPaneProps = Readonly<{
   storageKey?: string;
   /** `line` 为 1px 细分隔线；`island` 为岛式面板间的可拖拽沟槽。 */
   variant?: 'line' | 'island';
+  /** `dock` 把第二栏收至内容高度，第一栏填满剩余空间。切换布局时两边保持挂载。 */
+  layout?: 'split' | 'stack' | 'dock' | 'first' | 'second';
   className?: string;
 }>;
 
@@ -50,13 +52,16 @@ function SplitPane({
   max = 0.75,
   storageKey,
   variant = 'line',
+  layout = 'split',
   className,
 }: SplitPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [ratio, setRatio] = useState(() => readRatio(storageKey, defaultRatio, min, max));
   const [dragging, setDragging] = useState(false);
+  const dragRatio = useRef<number | undefined>(undefined);
   const horizontal = orientation === 'horizontal';
   const island = variant === 'island';
+  const split = layout === 'split';
 
   const commit = useCallback(
     (next: number) => {
@@ -74,10 +79,11 @@ function SplitPane({
 
   const ratioAt = (event: PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return ratio;
-    return horizontal
+    if (!rect || (horizontal ? rect.width : rect.height) === 0) return ratio;
+    const next = horizontal
       ? (event.clientX - rect.left) / rect.width
       : (event.clientY - rect.top) / rect.height;
+    return Math.min(max, Math.max(min, next));
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -98,10 +104,29 @@ function SplitPane({
     <div
       ref={containerRef}
       data-slot="split-pane"
-      className={cn('grid min-h-0 min-w-0', dragging && 'select-none', className)}
-      style={horizontal ? { gridTemplateColumns: tracks } : { gridTemplateRows: tracks }}
+      className={cn(
+        'min-h-0 min-w-0',
+        split ? 'grid' : 'flex flex-col',
+        dragging && split && 'select-none',
+        className,
+      )}
+      style={
+        split
+          ? horizontal
+            ? { gridTemplateColumns: tracks }
+            : { gridTemplateRows: tracks }
+          : undefined
+      }
     >
-      <div className="flex min-h-0 min-w-0 flex-col">{first}</div>
+      <div
+        className={cn(
+          'min-h-0 min-w-0 flex-col',
+          layout === 'second' ? 'hidden' : 'flex',
+          (layout === 'first' || layout === 'dock') && 'flex-1',
+        )}
+      >
+        {first}
+      </div>
       {/* WAI-ARIA 的 window splitter：可聚焦、可用键盘调整的 separator。规则把 separator 当成非交互元素。 */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- 见上 */}
       <div
@@ -113,23 +138,34 @@ function SplitPane({
         aria-valuemin={Math.round(min * 100)}
         aria-valuemax={Math.round(max * 100)}
         aria-valuenow={Math.round(ratio * 100)}
+        hidden={!split}
         data-dragging={dragging ? '' : undefined}
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
+          if (event.button !== 0 || dragRatio.current !== undefined) return;
           event.currentTarget.setPointerCapture(event.pointerId);
+          dragRatio.current = ratio;
           setDragging(true);
         }}
         onPointerMove={(event) => {
-          if (dragging) commit(ratioAt(event));
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          const next = ratioAt(event);
+          dragRatio.current = next;
+          setRatio(next);
         }}
-        onPointerUp={(event) => {
-          event.currentTarget.releasePointerCapture(event.pointerId);
+        onLostPointerCapture={() => {
+          if (dragRatio.current !== undefined) commit(dragRatio.current);
+          dragRatio.current = undefined;
           setDragging(false);
         }}
         onDoubleClick={() => commit(defaultRatio)}
         className={cn(
           'group/split relative z-10 touch-none outline-none',
-          island ? 'flex items-center justify-center bg-transparent' : 'bg-border',
+          !split
+            ? 'hidden'
+            : island
+              ? 'flex items-center justify-center bg-transparent'
+              : 'bg-border',
           "after:absolute after:content-['']",
           horizontal
             ? 'cursor-col-resize after:-inset-x-1 after:inset-y-0'
@@ -148,13 +184,22 @@ function SplitPane({
           <span
             aria-hidden="true"
             className={cn(
-              'bg-border-strong group-data-dragging/split:bg-ring group-focus-visible/split:bg-ring duration-fast absolute opacity-0 transition-opacity group-hover/split:opacity-100 group-focus-visible/split:opacity-100 group-data-dragging/split:opacity-100 motion-reduce:transition-none',
-              horizontal ? 'inset-y-0 -left-px w-0.5' : 'inset-x-0 -top-px h-0.5',
+              'bg-border-strong group-data-dragging/split:bg-ring group-focus-visible/split:bg-ring group-hover/split:bg-ring duration-fast rounded-circle pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 transition-colors motion-reduce:transition-none',
+              horizontal ? 'h-8 w-0.5' : 'h-0.5 w-8',
             )}
           />
         )}
       </div>
-      <div className="flex min-h-0 min-w-0 flex-col">{second}</div>
+      <div
+        className={cn(
+          'min-h-0 min-w-0 flex-col',
+          layout === 'first' ? 'hidden' : 'flex',
+          layout === 'second' && 'flex-1',
+          layout === 'dock' && 'shrink-0',
+        )}
+      >
+        {second}
+      </div>
     </div>
   );
 }

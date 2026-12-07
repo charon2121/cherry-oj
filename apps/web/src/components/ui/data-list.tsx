@@ -39,6 +39,8 @@ type DataListGroup<Row> = Readonly<{
 type DataListProps<Row> = Readonly<{
   caption: string;
   className?: string;
+  /** 非分组列表的可选列标题，与行内容使用相同的水平边距。 */
+  header?: ReactNode;
   rows?: readonly Row[];
   /** 分组渲染。给出时代替 rows，每组渲染为带顶栏的独立卡片。 */
   groups?: readonly DataListGroup<Row>[];
@@ -124,6 +126,7 @@ function DataListRow({
 function DataList<Row>({
   caption,
   className,
+  header,
   rows,
   groups,
   rowKey,
@@ -151,6 +154,7 @@ function DataList<Row>({
     >
       {groups === undefined ? (
         <div className="border-border bg-panel shadow-subtle rounded-card min-w-0 border p-2.5 sm:p-3">
+          {header === undefined ? null : <div className={rowInnerPadding}>{header}</div>}
           <ul className="min-w-0 space-y-0.5">{body(rows ?? [])}</ul>
         </div>
       ) : (

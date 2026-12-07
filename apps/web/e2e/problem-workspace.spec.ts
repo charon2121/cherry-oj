@@ -216,11 +216,12 @@ test('a password-change-required account receives the password flow before editi
 }) => {
   await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session('USER', userId, true)));
-  await page.goto('/problems/workspace-sum');
-  await expect(page.getByRole('link', { name: /修改密码/ })).toHaveAttribute(
-    'href',
-    '/account/password',
-  );
+  const destination = '/problems/workspace-sum?tab=statement';
+  await page.goto(destination);
+  const passwordHref = await page.getByRole('link', { name: /修改密码/ }).getAttribute('href');
+  const passwordUrl = new URL(passwordHref ?? '/', page.url());
+  expect(passwordUrl.pathname).toBe('/account/password');
+  expect(passwordUrl.searchParams.get('returnTo')).toBe(destination);
   await expect(editor(page)).not.toBeEditable();
   await replaceCode(page, 'this must not replace the starter');
   await expectCode(page, starterCode);
@@ -264,6 +265,95 @@ test('theme, search, undo and narrow-pane switching preserve the same code', asy
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
   await expect(editor(page)).toBeVisible();
   await expect(page.getByRole('button', { name: '运行', exact: true })).toBeVisible();
+});
+
+test('focus mode and phone layout preserve the editor and current test input', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockProblem(page);
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.goto('/problems/workspace-sum');
+  await page.getByRole('button', { name: '查看样例' }).click();
+  await expect(page.getByRole('heading', { name: '样例', exact: true })).toBeFocused();
+  await replaceCode(page, 'int stillEditing = 24;');
+  const editorHost = page.locator('[data-slot="code-editor-host"]');
+  await editorHost.evaluate((element) => element.setAttribute('data-test-session', 'original'));
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '自定义输入数据' });
+  await input.fill('4 -2');
+
+  await page.getByRole('button', { name: '专注编辑', exact: true }).click();
+  await expect(page.getByRole('region', { name: '题目', exact: true })).toBeHidden();
+  await expect(editorHost).toHaveAttribute('data-test-session', 'original');
+  await expect(input).toHaveText('4 -2');
+  await page.getByRole('button', { name: '显示题面', exact: true }).click();
+  await expect(page.getByRole('region', { name: '题目', exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await page.getByRole('button', { name: '转到测试区', exact: true }).press('Enter');
+  const returnToCode = page.getByRole('button', { name: '返回代码', exact: true });
+  await expect(returnToCode).toBeFocused();
+  await expect(editor(page)).toBeHidden();
+  await expect(input).toBeInViewport();
+  await expect(input).toHaveText('4 -2');
+  await returnToCode.press('Enter');
+  await expect(editor(page)).toBeFocused();
+  await expect(editorHost).toHaveAttribute('data-test-session', 'original');
+  await expectCode(page, 'int stillEditing = 24;');
+});
+
+test('a collapsed desktop console gives space to code and reopens when run from the editor', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockProblem(page);
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.route('**/api/auth/csrf', (route) =>
+    success(route, { token: 'test-csrf-token-0123456789', headerName: 'X-CSRF-Token' }),
+  );
+  const runInputs: string[] = [];
+  await page.route('**/api/custom-runs', async (route) => {
+    const { inputText } = route.request().postDataJSON() as { inputText: string };
+    runInputs.push(inputText);
+    await success(route, {
+      problemId,
+      languageId: 'cpp',
+      status: 'COMPLETED',
+      cpuNs: 1000000,
+      memoryBytes: 4096,
+      stdout: { text: '3\n', capturedBytes: 2, truncated: false },
+      stderr: { text: '', capturedBytes: 0, truncated: false },
+      effectiveLimits: { cpuNs: 1000000000, memoryBytes: 268435456, clockNs: 3000000000 },
+    });
+  });
+  await page.goto('/problems/workspace-sum');
+  await replaceCode(page, 'int consoleDraft = 3;');
+  const editorHost = page.locator('[data-slot="code-editor-host"]');
+  const originalHeight = (await editorHost.boundingBox())?.height ?? 0;
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '自定义输入数据', exact: true });
+  await input.fill('4 -1');
+
+  await page.getByRole('button', { name: '收起测试区', exact: true }).press('Enter');
+  await expect(page.getByRole('button', { name: '展开测试区', exact: true })).toBeFocused();
+  await expect(input).toBeHidden();
+  await expect(page.getByRole('button', { name: '运行', exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await editorHost.boundingBox())?.height ?? 0)
+    .toBeGreaterThan(originalHeight + 40);
+
+  await pressEditorShortcut(page, 'Enter');
+  await expect(page.getByRole('button', { name: '收起测试区', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '运行结果', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
+  expect(runInputs).toEqual(['1 2', '4 -1']);
+  await page.getByRole('tab', { name: '测试用例', exact: true }).click();
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  await expect(input).toHaveText('4 -1');
+  await expectCode(page, 'int consoleDraft = 3;');
 });
 
 test('a touch phone uses the lightweight editor and keeps its draft between panes', async ({
@@ -746,4 +836,45 @@ test('CSRF refresh keeps the editor owner precondition after another tab switche
   await expect(page.getByText(/当前登录账号与编辑器所属账号不同。/)).toBeVisible();
   expect(posts).toBe(2);
   await expect(page).not.toHaveURL(/submissionId=/);
+});
+
+test('the phone statement opens sections in place and copies sample whitespace exactly', async ({
+  page,
+}) => {
+  const input = '0  \t\n';
+  const loggedOut = { authenticated: false };
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await mockProblem(page);
+  await page.route('**/api/auth/session', (route) => success(route, loggedOut));
+  await page.route('**/api/problems/workspace-sum', (route) =>
+    success(route, {
+      ...problem(),
+      samples: [
+        { ordinal: 1, input: '', output: '0', explanationMarkdown: '本例没有输入。' },
+        { ordinal: 2, input, output: '0', explanationMarkdown: null },
+      ],
+    }),
+  );
+  await page.goto('/problems/workspace-sum');
+  const navigation = page.getByRole('navigation', { name: '题面章节' });
+  const statementTab = page.getByRole('tab', { name: '题目描述', exact: true });
+  const initialScroll = await page.evaluate(() => window.scrollY);
+  await navigation.getByRole('button', { name: '输入输出', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: '输入说明', exact: true })).toBeFocused();
+  await navigation.getByRole('button', { name: '数据范围', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: '数据范围', exact: true })).toBeFocused();
+  await navigation.getByRole('button', { name: '查看样例', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: '样例', exact: true })).toBeFocused();
+  await expect(statementTab).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(initialScroll);
+
+  const emptySample = page.getByRole('region', { name: '样例 1', exact: true });
+  await expect(emptySample.getByText('空输入', { exact: true })).toBeVisible();
+  await expect(emptySample.getByText('本例没有输入。')).toBeVisible();
+  await page.getByRole('button', { name: '复制样例 2 输入', exact: true }).press('Enter');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(input);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
 });

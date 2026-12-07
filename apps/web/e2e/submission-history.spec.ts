@@ -6,6 +6,8 @@ const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
 const submissionId = '273d4d76-103e-4978-a592-dd05ba776781';
 const historicalSource = '// historical attempt\nint main() { return 1; }';
 const starter = 'int main() { return 0; }';
+const cpp = { id: 'cpp', displayName: 'C++', starterCode: starter };
+const c = { id: 'c', displayName: 'C', starterCode: 'int main(void) { return 0; }' };
 const row = {
   id: submissionId,
   problemId,
@@ -30,6 +32,7 @@ async function setup(page: Page) {
     sourceRequests: 0,
     judgingReads: 0,
     creates: 0,
+    readyLanguages: [cpp],
     queries: [] as string[],
   };
   await page.route('**/api/auth/session', (route) =>
@@ -53,7 +56,7 @@ async function setup(page: Page) {
     ),
   );
   await page.route('**/api/problems/history-sum/languages', (route) =>
-    success(route, { items: [{ id: 'cpp', displayName: 'C++', starterCode: starter }] }),
+    success(route, { items: state.readyLanguages }),
   );
   await page.route('**/api/problems/history-sum', (route) =>
     success(route, {
@@ -69,7 +72,7 @@ async function setup(page: Page) {
       constraintsMarkdown: '',
       hintMarkdown: '',
       samples: [{ ordinal: 1, input: '1 2', output: '3', explanationMarkdown: '' }],
-      allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: starter }],
+      allowedLanguages: [cpp, c],
     }),
   );
   await page.route('**/api/submissions**', async (route) => {
@@ -142,6 +145,15 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   await expect(editor(page)).toBeVisible();
   await replace(page, '// current draft');
   await openHistory(page);
+  const back = page.getByRole('button', { name: '返回提交记录', exact: true });
+  await expect(back).toBeFocused();
+  const historicalCode = page.getByRole('region', { name: '历史代码', exact: true });
+  await expect(historicalCode.getByText('只读', { exact: true })).toBeVisible();
+  await expect(historicalCode.getByRole('button', { name: '复制历史代码' })).toBeEnabled();
+  const snapshot = page.getByRole('region', { name: '本次提交结果', exact: true });
+  await expect(snapshot.getByText('C++', { exact: true })).toBeVisible();
+  await expect(snapshot.locator('time')).toHaveAttribute('datetime', row.createdAt);
+  await expect(snapshot.getByText(`#${submissionId.slice(-8)}`, { exact: true })).toBeVisible();
   await expect.poll(() => code(page)).toBe('// current draft');
   await page.getByRole('button', { name: '载入编辑器', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('新提交按题目当前的测试数据判题');
@@ -154,7 +166,8 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   await page.getByRole('button', { name: '确认载入', exact: true }).click();
   await expect.poll(() => code(page)).toBe(historicalSource);
   expect(state.creates).toBe(0);
-  await page.getByRole('button', { name: '返回提交记录' }).click();
+  await back.click();
+  await expect(page.getByRole('button', { name: /WA · 答案错误/ })).toBeFocused();
   await page.getByRole('button', { name: '下一页' }).click();
   await expect(page).toHaveURL(/historyPage=2/);
   await page.reload();
@@ -208,6 +221,9 @@ test('mobile nested tabs keep code and visitors can read the statement', async (
   await page.goto('/problems/history-sum');
   await page.getByRole('tab', { name: '提交记录', exact: true }).click();
   await expect(page.getByRole('button', { name: /WA · 答案错误/ })).toBeVisible();
+  const attempt = page.getByRole('listitem').filter({ hasText: /WA · 答案错误/ });
+  await expect(attempt.locator('time')).toBeVisible();
+  await expect(attempt.locator('time')).toHaveAttribute('datetime', row.createdAt);
   await page.screenshot({ path: '/tmp/cherry-submission-history-mobile.png', fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
@@ -221,6 +237,99 @@ test('mobile nested tabs keep code and visitors can read the statement', async (
   await expect(page.getByRole('link', { name: '登录后查看提交记录' })).toBeVisible();
   await page.getByRole('tab', { name: '题目描述', exact: true }).click();
   await expect(page.getByText('计算两个数的和。')).toBeVisible();
+});
+
+test('mobile history switches only to ready languages and focuses the editor after confirmation', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  state.readyLanguages = [c, cpp];
+  await page.setViewportSize({ width: 320, height: 750 });
+  await page.goto('/problems/history-sum');
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  const cEditor = page.getByRole('textbox', { name: /^C 代码编辑器/ });
+  await cEditor.focus();
+  await cEditor.press('Control+a');
+  await page.keyboard.insertText('// independent C draft');
+  await page.getByRole('tab', { name: '题目', exact: true }).click();
+  await openHistory(page);
+  await page.getByRole('button', { name: '切换到 C++', exact: true }).click();
+  const load = page.getByRole('button', { name: '载入编辑器', exact: true });
+  await expect(load).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await load.click();
+  await expect(page.getByRole('dialog')).toContainText('C++ 草稿');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(load).toBeFocused();
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expect.poll(() => code(page)).toBe(starter);
+  await page.getByRole('tab', { name: '题目', exact: true }).click();
+  await load.click();
+  await page.getByRole('button', { name: '确认载入', exact: true }).click();
+  await expect(editor(page)).toBeFocused();
+  await expect.poll(() => code(page)).toBe(historicalSource);
+  expect(state.creates).toBe(0);
+  await page.getByRole('combobox', { name: '作答语言' }).click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await expect.poll(() => code(page)).toBe('// independent C draft');
+});
+
+test('history offers copying when the submitted language is unavailable', async ({ page }) => {
+  const state = await setup(page);
+  state.readyLanguages = [c];
+  await page.goto('/problems/history-sum');
+  await openHistory(page);
+  await expect(page.getByRole('button', { name: '载入编辑器', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '复制历史代码', exact: true })).toBeEnabled();
+  await expect(page.getByText('C++ 暂不可作答，可以复制历史代码。')).toBeVisible();
+});
+
+test('language switches preserve the current draft when local storage fails', async ({ page }) => {
+  const state = await setup(page);
+  state.readyLanguages = [c, cpp];
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('cherry-oj.code-draft.v2:')) throw new DOMException('QuotaExceededError');
+      write.call(this, key, value);
+    };
+  });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/problems/history-sum');
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  const cEditor = page.getByRole('textbox', { name: /^C 代码编辑器/ });
+  await cEditor.focus();
+  await cEditor.press('Control+a');
+  await page.keyboard.insertText('// preserve the unsaved draft');
+  const prompt = page.getByRole('dialog', { name: '代码还未保存到本机' });
+  await page.getByRole('combobox', { name: '作答语言' }).click();
+  await page.getByRole('option', { name: 'C++', exact: true }).click();
+  await expect(prompt.getByRole('button', { name: '仍然切换' })).toBeVisible();
+  await prompt.getByRole('button', { name: '返回编辑' }).click();
+  await expect.poll(() => code(page)).toBe('// preserve the unsaved draft');
+
+  await page.getByRole('tab', { name: '题目', exact: true }).click();
+  await openHistory(page);
+  await page.getByRole('button', { name: '切换到 C++', exact: true }).click();
+  await expect(prompt).toContainText('C 草稿还未保存');
+  await prompt.getByRole('button', { name: '返回编辑' }).click();
+  await expect(cEditor).toBeFocused();
+  await expect.poll(() => code(page)).toBe('// preserve the unsaved draft');
+});
+
+test.describe('touch editor', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 800 } });
+
+  test('confirming a load reveals and focuses the touch editor', async ({ page }) => {
+    await setup(page);
+    await page.goto('/problems/history-sum');
+    await openHistory(page);
+    await page.getByRole('button', { name: '载入编辑器', exact: true }).click();
+    await page.getByRole('button', { name: '确认载入', exact: true }).click();
+    await expect(editor(page)).toBeFocused();
+    await expect(editor(page)).toContainText('historical attempt');
+  });
 });
 
 test('filters retain recovery links and keyboard tabs work', async ({ page }) => {
