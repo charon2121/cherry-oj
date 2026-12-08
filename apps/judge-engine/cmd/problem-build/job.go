@@ -213,7 +213,6 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 	if !samples || !oracle {
 		return input, errors.New("缺少公开样例或独立解核对点")
 	}
-	slices.SortFunc(input.cases, func(a, b buildCase) int { return strings.Compare(a.name, b.name) })
 
 	seenLanguages := map[string]bool{}
 	var core *bool

@@ -52,3 +52,32 @@ func readJobFile(t *testing.T, output, name string, dest any) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunnerKeepsDeclaredJudgingOrder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "cpp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cpp", "manifest.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var input runnerInput
+	if err := json.Unmarshal([]byte(`{
+		"schemaVersion":1, "statementDigest":"0000000000000000000000000000000000000000000000000000000000000000",
+		"generatorSource":"generator", "validatorSource":"validator", "oracleSource":"oracle", "answerLanguageId":"cpp",
+		"cases":[{"name":"sample","generatorInput":"","sampleInput":"2 3\n","expectedOutput":"5\n","oracle":true},
+			{"name":"negative","generatorInput":"-3\n","oracle":true}],
+		"languages":[{"languageId":"cpp","reference":{"source":"reference"},
+			"limits":{"cpuNs":1000000000,"clockNs":3000000000,"memoryBytes":268435456},
+			"wrongSolutions":[{"program":{"source":"wrong"},"witnessCaseName":"negative"}]}]
+	}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := input.prepare(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frozen.cases[0].name != "sample" || frozen.cases[1].name != "negative" {
+		t.Fatalf("runner reordered the declared cases: %+v", frozen.cases)
+	}
+}
