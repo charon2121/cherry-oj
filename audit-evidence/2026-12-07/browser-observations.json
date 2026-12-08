@@ -1,0 +1,161 @@
+{
+  "student": [
+    {
+      "id": "S01-guest-catalog",
+      "after": "",
+      "query": "?sort=UPDATED_DESC&size=20&difficulty=EASY"
+    },
+    {
+      "id": "S02-catalog-return",
+      "after": "",
+      "query": "?sort=UPDATED_DESC&size=20"
+    },
+    {
+      "id": "S03-login-guest",
+      "href": "/login?returnTo=%2F"
+    },
+    {
+      "id": "S03-login-real",
+      "landed": "/"
+    },
+    {
+      "id": "S04-run-empty-custom",
+      "status": 200,
+      "requests": 1,
+      "visibleResultInput": "1 2",
+      "visibleSummary": "样例全部通过"
+    },
+    {
+      "id": "S05-submit",
+      "attemptPresent": true
+    },
+    {
+      "id": "S06-history",
+      "formats": "C++",
+      "loadEnabled": true
+    },
+    {
+      "id": "S06-mobile-load",
+      "stillHistory": true,
+      "visibleEditor": false
+    }
+  ],
+  "administrator": [
+    {
+      "id": "A01-admin-dashboard",
+      "main": "",
+      "links": [
+        "Cherry OJ",
+        "总览",
+        "题目",
+        "语言",
+        "账号"
+      ]
+    },
+    {
+      "id": "A02-duplicate-account",
+      "http": 409,
+      "code": "USERNAME_ALREADY_EXISTS",
+      "modalAlert": 0,
+      "outsideAlert": 1
+    },
+    {
+      "id": "A03-admin-row-action",
+      "items": [
+        "重置密码",
+        "停用"
+      ]
+    },
+    {
+      "id": "A05-pair-selection",
+      "from": "1.out",
+      "to": "2\n.in",
+      "differentCase": true
+    },
+    {
+      "id": "A06-publication-preview",
+      "previewActions": 0,
+      "detailLink": 0
+    },
+    {
+      "id": "A07-calibration-failure",
+      "http": 200,
+      "status": "FAILED",
+      "sourceKept": false
+    },
+    {
+      "id": "A08-authoring",
+      "disabledStart": 0,
+      "blocked": true
+    }
+  ],
+  "continuity": [
+    {
+      "id": "M02-cross-language-history",
+      "confirm": 0,
+      "language": "C",
+      "historyVisible": true
+    },
+    {
+      "id": "M03-calibration-context",
+      "language": "C",
+      "cpu": "0.73",
+      "memory": "192"
+    },
+    {
+      "id": "M04-change-password-recovery",
+      "status": 401,
+      "code": "AUTHENTICATION_FAILED",
+      "landed": "/login"
+    },
+    {
+      "id": "M07-history-after-unpublish",
+      "oldHistoryShortcutHadId": true,
+      "directOwnerApi": 200,
+      "historyVisible": 0,
+      "queryKeys": [
+        "tab",
+        "historySubmissionId"
+      ]
+    }
+  ],
+  "additional": [
+    {
+      "id": "F02-private-checks",
+      "previewButtons": 0,
+      "previewLinks": 0
+    },
+    {
+      "id": "F02-private-authoring",
+      "headings": [
+        "自动出题"
+      ],
+      "actions": [
+        "填写构建计划",
+        "创建 AI 提案",
+        ""
+      ]
+    },
+    {
+      "id": "F03-first-password-task",
+      "targetRoute": "/problems/e2e-core?tab=submissions",
+      "step1": "/account/password",
+      "step2": "/login?returnTo=%2F",
+      "final": "/"
+    },
+    {
+      "id": "F04-public-zip-completes",
+      "status": 200,
+      "confirmation": 0
+    }
+  ],
+  "zip_readback": {
+    "content": "12 30\n",
+    "readyLanguages": []
+  },
+  "node_navigation": {
+    "selected": "查看判题节点",
+    "route": "/admin",
+    "main": ""
+  }
+}
