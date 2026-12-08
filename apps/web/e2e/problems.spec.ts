@@ -1489,6 +1489,29 @@ test('a published problem keeps its manual save reachable without widening a 320
     await page.getByRole('option', { name: 'C++', exact: true }).click();
     await expect(cppSource).toHaveText('int cppStarter; // draft');
   });
+
+  await test.step('scroll the last workbench panel to the viewport edge', async () => {
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      const geometry = await page.getByRole('main').evaluate((main) => {
+        main.scrollTop = main.scrollHeight;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const form = main.querySelector('form');
+        const settings = main.querySelector('aside[aria-label="题目设置"]');
+        if (!form || !settings) throw new Error('Workbench panels are missing.');
+        const lastPanelBottom = Math.max(
+          form.getBoundingClientRect().bottom,
+          settings.getBoundingClientRect().bottom,
+        );
+        return {
+          bottomGap: Math.abs(window.innerHeight - lastPanelBottom),
+          windowScroll: window.scrollY,
+        };
+      });
+      expect(geometry.bottomGap).toBeLessThanOrEqual(1);
+      if (width === 1280) expect(geometry.windowScroll).toBe(0);
+    }
+  });
 });
 
 test('at 320px preparation offers a next step and requires confirmation before applying a fingerprint', async ({

@@ -306,6 +306,36 @@ test('renders judge-node status inside the admin shell at both routes', async ({
   );
 });
 
+test('the admin workspace reaches the visible bottom when browser controls retract', async ({
+  page,
+}) => {
+  const admin = account({ username: 'root-admin', role: 'ADMIN' });
+  await mockSession(page, () => ({ authenticated: true, user: admin }));
+  await page.route('**/api/admin/judging/judge-nodes', (route) => apiSuccess(route, { items: [] }));
+  await page.goto('/admin');
+  const main = page.getByRole('main');
+  await expect(main.getByText('还没有登记的判题节点')).toBeVisible();
+
+  const cdp = await page.context().newCDPSession(page);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await cdp.send('Emulation.setSmallViewportHeightDifferenceOverride', { difference: 64 });
+    expect(
+      await main.evaluate((element) =>
+        element.contains(document.elementFromPoint(window.innerWidth - 8, window.innerHeight - 1)),
+      ),
+    ).toBe(true);
+    if (width >= 768) {
+      const sidebar = page.getByRole('complementary', { name: '管理导航' });
+      expect(
+        await sidebar.evaluate((element) =>
+          element.contains(document.elementFromPoint(8, window.innerHeight - 1)),
+        ),
+      ).toBe(true);
+    }
+  }
+});
+
 test('keeps the desktop admin sidebar fixed and scrolls only the main content', async ({
   page,
 }) => {

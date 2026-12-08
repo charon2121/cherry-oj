@@ -481,7 +481,7 @@ function WorkbenchEditor({
         </div>
       </div>
 
-      <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto w-full max-w-[76rem] min-w-0 flex-1 py-4 sm:py-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:items-start lg:gap-6">
+      <div className="px-gutter-phone sm:px-gutter-tablet lg:px-gutter-desktop mx-auto w-full max-w-[76rem] min-w-0 flex-1 pt-4 sm:pt-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:items-start lg:gap-6">
         <form
           className="border-border-soft bg-panel shadow-subtle rounded-card min-w-0 border p-4 pb-12 sm:p-8 xl:p-10"
           onSubmit={(event) => {

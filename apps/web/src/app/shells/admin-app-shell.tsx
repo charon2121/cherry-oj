@@ -64,7 +64,7 @@ function AdminAppShell() {
     <HeaderSlotProvider>
       <div
         className={cn(
-          'bg-background text-foreground duration-fast ease-standard grid min-h-svh grid-rows-1 transition-none md:h-svh md:overflow-hidden motion-safe:md:transition-[grid-template-columns]',
+          'bg-background text-foreground duration-fast ease-standard grid min-h-dvh grid-rows-1 transition-none md:h-dvh md:overflow-hidden motion-safe:md:transition-[grid-template-columns]',
           sidebarCollapsed
             ? 'md:grid-cols-[var(--layout-admin-sidebar-collapsed)_minmax(0,1fr)]'
             : 'md:grid-cols-[var(--layout-sidebar)_minmax(0,1fr)]',
@@ -139,10 +139,11 @@ function AdminAppShell() {
               </div>
             </Container>
           </header>
+          {/* 为读屏提示等绝对定位元素提供定位基准，让它们随主内容滚动。 */}
           <main
             id="admin-main"
             tabIndex={-1}
-            className="min-h-0 min-w-0 outline-none md:overflow-y-auto"
+            className="relative min-h-0 min-w-0 outline-none md:overflow-y-auto"
           >
             <Outlet />
           </main>
