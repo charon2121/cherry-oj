@@ -812,6 +812,63 @@ export type ProblemAuthoringJobListSuccess = {
     meta: ApiMeta;
 };
 
+export type ProblemPackagePreview = {
+    title: string;
+    slug: string;
+    languageIds: Array<ProblemPackageSchemaLanguageId>;
+    sampleCount: number;
+    testcaseCount: number;
+    warnings: Array<string>;
+};
+
+export type ImportedProblem = {
+    id: string;
+    slug: string;
+};
+
+export type ProblemPackageMaterials = {
+    rowVersion: number;
+    references: Array<{
+        languageId: ProblemPackageSchemaLanguageId;
+        referenceSource: ProblemSource | null;
+    }>;
+    authoring: Authoring | null;
+    limitHints: Array<LimitHint>;
+};
+
+export type ProblemPackageComparison = {
+    status: 'MATCH' | 'DIFFERENT' | 'NO_BASELINE' | 'STALE';
+    expectedDigest: ProblemPackageSchemaDigest | null;
+    actualDigest: ProblemPackageSchemaDigest;
+    changes: Array<{
+        name: ProblemPackageSchemaCaseName;
+        expectedOrdinal: number | null;
+        actualOrdinal: number | null;
+        inputChanged: boolean;
+        outputChanged: boolean;
+    }>;
+};
+
+export type ProblemPackagePreviewSuccess = {
+    data: ProblemPackagePreview;
+    meta: ApiMeta;
+};
+
+export type ImportedProblemSuccess = {
+    data: ImportedProblem;
+    meta: ApiMeta;
+};
+
+export type ProblemPackageMaterialsSuccess = {
+    data: ProblemPackageMaterials;
+    meta: ApiMeta;
+};
+
+export type ProblemPackageComparisonSuccess = {
+    data: ProblemPackageComparison;
+    meta: ApiMeta;
+};
+
 /**
  * 测试点名和语言 ID 各自唯一。答案语言属于 languages，每个错误解见证点必须存在。每点有独立核对解、明确期望输出或题目公开样例；至少一个核对解点，所有现有公开样例各对应一个测试点。显式期望输出与样例期望同时给出时须逐字节相同。
  */
@@ -883,6 +940,148 @@ export type Source = string;
 export type WrongSolution = {
     source: Source;
     witnessCaseName: CaseName;
+};
+
+/**
+ * Cherry OJ problem package v1
+ *
+ * 单题文件结构。读写方按 docs/protocols/problem-package.md 核对编码、字节上限、引用、按键判重、样例顺序与数据指纹。可执行性在恢复材料后单独检查。
+ */
+export type ProblemPackageSchema = {
+    format: 'cherry-oj.problem';
+    schemaVersion: 1;
+    problem: Problem;
+    authoring: Authoring | null;
+    testData: ProblemPackageSchemaTestData | null;
+};
+
+export type Authoring = {
+    generatorSource: ToolSource | null;
+    validatorSource: ToolSource | null;
+    oracleSource: ToolSource | null;
+    answerLanguageId: ProblemPackageSchemaLanguageId | null;
+    /**
+     * name 唯一。按本数组顺序生成测试点。
+     */
+    cases: Array<GenerationCase>;
+    /**
+     * languageId 唯一，引用题目的语言材料。
+     */
+    languages: Array<AuthoringLanguage>;
+    /**
+     * 键为本方案使用的语言 ID，包括 C++ 出题工具的 cpp。值为源站已知的工具链清单原始字节 SHA-256。
+     */
+    toolchainDigests?: {
+        [key in ProblemPackageSchemaLanguageId]?: ProblemPackageSchemaDigest;
+    };
+};
+
+export type AuthoringLanguage = {
+    languageId: ProblemPackageSchemaLanguageId;
+    solutionPrefix: string | null;
+    limits: BuildLimits | null;
+    wrongSolutions: Array<ProblemPackageSchemaWrongSolution>;
+};
+
+export type BuildLimits = {
+    cpuNs: number;
+    clockNs: number;
+    memoryBytes: number;
+};
+
+export type ProblemPackageSchemaCaseName = string;
+
+export type ProblemPackageSchemaDigest = string;
+
+export type GenerationCase = {
+    name: ProblemPackageSchemaCaseName;
+    generatorInput: string;
+    oracle: boolean;
+    expectedOutput?: string;
+    sampleOrdinal?: SampleOrdinal;
+};
+
+export type Language = {
+    id: ProblemPackageSchemaLanguageId;
+    allowed: boolean;
+    starterCode: string;
+    judgeTemplate: ProblemSource | null;
+    referenceSource: ProblemSource | null;
+};
+
+export type ProblemPackageSchemaLanguageId = string;
+
+export type LimitHint = {
+    kind: 'BASE' | 'OVERRIDE';
+    languageId: ProblemPackageSchemaLanguageId;
+    cpuNs: PositiveInt64;
+    memoryBytes: PositiveInt64;
+    clockNs: PositiveInt64 | null;
+};
+
+export type Markdown = string;
+
+export type PositiveInt64 = number;
+
+export type Problem = {
+    slug: string;
+    title: string;
+    difficulty: 'UNRATED' | 'EASY' | 'MEDIUM' | 'HARD';
+    tags: Array<string>;
+    codeMode: 'ACM' | 'CORE';
+    checkerType: 'DEFAULT';
+    statementMarkdown: Markdown;
+    inputDescriptionMarkdown: Markdown;
+    outputDescriptionMarkdown: Markdown;
+    constraintsMarkdown: Markdown | null;
+    hintMarkdown: Markdown | null;
+    /**
+     * ordinal 从 1 连续，与数组位置一致。
+     */
+    samples: Array<Sample>;
+    /**
+     * id 唯一。按原序取 allowed 为 true 的语言，得到配置的作答语言。
+     */
+    languages: Array<Language>;
+    /**
+     * 每门语言至多一条建议。可以保留已从题目移除的语言的限额建议。
+     */
+    limitHints: Array<LimitHint>;
+};
+
+export type ProblemSource = string;
+
+export type Sample = {
+    ordinal: SampleOrdinal;
+    input: SampleText;
+    output: SampleText;
+    explanationMarkdown: SampleText | null;
+    intentionallyEmpty: boolean;
+};
+
+export type SampleOrdinal = number;
+
+export type SampleText = string;
+
+export type ProblemPackageSchemaTestData = {
+    digest: ProblemPackageSchemaDigest;
+    /**
+     * name 唯一，顺序参与测试数据指纹计算。
+     */
+    testcases: Array<Testcase>;
+};
+
+export type Testcase = {
+    name: ProblemPackageSchemaCaseName;
+    input: string;
+    output: string;
+};
+
+export type ToolSource = string;
+
+export type ProblemPackageSchemaWrongSolution = {
+    witnessCaseName: ProblemPackageSchemaCaseName;
+    source: ToolSource;
 };
 
 export type LoginRequestWritable = {
@@ -2509,3 +2708,401 @@ export type ApplyProblemAuthoringBuildResponses = {
 };
 
 export type ApplyProblemAuthoringBuildResponse = ApplyProblemAuthoringBuildResponses[keyof ApplyProblemAuthoringBuildResponses];
+
+export type ExportProblemPackageData = {
+    body?: never;
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/package';
+};
+
+export type ExportProblemPackageErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type ExportProblemPackageError = ExportProblemPackageErrors[keyof ExportProblemPackageErrors];
+
+export type ExportProblemPackageResponses = {
+    /**
+     * 管理员下载题目已保存材料和当前测试数据的 v1 快照。
+     */
+    200: ProblemPackageSchema;
+};
+
+export type ExportProblemPackageResponse = ExportProblemPackageResponses[keyof ExportProblemPackageResponses];
+
+export type PreviewProblemPackageData = {
+    body: ProblemPackageSchema;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/admin/problems/import/preview';
+};
+
+export type PreviewProblemPackageErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type PreviewProblemPackageError = PreviewProblemPackageErrors[keyof PreviewProblemPackageErrors];
+
+export type PreviewProblemPackageResponses = {
+    /**
+     * 预检格式、文件指纹和目标站能力。
+     */
+    200: ProblemPackagePreviewSuccess;
+};
+
+export type PreviewProblemPackageResponse = PreviewProblemPackageResponses[keyof PreviewProblemPackageResponses];
+
+export type ImportProblemPackageData = {
+    body: ProblemPackageSchema;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query: {
+        slug: string;
+    };
+    url: '/api/admin/problems/import';
+};
+
+export type ImportProblemPackageErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type ImportProblemPackageError = ImportProblemPackageErrors[keyof ImportProblemPackageErrors];
+
+export type ImportProblemPackageResponses = {
+    /**
+     * 以指定标识原子创建私有新题。相同管理员、请求键与内容可重试。
+     */
+    201: ImportedProblemSuccess;
+};
+
+export type ImportProblemPackageResponse = ImportProblemPackageResponses[keyof ImportProblemPackageResponses];
+
+export type GetProblemPackageMaterialsData = {
+    body?: never;
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/package/materials';
+};
+
+export type GetProblemPackageMaterialsErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type GetProblemPackageMaterialsError = GetProblemPackageMaterialsErrors[keyof GetProblemPackageMaterialsErrors];
+
+export type GetProblemPackageMaterialsResponses = {
+    /**
+     * 读取题目的私有材料。
+     */
+    200: ProblemPackageMaterialsSuccess;
+};
+
+export type GetProblemPackageMaterialsResponse = GetProblemPackageMaterialsResponses[keyof GetProblemPackageMaterialsResponses];
+
+export type PutProblemPackageMaterialsData = {
+    body: ProblemPackageMaterials;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/package/materials';
+};
+
+export type PutProblemPackageMaterialsErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type PutProblemPackageMaterialsError = PutProblemPackageMaterialsErrors[keyof PutProblemPackageMaterialsErrors];
+
+export type PutProblemPackageMaterialsResponses = {
+    /**
+     * 按行版本替换出题材料。
+     */
+    200: ProblemPackageMaterialsSuccess;
+};
+
+export type PutProblemPackageMaterialsResponse = PutProblemPackageMaterialsResponses[keyof PutProblemPackageMaterialsResponses];
+
+export type RebuildProblemPackageData = {
+    body: RowVersionRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+    };
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/package/rebuild';
+};
+
+export type RebuildProblemPackageErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type RebuildProblemPackageError = RebuildProblemPackageErrors[keyof RebuildProblemPackageErrors];
+
+export type RebuildProblemPackageResponses = {
+    /**
+     * 从已保存材料重新构建；一个新的请求键对应一次新执行。
+     */
+    202: ProblemAuthoringJobSuccess;
+};
+
+export type RebuildProblemPackageResponse = RebuildProblemPackageResponses[keyof RebuildProblemPackageResponses];
+
+export type CompareProblemPackageData = {
+    body?: never;
+    path: {
+        problemId: string;
+        jobId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/authoring/jobs/{jobId}/comparison';
+};
+
+export type CompareProblemPackageErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type CompareProblemPackageError = CompareProblemPackageErrors[keyof CompareProblemPackageErrors];
+
+export type CompareProblemPackageResponses = {
+    /**
+     * 核对候选与原测试数据的指纹、次序和两端文件。序号从 1 起，缺少的一侧为 null。
+     */
+    200: ProblemPackageComparisonSuccess;
+};
+
+export type CompareProblemPackageResponse = CompareProblemPackageResponses[keyof CompareProblemPackageResponses];

@@ -1,0 +1,654 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cherry-oj.dev/schema/problem-package.schema.json",
+  "title": "Cherry OJ problem package v1",
+  "x-contract-version": 1,
+  "description": "单题文件结构。读写方按 docs/protocols/problem-package.md 核对编码、字节上限、引用、按键判重、样例顺序与数据指纹。可执行性在恢复材料后单独检查。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "schemaVersion",
+    "problem",
+    "authoring",
+    "testData"
+  ],
+  "properties": {
+    "format": {
+      "const": "cherry-oj.problem"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "problem": {
+      "$ref": "#/$defs/Problem"
+    },
+    "authoring": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Authoring"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "testData": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TestData"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "problem": {
+        "type": "object",
+        "properties": {
+          "codeMode": {
+            "const": "ACM"
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "problem": {
+        "type": "object",
+        "properties": {
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "judgeTemplate": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        }
+      },
+      "authoring": {
+        "properties": {
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "solutionPrefix": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "Problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "title",
+        "difficulty",
+        "tags",
+        "codeMode",
+        "checkerType",
+        "statementMarkdown",
+        "inputDescriptionMarkdown",
+        "outputDescriptionMarkdown",
+        "constraintsMarkdown",
+        "hintMarkdown",
+        "samples",
+        "languages",
+        "limitHints"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "not": {
+            "pattern": "\\s"
+          }
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "\\S"
+        },
+        "difficulty": {
+          "enum": [
+            "UNRATED",
+            "EASY",
+            "MEDIUM",
+            "HARD"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "pattern": "\\S",
+            "not": {
+              "pattern": "^ | $"
+            }
+          }
+        },
+        "codeMode": {
+          "enum": [
+            "ACM",
+            "CORE"
+          ]
+        },
+        "checkerType": {
+          "const": "DEFAULT"
+        },
+        "statementMarkdown": {
+          "$ref": "#/$defs/Markdown"
+        },
+        "inputDescriptionMarkdown": {
+          "$ref": "#/$defs/Markdown"
+        },
+        "outputDescriptionMarkdown": {
+          "$ref": "#/$defs/Markdown"
+        },
+        "constraintsMarkdown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Markdown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hintMarkdown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Markdown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "type": "array",
+          "maxItems": 100,
+          "description": "ordinal 从 1 连续，与数组位置一致。",
+          "items": {
+            "$ref": "#/$defs/Sample"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 32,
+          "description": "id 唯一。按原序取 allowed 为 true 的语言，得到配置的作答语言。",
+          "items": {
+            "$ref": "#/$defs/Language"
+          }
+        },
+        "limitHints": {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "BASE"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1,
+          "description": "每门语言至多一条建议。可以保留已从题目移除的语言的限额建议。",
+          "items": {
+            "$ref": "#/$defs/LimitHint"
+          }
+        }
+      }
+    },
+    "Sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "input",
+        "output",
+        "explanationMarkdown",
+        "intentionallyEmpty"
+      ],
+      "properties": {
+        "ordinal": {
+          "$ref": "#/$defs/SampleOrdinal"
+        },
+        "input": {
+          "$ref": "#/$defs/SampleText"
+        },
+        "output": {
+          "$ref": "#/$defs/SampleText"
+        },
+        "explanationMarkdown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SampleText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "intentionallyEmpty": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": {
+          "intentionallyEmpty": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "input": {
+            "const": ""
+          },
+          "output": {
+            "const": ""
+          }
+        }
+      }
+    },
+    "Language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "allowed",
+        "starterCode",
+        "judgeTemplate",
+        "referenceSource"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "starterCode": {
+          "type": "string",
+          "maxLength": 1048576
+        },
+        "judgeTemplate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "referenceSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProblemSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LimitHint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "languageId",
+        "cpuNs",
+        "memoryBytes",
+        "clockNs"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "BASE",
+            "OVERRIDE"
+          ]
+        },
+        "languageId": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "cpuNs": {
+          "$ref": "#/$defs/PositiveInt64"
+        },
+        "memoryBytes": {
+          "$ref": "#/$defs/PositiveInt64"
+        },
+        "clockNs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PositiveInt64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "Authoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generatorSource",
+        "validatorSource",
+        "oracleSource",
+        "answerLanguageId",
+        "cases",
+        "languages"
+      ],
+      "properties": {
+        "generatorSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "validatorSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "oracleSource": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ToolSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answerLanguageId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LanguageId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "name 唯一。按本数组顺序生成测试点。",
+          "items": {
+            "$ref": "#/$defs/GenerationCase"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "maxItems": 32,
+          "description": "languageId 唯一，引用题目的语言材料。",
+          "items": {
+            "$ref": "#/$defs/AuthoringLanguage"
+          }
+        },
+        "toolchainDigests": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/LanguageId"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Digest"
+          },
+          "description": "键为本方案使用的语言 ID，包括 C++ 出题工具的 cpp。值为源站已知的工具链清单原始字节 SHA-256。"
+        }
+      }
+    },
+    "GenerationCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "generatorInput",
+        "oracle"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/CaseName"
+        },
+        "generatorInput": {
+          "type": "string",
+          "maxLength": 65536,
+          "x-max-utf8-bytes": 65536
+        },
+        "oracle": {
+          "type": "boolean"
+        },
+        "expectedOutput": {
+          "type": "string"
+        },
+        "sampleOrdinal": {
+          "$ref": "#/$defs/SampleOrdinal"
+        }
+      }
+    },
+    "AuthoringLanguage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "languageId",
+        "solutionPrefix",
+        "limits",
+        "wrongSolutions"
+      ],
+      "properties": {
+        "languageId": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "solutionPrefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 65536,
+          "pattern": "^[^\\r\\u0000]*\\n$"
+        },
+        "limits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildLimits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrongSolutions": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/WrongSolution"
+          }
+        }
+      }
+    },
+    "BuildLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cpuNs",
+        "clockNs",
+        "memoryBytes"
+      ],
+      "properties": {
+        "cpuNs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000000000
+        },
+        "clockNs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000000000
+        },
+        "memoryBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1073741824
+        }
+      }
+    },
+    "WrongSolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "witnessCaseName",
+        "source"
+      ],
+      "properties": {
+        "witnessCaseName": {
+          "$ref": "#/$defs/CaseName"
+        },
+        "source": {
+          "$ref": "#/$defs/ToolSource"
+        }
+      }
+    },
+    "TestData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "digest",
+        "testcases"
+      ],
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "testcases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "description": "name 唯一，顺序参与测试数据指纹计算。",
+          "items": {
+            "$ref": "#/$defs/Testcase"
+          }
+        }
+      }
+    },
+    "Testcase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "input",
+        "output"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/CaseName"
+        },
+        "input": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        }
+      }
+    },
+    "LanguageId": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "not": {
+        "pattern": "\\s"
+      }
+    },
+    "CaseName": {
+      "type": "string",
+      "maxLength": 124,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$",
+      "not": {
+        "pattern": "\\s"
+      }
+    },
+    "Digest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "SampleOrdinal": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "PositiveInt64": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9223372036854775807
+    },
+    "Markdown": {
+      "type": "string",
+      "maxLength": 16777215,
+      "x-max-utf8-bytes": 16777215
+    },
+    "SampleText": {
+      "type": "string",
+      "maxLength": 1048576
+    },
+    "ProblemSource": {
+      "type": "string",
+      "maxLength": 1048576,
+      "pattern": "\\S"
+    },
+    "ToolSource": {
+      "type": "string",
+      "maxLength": 65536,
+      "x-max-utf8-bytes": 65536,
+      "pattern": "\\S"
+    }
+  }
+}

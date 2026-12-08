@@ -3032,6 +3032,537 @@
           }
         }
       }
+    },
+    "/api/admin/problems/{problemId}/package": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "exportProblemPackage",
+        "description": "管理员下载题目已保存材料和当前测试数据的 v1 快照。",
+        "responses": {
+          "200": {
+            "description": "管理员下载题目已保存材料和当前测试数据的 v1 快照。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./problem-package.schema.json"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/import/preview": {
+      "post": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "previewProblemPackage",
+        "description": "预检格式、文件指纹和目标站能力。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./problem-package.schema.json"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "预检格式、文件指纹和目标站能力。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemPackagePreviewSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/import": {
+      "post": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "importProblemPackage",
+        "description": "以指定标识原子创建私有新题。相同管理员、请求键与内容可重试。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "slug",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./problem-package.schema.json"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "以指定标识原子创建私有新题。相同管理员、请求键与内容可重试。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedProblemSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/package/materials": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "getProblemPackageMaterials",
+        "description": "读取题目的私有材料。",
+        "responses": {
+          "200": {
+            "description": "读取题目的私有材料。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemPackageMaterialsSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "putProblemPackageMaterials",
+        "description": "按行版本替换出题材料。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProblemPackageMaterials"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "按行版本替换出题材料。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemPackageMaterialsSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/package/rebuild": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "rebuildProblemPackage",
+        "description": "从已保存材料重新构建；一个新的请求键对应一次新执行。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RowVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "从已保存材料重新构建；一个新的请求键对应一次新执行。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemAuthoringJobSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/authoring/jobs/{jobId}/comparison": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "compareProblemPackage",
+        "description": "核对候选与原测试数据的指纹、次序和两端文件。序号从 1 起，缺少的一侧为 null。",
+        "responses": {
+          "200": {
+            "description": "核对候选与原测试数据的指纹、次序和两端文件。序号从 1 起，缺少的一侧为 null。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemPackageComparisonSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6108,6 +6639,266 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ProblemAuthoringJobList"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "ProblemPackagePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "slug",
+          "languageIds",
+          "sampleCount",
+          "testcaseCount",
+          "warnings"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "languageIds": {
+            "type": "array",
+            "items": {
+              "$ref": "./problem-package.schema.json#/$defs/LanguageId"
+            }
+          },
+          "sampleCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "testcaseCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ImportedProblem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "slug"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "ProblemPackageMaterials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rowVersion",
+          "references",
+          "authoring",
+          "limitHints"
+        ],
+        "properties": {
+          "rowVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "languageId",
+                "referenceSource"
+              ],
+              "properties": {
+                "languageId": {
+                  "$ref": "./problem-package.schema.json#/$defs/LanguageId"
+                },
+                "referenceSource": {
+                  "anyOf": [
+                    {
+                      "$ref": "./problem-package.schema.json#/$defs/ProblemSource"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "authoring": {
+            "anyOf": [
+              {
+                "$ref": "./problem-package.schema.json#/$defs/Authoring"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitHints": {
+            "type": "array",
+            "items": {
+              "$ref": "./problem-package.schema.json#/$defs/LimitHint"
+            }
+          }
+        }
+      },
+      "ProblemPackageComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "expectedDigest",
+          "actualDigest",
+          "changes"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "MATCH",
+              "DIFFERENT",
+              "NO_BASELINE",
+              "STALE"
+            ],
+            "type": "string"
+          },
+          "expectedDigest": {
+            "anyOf": [
+              {
+                "$ref": "./problem-package.schema.json#/$defs/Digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actualDigest": {
+            "$ref": "./problem-package.schema.json#/$defs/Digest"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "expectedOrdinal",
+                "actualOrdinal",
+                "inputChanged",
+                "outputChanged"
+              ],
+              "properties": {
+                "name": {
+                  "$ref": "./problem-package.schema.json#/$defs/CaseName"
+                },
+                "expectedOrdinal": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "actualOrdinal": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "inputChanged": {
+                  "type": "boolean"
+                },
+                "outputChanged": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ProblemPackagePreviewSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProblemPackagePreview"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "ImportedProblemSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ImportedProblem"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "ProblemPackageMaterialsSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProblemPackageMaterials"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "ProblemPackageComparisonSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProblemPackageComparison"
           },
           "meta": {
             "$ref": "#/components/schemas/ApiMeta"

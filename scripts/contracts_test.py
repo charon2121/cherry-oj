@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -51,6 +52,7 @@ class ContractsTest(unittest.TestCase):
             "problem-judge-snapshot.schema.json",
             "problem-test-data.schema.json",
             "problem-authoring.schema.json",
+            "problem-package.schema.json",
             "execution-profile.schema.json",
             "judge-input.schema.json",
             "judge-events.schema.json",
@@ -60,6 +62,21 @@ class ContractsTest(unittest.TestCase):
             "submission-internal.openapi.json",
         }
         self.assertEqual({path.name for path in CONTRACTS.glob("*.json")}, expected)
+
+    def test_documented_problem_package_matches_its_header_and_ordered_digest(self) -> None:
+        protocol = (ROOT / "docs/protocols/problem-package.md").read_text(encoding="utf-8")
+        example = json.loads(protocol.split("```json\n", 1)[1].split("\n```", 1)[0])
+        schema = load("problem-package.schema.json")
+        for key in ("format", "schemaVersion"):
+            self.assertEqual(example[key], schema["properties"][key]["const"])
+
+        data = example["testData"]
+        digest = hashlib.sha256()
+        for case in data["testcases"]:
+            for field, extension in (("input", "in"), ("output", "out")):
+                file_hash = hashlib.sha256(case[field].encode("utf-8")).hexdigest()
+                digest.update(f"{file_hash}  {case['name']}.{extension}\n".encode("ascii"))
+        self.assertEqual(digest.hexdigest(), data["digest"])
 
     def test_all_local_refs_resolve(self) -> None:
         for path in CONTRACTS.glob("*.json"):
