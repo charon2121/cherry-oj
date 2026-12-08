@@ -314,7 +314,7 @@ test('an admin can recover a package under another slug and review its rebuilt f
   await page.getByRole('button', { name: '自动出题', exact: true }).click();
   const workbench = page.getByRole('dialog', { name: '自动出题' });
   await workbench.getByRole('tab', { name: '出题材料' }).click();
-  const reference = workbench.getByRole('textbox', { name: '参考程序源码' });
+  const reference = workbench.getByRole('textbox', { name: /标准解答/ });
   await expect(reference).toContainText('#include');
   await reference.fill(updatedSource);
   const save = workbench.getByRole('button', { name: '保存材料' });

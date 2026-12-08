@@ -82,7 +82,9 @@ export function useProblemCalibration(
       : effective.data?.find((item) => item.languageId === languageId);
   const effectiveLimits = fromEffective(currentLimit);
   const inferredKind =
-    currentLimit?.limitSource === 'DERIVED' || currentLimit?.limitSource === 'OVERRIDE'
+    currentLimit?.limitSource === 'DERIVED' ||
+    currentLimit?.limitSource === 'OVERRIDE' ||
+    currentLimit?.unavailableReason === 'NO_LIMIT_MODEL'
       ? 'OVERRIDE'
       : 'BASE';
   const kind = kinds[languageId] ?? inferredKind;
@@ -188,7 +190,6 @@ export function useProblemCalibration(
     limits,
     limitsContext,
     referenceSource,
-    referenceLabel: isCore ? '参考核心代码' : '参考程序',
     hasReferenceSource,
     validated,
     isRunning: calibration.isPending,

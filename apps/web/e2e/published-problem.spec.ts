@@ -168,6 +168,9 @@ test('a public problem is edited in place and the change is saved without any dr
   await page.goto(`/admin/problems/${problemId}`);
 
   await expect(page.getByText('这道题已公开')).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: '工作台分区' }).locator('[aria-current="step"]'),
+  ).toHaveCount(0);
   await expect(page.getByText('保存会立即对学生生效')).toBeVisible();
   const title = page.getByLabel('题目标题');
   await expect(title).toBeEnabled();
@@ -184,6 +187,132 @@ test('a public problem is edited in place and the change is saved without any dr
   });
   expect(patch?.body).not.toHaveProperty('changeSummary');
   await expect(page.getByText(/^已保存/)).toBeVisible();
+});
+
+test('desktop section navigation follows a long statement when scrolling to its last editor and back', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({
+      statementMarkdown: Array.from({ length: 45 }, (_, index) => `第 ${index + 1} 段题面。`).join(
+        '\n\n',
+      ),
+    }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/admin/problems/${problemId}`);
+  const nav = page.getByRole('navigation', { name: '工作台分区' });
+  const statement = nav.getByRole('button', { name: '题面', exact: true });
+  const language = nav.getByRole('button', { name: '语言', exact: true });
+  await page.getByRole('textbox', { name: '题目标题' }).click();
+  await expect(statement).toHaveAttribute('aria-current', 'location');
+  await page.mouse.wheel(0, 10000);
+  await expect(page.getByRole('region', { name: '题目语言配置' })).toBeInViewport();
+  await expect(language).toHaveAttribute('aria-current', 'location');
+  await page.mouse.wheel(0, -10000);
+  await expect(page.getByRole('textbox', { name: '题目标题' })).toBeInViewport();
+  await expect(statement).toHaveAttribute('aria-current', 'location');
+});
+
+test('an author retries a failed check, calibrates an eligible language and reviews before publishing', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({
+      visibility: 'PRIVATE',
+      publishedAt: null,
+      allowedLanguages: [
+        { id: 'c', displayName: 'C', starterCode: 'int main() {}' },
+        { id: 'cpp', displayName: 'C++', starterCode: 'int main() {}' },
+      ],
+    }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  let stage: 'unavailable' | 'calibration' | 'ready' = 'unavailable';
+  await page.route(`**/api/admin/problems/${problemId}/limits`, (route) =>
+    success(route, {
+      languages: [
+        {
+          languageId: 'cpp',
+          limitSource: null,
+          cpuNs: null,
+          memoryBytes: null,
+          clockNs: null,
+          calibrationId: null,
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: 'NO_LIMIT_MODEL',
+        },
+      ],
+    }),
+  );
+  await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
+    if (stage === 'unavailable')
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: '服务暂时不可用',
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          meta: { requestId },
+        }),
+      });
+    const sharedChecks = ['CONTENT', 'SAMPLES', 'TEST_DATA'].map((code) => ({
+      code,
+      passed: true,
+      message: code,
+    }));
+    const languageChecks = (online: boolean, calibrated: boolean) => [
+      { code: 'LANGUAGE', passed: true, message: '允许该语言' },
+      { code: 'ONLINE_JUDGE_NODE', passed: online, message: online ? '节点在线' : '没有在线节点' },
+      { code: 'CALIBRATION', passed: calibrated, message: calibrated ? '限制有效' : '需要标定' },
+    ];
+    const ready = stage === 'ready';
+    return success(route, {
+      ready,
+      checks: [...sharedChecks, ...languageChecks(true, ready)],
+      languages: [
+        { languageId: 'c', ready: false, checks: languageChecks(false, false) },
+        { languageId: 'cpp', ready, checks: languageChecks(true, ready) },
+      ],
+    });
+  });
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto(`/admin/problems/${problemId}`);
+  const nav = page.getByRole('navigation', { name: '工作台分区' });
+  const preparation = nav.getByRole('button', { name: '判题准备', exact: true });
+  const review = page.getByRole('dialog', { name: '检查与公开' });
+  await page.getByRole('button', { name: '公开检查失败', exact: true }).press('Enter');
+  await expect(review.getByRole('alert')).toBeVisible();
+  stage = 'calibration';
+  await review.getByRole('button', { name: '重新检查' }).press('Enter');
+  await expect(review.getByRole('alert')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(review).toBeHidden();
+  await preparation.press('Enter');
+  const calibrate = page.getByRole('button', { name: '标定 C++', exact: true });
+  await calibrate.press('Enter');
+  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
+  await expect(calibration.getByRole('combobox', { name: '标定语言' })).toContainText('C++');
+  await expect(calibration.getByRole('combobox', { name: '标定方式' })).toContainText('覆盖标定');
+  await expect(
+    calibration.getByRole('heading', { name: /^(标定用正确解法|运行限制)$/ }),
+  ).toHaveText(['标定用正确解法', '运行限制']);
+  await expect(calibration.getByRole('textbox', { name: 'C++ 参考程序编辑器' })).toBeEditable();
+  await page.keyboard.press('Escape');
+  await expect(calibration).toBeHidden();
+  stage = 'ready';
+  await page.reload();
+  await page.getByRole('button', { name: '可以公开', exact: true }).press('Enter');
+  await expect(review.getByRole('button', { name: '公开题目', exact: true })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  expect(state.requests).toHaveLength(0);
 });
 
 test('an autosave conflict keeps local edits and asks before leaving until the latest version is loaded', async ({
@@ -246,7 +375,10 @@ test('an admin can take a public problem back to private', async ({ page }) => {
     rowVersion: 4,
   });
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('button', { name: '私有', exact: true }).click();
+  await page
+    .getByRole('region', { name: '判题准备', exact: true })
+    .getByRole('button', { name: '可以公开', exact: true })
+    .click();
   await expect(
     page.getByRole('dialog').getByRole('button', { name: '公开题目', exact: true }),
   ).toBeVisible();
@@ -540,6 +672,9 @@ test('an archived problem is read-only', async ({ page }) => {
   // 只读题目没有保存按钮，正文也不可编辑。
   await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('题目标题')).toHaveAttribute('readonly', '');
+  await expect(
+    page.getByRole('navigation', { name: '工作台分区' }).locator('[aria-current="step"]'),
+  ).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '题目正文' })).toHaveAttribute(
     'contenteditable',
     'false',

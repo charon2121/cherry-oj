@@ -845,8 +845,36 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
       page.getByRole('textbox', { name, exact: true }).locator('[data-placeholder]'),
     ).toHaveAttribute('data-placeholder', placeholder);
   }
-  const completeStatement = page.getByRole('button', { name: '补全题面', exact: true });
-  await completeStatement.click();
+  const workbenchNav = page.getByRole('navigation', { name: '工作台分区' });
+  const statementShortcut = workbenchNav.getByRole('button', { name: '题面', exact: true });
+  const sampleShortcut = workbenchNav.getByRole('button', { name: '样例', exact: true });
+  const languageShortcut = workbenchNav.getByRole('button', { name: '语言', exact: true });
+  const readinessShortcut = workbenchNav.getByRole('button', { name: '判题准备', exact: true });
+  await expect(statementShortcut).toBeInViewport();
+  await expect(statementShortcut).toHaveAttribute('aria-current', 'location');
+  await expect(statementShortcut).toHaveAccessibleDescription('缺 2 项');
+  await expect(sampleShortcut).toHaveAccessibleDescription('未添加');
+  await expect(readinessShortcut).toHaveAccessibleDescription('缺测试数据');
+  await languageShortcut.press('Enter');
+  const languageSection = page.getByRole('region', { name: '题目语言配置', exact: true });
+  await expect(languageSection).toBeFocused();
+  await expect(languageShortcut).toHaveAttribute('aria-current', 'location');
+  await expect(statementShortcut).not.toHaveAttribute('aria-current', 'location');
+  await readinessShortcut.press('Enter');
+  const preparationSection = page.getByRole('region', { name: '判题准备', exact: true });
+  await expect(preparationSection).toBeFocused();
+  await expect(readinessShortcut).toHaveAttribute('aria-current', 'location');
+  await preparationSection.getByRole('button', { name: /^公开检查/ }).press('Enter');
+  const checkDialog = page.getByRole('dialog', { name: '检查与公开' });
+  await checkDialog.getByRole('button', { name: '填写输入说明', exact: true }).press('Enter');
+  await expect(page.getByRole('textbox', { name: '输入说明', exact: true })).toBeFocused();
+  await expect(statementShortcut).toHaveAttribute('aria-current', 'location');
+  await sampleShortcut.press('Enter');
+  await expect(page.getByRole('button', { name: '添加样例', exact: true })).toBeFocused();
+  await expect(sampleShortcut).toHaveAttribute('aria-current', 'location');
+  await page.getByRole('textbox', { name: '题目标题' }).click();
+  await expect(statementShortcut).toHaveAttribute('aria-current', 'location');
+  await statementShortcut.click();
   await expect(page.getByRole('textbox', { name: '输入说明', exact: true })).toBeFocused();
 
   // 私有题目自动保存；保存进行中继续编辑，等这次完成后接着保存最新内容，不丢输入。
@@ -935,10 +963,6 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await page.setViewportSize({ width: 320, height: 720 });
-  const workbenchNav = page.getByRole('navigation', { name: '工作台分区' });
-  const statementShortcut = workbenchNav.getByRole('button', { name: '题面', exact: true });
-  const sampleShortcut = workbenchNav.getByRole('button', { name: '样例', exact: true });
-  const readinessShortcut = workbenchNav.getByRole('button', { name: '判题准备', exact: true });
   await statementShortcut.focus();
   await page.keyboard.press('ArrowLeft');
   await expect(readinessShortcut).toBeFocused();
@@ -952,10 +976,10 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(shortcuts).toBeHidden();
   await expect(sampleShortcut).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('region', { name: '样例', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '添加样例', exact: true })).toBeFocused();
   await expect(workbenchNav).toBeInViewport();
   await statementShortcut.press('Enter');
-  await expect(page.getByLabel('题目标题')).toBeFocused();
+  await expect(page.getByRole('textbox', { name: '输入说明', exact: true })).toBeFocused();
   await page.keyboard.press('Alt+Slash');
   await expect(shortcuts).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '题目正文' })).toBeVisible();
@@ -1092,12 +1116,18 @@ test('publish checks locate only the missing sections and unconfirmed blank samp
   await page.keyboard.insertText('可输入两个整数。');
   await expect(openChecks).toHaveText(/1 \/ 6/);
 
+  const nav = page.getByRole('navigation', { name: '工作台分区' });
+  const samplesTask = nav.getByRole('button', { name: '样例', exact: true });
+  const firstSample = page.getByRole('region', { name: '样例 1', exact: true });
+  const sampleInput = firstSample.getByRole('textbox', { name: '样例 1输入', exact: true });
+  await expect(samplesTask).toHaveAttribute('aria-current', 'step');
+  await samplesTask.press('Enter');
+  await expect(sampleInput).toBeFocused();
   await openChecks.press('Enter');
   await expect(checks).toBeVisible();
   await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(0);
   await editSample.click();
-  const firstSample = page.getByRole('region', { name: '样例 1', exact: true });
-  await expect(firstSample.getByRole('textbox', { name: '样例 1输入', exact: true })).toBeFocused();
+  await expect(sampleInput).toBeFocused();
   const confirmEmpty = firstSample.getByRole('checkbox', {
     name: '确认样例 1 的输入和输出均为空',
   });
@@ -1111,6 +1141,17 @@ test('publish checks locate only the missing sections and unconfirmed blank samp
 
   await page.reload();
   await expect(confirmEmpty).toBeChecked();
+  const preparation = nav.getByRole('button', { name: '判题准备', exact: true });
+  await expect(preparation).toHaveAttribute('aria-current', 'step');
+  await preparation.press('Enter');
+  await expect(page.getByRole('region', { name: '判题准备', exact: true })).toBeFocused();
+  await page
+    .getByRole('region', { name: '隐藏测试数据' })
+    .getByRole('button', { name: '准备测试数据', exact: true })
+    .press('Enter');
+  await expect(page.getByRole('dialog', { name: '测试数据', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await openChecks.press('Enter');
   await expect(checks).toBeVisible();
   await expect(editSample).toHaveCount(0);
@@ -1264,8 +1305,10 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   const settings = page.getByRole('complementary', { name: '题目设置', exact: true });
   await expect(settings.getByText('代码模式', { exact: true })).toBeVisible();
   await expect(settings.getByText('核心代码', { exact: true })).toBeVisible();
-  await expect(settings.getByRole('button', { name: '配置语言，当前 C++' })).toBeVisible();
+  const settingsLanguage = settings.getByRole('button', { name: '配置语言，当前 C++' });
+  await expect(settingsLanguage).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 720 });
+  await expect(settingsLanguage).toBeVisible();
   const publishCheck = page.getByRole('button', { name: /^公开检查 \d/ });
   await expect(publishCheck).toBeInViewport();
   await publishCheck.press('Enter');
@@ -1289,6 +1332,9 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await test.step('edit the selected source in a modal and keep undo across closing and theme changes', async () => {
     const section = languageConfig.getByRole('region', { name: '起始代码', exact: true });
     const source = section.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+    await expect(
+      languageConfig.getByRole('heading', { name: /^(判题驱动|学生起始代码)$/ }),
+    ).toHaveText(['判题驱动', '学生起始代码']);
     const expand = section.getByRole('button', { name: '放大编辑' });
     await expect(expand).toHaveText('');
     await expect(section.getByRole('button', { name: '自动换行' })).toHaveText('');
@@ -1708,7 +1754,7 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(dialog.getByText('还没有出题任务。')).toBeVisible();
   await dialog.getByRole('button', { name: '填写构建计划' }).press('Enter');
   await expect(dialog.getByRole('textbox', { name: '构建计划 JSON' })).toBeVisible();
-  await expect(dialog.getByRole('tab', { name: '构建输入' })).toBeFocused();
+  await expect(dialog.getByRole('tab', { name: '生成数据' })).toBeFocused();
   await history.click();
   await dialog.getByRole('button', { name: '创建 AI 提案' }).click();
   await expect(dialog.getByRole('textbox', { name: '知识点' })).toBeVisible();
@@ -1742,7 +1788,9 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toBeVisible();
   await calibration.getByRole('button', { name: '关闭对话框' }).click();
   await expect(calibration).toBeHidden();
-  await page.getByRole('button', { name: /测试数据 1 组/ }).click();
+  const hiddenData = page.getByRole('region', { name: '隐藏测试数据' });
+  await expect(hiddenData).toContainText('测试数据 1 组');
+  await hiddenData.getByRole('button', { name: '管理测试数据', exact: true }).click();
   await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
 });

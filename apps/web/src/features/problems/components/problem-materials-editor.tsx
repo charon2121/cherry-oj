@@ -53,8 +53,12 @@ export function ProblemMaterialsEditor({
     ]),
   );
   const language = selection && languages.includes(selection) ? selection : languages[0];
+  const languageName =
+    problem.allowedLanguages.find((item) => item.id === language)?.displayName ?? language;
   const reference =
     value.references.find((item) => item.languageId === language)?.referenceSource ?? '';
+  const referenceCaption =
+    problem.codeMode === 'CORE' ? '标准解答 · 核心函数或类' : '标准解答 · 完整程序';
   function changeSource(source: string) {
     if (!language) return;
     const found = value.references.some((item) => item.languageId === language);
@@ -88,23 +92,16 @@ export function ProblemMaterialsEditor({
         <CodeBlockEditor
           key={language}
           mode="code"
-          caption="参考程序"
-          aria-label="参考程序源码"
+          caption={referenceCaption}
+          aria-label={referenceCaption}
+          dialogTitle={languageName ? `${languageName} ${referenceCaption}` : referenceCaption}
           readOnly={readOnly}
           language={
             language === 'cpp' || language === 'java' || language === 'python' ? language : 'plain'
           }
-          placeholder={
-            problem.codeMode === 'CORE'
-              ? '填写核心代码，平台前缀由生成方案单独保存。'
-              : '填写这道题的完整参考程序。'
-          }
           value={reference}
           onChange={changeSource}
         />
-        <Text size="xs" tone="muted">
-          保存在这道题的私有材料中，导出时随题包迁移。
-        </Text>
       </TabsContent>
       <TabsContent value="recipe" className="grid min-w-0 gap-3">
         {value.authoring.trim() === 'null' && !readOnly ? (
@@ -130,23 +127,17 @@ export function ProblemMaterialsEditor({
           value={value.authoring}
           onChange={(authoring) => onChange({ ...value, authoring })}
         />
-        <Text size="xs" tone="muted">
-          按判题顺序填写生成点。允许分次保存，材料齐全后可以从头重建。
-        </Text>
       </TabsContent>
       <TabsContent value="limits" className="grid min-w-0 gap-3">
         <CodeBlockEditor
           mode="code"
-          caption="限额建议 JSON"
-          aria-label="限额建议 JSON"
+          caption="限额建议 JSON · 时间 ns / 内存 B"
+          aria-label="限额建议 JSON · 时间 ns / 内存 B"
           size="compact"
           readOnly={readOnly}
           value={value.limitHints}
           onChange={(limitHints) => onChange({ ...value, limitHints })}
         />
-        <Text size="xs" tone="muted">
-          CPU 和墙钟使用纳秒，内存使用字节。正式判题限额须在本站标定。
-        </Text>
       </TabsContent>
     </Tabs>
   );

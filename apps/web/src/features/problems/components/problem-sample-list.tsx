@@ -97,7 +97,7 @@ export function ProblemSampleList({
           id={`${idPrefix}-add`}
           variant="ghost"
           size="sm"
-          className="text-fg-meta scroll-mt-20 justify-self-start md:scroll-mt-6"
+          className="text-fg-meta scroll-mt-20 justify-self-start md:scroll-mt-6 lg:scroll-mt-20"
           onClick={() => {
             const sample = { ...emptySample, editorId: allocateEditorId() };
             onChange((samples) => [...samples, sample]);
@@ -175,6 +175,7 @@ function SampleBlock({
         <CodeBlockEditor
           mode="sample"
           caption="输入"
+          className="lg:scroll-mt-20"
           copyLabel="复制输入"
           aria-label={`${label}输入`}
           dialogTitle={`${label} · 输入`}

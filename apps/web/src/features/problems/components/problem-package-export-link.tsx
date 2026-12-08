@@ -10,11 +10,13 @@ export function ProblemPackageExportLink({
   title,
   compact = false,
   hasUnsavedContent = false,
+  className,
 }: {
   problemId: string;
   title: string;
   compact?: boolean;
   hasUnsavedContent?: boolean;
+  className?: string;
 }) {
   return (
     <a
@@ -26,6 +28,7 @@ export function ProblemPackageExportLink({
       className={cn(
         buttonVariants({ size: 'sm', variant: compact ? 'ghost' : 'secondary' }),
         compact && 'px-2',
+        className,
       )}
     >
       <Download aria-hidden="true" />

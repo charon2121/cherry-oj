@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
+import { CodeBlockEditor } from '@/components/ui/code-block-editor';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SelectField } from '@/components/ui/select';
@@ -45,7 +46,7 @@ const statuses: Record<AuthoringJob['status'], string> = {
 const stages: Record<AuthoringJob['stage'], string> = {
   QUEUED: '等待执行',
   MODEL: '生成提案',
-  INPUT: '读取构建输入',
+  INPUT: '读取构建计划',
   GENERATOR: '生成输入',
   VALIDATOR: '校验输入',
   ANSWERS: '生成答案',
@@ -58,7 +59,7 @@ const errorMessages: Record<NonNullable<AuthoringJobDetail['errorCode']>, string
   AUTHORING_RUNNER_UNAVAILABLE: '验题执行器或产物暂不可用。',
   AUTHORING_BUILD_FAILED: '验题失败，请检查报告。',
   AUTHORING_MODEL_UNAVAILABLE: '模型服务暂不可用。',
-  AUTHORING_MODEL_INVALID_RESULT: '模型返回的候选内容不符合构建输入格式，可以修订后重试。',
+  AUTHORING_MODEL_INVALID_RESULT: '提案中的构建计划格式无效，可修订后重试。',
   AUTHORING_TIMEOUT: '任务超时。',
   AUTHORING_INTERRUPTED: '任务中断，可以重试。',
 };
@@ -239,7 +240,7 @@ export function ProblemAuthoringDialog({
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
         setFormError(
-          issue ? `请检查构建输入字段 ${issue.path.join('.') || 'JSON'}。` : '构建输入格式无效。',
+          issue ? `请检查构建计划字段 ${issue.path.join('.') || 'JSON'}。` : '构建计划格式无效。',
         );
         return;
       }
@@ -300,7 +301,7 @@ export function ProblemAuthoringDialog({
               出题材料{materials.draft ? ' · 未保存' : ''}
             </TabsTrigger>
             <TabsTrigger ref={buildTab} value="build">
-              构建输入
+              生成数据
             </TabsTrigger>
             <TabsTrigger ref={proposalTab} value="proposal">
               AI 提案
@@ -368,11 +369,11 @@ export function ProblemAuthoringDialog({
                           materials.adopt(authoringPlanSchema.parse(JSON.parse(editedPlan)));
                           setFormError('');
                         } catch {
-                          setFormError('请先在「构建输入」补全有效的构建计划。');
+                          setFormError('请在「生成数据」中补全构建计划。');
                         }
                       }}
                     >
-                      载入当前构建输入
+                      载入本次构建计划
                     </Button>
                   )}
                   {materials.draft && (
@@ -422,16 +423,17 @@ export function ProblemAuthoringDialog({
 
           <TabsContent value="build">
             <div className="grid min-w-0 gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Text size="sm">构建计划 JSON</Text>
-                {plan.length === 0 ? (
+              {plan.length === 0 ? (
+                <div>
                   <Button variant="ghost" onClick={() => setPlan(buildTemplate(problem))}>
                     填入题目模板
                   </Button>
-                ) : null}
-              </div>
-              <TextEditor
-                aria-label="构建计划 JSON"
+                </div>
+              ) : null}
+              <CodeBlockEditor
+                mode="code"
+                caption="本次构建计划 JSON"
+                aria-label="本次构建计划 JSON"
                 value={plan}
                 onChange={setPlan}
                 size="compact"
@@ -447,7 +449,7 @@ export function ProblemAuthoringDialog({
                   loading={create.isPending}
                   onClick={queueBuild}
                 >
-                  开始构建
+                  生成并验题
                 </Button>
               </div>
             </div>
@@ -533,26 +535,28 @@ export function ProblemAuthoringDialog({
                   variant="empty"
                   title="还没有出题任务。"
                   action={
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          switchView('build');
-                          buildTab.current?.focus();
-                        }}
-                      >
-                        填写构建计划
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          switchView('proposal');
-                          proposalTab.current?.focus();
-                        }}
-                      >
-                        创建 AI 提案
-                      </Button>
-                    </div>
+                    isDraft ? (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            switchView('build');
+                            buildTab.current?.focus();
+                          }}
+                        >
+                          填写构建计划
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            switchView('proposal');
+                            proposalTab.current?.focus();
+                          }}
+                        >
+                          创建 AI 提案
+                        </Button>
+                      </div>
+                    ) : undefined
                   }
                 >
                   {null}
@@ -581,7 +585,11 @@ export function ProblemAuthoringDialog({
               {job ? (
                 <>
                   <Text role="status" size="sm">
-                    {statuses[job.status]}
+                    {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
+                      ? job.appliedAt
+                        ? '测试数据已应用'
+                        : '验题完成 · 测试数据尚未应用'
+                      : statuses[job.status]}
                     {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
                       ? ` · ${stages[job.stage]}`
                       : null}{' '}
@@ -693,7 +701,9 @@ export function ProblemAuthoringDialog({
                           size="compact"
                         />
                       </details>
-                      <TextEditor
+                      <CodeBlockEditor
+                        mode="code"
+                        caption="提案构建计划"
                         aria-label="提案构建计划"
                         value={JSON.stringify(proposal.input, null, 2)}
                         onChange={() => {}}
@@ -804,7 +814,7 @@ export function ProblemAuthoringDialog({
               ? problem.testData
                 ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
                 : '将把验题产物用作草稿的测试数据。'
-              : '将替换当前草稿的题面、样例和语言配置。'
+              : '将替换当前草稿的题面、样例和语言配置，并载入提案的构建计划。'
         }
         confirmLabel={
           confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? '应用到草稿' : '采用提案'

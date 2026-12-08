@@ -85,7 +85,7 @@ export function CalibrationDialog({
   limits,
   limitsContext,
   onLimitsChange,
-  referenceLabel,
+  codeMode,
   configuration,
   languageId,
   languageName,
@@ -107,8 +107,7 @@ export function CalibrationDialog({
   limits: CalibrationLimits;
   limitsContext: CalibrationLimitsContext;
   onLimitsChange: (limits: CalibrationLimits) => void;
-  /** ACM 为"参考程序"；CORE 为"参考核心代码"，服务端会加上前缀并配合驱动代码运行。 */
-  referenceLabel: string;
+  codeMode: AdminProblem['codeMode'];
   configuration?: ReactNode;
   /** 题目的语言：参考源码按它高亮，标签里写它的显示名。 */
   languageId: string;
@@ -128,12 +127,12 @@ export function CalibrationDialog({
 }) {
   const showForm = hasTestData || hasReferenceSource || running;
   const canEditLimits = editable && !running && !limitsContext.loading;
+  const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size={showForm ? 'lg' : 'md'}>
         <DialogHeader>
           <DialogTitle>标定</DialogTitle>
-          {hasTestData ? null : <DialogDescription>先准备测试数据。</DialogDescription>}
           {onReturnToCheck ? (
             <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onReturnToCheck}>
               <ArrowLeft aria-hidden="true" />
@@ -143,7 +142,8 @@ export function CalibrationDialog({
         </DialogHeader>
         {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
         {!hasTestData ? (
-          <div>
+          <div className="grid justify-items-start gap-2">
+            <Text size="sm">先准备测试数据。</Text>
             <Button variant={showForm ? 'secondary' : 'primary'} onClick={onOpenTestData}>
               去准备测试数据
             </Button>
@@ -152,7 +152,29 @@ export function CalibrationDialog({
         {showForm ? (
           <>
             {configuration}
-            <div className="grid gap-1">
+            <section aria-label="标定用正确解法" className="grid min-w-0 gap-2">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <h3 className="text-foreground font-heading text-sm">标定用正确解法</h3>
+                <span className="text-fg-meta text-xs">
+                  {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
+                </span>
+              </div>
+              <CodeBlockEditor
+                key={languageId}
+                mode="code"
+                language={editorSyntax(languageId)}
+                size="compact"
+                value={referenceSource}
+                readOnly={!editable || running}
+                aria-label={`${languageName} ${referenceLabel}编辑器`}
+                onChange={onReferenceSourceChange}
+              />
+            </section>
+            <section
+              aria-label="运行限制"
+              className="border-border-soft grid min-w-0 gap-2 border-t pt-3"
+            >
+              <h3 className="text-foreground font-heading text-sm">运行限制</h3>
               <div className="flex flex-wrap items-center gap-2">
                 <Text size="sm" role="status">
                   {limitsContext.current}
@@ -168,44 +190,36 @@ export function CalibrationDialog({
                   {limitsContext.origin}
                 </Text>
               ) : null}
-            </div>
-            <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
-              <LimitInput
-                label="CPU 时间"
-                unit="秒"
-                value={limits.cpuSeconds}
-                disabled={!canEditLimits}
-                onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
-              />
-              <LimitInput
-                label="内存"
-                unit="MiB"
-                value={limits.memoryMib}
-                disabled={!canEditLimits}
-                onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
-              />
-              <LimitInput
-                label="墙钟时间"
-                unit="秒"
-                placeholder="可选"
-                value={limits.clockSeconds}
-                disabled={!canEditLimits}
-                onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
-              />
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <Text size="sm">{referenceLabel}</Text>
-              <CodeBlockEditor
-                key={languageId}
-                mode="code"
-                language={editorSyntax(languageId)}
-                size="compact"
-                value={referenceSource}
-                readOnly={!editable || running}
-                aria-label={`${languageName} ${referenceLabel}编辑器`}
-                onChange={onReferenceSourceChange}
-              />
-            </div>
+              <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
+                <LimitInput
+                  label="CPU 时间"
+                  unit="秒"
+                  value={limits.cpuSeconds}
+                  disabled={!canEditLimits}
+                  onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
+                />
+                <LimitInput
+                  label="内存"
+                  unit="MiB"
+                  value={limits.memoryMib}
+                  disabled={!canEditLimits}
+                  onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
+                />
+                <LimitInput
+                  label="墙钟时间"
+                  unit="秒"
+                  placeholder="可选"
+                  value={limits.clockSeconds}
+                  disabled={!canEditLimits}
+                  onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
+                />
+              </div>
+              {hasTestData && editable ? (
+                <Text size="sm" tone="muted">
+                  {limitsContext.impact}
+                </Text>
+              ) : null}
+            </section>
           </>
         ) : null}
         {resultMessage ? (
@@ -220,11 +234,6 @@ export function CalibrationDialog({
         ) : null}
         {showForm ? (
           <DialogFooter>
-            {hasTestData && editable ? (
-              <Text size="sm" tone="meta" className="mr-auto self-center">
-                {limitsContext.impact}
-              </Text>
-            ) : null}
             <Button
               loading={running}
               disabled={blockedReason !== undefined || !canEditLimits || !referenceSource.trim()}

@@ -84,6 +84,7 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
             <h2 id={headingId} className="text-foreground font-heading text-base">
               前缀代码
             </h2>
+            <span className="text-fg-meta text-xs">核心代码题共用</span>
             {dirty ? (
               <Badge dot variant="warning" role="status">
                 未保存

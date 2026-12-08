@@ -304,6 +304,10 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
 }) => {
   const state = await backend(page, 'ADMIN');
   await page.goto(`/admin/problems/${problemId}`);
+  const languageSection = page.getByRole('region', { name: '题目语言配置', exact: true });
+  await expect(languageSection.getByRole('textbox', { name: 'C++ 起始代码' })).toBeVisible();
+  await expect(languageSection.getByRole('combobox', { name: '编辑语言' })).toHaveCount(0);
+  await expect(languageSection.getByRole('button', { name: '当前语言操作' })).toHaveCount(0);
   await choose(page, '添加语言', 'C');
   await page.getByRole('textbox', { name: 'C 起始代码', exact: true }).fill(c.starterCode);
   await expect
@@ -311,6 +315,16 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
     .toEqual(['cpp', 'c']);
   await expect(page.getByRole('status').filter({ hasText: '语言配置已保存' })).toBeVisible();
   await expect(page.getByText('推导', { exact: true })).toBeVisible();
+  const languageActions = languageSection.getByRole('button', { name: '当前语言操作' });
+  await languageActions.press('Enter');
+  await page.getByRole('menuitem', { name: '移除 C', exact: true }).press('Enter');
+  const remove = page.getByRole('dialog', { name: '移除这门语言？' });
+  await remove.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(remove).toBeHidden();
+  await expect(languageActions).toBeFocused();
+  await expect(languageSection.getByRole('textbox', { name: 'C 起始代码' })).toHaveText(
+    c.starterCode,
+  );
 
   await choose(page, '编辑语言', 'C++');
   const cppEditor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });

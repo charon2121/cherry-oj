@@ -224,8 +224,8 @@ export function AdminProblemCreateDialog({
                 value={field.state.value}
                 onValueChange={(value) => field.handleChange(value as ProblemCodeMode)}
                 items={[
-                  { value: 'ACM', label: codeModeLabels.ACM },
-                  { value: 'CORE', label: codeModeLabels.CORE },
+                  { value: 'ACM', label: `${codeModeLabels.ACM} · 完整程序` },
+                  { value: 'CORE', label: `${codeModeLabels.CORE} · 函数或类` },
                 ]}
               />
             )}
