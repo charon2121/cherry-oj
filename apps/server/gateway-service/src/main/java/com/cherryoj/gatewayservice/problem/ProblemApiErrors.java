@@ -29,6 +29,9 @@ final class ProblemApiErrors {
             "UNSUPPORTED_LANGUAGE",
             "TEST_DATA_EMPTY",
             "INVALID_TEST_DATA_ARCHIVE",
+            "INVALID_PROBLEM_PACKAGE",
+            "IDEMPOTENCY_CONFLICT",
+            "AUTHORING_COMPARISON_UNAVAILABLE",
             "AUTHORING_JOB_NOT_FOUND",
             "AUTHORING_INPUT_CHANGED",
             "AUTHORING_ARTIFACT_CHANGED",
@@ -63,11 +66,13 @@ final class ProblemApiErrors {
                     case "JUDGE_NODE_UNREACHABLE" -> "判题节点暂时无法连接，请等待节点恢复后重试。";
                     case "JUDGE_NODE_DATA_REJECTED" -> "判题节点拒绝测试数据，请检查数据包后重新部署。";
                     case "JUDGE_NODE_RECEIPT_MISMATCH" -> "判题节点返回的数据回执不匹配，请重新部署或联系管理员。";
+                    case "PROBLEM_PACKAGE_ASSET_UNAVAILABLE", "TEST_DATA_STORAGE_UNAVAILABLE" ->
+                        "题目材料暂时无法完整读取或写入，请检查测试数据存储后重试。";
                     case "AUTHORING_UNAVAILABLE" -> upstream.detail() == null ? "出题服务暂不可用。" : upstream.detail();
                     default -> null;
                 };
                 if (detail != null)
-                    return new ApiProblemException(HttpStatus.SERVICE_UNAVAILABLE, upstream.code(), "判题节点暂不可用", detail);
+                    return new ApiProblemException(HttpStatus.SERVICE_UNAVAILABLE, upstream.code(), "服务暂不可用", detail);
             }
             if (status >= 500) {
                 return status == 504 ? gatewayTimeout() : unavailable();

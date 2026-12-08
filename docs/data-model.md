@@ -278,7 +278,12 @@ problem
 problem_sample
 problem_language
 problem_audit_event
+problem_package_material
+problem_package_language
+problem_package_import
 ```
+
+生成方案和显式限额建议归题目所有。各语言的私有标程单独保存，关闭作答时保留该语言最后保存的起始代码和驱动。标定时临时提交的参考源码只有管理员明确保存为题目材料后才随题包导出。导入回执按管理员与幂等键唯一，记录原请求指纹与新题标识，支持网络中断后重试。[题包协议](./protocols/problem-package.md)
 
 ---
 

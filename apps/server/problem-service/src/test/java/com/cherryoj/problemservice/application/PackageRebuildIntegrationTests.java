@@ -1,0 +1,241 @@
+package com.cherryoj.problemservice.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
+import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
+import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
+import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
+import com.cherryoj.problemservice.api.TestDataDtos.ManifestFile;
+import com.cherryoj.problemservice.config.AuthoringProperties;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.testcontainers.containers.MySQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@SpringBootTest
+@ActiveProfiles("dev")
+@Testcontainers(disabledWithoutDocker = true)
+class PackageRebuildIntegrationTests {
+    private static final String ACTOR = "019c8e42-7f70-7000-8000-000000000001";
+    private static final String DIGEST = "70affe3eac90c681ccc5d31a5b99b5da92666b85bf1c3224888004adb83e2c16";
+
+    @Container
+    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+
+    @DynamicPropertySource
+    static void settings(DynamicPropertyRegistry registry) throws Exception {
+        Path root = Files.createTempDirectory("rebuild-test-");
+        Files.createDirectories(root.resolve("cpp"));
+        Files.writeString(root.resolve("cpp/manifest.json"), "{}");
+        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
+        registry.add("spring.datasource.username", MYSQL::getUsername);
+        registry.add("spring.datasource.password", MYSQL::getPassword);
+        registry.add("cherry.problem.test-data.root", () -> root.resolve("data").toString());
+        var runner = root.resolve("fixture-runner");
+        Files.writeString(runner, """
+                #!/bin/sh
+                set -eu
+                [ "$1" = "-job" ] && [ "$3" = "-output" ]
+                if grep -Eq '"(testData|baselineDigest|environmentDigest|runner)"' "$2"; then exit 2; fi
+                mkdir "$4"
+                cp "$(dirname "$0")/testdata.zip" "$4/testdata.zip"
+                cp "$(dirname "$0")/result.json" "$4/result.json"
+                echo 'fixture completed' > "$4/report.txt"
+                """);
+        Files.setPosixFilePermissions(runner, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        writeCandidate(root, "-5\n");
+        Files.writeString(root.resolve("result.json"), """
+                {"schemaVersion":1,"stage":"EXPORT","status":"SUCCEEDED","testDataDigest":"%s","testcaseCount":2,
+                 "languages":[{"languageId":"cpp","status":"PASSED","verdict":"AC"}]}
+                """.formatted(DIGEST));
+        registry.add("cherry.problem.authoring.binary", runner::toString);
+        registry.add("cherry.problem.authoring.judge-url", () -> "http://127.0.0.1:15051");
+        registry.add("cherry.problem.authoring.toolchain-root", root::toString);
+        registry.add("cherry.problem.authoring.work-root", root::toString);
+    }
+
+    private static void writeCandidate(Path root, String negative) throws Exception {
+        try (var zip = new ZipOutputStream(Files.newOutputStream(root.resolve("testdata.zip")))) {
+            for (var item : Map.of(
+                            "sample.in",
+                            "2 3\n",
+                            "sample.out",
+                            "5\n",
+                            "negative.in",
+                            "-3 -2\n",
+                            "negative.out",
+                            negative)
+                    .entrySet()) {
+                zip.putNextEntry(new ZipEntry(item.getKey()));
+                zip.write(item.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+    }
+
+    @MockitoBean
+    AuthoringWorker disabledWorker;
+
+    @Autowired
+    ProblemPackageService packages;
+
+    @Autowired
+    AuthoringService jobs;
+
+    @Autowired
+    AuthoringProperties runnerSettings;
+
+    @Autowired
+    TestDataService data;
+
+    @Autowired
+    AdminProblemService admin;
+
+    @Autowired
+    ObjectMapper json;
+
+    @Test
+    void comparesACompletedBuildAppliesItsExactOrderAndRejectsConcurrentEdits() throws Exception {
+        var original = admin.create(
+                new CreateProblemRequest("fixture-source", "Fixture", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        var envelope = packages.buildMaterials(original.id());
+        ((ObjectNode) envelope.at("/problem/languages/0")).put("referenceSource", "reference");
+        ((ObjectNode) envelope.get("problem"))
+                .putArray("samples")
+                .addObject()
+                .put("ordinal", 1)
+                .put("input", "2 3\n")
+                .put("output", "5\n")
+                .putNull("explanationMarkdown")
+                .put("intentionallyEmpty", false);
+        envelope.set("authoring", json.readTree("""
+                {"generatorSource":"generator","validatorSource":"validator","oracleSource":"oracle","answerLanguageId":"cpp",
+                 "cases":[{"name":"sample","generatorInput":"2","oracle":true,"sampleOrdinal":1},{"name":"negative","generatorInput":"-3","oracle":true}],
+                 "languages":[{"languageId":"cpp","solutionPrefix":null,"limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
+                   "wrongSolutions":[{"source":"wrong","witnessCaseName":"negative"}]}]}
+                """));
+        String id = packages.importPackage(
+                        new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "fixture-copy", key(), ACTOR)
+                .id();
+        long version = admin.getProblem(id).rowVersion();
+        String key = key();
+        var first = jobs.rebuild(id, version, key, ACTOR);
+        assertThat(jobs.rebuild(id, version, key, ACTOR)).isEqualTo(first);
+        assertThatThrownBy(() -> jobs.rebuild(id, version + 1, key, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+        complete(id, first.job().id());
+        assertThat(jobs.comparison(id, first.job().id()).status()).isEqualTo("NO_BASELINE");
+        var apply = json.createObjectNode().put("rowVersion", version).put("testDataDigest", DIGEST);
+        var receipt = jobs.apply(id, first.job().id(), apply, ACTOR);
+        assertThat(receipt.manifest().files())
+                .extracting(ManifestFile::name)
+                .containsExactly("sample.in", "sample.out", "negative.in", "negative.out");
+        assertThat(jobs.apply(id, first.job().id(), apply, ACTOR)).isEqualTo(receipt);
+
+        var second = jobs.rebuild(id, version, key(), ACTOR);
+        assertThat(second.job().id()).isNotEqualTo(first.job().id());
+        complete(id, second.job().id());
+        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("MATCH");
+        assertCorruptedBaselineIsRejected(id, version, second.job().id(), envelope, apply);
+
+        data.edit(
+                id,
+                new EditTestDataRequest(
+                        DIGEST,
+                        List.of(
+                                new EditedCase("sample", "sample", null, null),
+                                new EditedCase("negative", "negative", null, "-6\n"))),
+                ACTOR);
+        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("STALE");
+        assertThatThrownBy(() -> jobs.apply(id, second.job().id(), apply, ACTOR))
+                .isInstanceOf(ProblemApiException.class);
+
+        var third = jobs.rebuild(id, version, key(), ACTOR);
+        complete(id, third.job().id());
+        var comparison = jobs.comparison(id, third.job().id());
+        assertThat(comparison.status()).isEqualTo("DIFFERENT");
+        assertThat(comparison.changes()).containsExactly(new PackageComparison.Change("negative", 2, 2, false, true));
+
+        var damaged = jobs.rebuild(id, version, key(), ACTOR);
+        writeCandidate(runnerSettings.workRoot(), "-7\n");
+        complete(id, damaged.job().id());
+        assertThatThrownBy(() -> jobs.comparison(id, damaged.job().id()))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+        assertThatThrownBy(() -> jobs.apply(id, damaged.job().id(), apply, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+    }
+
+    private void assertCorruptedBaselineIsRejected(
+            String id, long version, String packageJob, ObjectNode envelope, ObjectNode packageApply) throws Exception {
+        // 普通 BUILD 仍以默认顺序冻结与发布，构造同一批文件的正常旧式任务。
+        var plan = ((ObjectNode) envelope.get("authoring")).deepCopy();
+        var language = (ObjectNode) plan.path("languages").get(0);
+        language.remove("solutionPrefix");
+        language.put("referenceSource", "reference");
+        var request = json.createObjectNode().put("kind", "BUILD").put("rowVersion", version);
+        request.set("input", plan);
+        var oldJob = jobs.create(id, request, ACTOR).job().id();
+        var sortedLines = data.get(id).manifest().files().stream()
+                .sorted(java.util.Comparator.comparing(ManifestFile::name))
+                .map(file -> file.sha256() + "  " + file.name() + "\n")
+                .collect(java.util.stream.Collectors.joining());
+        String sortedDigest = AuthoringInput.digest(sortedLines);
+        Path result = runnerSettings.workRoot().resolve("result.json");
+        String original = Files.readString(result);
+        Files.writeString(result, original.replace(DIGEST, sortedDigest));
+        new AuthoringWorker(jobs, runnerSettings, null, json).work();
+        Files.writeString(result, original);
+        assertThat(jobs.comparison(id, oldJob).status()).isEqualTo("DIFFERENT");
+
+        // 行版本、数据地址、清单指纹与文件长度都不变，模拟审核后的存储损坏。
+        Path answer = Path.of(data.forJudging(id).location()).resolve("negative.out");
+        Files.writeString(answer, "-6\n");
+        var oldApply = packageApply.deepCopy().put("testDataDigest", sortedDigest);
+        for (String job : List.of(packageJob, oldJob)) {
+            assertThatThrownBy(() -> jobs.comparison(id, job))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("TEST_DATA_CHANGED"));
+            assertThatThrownBy(() -> jobs.apply(id, job, job.equals(packageJob) ? packageApply : oldApply, ACTOR))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("TEST_DATA_CHANGED"));
+        }
+        Files.writeString(answer, "-5\n");
+        assertThat(jobs.comparison(id, packageJob).status()).isEqualTo("MATCH");
+    }
+
+    /** 替身进程只提供确定的执行回执。认领、私有工作目录、验收和持久化均走真实 Worker。 */
+    private void complete(String problemId, String jobId) {
+        new AuthoringWorker(jobs, runnerSettings, null, json).work();
+        var result = jobs.get(problemId, jobId);
+        assertThat(result.job().status()).isEqualTo("SUCCEEDED");
+        assertThat(result.buildResult().path("testDataDigest").asText()).isEqualTo(DIGEST);
+    }
+
+    private static String key() {
+        return UUID.randomUUID().toString();
+    }
+}

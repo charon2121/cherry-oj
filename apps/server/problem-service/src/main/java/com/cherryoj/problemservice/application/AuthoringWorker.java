@@ -76,7 +76,11 @@ final class AuthoringWorker {
         try {
             Path input = workspace.resolve("input.json");
             Path output = workspace.resolve("output");
-            Files.writeString(input, job.inputJson(), StandardCharsets.UTF_8);
+            var frozen = json.readTree(job.inputJson());
+            if (frozen.has("runner") && !environmentMatches(frozen)) return environmentChanged();
+            var runner = frozen.has("runner") ? frozen.get("runner") : frozen;
+            // 私有快照里的原数据指纹和环境信息不进入执行器。
+            Files.write(input, json.writeValueAsBytes(runner));
             var command = new ProcessBuilder(
                             settings.binary().toString(),
                             "-job",
@@ -99,7 +103,8 @@ final class AuthoringWorker {
                 if (System.nanoTime() >= deadline) return Outcome.failure("AUTHORING_TIMEOUT");
                 readProgress(output, stage -> jobs.progress(job, stage));
             }
-            return result(job, output, process.exitValue());
+            if (frozen.has("runner") && !environmentMatches(frozen)) return environmentChanged();
+            return result(runner, output, process.exitValue());
         } finally {
             try {
                 if (process != null && process.isAlive()) {
@@ -121,7 +126,17 @@ final class AuthoringWorker {
         if (progress.path("schemaVersion").asInt() == 1 && BUILD_STAGES.contains(stage)) report.accept(stage);
     }
 
-    private Outcome result(Job job, Path output, int exit) throws IOException {
+    private static Outcome environmentChanged() {
+        return new Outcome("FAILED", null, null, "AUTHORING_RUNNER_UNAVAILABLE", "冻结方案对应的构建器或工具链已变更，请发起新的重建。", null);
+    }
+
+    private boolean environmentMatches(JsonNode frozen) {
+        return frozen.path("environmentDigest")
+                .asText()
+                .equals(PackageBuildEnvironment.fingerprint(settings, frozen.get("runner")));
+    }
+
+    private Outcome result(JsonNode frozen, Path output, int exit) throws IOException {
         byte[] metadata = read(output.resolve("result.json"), RESULT_BYTES);
         if (metadata == null) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         var result = json.readTree(metadata);
@@ -139,7 +154,6 @@ final class AuthoringWorker {
             return new Outcome("FAILED", result.path("stage").asText(), data, "AUTHORING_BUILD_FAILED", details, null);
         }
         var digest = result.path("testDataDigest").asText();
-        var frozen = json.readTree(job.inputJson());
         if (exit != 0
                 || !"SUCCEEDED".equals(result.path("status").asText())
                 || !"EXPORT".equals(result.path("stage").asText())

@@ -58,6 +58,14 @@ public class AdminAuthoringController {
         return call(exchange, HttpMethod.GET, problemId, jobId, null, HttpStatus.OK, false);
     }
 
+    @GetMapping("/{jobId}/comparison")
+    Mono<ResponseEntity<ApiSuccess<JsonNode>>> comparison(
+            @PathVariable @Pattern(regexp = UUID) String problemId,
+            @PathVariable @Pattern(regexp = UUID) String jobId,
+            ServerWebExchange exchange) {
+        return call(exchange, HttpMethod.GET, problemId, jobId, "comparison", HttpStatus.OK, false);
+    }
+
     @GetMapping(value = "/{jobId}/report", produces = "text/plain;charset=UTF-8")
     Mono<ResponseEntity<String>> report(
             @PathVariable @Pattern(regexp = UUID) String problemId,

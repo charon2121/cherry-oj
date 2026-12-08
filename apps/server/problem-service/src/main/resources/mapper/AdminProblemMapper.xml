@@ -174,6 +174,16 @@
     </select>
     <delete id="deleteSamples">DELETE FROM problem_sample WHERE problem_id = UUID_TO_BIN(#{problemId})</delete>
     <delete id="deleteLanguages">DELETE FROM problem_language WHERE problem_id = UUID_TO_BIN(#{problemId})</delete>
+    <insert id="preserveRemovedLanguageMaterials">
+        INSERT INTO problem_package_language (problem_id, language_id, package_order, inactive_starter, inactive_template)
+        SELECT old.problem_id, old.language_id, old.display_order, old.starter_code, old.judge_template
+        FROM problem_language old LEFT JOIN problem_package_language saved
+            ON old.problem_id = saved.problem_id AND old.language_id = saved.language_id
+        WHERE old.problem_id = UUID_TO_BIN(#{problemId}) AND old.language_id NOT IN
+            <foreach collection="retained" item="id" open="(" close=")" separator=",">#{id}</foreach>
+            AND (OCTET_LENGTH(old.starter_code) > 0 OR old.judge_template IS NOT NULL OR saved.language_id IS NOT NULL)
+        ON DUPLICATE KEY UPDATE inactive_starter = old.starter_code, inactive_template = old.judge_template
+    </insert>
     <update id="touchProblem">
         UPDATE problem SET updated_at = #{updatedAt}, row_version = row_version + 1
         WHERE id = UUID_TO_BIN(#{id}) AND status = 'ACTIVE' AND row_version = #{expectedRowVersion}

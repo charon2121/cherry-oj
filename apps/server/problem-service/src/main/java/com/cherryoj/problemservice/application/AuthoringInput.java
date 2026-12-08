@@ -6,11 +6,14 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -95,7 +98,7 @@ final class AuthoringInput {
 
     Frozen build(JsonNode request, Snapshot snapshot) {
         fields(request, "kind", "rowVersion", "input");
-        var plan = runnerInput(request.path("input"), snapshot);
+        var plan = runnerInput(request.path("input"), snapshot, false);
         String result = json.writeValueAsString(plan);
         if (bytes(result) > MAX_JOB_BYTES) throw tooLarge();
         return new Frozen("BUILD", snapshot.digest(), result);
@@ -189,11 +192,11 @@ final class AuthoringInput {
                                     null),
                             driver == null ? null : platform.solutionPrefix()));
         }
-        runnerInput(candidate.path("input"), new Snapshot(mode, "0".repeat(64), "", samples, languages));
+        runnerInput(candidate.path("input"), new Snapshot(mode, "0".repeat(64), "", samples, languages), false);
         return candidate;
     }
 
-    private ObjectNode runnerInput(JsonNode plan, Snapshot snapshot) {
+    ObjectNode runnerInput(JsonNode plan, Snapshot snapshot, boolean packageOrder) {
         fields(plan, "generatorSource", "validatorSource", "oracleSource", "answerLanguageId", "cases", "languages");
         var runner = json.createObjectNode().put("schemaVersion", 1).put("statementDigest", snapshot.statementDigest());
         for (String name : List.of("generatorSource", "validatorSource", "oracleSource")) {
@@ -201,7 +204,7 @@ final class AuthoringInput {
         }
         String answer = requiredText(plan, "answerLanguageId", 32);
         runner.put("answerLanguageId", answer);
-        var cases = new TreeMap<String, ObjectNode>();
+        Map<String, ObjectNode> cases = packageOrder ? new LinkedHashMap<>() : new TreeMap<>();
         var samples = snapshot.samples().stream().collect(Collectors.toMap(Sample::ordinal, Function.identity()));
         var ordinals = new HashSet<Integer>();
         boolean hasOracle = false;
@@ -219,14 +222,13 @@ final class AuthoringInput {
                     .put("name", name)
                     .put("generatorInput", text(item, "generatorInput", MAX_SOURCE_BYTES))
                     .put("oracle", oracle);
-            String expected =
-                    item.has("expectedOutput") ? requiredText(item, "expectedOutput", MAX_SOURCE_BYTES) : null;
+            String expected = item.has("expectedOutput") ? expectedOutput(item, packageOrder) : null;
             if (item.has("sampleOrdinal")) {
                 int ordinal = (int) integer(item, "sampleOrdinal", 1, 100);
                 var sample = samples.get(ordinal);
                 if (sample == null || !ordinals.add(ordinal)) throw invalid("公开样例编号不存在或重复。");
                 if (expected != null && !expected.equals(sample.expectedOutputText())) throw invalid("独立答案与公开样例输出不一致。");
-                expected = source(sample.expectedOutputText(), "样例输出");
+                expected = packageOrder ? sample.expectedOutputText() : source(sample.expectedOutputText(), "样例输出");
                 if (bytes(sample.inputText()) > MAX_SOURCE_BYTES) throw tooLarge();
                 testcase.put("sampleInput", sample.inputText());
             }
@@ -273,6 +275,12 @@ final class AuthoringInput {
         var languageList = runner.putArray("languages");
         configured.values().forEach(languageList::add);
         return runner;
+    }
+
+    private static String expectedOutput(JsonNode item, boolean packageOrder) {
+        return packageOrder
+                ? text(item, "expectedOutput", MAX_SOURCE_BYTES)
+                : requiredText(item, "expectedOutput", MAX_SOURCE_BYTES);
     }
 
     private ObjectNode program(Language language, String submission, boolean core) {
@@ -330,6 +338,16 @@ final class AuthoringInput {
 
     private static int bytes(String value) {
         return value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    static String digestJson(ObjectMapper json, JsonNode node) {
+        try {
+            var hash = MessageDigest.getInstance("SHA-256");
+            json.writeValue(new DigestOutputStream(OutputStream.nullOutputStream(), hash), node);
+            return HexFormat.of().formatHex(hash.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     static String digest(String value) {

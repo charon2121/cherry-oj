@@ -98,6 +98,9 @@ public interface AdminProblemMapper {
 
     int deleteLanguages(@Param("problemId") String problemId);
 
+    void preserveRemovedLanguageMaterials(
+            @Param("problemId") String problemId, @Param("retained") List<String> retained);
+
     int touchProblem(
             @Param("id") String id,
             @Param("updatedAt") LocalDateTime updatedAt,

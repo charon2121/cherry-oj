@@ -1,0 +1,53 @@
+package com.cherryoj.problemservice.application;
+
+import com.cherryoj.problemservice.config.AuthoringProperties;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.TreeSet;
+import tools.jackson.databind.JsonNode;
+
+/** 构建结论随本机执行器、节点地址和实际参与构建的语言清单失效。 */
+final class PackageBuildEnvironment {
+    private PackageBuildEnvironment() {}
+
+    static String fingerprint(AuthoringProperties settings, JsonNode runner) {
+        if (!settings.buildEnabled()) return null;
+        var languages = new TreeSet<String>();
+        languages.add("cpp");
+        runner.path("languages")
+                .forEach(item -> languages.add(item.path("languageId").asText()));
+        try {
+            var text = new StringBuilder(settings.judgeUrl().toString())
+                    .append('\n')
+                    .append(fileHash(settings.binary()));
+            for (String language : languages) {
+                if (!language.matches("[a-z][a-z0-9-]{0,31}")) return null;
+                var manifest = settings.toolchainRoot().resolve(language).resolve("manifest.json");
+                text.append('\n').append(language).append('=').append(fileHash(manifest));
+            }
+            return AuthoringInput.digest(text.toString());
+        } catch (IOException unavailable) {
+            return null;
+        }
+    }
+
+    private static String fileHash(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) throw new IOException("Missing build dependency");
+        try {
+            var hash = MessageDigest.getInstance("SHA-256");
+            try (var stream = new DigestInputStream(Files.newInputStream(file), hash)) {
+                if (stream.transferTo(OutputStream.nullOutputStream()) == 0)
+                    throw new IOException("Empty build dependency");
+            }
+            return HexFormat.of().formatHex(hash.digest());
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException(unavailable);
+        }
+    }
+}

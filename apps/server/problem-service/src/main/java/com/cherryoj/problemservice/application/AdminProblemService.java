@@ -235,6 +235,7 @@ public class AdminProblemService {
                 .collect(java.util.stream.Collectors.toMap(LanguageRow::languageId, value -> value));
         LocalDateTime now = now();
         if (mapper.touchProblem(problemId, now, request.rowVersion()) != 1) throw conflict();
+        mapper.preserveRemovedLanguageMaterials(problemId, List.copyOf(seen));
         mapper.deleteLanguages(problemId);
         int order = 0;
         for (var input : inputs) {

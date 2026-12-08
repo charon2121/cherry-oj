@@ -23,6 +23,7 @@ import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LanguageSettingService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
+import com.cherryoj.problemservice.application.ProblemPackageService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.PublicProblemService;
 import com.cherryoj.problemservice.application.TestDataService;
@@ -30,6 +31,7 @@ import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -71,6 +73,9 @@ class EndpointPolicyIntegrationTests {
     @MockitoBean
     ProblemJudgeSnapshotService snapshots;
 
+    @MockitoBean
+    ProblemPackageService packages;
+
     private final MockMvc mvc;
 
     @Autowired
@@ -96,6 +101,31 @@ class EndpointPolicyIntegrationTests {
             expect(get(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
             expect(get(path), SUBMISSION, ADMIN, rejected(403, "CALLER_FORBIDDEN"));
         }
+    }
+
+    @Test
+    void packageDownloadRequiresAdministratorAndCleansUpPrivateTransferFile() throws Exception {
+        String path = "/internal/admin/problems/" + PROBLEM_ID + "/package";
+        expect(get(path), GATEWAY, USER, rejected(403, "FORBIDDEN"));
+        expect(get(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
+        expect(get(path + "/materials"), JUDGING, null, rejected(403, "CALLER_FORBIDDEN"));
+        expect(
+                post("/internal/admin/problems/import/preview").contentType("application/json"),
+                GATEWAY,
+                USER,
+                rejected(403, "FORBIDDEN"));
+        byte[] bytes = "{\"test\":\"题包\"}".getBytes(StandardCharsets.UTF_8);
+        var file = Files.createTempFile("verified-package-", ".json");
+        Files.write(file, bytes);
+        when(packages.exportPackage(PROBLEM_ID, ADMIN, null))
+                .thenReturn(new ProblemPackageService.Exported("sum", file));
+        mvc.perform(get(path).header("Authorization", authorization(GATEWAY, PROBLEM, ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(content().bytes(bytes))
+                .andExpect(header().string("Content-Length", String.valueOf(bytes.length)))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"sum.cherry-problem.json\""));
+        org.assertj.core.api.Assertions.assertThat(file).doesNotExist();
     }
 
     @Test

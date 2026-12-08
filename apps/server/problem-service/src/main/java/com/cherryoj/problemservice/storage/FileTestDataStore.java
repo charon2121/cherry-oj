@@ -114,6 +114,11 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public Prepared prepare(String problemId, InputStream zip) throws AssetException {
+        return prepareArchive(problemId, zip, null);
+    }
+
+    @Override
+    public Prepared prepareArchive(String problemId, InputStream zip, List<String> order) throws AssetException {
         requireProblemId(problemId);
         Path staged = temporaryDirectory.resolve(UUID.randomUUID() + ".upload");
         String generation = problemId + "-" + UUID.randomUUID();
@@ -123,7 +128,7 @@ public final class FileTestDataStore implements TestDataStore {
             archives.stage(zip, staged);
             setPermissions(staged, PRIVATE_FILE);
             ValidatedArchive archive = archives.read(staged);
-            TestDataMetadata.Document document = archive.document();
+            TestDataMetadata.Document document = archive.document(order);
             materialize(archive, document, building);
             prepared = true;
             return new Prepared(problemId, generation, info(document));
@@ -140,6 +145,35 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public Info describeEditable(String problemId, String location) throws AssetException {
         return describeDirectory(editableDirectory(problemId, location));
+    }
+
+    /** JSON 文件的字段顺序任意。先在私有目录完整解码和验指纹，再按正常流程交付。 */
+    Prepared prepareInline(String problemId, InlineReader reader) throws AssetException {
+        requireProblemId(problemId);
+        String generation = problemId + "-" + UUID.randomUUID();
+        Path building = stagingDirectory(generation);
+        boolean prepared = false;
+        try {
+            Files.createDirectory(building);
+            setPermissions(building, PRIVATE_DIRECTORY);
+            var document = reader.materialize(building);
+            for (var entry : document.testcases()) {
+                sealFile(building.resolve(entry.name() + ".in"));
+                sealFile(building.resolve(entry.name() + ".out"));
+            }
+            writeMetadata(building, document);
+            prepared = true;
+            return new Prepared(problemId, generation, info(document));
+        } catch (IOException error) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_WRITE_FAILED", error);
+        } finally {
+            if (!prepared) deleteTree(building);
+        }
+    }
+
+    @FunctionalInterface
+    interface InlineReader {
+        TestDataMetadata.Document materialize(Path building) throws IOException;
     }
 
     @Override

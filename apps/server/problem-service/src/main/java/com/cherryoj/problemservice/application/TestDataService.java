@@ -12,11 +12,18 @@ import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
 import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
 import com.cherryoj.problemservice.storage.TestDataStore.Prepared;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -147,14 +154,65 @@ public class TestDataService {
             InputStream archive,
             String actorUserId,
             String expectedDigest,
+            List<String> order,
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
-        Prepared prepared = prepare(problemId, archive);
+        Prepared prepared = prepareArtifact(problemId, archive, order, expectedDigest);
+        return publishPrepared(problemId, prepared, actorUserId, verify, record);
+    }
+
+    Info inspectArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
+        Prepared prepared = prepareArtifact(problemId, archive, order, expectedDigest);
+        try {
+            return prepared.info();
+        } finally {
+            store.discard(prepared);
+        }
+    }
+
+    private Prepared prepareArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
+        Prepared prepared;
+        try {
+            prepared =
+                    order == null ? store.prepare(problemId, archive) : store.prepareArchive(problemId, archive, order);
+        } catch (AssetException error) {
+            throw assetProblem(error);
+        }
         if (!prepared.info().digest().equals(expectedDigest)) {
             store.discard(prepared);
             throw new ProblemApiException(HttpStatus.CONFLICT, "AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
         }
-        return publishPrepared(problemId, prepared, actorUserId, verify, record);
+        return prepared;
+    }
+
+    /** 文件恢复、人工改动或损坏均不能只凭清单上的指纹判为已复现。 */
+    Info baseline(ProblemRow row, boolean verifyBytes) {
+        var info = describeEditable(row);
+        if (info == null || !verifyBytes) return info;
+        for (var item : info.testcases()) {
+            verifyFile(row, info, item.name() + ".in", item.input().sha256());
+            verifyFile(row, info, item.name() + ".out", item.output().sha256());
+        }
+        return info;
+    }
+
+    private void verifyFile(ProblemRow row, Info info, String name, String expectedHash) {
+        try (var file = store.openFile(row.id(), row.testDataLocation(), info, name)) {
+            var hash = MessageDigest.getInstance("SHA-256");
+            var bytes = new DigestInputStream(file.content(), hash).transferTo(OutputStream.nullOutputStream());
+            if (bytes != file.sizeBytes()
+                    || !HexFormat.of().formatHex(hash.digest()).equals(expectedHash)) {
+                throw new ProblemApiException(
+                        HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据文件「" + name + "」与清单不一致，请核对并重新保存。");
+            }
+        } catch (IOException e) {
+            throw new ProblemApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "无法核对测试数据文件。");
+        } catch (AssetException e) {
+            throw assetProblem(e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Prepared prepare(String problemId, InputStream source) {

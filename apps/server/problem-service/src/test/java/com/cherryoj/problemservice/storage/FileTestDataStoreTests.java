@@ -82,6 +82,22 @@ class FileTestDataStoreTests {
     }
 
     @Test
+    void orderedArtifactMustContainExactlyTheReviewedNames() throws Exception {
+        var store = store(temporary.resolve("ordered-artifact"), 100);
+        byte[] zip = zip(goldenEntries());
+        var prepared = store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "1"));
+        String location = store.seal(prepared);
+        assertThat(store.describe(location).testcases())
+                .extracting(TestDataMetadata.TestcaseEntry::name)
+                .containsExactly("2", "1");
+        assertThat(prepared.info().digest()).isNotEqualTo(GOLDEN_DIGEST);
+        assertThatThrownBy(() -> store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "3")))
+                .isInstanceOf(AssetException.class);
+        assertThatThrownBy(() -> store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "2")))
+                .isInstanceOf(AssetException.class);
+    }
+
+    @Test
     void onlineEditCannotCrossProblemFoldersOrReadFileSymlinks() throws Exception {
         var store = store(temporary.resolve("editor-paths"), 100);
         String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));

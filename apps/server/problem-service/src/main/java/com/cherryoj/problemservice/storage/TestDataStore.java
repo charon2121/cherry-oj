@@ -14,6 +14,9 @@ public interface TestDataStore {
 
     Prepared prepare(String problemId, InputStream zip) throws AssetException;
 
+    /** 使用经过审核的判题顺序，清单必须与 ZIP 的测试点集合完全相符。 */
+    Prepared prepareArchive(String problemId, InputStream zip, List<String> order) throws AssetException;
+
     Info describeEditable(String problemId, String location) throws AssetException;
 
     Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> testcases)

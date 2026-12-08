@@ -14,18 +14,23 @@ import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
 import com.cherryoj.identity.token.testing.TestCallTokens;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 class AdminProblemsControllerTests {
     private static final String PROBLEM_ID = "019c8e42-7f70-7000-8000-000000000101";
@@ -143,6 +148,53 @@ class AdminProblemsControllerTests {
                     assertThat(error.code()).isEqualTo("PAYLOAD_TOO_LARGE");
                 });
         verifyNoInteractions(problemService);
+    }
+
+    @Test
+    void packageDownloadsAreRawButMaterialsPreserveNumbersInsideTheBrowserEnvelope() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var actor = identity("req_0123456789abcdef0123456789abcdef");
+        when(access.actingUser(any(ServerWebExchange.class), anyString())).thenReturn(Mono.just(actor));
+        var browser = WebTestClient.bindToController(new AdminProblemPackageController(
+                        access, service, JsonMapper.builder().build()))
+                .build();
+        String path = "/" + PROBLEM_ID + "/package";
+        byte[] data = "{\"limitHints\":[{\"cpuNs\":9223372036854775807}]}".getBytes(StandardCharsets.UTF_8);
+        var buffers = DefaultDataBufferFactory.sharedInstance;
+        var upstream =
+                ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).contentLength(data.length);
+        when(service.packageStream(actor, HttpMethod.GET, path, null))
+                .thenReturn(Mono.just(upstream.header(
+                                HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=problem.cherry-problem.json")
+                        .body(Flux.<DataBuffer>just(buffers.wrap(data)))));
+        browser.get()
+                .uri("/api/admin/problems" + path)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectHeader()
+                .valueEquals(HttpHeaders.CONTENT_LENGTH, String.valueOf(data.length))
+                .expectBody()
+                .consumeWith(result -> assertThat(result.getResponseBody()).containsExactly(data));
+
+        when(service.packageStream(actor, HttpMethod.GET, path + "/materials", null))
+                .thenReturn(Mono.just(ResponseEntity.ok()
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Flux.<DataBuffer>just(buffers.wrap(data)))));
+        var response = browser.get()
+                .uri("/api/admin/problems" + path + "/materials")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody(String.class)
+                .returnResult();
+        String id = response.getResponseHeaders().getFirst("X-Request-Id");
+        assertThat(response.getResponseBody())
+                .isEqualTo("{\"data\":" + new String(data, StandardCharsets.UTF_8) + ",\"meta\":{\"requestId\":\"" + id
+                        + "\"}}");
     }
 
     private static MockServerWebExchange exchange() {

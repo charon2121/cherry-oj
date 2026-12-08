@@ -31,6 +31,8 @@ problem-service 启动时及之后每小时检查中断上传与退役目录。`
 控制这项清理；退役目录从首次确认无引用起至少保留 24 小时。
 配置加载本身通过类路径，不受当前工作目录影响。示例中的空凭据必须填写，不能当有效默认值。
 
+problem-service 的 `CHERRY_PROBLEM_PACKAGE_MAX_SIZE` 限定一个导入或导出的 JSON 题包，默认 128 MiB。预算按完整 UTF-8 JSON 计算，转义和排版均计入。每个测试文件和整组测试文件还分别受 `CHERRY_TEST_DATA_MAX_ENTRY_SIZE`（默认 64 MiB）和 `CHERRY_TEST_DATA_MAX_EXPANDED_SIZE`（默认 1 GiB）约束。迁移大题时，预留用于校验和暂存文件的磁盘空间，并核对反向代理的请求大小和超时配置。
+
 ### 服务之间的调用身份
 
 服务之间的每次调用都带**调用令牌**：调用方用自己的私钥现签一个 60 秒有效的 JWT，`aud` 是被调方，代表用户时

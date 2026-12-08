@@ -21,6 +21,8 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.StreamSupport;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -73,6 +75,7 @@ public class AuthoringService {
     private final AdminProblemMapper problems;
     private final AuthoringInput inputs;
     private final AuthoringProperties settings;
+    private final ProblemPackageService packages;
     private final ProblemAuditWriter audit;
     private final TestDataService testData;
     private final ObjectMapper json;
@@ -85,6 +88,7 @@ public class AuthoringService {
             AdminProblemMapper problems,
             AuthoringInput inputs,
             AuthoringProperties settings,
+            ProblemPackageService packages,
             ProblemAuditWriter audit,
             TestDataService testData,
             ObjectMapper json,
@@ -95,6 +99,7 @@ public class AuthoringService {
         this.problems = problems;
         this.inputs = inputs;
         this.settings = settings;
+        this.packages = packages;
         this.audit = audit;
         this.testData = testData;
         this.json = json;
@@ -144,6 +149,92 @@ public class AuthoringService {
             audit.append(problemId, actor, "AUTHORING_JOB_CREATED", Map.of("jobId", id, "kind", kind));
             return get(problemId, id);
         });
+    }
+
+    public JobDetail rebuild(String problemId, long rowVersion, String idempotencyKey, String actor) {
+        String requestDigest = digest("PACKAGE_REBUILD\n" + actor + "\n" + identifier(idempotencyKey));
+        return transactions.execute(tx -> {
+            jobs.lockQueue();
+            var draft = problem(problemId, true);
+            String existing = jobs.existing(problemId, requestDigest);
+            if (existing != null) {
+                var job = require(jobs.get(problemId, existing));
+                if (job.rowVersion() != rowVersion) throw conflict("IDEMPOTENCY_CONFLICT", "此重试标识用于另一行版本。");
+                return detail(job);
+            }
+            requireDraft(draft, rowVersion);
+            var materials = packages.buildMaterials(problemId);
+            var runner = PackageBuildInput.runner(materials, inputs, json);
+            if (json.writeValueAsBytes(runner).length > MAX_JOB_BYTES) throw tooLarge();
+            requireEnabled("BUILD");
+            requireQueueCapacity();
+            var baseline = testData.baseline(draft, false);
+            var frozen = json.createObjectNode();
+            frozen.set("runner", runner);
+            frozen.put("baselineDigest", baseline == null ? null : baseline.digest());
+            String environment = PackageBuildEnvironment.fingerprint(settings, runner);
+            if (environment == null) throw unavailable("无法读取构建器或所需语言的工具链清单。");
+            frozen.put("environmentDigest", environment);
+            String id = ids.next().toString();
+            jobs.insert(
+                    id,
+                    problemId,
+                    requestDigest,
+                    packageSnapshot(draft, materials),
+                    rowVersion,
+                    "BUILD",
+                    json.writeValueAsString(frozen),
+                    now());
+            audit.append(
+                    problemId,
+                    actor,
+                    "AUTHORING_JOB_CREATED",
+                    Map.of("jobId", id, "kind", "BUILD", "source", "PACKAGE"));
+            return get(problemId, id);
+        });
+    }
+
+    public PackageComparison comparison(String problemId, String id) {
+        return transactions.execute(tx -> {
+            var draft = problem(problemId, true);
+            var job = require(jobs.lock(problemId, id));
+            if (!"BUILD".equals(job.kind()) || !"SUCCEEDED".equals(job.status()) || job.resultJson() == null) {
+                throw conflict("RESOURCE_STATE_CONFLICT", "成功完成的构建才能比对测试数据。");
+            }
+            String actual =
+                    json.readTree(job.resultJson()).path("testDataDigest").asText();
+            var frozen = json.readTree(job.inputJson());
+            String expected = frozen.path("baselineDigest").stringValue(null);
+            if (draft.visibility() != Visibility.PRIVATE
+                    || draft.status() != ProblemStatus.ACTIVE
+                    || draft.rowVersion() != job.rowVersion()
+                    || !materialsMatch(draft, job, frozen)) {
+                return new PackageComparison("STALE", expected, actual, List.of());
+            }
+            var baseline = testData.baseline(draft, true);
+            if (frozen.has("runner") && !Objects.equals(expected, baseline == null ? null : baseline.digest())) {
+                return new PackageComparison("STALE", expected, actual, List.of());
+            }
+            var artifact = jobs.archive(problemId, id);
+            if (artifact == null || artifact.archive() == null) {
+                throw conflict("AUTHORING_COMPARISON_UNAVAILABLE", "当前任务的产物已不可读取，请重新构建。");
+            }
+            var candidate = testData.inspectArtifact(
+                    problemId, new ByteArrayInputStream(artifact.archive()), order(frozen), actual);
+            if (!environmentMatches(frozen)) return new PackageComparison("STALE", expected, actual, List.of());
+            return PackageComparison.between(baseline, candidate);
+        });
+    }
+
+    private String packageSnapshot(ProblemRow row, JsonNode materials) {
+        return digest(row.rowVersion() + "\n" + row.testDataLocation() + "\n" + digestJson(json, materials));
+    }
+
+    private static List<String> order(JsonNode frozen) {
+        if (!frozen.has("runner")) return null;
+        return StreamSupport.stream(frozen.path("runner").path("cases").spliterator(), false)
+                .map(item -> item.path("name").asText())
+                .toList();
     }
 
     public JobDetail retry(String problemId, String id, String actor) {
@@ -197,11 +288,22 @@ public class AuthoringService {
                 new ByteArrayInputStream(archive),
                 actor,
                 digest,
+                order(json.readTree(job.inputJson())),
                 draft -> {
                     var current = require(jobs.lock(problemId, id));
                     checkArtifact(current, digest, rowVersion);
                     if (current.appliedJson() != null) return json.readValue(current.appliedJson(), TestData.class);
-                    requireSnapshot(draft, current);
+                    requireDraft(draft, current.rowVersion());
+                    var frozen = json.readTree(current.inputJson());
+                    if (!materialsMatch(draft, current, frozen)) throw inputChanged();
+                    var baseline = testData.baseline(draft, true);
+                    if (frozen.has("runner")
+                            && !Objects.equals(
+                                    frozen.path("baselineDigest").stringValue(null),
+                                    baseline == null ? null : baseline.digest())) {
+                        throw conflict("TEST_DATA_CHANGED", "审核时的测试数据已变化，请重新构建。");
+                    }
+                    if (!environmentMatches(frozen)) throw inputChanged();
                     return null;
                 },
                 result -> {
@@ -270,9 +372,24 @@ public class AuthoringService {
 
     private void requireSnapshot(ProblemRow draft, Job job) {
         requireDraft(draft, job.rowVersion());
-        if (!inputs.snapshot(draft).digest().equals(job.snapshotDigest())) {
-            throw conflict("AUTHORING_INPUT_CHANGED", "草稿的测试数据或语言配置已变化，请重新构建。");
-        }
+        var frozen = json.readTree(job.inputJson());
+        if (!materialsMatch(draft, job, frozen) || !environmentMatches(frozen)) throw inputChanged();
+    }
+
+    private static ProblemApiException inputChanged() {
+        return conflict("AUTHORING_INPUT_CHANGED", "题目材料、当前数据或构建环境已变化，请重新构建。");
+    }
+
+    private boolean materialsMatch(ProblemRow draft, Job job, JsonNode frozen) {
+        if (!frozen.has("runner")) return inputs.snapshot(draft).digest().equals(job.snapshotDigest());
+        return packageSnapshot(draft, packages.buildMaterials(draft.id())).equals(job.snapshotDigest());
+    }
+
+    private boolean environmentMatches(JsonNode frozen) {
+        return !frozen.has("runner")
+                || Objects.equals(
+                        frozen.path("environmentDigest").stringValue(null),
+                        PackageBuildEnvironment.fingerprint(settings, frozen.path("runner")));
     }
 
     private static void requireDraft(ProblemRow draft, long rowVersion) {

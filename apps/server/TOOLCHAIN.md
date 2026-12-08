@@ -94,6 +94,8 @@ Apache Commons Compress 只在 problem-service 内处理私有测试数据 ZIP�
 限额拒绝 ZIP 穿越与解压炸弹。原包在 `CHERRY_TEST_DATA_ROOT` 内私有暂存，校验后写出独立的协议目录。
 数据库事务提交当前地址和上传审计，judging-service 通过内部 HTTP 取得地址。
 
+题包导入与导出使用 `com.networknt:json-schema-validator`，在运行时校验 JSON Schema 2020-12。构建时从仓库打包[题包契约](../../contracts/problem-package.schema.json)。文件大小、原始字节指纹、样例序号和跨字段引用由 problem-service 另外核对。
+
 ## judging-service 的标定与判题调度
 
 judging-service 独立引入 Spring JDBC、Flyway、MySQL Connector/J 与测试阶段的 Testcontainers MySQL。

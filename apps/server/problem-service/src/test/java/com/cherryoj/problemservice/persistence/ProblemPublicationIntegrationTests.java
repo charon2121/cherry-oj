@@ -131,7 +131,7 @@ class ProblemPublicationIntegrationTests {
         var reloaded = admin.getProblem(fixture.problemId());
         assertThat(reloaded.rowVersion()).isEqualTo(fixture.rowVersion());
         assertThat(reloaded.visibility()).isEqualTo(Visibility.PRIVATE);
-        // 参考源码不进数据库，也不进审计
+        // 本次标定的临时源码既不自动归入题目的私有标程，也不进入审计。
         String audit = jdbc.queryForObject("""
                 SELECT CAST(JSON_ARRAYAGG(detail_json) AS CHAR) FROM problem_audit_event
                 WHERE problem_id = UUID_TO_BIN(?)
@@ -140,7 +140,12 @@ class ProblemPublicationIntegrationTests {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
                 WHERE table_schema = DATABASE() AND column_name = 'reference_source'
+                  AND table_name <> 'problem_package_language'
                 """, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM problem_package_language
+                WHERE problem_id = UUID_TO_BIN(?) AND reference_source IS NOT NULL
+                """, Integer.class, fixture.problemId())).isZero();
     }
 
     @Test

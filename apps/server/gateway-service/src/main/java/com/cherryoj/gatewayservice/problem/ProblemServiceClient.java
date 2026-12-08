@@ -14,9 +14,11 @@ import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.multipart.FilePartEvent;
 import org.springframework.http.codec.multipart.PartEvent;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriBuilder;
@@ -45,6 +47,48 @@ final class ProblemServiceClient {
                 .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(9 << 20))
                 .build();
         this.requests = new InternalRequests(calls, ServiceNames.PROBLEM);
+    }
+
+    private WebClient.RequestHeadersSpec<?> packageRequest(
+            ActingUser identity, HttpMethod method, String path, String slug, String key, Flux<DataBuffer> body) {
+        var request = requests.authenticated(
+                client.method(method).uri(builder -> {
+                    builder.path("/internal/admin/problems").path(path);
+                    query(builder, "slug", slug);
+                    return builder.build();
+                }),
+                identity);
+        if (key != null) request.header("Idempotency-Key", key);
+        return body == null
+                ? request
+                : request.contentType(MediaType.APPLICATION_JSON).body(BodyInserters.fromDataBuffers(body));
+    }
+
+    Mono<JsonNode> packageAction(ActingUser identity, String path, String slug, String key, Flux<DataBuffer> body) {
+        return streamingJson(packageRequest(identity, HttpMethod.POST, path, slug, key, body), JsonNode.class);
+    }
+
+    Mono<ResponseEntity<Flux<DataBuffer>>> packageStream(
+            ActingUser identity, HttpMethod method, String path, Flux<DataBuffer> body) {
+        return Mono.defer(() -> {
+            long start = System.nanoTime();
+            var timeout = properties.streamingTimeout();
+            return packageRequest(identity, method, path, null, null, body)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .onStatus(
+                            status -> status.value() != 200,
+                            response -> error(response.statusCode(), response.bodyToMono(InternalError.class)))
+                    .toEntityFlux(DataBuffer.class)
+                    .timeout(timeout)
+                    .map(response -> {
+                        var remaining = Duration.ofNanos(Math.max(0, timeout.toNanos() - (System.nanoTime() - start)));
+                        var chunks = response.getBody()
+                                .takeUntilOther(Mono.delay(remaining).then(Mono.error(TimeoutException::new)))
+                                .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
+                        return new ResponseEntity<>(chunks, response.getHeaders(), response.getStatusCode());
+                    });
+        });
     }
 
     Mono<JsonNode> authoring(

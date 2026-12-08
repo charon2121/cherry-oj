@@ -309,7 +309,8 @@ final class TestDataArchiveReader {
         }
     }
 
-    private static TestDataMetadata.Document documentFor(List<ValidatedFile> files) {
+    private static TestDataMetadata.Document documentFor(List<ValidatedFile> files, List<String> order)
+            throws AssetException {
         Map<String, Map<String, ValidatedFile>> byTestcase = new HashMap<>();
         for (ValidatedFile file : files) {
             int dot = file.name().lastIndexOf('.');
@@ -317,9 +318,12 @@ final class TestDataArchiveReader {
                     .computeIfAbsent(file.name().substring(0, dot), ignored -> new HashMap<>())
                     .put(file.name().substring(dot + 1), file);
         }
-        List<TestDataMetadata.TestcaseEntry> testcases = byTestcase.keySet().stream()
-                .sorted(TestDataMetadata.defaultOrder())
-                .map(name -> new TestDataMetadata.TestcaseEntry(
+        if (order != null && (order.size() != byTestcase.size() || !new HashSet<>(order).equals(byTestcase.keySet()))) {
+            throw invalid("TEST_DATA_ARCHIVE_CHANGED", null, null);
+        }
+        var names =
+                order == null ? byTestcase.keySet().stream().sorted(TestDataMetadata.defaultOrder()) : order.stream();
+        List<TestDataMetadata.TestcaseEntry> testcases = names.map(name -> new TestDataMetadata.TestcaseEntry(
                         name,
                         entry(byTestcase.get(name).get("in")),
                         entry(byTestcase.get(name).get("out"))))
@@ -344,8 +348,8 @@ final class TestDataArchiveReader {
     }
 
     record ValidatedArchive(Path path, List<ValidatedFile> files) {
-        TestDataMetadata.Document document() {
-            return documentFor(files);
+        TestDataMetadata.Document document(List<String> order) throws AssetException {
+            return documentFor(files, order);
         }
 
         void extractTo(Path directory) throws AssetException, IOException {
