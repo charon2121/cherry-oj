@@ -25,7 +25,4 @@ export function loadRecovery(key: string): SubmissionRecovery | undefined {
   return result.data;
 }
 
-// Protocol identity, never a DOM id. Create once per explicit new submission.
-export function newSubmissionKey() {
-  return crypto.randomUUID();
-}
+export { newIdempotencyKey as newSubmissionKey } from '@/lib/api/idempotency-key';

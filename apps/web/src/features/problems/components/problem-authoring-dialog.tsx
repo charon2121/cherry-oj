@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TextEditor } from '@/components/ui/text-editor';
 import { Text } from '@/components/ui/typography';
 import type { AdminProblem, BuildPlan, ProblemDifficulty, PublishCheck } from '@/generated/api';
+import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import {
@@ -25,8 +26,12 @@ import {
   getAuthoringJob,
   listAuthoringJobs,
 } from '../api/authoring-api';
+import { compareBuild } from '../api/problem-package-api';
 import { problemKeys } from '../api/problems-api';
+import { usePackageMaterials } from '../hooks/use-package-materials';
 import { difficultyLabel } from './difficulty-icon';
+import { ProblemBuildComparison } from './problem-build-comparison';
+import { ProblemMaterialsEditor } from './problem-materials-editor';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
 
@@ -58,7 +63,7 @@ const errorMessages: Record<NonNullable<AuthoringJobDetail['errorCode']>, string
   AUTHORING_INTERRUPTED: '任务中断，可以重试。',
 };
 const difficulties: ProblemDifficulty[] = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
-type AuthoringView = 'jobs' | 'build' | 'proposal';
+type AuthoringView = 'jobs' | 'build' | 'proposal' | 'materials';
 
 function isActive(status: AuthoringJob['status']) {
   return status === 'QUEUED' || status === 'RUNNING';
@@ -96,6 +101,7 @@ export function ProblemAuthoringDialog({
   refresh,
   onAdopt,
   onCalibrate,
+  onMaterialsDirty,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -105,6 +111,7 @@ export function ProblemAuthoringDialog({
   refresh: () => Promise<void>;
   onAdopt: (proposal: AuthoringProposal) => void;
   onCalibrate: () => void;
+  onMaterialsDirty: (value: boolean) => void;
 }) {
   const client = useQueryClient();
   const knowledgeId = useId();
@@ -119,7 +126,13 @@ export function ProblemAuthoringDialog({
   const [difficulty, setDifficulty] = useState<ProblemDifficulty>(problem.difficulty);
   const [goal, setGoal] = useState('');
   const [revision, setRevision] = useState<{ id: string; instructions: string }>();
-  const [confirmed, setConfirmed] = useState<'apply' | 'adopt'>();
+  const [confirmed, setConfirmed] = useState<'apply' | 'adopt' | 'discard'>();
+  const [reviewed, setReviewed] = useState<{
+    id: string;
+    digest: string;
+    baseline: string | null;
+    version: number;
+  }>();
   const key = [...problemKeys.adminProblem(problem.id), 'authoring'] as const;
   const jobs = useQuery({
     queryKey: [...key, 'list'],
@@ -151,6 +164,41 @@ export function ProblemAuthoringDialog({
     setView('jobs');
     await client.invalidateQueries({ queryKey: [...key, 'list'] });
   };
+  const materials = usePackageMaterials(
+    problem,
+    open && view === 'materials',
+    refresh,
+    selectJob,
+    onMaterialsDirty,
+  );
+  const materialValue = materials.draft ?? materials.query.data;
+  const materialChangeBlocked = Boolean(blockedReason) || problem.status === 'ARCHIVED';
+  const compare = useQuery({
+    queryKey: [...key, id, 'comparison', problem.rowVersion, problem.testData?.digest],
+    queryFn: ({ signal }) => compareBuild(problem.id, id ?? '', signal),
+    enabled:
+      open &&
+      view === 'jobs' &&
+      job?.status === 'SUCCEEDED' &&
+      job.kind === 'BUILD' &&
+      !job.appliedAt,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const verifiedComparison = compare.isSuccess && !compare.isFetching ? compare.data : undefined;
+  const canApply =
+    !disabledReason &&
+    !stale &&
+    !!verifiedComparison &&
+    verifiedComparison.status !== 'STALE' &&
+    verifiedComparison.actualDigest === result?.testDataDigest;
+  const sameReview =
+    canApply &&
+    reviewed?.id === job?.id &&
+    reviewed?.digest === verifiedComparison?.actualDigest &&
+    reviewed?.baseline === verifiedComparison?.expectedDigest &&
+    reviewed?.version === problem.rowVersion;
   const create = useMutation({
     mutationFn: (request: CreateAuthoringJob) => createAuthoringJob(problem.id, request),
     onSuccess: async (updated) => {
@@ -169,6 +217,11 @@ export function ProblemAuthoringDialog({
         rowVersion: problem.rowVersion,
         testDataDigest: digest,
       }),
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        await Promise.all([refresh(), compare.refetch()]);
+      }
+    },
     onSuccess: async () => {
       await Promise.all([
         refresh(),
@@ -237,11 +290,15 @@ export function ProblemAuthoringDialog({
           value={view}
           className="gap-4"
           onValueChange={(next: unknown) => {
-            if (next === 'jobs' || next === 'build' || next === 'proposal') switchView(next);
+            if (next === 'jobs' || next === 'build' || next === 'proposal' || next === 'materials')
+              switchView(next);
           }}
         >
           <TabsList aria-label="出题工作台">
             <TabsTrigger value="jobs">任务记录</TabsTrigger>
+            <TabsTrigger value="materials">
+              出题材料{materials.draft ? ' · 未保存' : ''}
+            </TabsTrigger>
             <TabsTrigger ref={buildTab} value="build">
               构建输入
             </TabsTrigger>
@@ -259,6 +316,109 @@ export function ProblemAuthoringDialog({
               {apiErrorMessage(actionError, '任务请求未完成。')}
             </Text>
           ) : null}
+
+          <TabsContent value="materials" className="grid min-w-0 gap-4">
+            {materials.query.isPending && !materialValue && (
+              <Text size="sm">正在读取已保存的材料…</Text>
+            )}
+            {materials.query.isError && (
+              <div role="alert">
+                <Text size="sm">
+                  {apiErrorMessage(materials.query.error, '无法读取出题材料。')}
+                </Text>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void materials.query.refetch()}
+                >
+                  重新读取
+                </Button>
+              </div>
+            )}
+            {materialValue && (
+              <>
+                <ProblemMaterialsEditor
+                  problem={problem}
+                  value={materialValue}
+                  readOnly={materialChangeBlocked || materials.save.isPending}
+                  onChange={materials.edit}
+                />
+                {materials.save.isSuccess && !materials.draft && (
+                  <Text size="xs" tone="muted" role="status">
+                    出题材料已保存。
+                  </Text>
+                )}
+                {materials.draft && materials.draft.rowVersion !== problem.rowVersion && (
+                  <Text size="sm" tone="muted">
+                    题目已更新。当前输入已保留，可复制草稿后重新载入。
+                  </Text>
+                )}
+                {(materials.save.error || materials.rebuild.error) && (
+                  <Text size="sm" role="alert">
+                    {apiErrorMessage(materials.save.error ?? materials.rebuild.error, '操作失败。')}
+                  </Text>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {editedPlan && !materials.draft && (
+                    <Button
+                      variant="ghost"
+                      disabled={materialChangeBlocked}
+                      onClick={() => {
+                        try {
+                          materials.adopt(authoringPlanSchema.parse(JSON.parse(editedPlan)));
+                          setFormError('');
+                        } catch {
+                          setFormError('请先在「构建输入」补全有效的构建计划。');
+                        }
+                      }}
+                    >
+                      载入当前构建输入
+                    </Button>
+                  )}
+                  {materials.draft && (
+                    <Button
+                      variant="ghost"
+                      disabled={materials.save.isPending}
+                      onClick={() => setConfirmed('discard')}
+                    >
+                      放弃材料修改
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    disabled={
+                      !!disabledReason ||
+                      !!materials.draft ||
+                      materialValue.authoring === 'null' ||
+                      materials.rebuild.isPending
+                    }
+                    loading={materials.rebuild.isPending}
+                    onClick={() => void materials.rebuild.mutate()}
+                  >
+                    从头重建
+                  </Button>
+                  <Button
+                    disabled={
+                      materialChangeBlocked ||
+                      !materials.draft ||
+                      materials.draft.rowVersion !== problem.rowVersion
+                    }
+                    loading={materials.save.isPending}
+                    onClick={() => {
+                      if (materials.draft) void materials.save.mutate(materials.draft);
+                    }}
+                  >
+                    保存材料
+                  </Button>
+                </div>
+                {formError && (
+                  <Text size="sm" role="alert">
+                    {formError}
+                  </Text>
+                )}
+              </>
+            )}
+          </TabsContent>
 
           <TabsContent value="build">
             <div className="grid min-w-0 gap-3">
@@ -489,6 +649,27 @@ export function ProblemAuthoringDialog({
                       </ul>
                     </div>
                   ) : null}
+                  {job.kind === 'BUILD' &&
+                    job.status === 'SUCCEEDED' &&
+                    !job.appliedAt &&
+                    (compare.isError ? (
+                      <div role="alert">
+                        <Text size="sm">
+                          {apiErrorMessage(compare.error, '无法比对测试数据。')}
+                        </Text>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void compare.refetch()}
+                        >
+                          重新比对
+                        </Button>
+                      </div>
+                    ) : verifiedComparison ? (
+                      <ProblemBuildComparison value={verifiedComparison} />
+                    ) : (
+                      <Text size="sm">正在核对测试数据…</Text>
+                    ))}
                   {proposal ? (
                     <div className="grid min-w-0 gap-3">
                       <Text>{proposal.title}</Text>
@@ -560,8 +741,17 @@ export function ProblemAuthoringDialog({
                     ) : null}
                     {result?.testDataDigest && job.status === 'SUCCEEDED' && !job.appliedAt ? (
                       <Button
-                        disabled={Boolean(disabledReason) || stale}
-                        onClick={() => setConfirmed('apply')}
+                        disabled={!canApply}
+                        onClick={() => {
+                          if (!verifiedComparison) return;
+                          setReviewed({
+                            id: job.id,
+                            digest: verifiedComparison.actualDigest,
+                            baseline: verifiedComparison.expectedDigest,
+                            version: problem.rowVersion,
+                          });
+                          setConfirmed('apply');
+                        }}
                       >
                         应用到草稿
                       </Button>
@@ -600,19 +790,33 @@ export function ProblemAuthoringDialog({
         onOpenChange={(next) => {
           if (!next) setConfirmed(undefined);
         }}
-        title={confirmed === 'apply' ? '应用验题产物' : '采用 AI 提案'}
-        description={
-          confirmed === 'apply'
-            ? problem.testData
-              ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
-              : '将把验题产物用作草稿的测试数据。'
-            : '将替换当前草稿的题面、样例和语言配置。'
+        title={
+          confirmed === 'discard'
+            ? '放弃材料修改'
+            : confirmed === 'apply'
+              ? '应用验题产物'
+              : '采用 AI 提案'
         }
-        confirmLabel={confirmed === 'apply' ? '应用到草稿' : '采用提案'}
+        description={
+          confirmed === 'discard'
+            ? '将重新载入当前题目已保存的标程、生成方案和限额建议。'
+            : confirmed === 'apply'
+              ? problem.testData
+                ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
+                : '将把验题产物用作草稿的测试数据。'
+              : '将替换当前草稿的题面、样例和语言配置。'
+        }
+        confirmLabel={
+          confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? '应用到草稿' : '采用提案'
+        }
         loading={apply.isPending}
+        confirmDisabled={confirmed === 'apply' && !sameReview}
         onConfirm={async () => {
-          if (confirmed === 'apply' && job && result?.testDataDigest) {
-            await apply.mutateAsync({ id: job.id, digest: result.testDataDigest });
+          if (confirmed === 'discard') {
+            materials.edit(undefined);
+            materials.query.refetch();
+          } else if (confirmed === 'apply' && sameReview && reviewed) {
+            await apply.mutateAsync({ id: reviewed.id, digest: reviewed.digest });
           } else if (proposal && canAdopt) {
             onAdopt(proposal);
             setPlan(JSON.stringify(proposal.input, null, 2));

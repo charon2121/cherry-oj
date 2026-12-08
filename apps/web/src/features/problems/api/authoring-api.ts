@@ -98,7 +98,7 @@ const proposal = z.object({
   input: authoringPlanSchema,
 });
 
-const detail = z.object({
+export const authoringDetailSchema = z.object({
   job: summary,
   buildResult: z
     .object({
@@ -139,7 +139,7 @@ const detail = z.object({
 export type AuthoringPlan = z.infer<typeof authoringPlanSchema>;
 export type AuthoringProposal = z.infer<typeof proposal>;
 export type AuthoringJob = z.infer<typeof summary>;
-export type AuthoringJobDetail = z.infer<typeof detail>;
+export type AuthoringJobDetail = z.infer<typeof authoringDetailSchema>;
 export type CreateAuthoringJob =
   | ProblemAuthoringProposalRequest
   | {
@@ -161,13 +161,19 @@ export async function listAuthoringJobs(problemId: string, signal: AbortSignal) 
 }
 
 export async function getAuthoringJob(problemId: string, jobId: string, signal: AbortSignal) {
-  return (await requestJson(jobPath(problemId, jobId), detail, { signal })).data;
+  return (await requestJson(jobPath(problemId, jobId), authoringDetailSchema, { signal })).data;
 }
 
 export function createAuthoringJob(problemId: string, body: CreateAuthoringJob) {
   return withCsrf(
     async (csrfToken) =>
-      (await requestJson(jobsPath(problemId), detail, { method: 'POST', body, csrfToken })).data,
+      (
+        await requestJson(jobsPath(problemId), authoringDetailSchema, {
+          method: 'POST',
+          body,
+          csrfToken,
+        })
+      ).data,
   );
 }
 
@@ -175,7 +181,7 @@ export function changeAuthoringJob(problemId: string, jobId: string, action: 're
   return withCsrf(
     async (csrfToken) =>
       (
-        await requestJson(`${jobPath(problemId, jobId)}/${action}`, detail, {
+        await requestJson(`${jobPath(problemId, jobId)}/${action}`, authoringDetailSchema, {
           method: 'POST',
           csrfToken,
         })

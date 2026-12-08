@@ -455,16 +455,16 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   page,
 }) => {
   const timestamp = '2026-11-26T01:00:00Z';
-  const problems: AdminProblemSummary[] = Array.from({ length: 22 }, (_, index) => ({
+  const problems: AdminProblemSummary[] = Array.from({ length: 42 }, (_, index) => ({
     id: `5f16b8c1-9c31-4d46-a2aa-${String(index).padStart(12, '0')}`,
     slug: `admin-problem-${index}`,
     title: index === 0 ? summary.title : `样例题目 ${index}`,
-    visibility: index === 19 ? 'PUBLIC' : 'PRIVATE',
-    status: index === 21 ? 'ACTIVE' : 'ARCHIVED',
+    visibility: index % 2 === 1 ? 'PUBLIC' : 'PRIVATE',
+    status: index % 2 === 1 ? 'ACTIVE' : 'ARCHIVED',
     difficulty: 'EASY',
     hasTestData: index !== 0,
     updatedAt: timestamp,
-    publishedAt: null,
+    publishedAt: index % 2 === 1 ? timestamp : null,
     rowVersion: 0,
   }));
   await page.route('**/api/auth/session', (route) =>
@@ -512,7 +512,7 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
       },
     );
   });
-  const lastArchived = problems[20]!;
+  const lastArchived = problems[40]!;
   await page.route(`**/api/admin/problems/${lastArchived.id}`, (route) =>
     success(route, {
       ...lastArchived,
@@ -536,18 +536,28 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/admin/problems?page=1&q=&status=ALL');
   const list = page.getByRole('region', { name: '题目', exact: true });
+  const table = list.getByRole('table', { name: '题目' });
   const problemLink = list.getByRole('link', { name: summary.title, exact: true });
-  const row = list.getByRole('listitem').filter({
+  const row = table.getByRole('row').filter({
     has: page.getByRole('link', { name: summary.title, exact: true }),
   });
   const filter = page.getByRole('group', { name: '题目状态' });
   const search = page.getByRole('searchbox', { name: '搜索题目' });
   await expect(problemLink).toBeVisible();
   await expect(problemLink).toHaveAttribute('href', `/admin/problems/${problems[0]!.id}`);
+  const firstPage = problems.slice(0, 20);
+  const exports = table.getByRole('link', { name: /^导出「/ });
+  await expect(exports).toHaveCount(firstPage.length);
+  expect(
+    await exports.evaluateAll((links) => links.map((link) => link.getAttribute('href'))),
+  ).toEqual(firstPage.map((problem) => `/api/admin/problems/${problem.id}/package`));
+  await expect(table.getByRole('link', { name: /^(样例题目|两数之和)/ })).toHaveText(
+    firstPage.map((problem) => problem.title),
+  );
   await expect(
     row.getByText('没有测试数据', { exact: true }).filter({ visible: true }),
   ).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('共 22 道题', { exact: true })).toBeVisible();
+  await expect(page.getByText('共 42 道题', { exact: true })).toBeVisible();
   expect(
     await page.getByRole('main').evaluate((main) => {
       return Math.max(
@@ -558,6 +568,12 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   ).toBeLessThanOrEqual(1);
 
   await problemLink.focus();
+  await page.keyboard.press('Tab');
+  const firstExport = row.getByRole('link', { name: `导出「${summary.title}」的题包` });
+  await expect(firstExport).toBeFocused();
+  await expect(firstExport).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Shift+Tab');
+  await expect(problemLink).toBeFocused();
   await page.keyboard.press('End');
   await expect(list.getByRole('link', { name: '样例题目 19', exact: true })).toBeFocused();
   await page.keyboard.press('Home');
@@ -617,7 +633,14 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   );
   await page.goBack();
   await expect(lastLink).toBeVisible();
-  await lastLink.click();
+  const lastRow = table.getByRole('row').filter({
+    has: page.getByRole('link', { name: lastArchived.title, exact: true }),
+  });
+  await lastRow
+    .getByRole('cell')
+    .first()
+    .click({ position: { x: 2, y: 2 } });
+  await expect(page).toHaveURL((url) => url.pathname.endsWith(lastArchived.id));
   await page.reload();
   await page.setViewportSize({ width: 1024, height: 720 });
   await expect(page.getByRole('textbox', { name: '题目标题' })).toHaveValue(lastArchived.title);
@@ -1391,6 +1414,9 @@ test('a published problem keeps its manual save reachable without widening a 320
   await page.goto(`/admin/problems/${problemId}`);
   const save = page.getByRole('button', { name: '保存', exact: true });
   await expect(save).toBeVisible();
+  await expect(page.getByRole('link', { name: '导出题包', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
   await expect(page.getByRole('button', { name: '更多操作' })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
@@ -1605,6 +1631,14 @@ test('at 320px preparation offers a next step and requires confirmation before a
           },
         ],
       },
+    }),
+  );
+  await page.route(`**${routeBase}/${jobId}/comparison`, (route) =>
+    success(route, {
+      status: 'NO_BASELINE',
+      expectedDigest: null,
+      actualDigest: fingerprint,
+      changes: [],
     }),
   );
   await page.route(`**${routeBase}/${jobId}/apply`, async (route) => {

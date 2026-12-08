@@ -50,6 +50,9 @@ export class ApiError extends Error {
 export type ApiRequestOptions = {
   method?: ApiHttpMethod;
   body?: object;
+  /** 已编码的 JSON 保留文件字节和整数原文。 */
+  rawJson?: Blob;
+  preserveIntegers?: boolean;
   signal?: AbortSignal;
   csrfToken?: string;
   idempotencyKey?: string;
@@ -95,14 +98,31 @@ function requireRequestId(response: Response) {
   return result.data;
 }
 
-async function readJson(response: Response, expectedMediaType: string) {
+async function readJson(response: Response, expectedMediaType: string, preserveIntegers = false) {
   if (mediaType(response) !== expectedMediaType) {
     throw contractError(`Gateway 返回了不受支持的媒体类型，应为 ${expectedMediaType}。`, response);
   }
 
   try {
+    if (preserveIntegers) {
+      const raw = JSON as typeof JSON & { rawJSON?: (source: string) => unknown };
+      return JSON.parse(
+        await response.text(),
+        (_key: string, value: unknown, context?: { source?: string }) => {
+          if (typeof value !== 'number' || Number.isSafeInteger(value)) return value;
+          if (!context?.source || !raw.rawJSON) {
+            throw contractError(
+              '当前浏览器无法精确读取这组 64 位整数，请更新浏览器后重试。',
+              response,
+            );
+          }
+          return raw.rawJSON(context.source);
+        },
+      ) as unknown;
+    }
     return (await response.json()) as unknown;
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw contractError('Gateway 返回了无法解析的 JSON。', response);
   }
 }
@@ -142,9 +162,13 @@ async function send(
   accept = 'application/json, application/problem+json',
 ) {
   const headers = new Headers({ Accept: accept });
-  let body: string | undefined;
+  let body: string | Blob | undefined;
 
-  if (options.body !== undefined) {
+  if (options.rawJson !== undefined) {
+    if (options.body !== undefined) throw contractError('JSON 请求包含两份正文。');
+    body = options.rawJson;
+    headers.set('Content-Type', 'application/json');
+  } else if (options.body !== undefined) {
     if (options.body === null || Array.isArray(options.body)) {
       throw contractError('JSON 请求 body 必须是 object。');
     }
@@ -226,7 +250,7 @@ export async function requestJson<T>(
   }
 
   const requestId = requireRequestId(response);
-  const body = await readJson(response, 'application/json');
+  const body = await readJson(response, 'application/json', options.preserveIntegers);
   const result = apiSuccessSchema(dataSchema).safeParse(body);
   if (!result.success) {
     throw contractError('Gateway 成功响应不符合 ApiSuccess 契约。', response);

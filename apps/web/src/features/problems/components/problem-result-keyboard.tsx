@@ -16,7 +16,7 @@ function moveResultFocus(event: KeyboardEvent<HTMLAnchorElement>) {
     return;
 
   const current = event.currentTarget;
-  const list = current.closest('[data-slot="data-list"]');
+  const list = current.closest('[data-slot="data-list"], table');
   if (!list) return;
   const links = [...list.querySelectorAll<HTMLAnchorElement>('a[data-problem-result]')];
   if (links.length < 2) return;

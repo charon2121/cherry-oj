@@ -70,6 +70,7 @@ import {
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemAuthoringDialog } from './problem-authoring-dialog';
 import { ProblemLanguagesEditor } from './problem-languages-editor';
+import { ProblemPackageExportLink } from './problem-package-export-link';
 import { ProblemSampleList } from './problem-sample-list';
 import { ProblemStatementPreview } from './problem-statement-preview';
 import { ProblemTagProperty } from './problem-tag-property';
@@ -192,6 +193,7 @@ function WorkbenchEditor({
   const preparationId = `${ids}-preparation`;
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
+  const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
   const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
   const [toolTrail, setToolTrail] = useState<ProblemWorkbenchPanel[]>([]);
   const previousTool = toolTrail.at(-1);
@@ -248,7 +250,11 @@ function WorkbenchEditor({
     markChanged,
     reloadLatest,
     copyLocalDraft,
-  } = useProblemWorkbenchSave(problem, calibration.hasReferenceSource, hasTestDataDraft);
+  } = useProblemWorkbenchSave(
+    problem,
+    calibration.hasReferenceSource,
+    hasTestDataDraft || hasMaterialDraft,
+  );
   const draftIssues = getDraftPublishIssues(formValues);
   const check = getEffectivePublishCheck(publication.check, draftIssues);
   const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
@@ -485,13 +491,20 @@ function WorkbenchEditor({
         >
           <div className="mx-auto max-w-[44rem] min-w-0">
             <h1 className="sr-only">{title || '题目工作台'}</h1>
-            <div className="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-              <Badge variant={isPublic && editable ? 'success' : 'neutral'} dot>
-                {!editable ? '已归档' : isPublic ? '已公开' : '私有草稿'}
-              </Badge>
-              <Text size="xs" tone="meta" className="font-mono wrap-anywhere">
-                {problem.slug}
-              </Text>
+            <div className="mb-3 flex min-w-0 items-start justify-between gap-2">
+              <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <Badge variant={isPublic && editable ? 'success' : 'neutral'} dot>
+                  {!editable ? '已归档' : isPublic ? '已公开' : '私有草稿'}
+                </Badge>
+                <Text size="xs" tone="meta" className="font-mono wrap-anywhere">
+                  {problem.slug}
+                </Text>
+              </div>
+              <ProblemPackageExportLink
+                problemId={problem.id}
+                title={problem.title}
+                hasUnsavedContent={hasUnsavedContent}
+              />
             </div>
             <form.Field name="title">
               {(field) => (
@@ -862,6 +875,7 @@ function WorkbenchEditor({
         check={publication.check}
         blockedReason={unsavedReason}
         refresh={refresh}
+        onMaterialsDirty={setHasMaterialDraft}
         onAdopt={adoptProposal}
         onCalibrate={() => openPanel('calibration')}
       />
@@ -969,6 +983,7 @@ function WorkbenchEditor({
               {hasUnsavedEdits ? '题目修改尚未保存。' : ''}
               {calibration.hasReferenceSource ? '参考程序只在当前页面内存中，离开后会丢失。' : ''}
               {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
+              {hasMaterialDraft ? '出题材料的修改尚未保存。' : ''}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

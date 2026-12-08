@@ -62,8 +62,8 @@ const ruleAllowlist = new Map([
   // 颜色与两个主题的 --ds-brand-surface 相同；品牌色变了要同步改这个文件。
   ['inline-svg', new Set(['public/brand-mark.svg'])],
   ['raw-hex', new Set(['public/brand-mark.svg'])],
-  // Submission idempotency keys are protocol UUIDs, never React/DOM identities.
-  ['random-dom-id', new Set(['src/features/submissions/submission-recovery.ts'])],
+  // HTTP idempotency keys are protocol UUIDs, never React/DOM identities.
+  ['random-dom-id', new Set(['src/lib/api/idempotency-key.ts'])],
   [
     'literal-theme-id',
     new Set([

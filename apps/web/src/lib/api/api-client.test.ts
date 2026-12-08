@@ -263,3 +263,25 @@ test('classifies AbortSignal timeouts separately from cancellation', async () =>
     requestJson('/api/test-item', itemSchema, { signal: AbortSignal.timeout(1) }),
   ).rejects.toMatchObject({ kind: 'timeout', status: undefined });
 });
+
+test('preserves exact signed 64-bit limits in editable JSON documents', async () => {
+  const value = '9223372036854775807';
+  server.use(
+    http.get(
+      '/api/test-materials',
+      () =>
+        new HttpResponse(
+          `{"data":{"limits":[{"cpuNs":${value}}]},"meta":{"requestId":"${requestId}"}}`,
+          {
+            headers: { 'Content-Type': 'application/json', 'X-Request-Id': requestId },
+          },
+        ),
+    ),
+  );
+  const response = await requestJson(
+    '/api/test-materials',
+    z.object({ limits: z.array(z.unknown()) }),
+    { preserveIntegers: true },
+  );
+  expect(JSON.stringify(response.data.limits)).toEqual(`[{"cpuNs":${value}}]`);
+});

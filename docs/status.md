@@ -76,6 +76,7 @@ Go 竞态测试与 vet、Web 183 项测试和构建、多语言浏览器 7 项�
 | 应用发布与升级 | ✅ [仓库工具](../deploy/app/README.md)支持指定提交构建、包核验、升级、回滚与中断恢复，2026-11-15 在测试服务器完成演练。工具接管已有应用安装。回滚要求两个发布的数据库迁移一致，数据库和完整系统恢复尚待演练。 |
 | 同题多语言与限制标定 | ✅ C、C++、PyPy、Java 的 ACM、CORE 同题配置，支持基础、推导与覆盖限制。至少一门就绪即可公开，作答只列就绪语言并按语言恢复草稿。11 月 16 日记录显示前三门已部署应用，Java 已验证原生节点、隔离业务栈和真实浏览器，应用迁移与 Web 当时尚未发布。模型及实测范围见[运行限制协议](./protocols/limits.md#11-实测记录)。 |
 | 自动出题与验题 | ✅ `6bf97611` 接通私有题后台验题、报告、测试数据 ZIP 和显式审核应用，随后沿用独立的标定和公开流程。11 月 24 日在隔离环境以原生节点验证四语言 CORE 验题和 ACM 正式提交，OpenAI 提案使用模拟端点验证。后台验题默认关闭，需配置 [problem-build](../apps/judge-engine/cmd/problem-build/README.md#管理工作台)。[实测范围](./protocols/problem-authoring.md#实测记录) |
+| 单题迁移 | 已接通 v1 题包预检、私有新题导入、完整导出、出题材料维护和重建比对。MySQL 8.4 集成覆盖事务回滚和并发重试，浏览器以接口夹具验证管理入口。重建调度使用测试执行器验证，原生 Linux 节点上的题包复现待验。[题包协议](./protocols/problem-package.md) |
 | `contracts/` | ✅ Web 与内部 API、判题事件、语言、测试数据和自动出题使用机读契约。各接口版本见[协议索引](./protocols/README.md)。 |
 | 执行层（store, runner, pool, backend）与 C 执行器 | ✅ judge 进程内使用。日常 CI 编译执行器，[原生 Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/45126872782) 在真实 Linux 上验证执行器协议、资源回收和 judge、sandbox 两个入口 |
 | `internal/config` | ✅ YAML + 环境变量 |
