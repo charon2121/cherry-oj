@@ -1,143 +1,170 @@
-"""报告与退出码（协议 §9、§10）。"""
+"""运行声明、结果模型、报告渲染与退出码（协议 §4、§9、§10）。"""
 
 from __future__ import annotations
 
 import json
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 
-from results import AttackResult, Item, ProblemResult
-from run_config import Declared
-
+DEFAULT_REPEATS = 3
 EXIT_PASS, EXIT_FAIL, EXIT_UNSTABLE, EXIT_ENVIRONMENT = 0, 1, 2, 3
+MARK = {"pass": "✓", "fail": "✗", "unstable": "~", "skipped": "-", "probe": "?"}
 
+@dataclass(frozen=True)
+class Declared:
+    backend: str | None = None
+    strict_whitespace: bool | None = None
+    reveal_expected: bool = False
+    languages: tuple[str, ...] | None = None
+    entries: tuple[str, ...] = ("judge",)
+
+    def to_report(self) -> dict[str, Any]:
+        return {"backend": self.backend, "strictWhitespace": self.strict_whitespace, "revealExpected": self.reveal_expected,
+                "languages": list(self.languages) if self.languages is not None else None, "entries": list(self.entries)}
+
+    def unmet(self, tags: tuple[str, ...]) -> str | None:
+        for tag in tags:
+            kind, _, val = tag.partition(":")
+            if kind == "backend" and self.backend != val:
+                return f"需要 {tag}，运行者声明的 backend 是 {self.backend!r}"
+            if kind == "strictWhitespace" and (self.strict_whitespace is None or self.strict_whitespace != (val == "true")):
+                return f"需要 {tag}，运行者声明的 strictWhitespace 是 {self.strict_whitespace!r}"
+            if kind == "entry" and val not in self.entries:
+                return f"需要 {tag}，本次运行的入口是 {', '.join(self.entries)}"
+            if kind == "noLanguage":
+                if self.languages is None:
+                    return f"需要 {tag}，但运行者没有声明 languages"
+                if val in self.languages:
+                    return f"需要 {tag}，但节点声明有 {val}"
+        return None
+
+def parse_declared(pairs: list[str], entries: tuple[str, ...]) -> Declared:
+    vals: dict[str, str] = {}
+    for pair in pairs:
+        k, sep, v = pair.partition("=")
+        if not sep or not k:
+            raise ValueError(f"--declare 的值必须是 key=value，收到 {pair!r}")
+        vals[k] = v
+    if unknown := set(vals) - {"backend", "strictWhitespace", "revealExpected", "languages"}:
+        raise ValueError(f"--declare 不认识 {', '.join(sorted(unknown))}")
+    def boolean(k: str) -> bool | None:
+        if k not in vals:
+            return None
+        if vals[k] not in ("true", "false"):
+            raise ValueError(f"--declare {k} 必须是 true 或 false")
+        return vals[k] == "true"
+    return Declared(vals.get("backend"), boolean("strictWhitespace"), bool(boolean("revealExpected")),
+                    tuple(v for v in vals["languages"].split(",") if v) if "languages" in vals else None, entries)
+
+@dataclass
+class Item:
+    kind: str
+    name: str
+    status: str = "pass"
+    expected: Any = None
+    actual: Any = None
+    repeats: int = 1
+    reason: str | None = None
+    diffs: list[str] = field(default_factory=list)
+    testcases: list[dict[str, Any]] = field(default_factory=list)
+    entry: str = "judge"
+    residue: dict[str, Any] | None = None
+    runs: list[dict[str, Any]] = field(default_factory=list)
+
+    def to_report(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"name": self.name, "entry": self.entry, "status": self.status,
+                               "expected": self.expected, "actual": self.actual, "repeats": self.repeats}
+        for k, v in (("residue", self.residue), ("runs", self.runs), ("reason", self.reason),
+                     ("diffs", self.diffs), ("testcases", self.testcases)):
+            if v is not None and v != [] and v != "":
+                out[k] = v
+        return out
+
+@dataclass
+class AttackResult:
+    name: str
+    items: list[Item] = field(default_factory=list)
+    def to_report(self) -> dict[str, Any]:
+        return {"name": self.name, "results": [i.to_report() for i in self.items]}
+
+@dataclass
+class ProblemResult:
+    name: str
+    digest: str
+    items: list[Item] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    def to_report(self) -> dict[str, Any]:
+        return {"name": self.name, "digest": self.digest,
+                **{f"{k}s": [i.to_report() for i in self.items if i.kind == k] for k in ("submission", "request", "trial")}}
+
+_R = TypeVar("_R", ProblemResult, AttackResult)
 
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
-def tally_of(items: list[Item]) -> Counter:
-    return Counter(item.status for item in items)
-
-
-def counts(results: list[ProblemResult]) -> dict[str, int]:
-    tally = tally_of([item for result in results for item in result.items])
-    return {"ran": tally["pass"] + tally["fail"] + tally["unstable"], "passed": tally["pass"],
-            "failed": tally["fail"], "unstable": tally["unstable"], "skipped": tally["skipped"],
-            "probes": tally["probe"]}
-
-
-def attack_counts(attack: list[AttackResult], samples: int) -> dict[str, int]:
-    tally = tally_of([item for result in attack for item in result.items])
-    return {"samples": samples, "ran": tally["pass"] + tally["fail"] + tally["unstable"],
-            "passed": tally["pass"], "failed": tally["fail"], "unstable": tally["unstable"],
-            "skipped": tally["skipped"]}
-
+def counts(results: list[ProblemResult] | list[AttackResult], samples: int | None = None) -> dict[str, int]:
+    t = Counter(i.status for r in results for i in r.items)
+    base = {"ran": t["pass"] + t["fail"] + t["unstable"], "passed": t["pass"],
+            "failed": t["fail"], "unstable": t["unstable"], "skipped": t["skipped"]}
+    return {"samples": samples, **base} if samples is not None else {**base, "probes": t["probe"]}
 
 def exit_code(results: list[ProblemResult], attack: list[AttackResult] | None = None) -> int:
-    tally = tally_of([item for result in results for item in result.items]
-                     + [item for result in attack or [] for item in result.items])
-    if tally["fail"]:
-        return EXIT_FAIL
-    return EXIT_UNSTABLE if tally["unstable"] else EXIT_PASS
+    t = Counter(i.status for r in [*results, *(attack or [])] for i in r.items)
+    return EXIT_FAIL if t["fail"] else (EXIT_UNSTABLE if t["unstable"] else EXIT_PASS)
 
-
-def merge(results: list[ProblemResult]) -> list[ProblemResult]:
-    """同一道题在两个入口各有一份结果，合并成一份（保持题目先后顺序）。"""
-    merged: dict[str, ProblemResult] = {}
-    for result in results:
-        if result.name in merged:
-            merged[result.name].items += result.items
-            merged[result.name].warnings += result.warnings
+def merge(results: list[_R]) -> list[_R]:
+    merged: dict[str, _R] = {}
+    for res in results:
+        if res.name in merged:
+            merged[res.name].items += res.items
+            if isinstance(res, ProblemResult) and isinstance(merged[res.name], ProblemResult):
+                merged[res.name].warnings += res.warnings
         else:
-            merged[result.name] = result
+            merged[res.name] = res
     return list(merged.values())
 
-
-def merge_attack(results: list[AttackResult]) -> list[AttackResult]:
-    merged: dict[str, AttackResult] = {}
-    for result in results:
-        if result.name in merged:
-            merged[result.name].items += result.items
-        else:
-            merged[result.name] = result
-    return list(merged.values())
-
-
-def build_report(started: str, finished: str, environment: dict[str, Any], results: list[ProblemResult],
+def build_report(started: str, finished: str, env: dict[str, Any], results: list[ProblemResult],
                  attack_samples: int, attack: list[AttackResult] | None = None) -> dict[str, Any]:
     attack = attack or []
-    return {
-        "schemaVersion": 1, "startedAt": started, "finishedAt": finished, "environment": environment,
-        "summary": {
-            "judge": counts(results),
-            "attack": attack_counts(attack, attack_samples)},
-        "judge": [result.to_report() for result in results],
-        "attack": [result.to_report() for result in attack],
-        "warnings": [warning for result in results for warning in result.warnings],
-    }
+    return {"schemaVersion": 1, "startedAt": started, "finishedAt": finished, "environment": env,
+            "summary": {"judge": counts(results), "attack": counts(attack, attack_samples)},
+            "judge": [r.to_report() for r in results], "attack": [r.to_report() for r in attack],
+            "warnings": [w for r in results for w in r.warnings]}
 
-
-def environment(endpoint: str, judge_version: str | None, declared: Declared, git_sha: str | None,
-                corpus_digest: str) -> dict[str, Any]:
-    # kernel、rootfsManifestSha256 是节点侧信息，由运行者提供；这里拿不到就写 null，不猜（协议 §10）。
+def environment(endpoint: str, judge_version: str | None, declared: Declared, git_sha: str | None, corpus_digest: str) -> dict[str, Any]:
     return {"endpoint": endpoint, "judgeVersion": judge_version, "declared": declared.to_report(),
             "kernel": None, "gitSha": git_sha, "corpusDigest": corpus_digest, "rootfsManifestSha256": None}
 
-
-MARK = {"pass": "✓", "fail": "✗", "unstable": "~", "skipped": "-", "probe": "?"}
-
-
-def line(label: str, item: dict[str, Any], failures: list, skipped: list) -> str:
-    text = (f"  {MARK[item['status']]} {label:<52} [{item['entry']}] 预期 {brief(item['expected'])}  实际 {brief(item['actual'])}"
-            + (f"  （重复 {item['repeats']} 遍）" if item["repeats"] > 1 else ""))
-    if item["status"] == "skipped":
-        skipped.append((f"{label} [{item['entry']}]", item.get("reason")))
-    elif item["status"] in ("fail", "unstable"):
-        failures.append((f"{label} [{item['entry']}]", item["status"], item.get("diffs", [])))
-    return text
-
-
-def brief(value: Any) -> str:
+def brief(value: Any, limit: int = 70) -> str:
     if value is None:
         return "-"
-    if isinstance(value, (dict, list)):
-        text = json.dumps(value, ensure_ascii=False)
-        return text if len(text) <= 70 else text[:70] + "…"
-    return str(value)
-
+    text = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+    return text if len(text) <= limit else text[:limit] + "…"
 
 def render_text(report: dict[str, Any]) -> str:
     env = report["environment"]
     judge = f"judge {env['endpoint']}（{env['judgeVersion']}）" if env["judgeVersion"] else "未使用 judge 入口"
     lines = [f"环境：{judge}，语料指纹 {env['corpusDigest'][:12]}…", f"声明：{env['declared']}", ""]
-    failures: list = []
-    skipped: list = []
-    for problem in report["judge"]:
-        for kind in ("submissions", "requests", "trials"):
-            for item in problem[kind]:
-                lines.append(line(f"{problem['name']}/{item['name']}", item, failures, skipped))
-    for sample in report["attack"]:
-        for item in sample["results"]:
-            lines.append(line(f"attack/{sample['name']}", item, failures, skipped))
+    failures, skipped = [], []
+    entries = ([(f"{p['name']}/{it['name']}", it) for p in report["judge"] for k in ("submissions", "requests", "trials") for it in p[k]]
+               + [(f"attack/{s['name']}", it) for s in report["attack"] for it in s["results"]])
+    for label, it in entries:
+        rep = f"  （重复 {it['repeats']} 遍）" if it["repeats"] > 1 else ""
+        lines.append(f"  {MARK[it['status']]} {label:<52} [{it['entry']}] 预期 {brief(it['expected'])}  实际 {brief(it['actual'])}{rep}")
+        tag = f"{label} [{it['entry']}]"
+        if it["status"] == "skipped":
+            skipped.append((tag, it.get("reason")))
+        elif it["status"] in ("fail", "unstable"):
+            failures.append((tag, it["status"], it.get("diffs", [])))
     if skipped:
-        lines += ["", "跳过："] + [f"  - {label}：{reason}" for label, reason in skipped]
+        lines += ["", "跳过：", *(f"  - {lbl}：{rsn}" for lbl, rsn in skipped)]
     if failures:
-        lines += ["", "未通过："]
-        for label, status, diffs in failures:
-            lines.append(f"  {label}（{status}）")
-            lines += [f"      {diff}" for diff in diffs]
-    tally = report["summary"]["judge"]
-    lines += ["", f"判题部分：运行 {tally['ran']}，通过 {tally['passed']}，失败 {tally['failed']}，"
-                  f"不稳定 {tally['unstable']}，跳过 {tally['skipped']}，探测 {tally['probes']}"]
-    attack = report["summary"]["attack"]
-    # 数量为 0 时必须写明，不得省略（协议 §5）。
-    if attack["samples"] == 0:
-        lines.append("攻击样本：0，未覆盖沙箱安全")
-    else:
-        lines.append(f"攻击样本：{attack['samples']}，运行 {attack['ran']}，通过 {attack['passed']}，"
-                     f"失败 {attack['failed']}，不稳定 {attack['unstable']}，跳过 {attack['skipped']}")
-    for warning in report["warnings"]:
-        lines.append(f"警告：{warning}")
+        lines += ["", "未通过：", *(x for lbl, st, ds in failures for x in (f"  {lbl}（{st}）", *(f"      {d}" for d in ds)))]
+    j, a = report["summary"]["judge"], report["summary"]["attack"]
+    lines += ["", f"判题部分：运行 {j['ran']}，通过 {j['passed']}，失败 {j['failed']}，不稳定 {j['unstable']}，跳过 {j['skipped']}，探测 {j['probes']}",
+              "攻击样本：0，未覆盖沙箱安全" if a["samples"] == 0 else
+              f"攻击样本：{a['samples']}，运行 {a['ran']}，通过 {a['passed']}，失败 {a['failed']}，不稳定 {a['unstable']}，跳过 {a['skipped']}",
+              *(f"警告：{w}" for w in report["warnings"])]
     return "\n".join(lines)

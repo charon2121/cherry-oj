@@ -27,6 +27,14 @@ def check_manifest(store: Store, name: str, expected: str) -> None:
         raise ValueError('操作绑定的发布清单发生变化: ' + name)
 
 
+def read_original_receipt(store: Store, operation_id: str) -> tuple[Path, dict[str, Any]]:
+    path = store.operations / operation_id / 'deployment.before.json'
+    store.check_path(path, private=True)
+    receipt = read_json(path)
+    check_receipt(receipt)
+    return path, receipt
+
+
 def restore_original_release(store: Store, host: Host, operation: Operation) -> None:
     host.stop()
     check_manifest(store, operation.fromRelease, operation.fromManifestSha256)
@@ -40,10 +48,7 @@ def restore_original_release(store: Store, host: Host, operation: Operation) -> 
         store.persist(operation)
         if operation.schemaBefore is None or operation.schemaAfter != operation.schemaBefore:
             raise ValueError('数据库迁移历史已改变或无法证明未变，拒绝自动回滚')
-    original_path = store.operations / operation.operationId / 'deployment.before.json'
-    store.check_path(original_path, private=True)
-    original = read_json(original_path)
-    check_receipt(original)
+    original_path, _ = read_original_receipt(store, operation.operationId)
     store.switch(operation.fromRelease)
     atomic(store.home / 'deployment.json', original_path.read_bytes(), 0o644)
     host.start()
@@ -53,7 +58,7 @@ def restore_original_release(store: Store, host: Host, operation: Operation) -> 
     store.persist(operation)
 
 
-def mark_recovery_required(store: Store, host: Host, operation: Operation) -> bool:
+def mark_recovery_required(store: Store, host: Host, operation: Operation, prefix: str) -> RuntimeError:
     stopped = True
     try:
         host.stop()
@@ -62,9 +67,9 @@ def mark_recovery_required(store: Store, host: Host, operation: Operation) -> bo
     operation.state = 'RECOVERY_REQUIRED'
     store.persist(operation)
     original = read_json(store.operations / operation.operationId / 'deployment.before.json')
-    current = store.current()
-    store.write_receipt(operation, original, 'RECOVERY_REQUIRED', current)
-    return stopped
+    store.write_receipt(operation, original, 'RECOVERY_REQUIRED', store.current())
+    status = '服务保持停止' if stopped else '无法确认服务全部停止'
+    return RuntimeError(f'{prefix}，{status}；操作材料: {store.operations / operation.operationId}')
 
 
 def apply_release_change(store: Store, host: Host, operation: Operation, original: dict[str, Any]) -> None:
@@ -102,12 +107,8 @@ def apply_release_change(store: Store, host: Host, operation: Operation, origina
         try:
             restore_original_release(store, host, operation)
         except BaseException as recovery_error:
-            stopped = mark_recovery_required(store, host, operation)
-            status = '服务保持停止' if stopped else '无法确认服务全部停止'
-            raise RuntimeError('应用需要人工恢复，' + status + '；操作材料: '
-                               + str(store.operations / operation.operationId)) from recovery_error
-        raise RuntimeError('应用操作失败，已恢复 ' + operation.fromRelease + '；操作材料: '
-                           + str(store.operations / operation.operationId)) from error
+            raise mark_recovery_required(store, host, operation, '应用需要人工恢复') from recovery_error
+        raise RuntimeError(f'应用操作失败，已恢复 {operation.fromRelease}；操作材料: {store.operations / operation.operationId}') from error
 
 
 def execute(store: Store, mysql: Mysql, action: str, package: Path | None = None,
@@ -158,10 +159,7 @@ def recover(store: Store, mysql: Mysql, host_type: type[Host] = Host) -> Operati
             raise ValueError('recover 必须对应唯一的未终结操作')
         operation = pending[0]
         directory = store.operations / operation.operationId
-        original_path = directory / 'deployment.before.json'
-        store.check_path(original_path, private=True)
-        original = read_json(original_path)
-        check_receipt(original)
+        _, original = read_original_receipt(store, operation.operationId)
         host = host_type(mysql, original['ports'], directory)
         if host.settings() != operation.mysql:
             raise ValueError('数据库参数与待恢复操作不一致')
@@ -169,9 +167,7 @@ def recover(store: Store, mysql: Mysql, host_type: type[Host] = Host) -> Operati
             restore_original_release(store, host, operation)
         except BaseException as error:
             operation.errorCode = 'RECOVERY_FAILED'
-            stopped = mark_recovery_required(store, host, operation)
-            status = '服务保持停止' if stopped else '无法确认服务全部停止'
-            raise RuntimeError('无法自动恢复，' + status + '；操作材料: ' + str(directory)) from error
+            raise mark_recovery_required(store, host, operation, '无法自动恢复') from error
         return operation
 
 

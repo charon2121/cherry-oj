@@ -10,10 +10,10 @@ import os
 import re
 import stat
 import tarfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
-
 
 SERVICES = ('user', 'problem', 'submission', 'judging', 'gateway')
 DATABASES = SERVICES[:-1]
@@ -26,6 +26,13 @@ MANIFEST_LIMIT = 2 << 20
 FILE_LIMIT = 16384
 OPS = 'ops/service-identity-keys.sh'
 JARS = frozenset(f'jars/{service}-service.jar' for service in SERVICES)
+
+
+def require_match(value: Any, pattern: re.Pattern[str], message: str, *, allow_none: bool = False) -> None:
+    if value is None and allow_none:
+        return
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(message)
 
 
 class TarReader:
@@ -65,17 +72,17 @@ def bounded_tar_info() -> type[tarfile.TarInfo]:
     return BoundedInfo
 
 
+def stream_digest(stream: BinaryIO) -> str:
+    return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
 def digest(path: Path) -> str:
     with path.open('rb') as stream:
         return stream_digest(stream)
 
 
-def stream_digest(stream: BinaryIO) -> str:
-    return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
 def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = {}
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError('JSON 含重复字段: ' + key)
@@ -120,27 +127,26 @@ class Manifest:
     def parse(cls, value: dict[str, Any], *, legacy: bool = False) -> Manifest:
         if 'version' in value:
             if (set(value) != {'version', 'release', 'sourceSha', 'files', 'artifactSetSha256'}
-                    or type(value['version']) is not int or value['version'] != 1
-                    or not isinstance(value['sourceSha'], str) or not SOURCE_SHA.fullmatch(value['sourceSha'])):
+                    or type(value['version']) is not int or value['version'] != 1):
                 raise ValueError('应用清单版本或字段无效')
+            require_match(value['sourceSha'], SOURCE_SHA, '应用清单版本或字段无效')
             old = False
         else:
-            fields = {'sourceSha', 'sourceBaseSha', 'sourceTreeSha256', 'files', 'artifactSetSha256'}
-            if not legacy or not {'sourceSha', 'files'} <= set(value) <= fields:
+            allowed = {'sourceSha', 'sourceBaseSha', 'sourceTreeSha256', 'files', 'artifactSetSha256'}
+            if not legacy or not {'sourceSha', 'files'} <= set(value) <= allowed:
                 raise ValueError('新发布必须使用版本1清单')
-            if value['sourceSha'] is not None and (
-                    not isinstance(value['sourceSha'], str) or not re.fullmatch(r'[0-9a-f]{7,40}', value['sourceSha'])):
-                raise ValueError('旧发布的来源身份无效')
+            require_match(value['sourceSha'], re.compile(r'[0-9a-f]{7,40}'), '旧发布的来源身份无效', allow_none=True)
             for key, pattern in (('sourceBaseSha', SOURCE_SHA), ('sourceTreeSha256', SHA256)):
-                if key in value and (not isinstance(value[key], str) or not pattern.fullmatch(value[key])):
-                    raise ValueError('旧发布的来源字段无效: ' + key)
+                if key in value:
+                    require_match(value[key], pattern, '旧发布的来源字段无效: ' + key)
             old = True
         files = value['files']
         if not isinstance(files, dict) or not 0 < len(files) < FILE_LIMIT:
             raise ValueError('发布文件清单为空或超限')
         for name, expected in files.items():
-            if not allowed_file(name) or not isinstance(expected, str) or not SHA256.fullmatch(expected):
+            if not allowed_file(name):
                 raise ValueError('发布文件名或摘要无效: ' + name)
+            require_match(expected, SHA256, '发布文件名或摘要无效: ' + name)
         if not (JARS | {OPS, 'web/index.html'}) <= set(files):
             raise ValueError('发布缺少固定 JAR、Web 入口或运维工具')
         actual = artifact_digest(files)
@@ -148,8 +154,8 @@ class Manifest:
             raise ValueError('发布摘要集合不符')
         release = None if old else value['release']
         if not old:
-            expected_name = f'app-{value["sourceSha"][:12]}-{actual[:12]}'
-            if not isinstance(release, str) or not RELEASE.fullmatch(release) or release != expected_name:
+            require_match(release, RELEASE, '发布名与来源、摘要不符')
+            if release != f'app-{value["sourceSha"][:12]}-{actual[:12]}':
                 raise ValueError('发布名与来源、摘要不符')
         return cls(release, value['sourceSha'], dict(files), actual, old)
 
@@ -158,41 +164,41 @@ def verify_tree(root: Path, *, legacy: bool = False, trusted: bool = False) -> M
     manifest = Manifest.parse(read_json(root / 'release.json'), legacy=legacy)
     expected = set(manifest.files) | {'release.json'}
     directories = {'.'} | {parent.as_posix() for name in expected for parent in PurePosixPath(name).parents}
-    found = set()
+    found: set[str] = set()
     total = 0
     for directory, subdirs, filenames in os.walk(root, followlinks=False):
         parent = Path(directory)
-        for path in [parent, *(parent / name for name in subdirs), *(parent / name for name in filenames)]:
+        for path in (parent, *(parent / n for n in subdirs), *(parent / n for n in filenames)):
             info = path.lstat()
             if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                 raise ValueError('发布不允许链接或特殊文件: ' + str(path))
-            if path.is_dir() and path.relative_to(root).as_posix() not in directories:
+            rel = path.relative_to(root).as_posix()
+            if path.is_dir() and rel not in directories:
                 raise ValueError('发布存在清单外目录: ' + str(path))
             if trusted and (info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o7022):
                 raise ValueError('发布属主或权限不安全: ' + str(path))
             if trusted and not manifest.legacy:
-                expected_mode = 0o755 if path.is_dir() or path.relative_to(root).as_posix() == OPS else 0o644
+                expected_mode = 0o755 if path.is_dir() or rel == OPS else 0o644
                 if stat.S_IMODE(info.st_mode) != expected_mode:
                     raise ValueError('发布权限与清单规则不符: ' + str(path))
         for name in filenames:
             path = parent / name
-            relative = path.relative_to(root).as_posix()
-            found.add(relative)
+            rel = path.relative_to(root).as_posix()
+            found.add(rel)
             total += path.stat().st_size
             if len(found) > FILE_LIMIT or total > EXPANDED_LIMIT:
                 raise ValueError('发布文件数或总大小超限')
-            if relative not in expected:
-                raise ValueError('发布存在清单外文件: ' + relative)
-            if relative != 'release.json' and digest(path) != manifest.files[relative]:
-                raise ValueError('发布文件摘要不符: ' + relative)
+            if rel not in expected:
+                raise ValueError('发布存在清单外文件: ' + rel)
+            if rel != 'release.json' and digest(path) != manifest.files[rel]:
+                raise ValueError('发布文件摘要不符: ' + rel)
     if found != expected:
         raise ValueError('发布文件缺失')
     return manifest
 
 
 def unpack(package: Path, expected: str, output: Path) -> Manifest:
-    if not SHA256.fullmatch(expected):
-        raise ValueError('归档期望摘要无效')
+    require_match(expected, SHA256, '归档期望摘要无效')
     descriptor = os.open(package, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, 'rb') as source:
         before = os.fstat(source.fileno())
@@ -200,7 +206,7 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
             raise ValueError('应用归档类型、大小或摘要不符')
         source.seek(0)
         output.mkdir(mode=0o700)
-        seen = set()
+        seen: set[str] = set()
         total = 0
         with gzip.GzipFile(fileobj=source) as compressed, \
                 tarfile.open(fileobj=TarReader(compressed), mode='r|', tarinfo=bounded_tar_info()) as archive:
@@ -208,11 +214,11 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
                 name = member.name
                 path = relative_path(name)
                 if (not member.isfile() or name in seen or len(seen) >= FILE_LIMIT
-                        or name != 'release.json' and not allowed_file(name)):
+                        or (name != 'release.json' and not allowed_file(name))):
                     raise ValueError('归档条目类型、名称或数量无效')
                 seen.add(name)
                 total += member.size
-                if member.size < 0 or total > EXPANDED_LIMIT or name == 'release.json' and member.size > MANIFEST_LIMIT:
+                if member.size < 0 or total > EXPANDED_LIMIT or (name == 'release.json' and member.size > MANIFEST_LIMIT):
                     raise ValueError('归档解包大小超限')
                 destination = output / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -231,8 +237,8 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
                 destination.chmod(0o755 if name == OPS else 0o644)
         source.seek(0)
         after = os.fstat(source.fileno())
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) or stream_digest(source) != expected:
+        key = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if key(before) != key(after) or stream_digest(source) != expected:
             raise ValueError('归档在核验期间改变')
     for directory, _, _ in os.walk(output):
         Path(directory).chmod(0o755)
@@ -240,12 +246,10 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
 
 
 def migration_files(root: Path) -> dict[str, dict[str, str]]:
-    import zipfile
-
-    result = {}
+    result: dict[str, dict[str, str]] = {}
     for service in DATABASES:
         with zipfile.ZipFile(root / f'jars/{service}-service.jar') as archive:
-            files = {}
+            files: dict[str, str] = {}
             for info in archive.infolist():
                 if not info.filename.startswith('BOOT-INF/classes/db/migration/') or not info.filename.endswith('.sql'):
                     continue

@@ -6,7 +6,6 @@
 
 > **安装要求、调用协议、事实字段与实测行为的完整说明见 [`docs/protocols/sandbox-executor.md`](../../docs/protocols/sandbox-executor.md)。**
 > 本文是目录内的简要说明，两者冲突时以那份为准。
-> 想直接调用，用 [`tools/sandbox_run.py`](./tools/sandbox_run.py)，一条命令即可。
 
 ```text
 sandbox --box N

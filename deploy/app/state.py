@@ -14,12 +14,21 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifacts import DATABASES, RELEASE, SERVICES, SHA256, SOURCE_SHA, Manifest, read_json, verify_tree
+from artifacts import DATABASES, RELEASE, SERVICES, SHA256, SOURCE_SHA, Manifest, read_json, require_match, verify_tree
 from host import Mysql
-
 
 STATES = ('PREPARED', 'STOPPED', 'BACKED_UP', 'SWITCHED', 'HEALTHY', 'ROLLED_BACK', 'RECOVERY_REQUIRED')
 TERMINAL = ('HEALTHY', 'ROLLED_BACK')
+HEX32 = re.compile(r'[0-9a-f]{32}')
+ERROR_CODE = re.compile(r'[A-Z][A-Z_]{0,63}')
+
+
+def fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def atomic(path: Path, value: bytes, mode: int) -> None:
@@ -32,11 +41,7 @@ def atomic(path: Path, value: bytes, mode: int) -> None:
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        fsync_dir(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -68,36 +73,30 @@ class Operation:
         if set(value) != {field.name for field in fields(cls)}:
             raise ValueError('操作记录字段不完整或未知')
         result = cls(**value)
-        if (type(result.version) is not int or result.version != 1
-                or not isinstance(result.operationId, str) or not re.fullmatch(r'[0-9a-f]{32}', result.operationId)
-                or result.action not in ('UPGRADE', 'ROLLBACK') or result.state not in STATES):
+        if type(result.version) is not int or result.version != 1 or result.action not in ('UPGRADE', 'ROLLBACK') or result.state not in STATES:
             raise ValueError('操作记录版本、身份或状态无效')
+        require_match(result.operationId, HEX32, '操作记录版本、身份或状态无效')
         for name in (result.fromRelease, result.toRelease):
-            if not isinstance(name, str) or not RELEASE.fullmatch(name):
-                raise ValueError('操作记录发布名无效')
-        for value in (result.fromManifestSha256, result.toManifestSha256):
-            if not isinstance(value, str) or not SHA256.fullmatch(value):
-                raise ValueError('操作记录清单摘要无效')
-        for value in (result.packageSha256, result.databaseBackupSha256):
-            if value is not None and (not isinstance(value, str) or not SHA256.fullmatch(value)):
-                raise ValueError('操作记录归档摘要无效')
+            require_match(name, RELEASE, '操作记录发布名无效')
+        for h in (result.fromManifestSha256, result.toManifestSha256):
+            require_match(h, SHA256, '操作记录清单摘要无效')
+        for h in (result.packageSha256, result.databaseBackupSha256):
+            require_match(h, SHA256, '操作记录归档摘要无效', allow_none=True)
         for history in (result.schemaBefore, result.schemaAfter):
-            if history is not None and (not isinstance(history, dict) or set(history) != set(DATABASES)
-                                       or any(not isinstance(value, str) or not SHA256.fullmatch(value)
-                                              for value in history.values())):
-                raise ValueError('操作记录的数据库历史无效')
-        if (not isinstance(result.mysql, dict)
-                or set(result.mysql) != {'container', 'defaultsFile', 'databasePrefix'}):
+            if history is not None:
+                if not isinstance(history, dict) or set(history) != set(DATABASES):
+                    raise ValueError('操作记录的数据库历史无效')
+                for v in history.values():
+                    require_match(v, SHA256, '操作记录的数据库历史无效')
+        if not isinstance(result.mysql, dict) or set(result.mysql) != {'container', 'defaultsFile', 'databasePrefix'}:
             raise ValueError('操作记录的数据库配置无效')
         Mysql(**result.mysql)
         node = result.nodeBefore
         if (not isinstance(node, dict) or set(node) != {'release', 'mainPid', 'activeState'}
-                or not isinstance(node['release'], str) or not RELEASE.fullmatch(node['release'])
                 or type(node['mainPid']) is not int or node['mainPid'] <= 0 or node['activeState'] != 'active'):
             raise ValueError('操作记录的原生节点事实无效')
-        if result.errorCode is not None and (not isinstance(result.errorCode, str)
-                                            or not re.fullmatch(r'[A-Z][A-Z_]{0,63}', result.errorCode)):
-            raise ValueError('操作错误码无效')
+        require_match(node['release'], RELEASE, '操作记录的原生节点事实无效')
+        require_match(result.errorCode, ERROR_CODE, '操作错误码无效', allow_none=True)
         return result
 
 
@@ -110,44 +109,37 @@ def previous_release(receipt: dict[str, Any]) -> str | None:
         raise ValueError('部署回执发布路径无效')
     if 'version' not in receipt:
         name = name.removeprefix('releases/')
-    if not RELEASE.fullmatch(name):
-        raise ValueError('部署回执发布路径无效')
+    require_match(name, RELEASE, '部署回执发布路径无效')
     return name
 
 
 def check_receipt(value: dict[str, Any]) -> None:
     ports = value.get('ports')
     if (not isinstance(ports, dict) or set(ports) != set(SERVICES)
-            or any(type(port) is not int or not 0 < port <= 65535 for port in ports.values())
-            or len(set(ports.values())) != len(SERVICES)
-            or 18080 in ports.values()
+            or any(type(p) is not int or not 0 < p <= 65535 for p in ports.values())
+            or len(set(ports.values())) != len(SERVICES) or 18080 in ports.values()
             or value.get('webListen') != '127.0.0.1:18080'
             or not isinstance(value.get('services'), list)
-            or sorted(value['services']) != sorted('cherry-app-' + name + '.service' for name in SERVICES)):
+            or sorted(value['services']) != sorted(f'cherry-app-{n}.service' for n in SERVICES)):
         raise ValueError('部署回执的本机服务配置无效')
     if 'version' in value:
         expected = {'version', 'status', 'release', 'previous', 'sourceSha', 'artifactSetSha256',
                     'ports', 'services', 'webListen', 'operationId'}
         if (set(value) != expected or type(value['version']) is not int or value['version'] != 1
-                or value['status'] not in ('HEALTHY', 'SWITCHING', 'RECOVERY_REQUIRED')
-                or not isinstance(value['operationId'], str) or not re.fullmatch(r'[0-9a-f]{32}', value['operationId'])):
+                or value['status'] not in ('HEALTHY', 'SWITCHING', 'RECOVERY_REQUIRED')):
             raise ValueError('部署回执版本或字段无效')
-        if value['sourceSha'] is not None and (
-                not isinstance(value['sourceSha'], str) or not SOURCE_SHA.fullmatch(value['sourceSha'])):
-            raise ValueError('部署回执提交身份无效')
+        require_match(value['operationId'], HEX32, '部署回执版本或字段无效')
+        require_match(value['sourceSha'], SOURCE_SHA, '部署回执提交身份无效', allow_none=True)
     else:
         known = {'sourceSha', 'judgeRelease', 'webListen', 'ports', 'services', 'sourceBaseSha',
                  'sourceTreeSha256', 'release', 'previous', 'artifactSetSha256'}
         if not set(value) <= known:
             raise ValueError('旧部署回执含未知字段')
     if 'release' in value:
-        name = value['release']
-        if not isinstance(name, str) or not RELEASE.fullmatch(name):
-            raise ValueError('部署回执发布路径无效')
+        require_match(value['release'], RELEASE, '部署回执发布路径无效')
     previous_release(value)
-    if 'artifactSetSha256' in value and (not isinstance(value['artifactSetSha256'], str)
-                                        or not SHA256.fullmatch(value['artifactSetSha256'])):
-        raise ValueError('部署回执摘要无效')
+    if 'artifactSetSha256' in value:
+        require_match(value['artifactSetSha256'], SHA256, '部署回执摘要无效')
 
 
 class Store:
@@ -177,8 +169,8 @@ class Store:
         descriptor = os.open(self.operations / 'lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or self.trusted and (
-                    info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077):
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or (
+                    self.trusted and (info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077)):
                 raise ValueError('运维锁类型或权限不安全')
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -189,20 +181,20 @@ class Store:
             os.close(descriptor)
 
     def release_path(self, name: str) -> Path:
-        if not RELEASE.fullmatch(name):
-            raise ValueError('发布名无效')
+        require_match(name, RELEASE, '发布名无效')
         path = self.home / 'releases' / name
         self.check_path(path)
         return path
 
     def current(self) -> str:
         current = self.home / 'current'
-        if not current.is_symlink() or self.trusted and current.lstat().st_uid != 0:
+        if not current.is_symlink() or (self.trusted and current.lstat().st_uid != 0):
             raise ValueError('current 必须是root所有的发布链接')
         value = os.readlink(current)
-        if not value.startswith('releases/') or not RELEASE.fullmatch(value[len('releases/'):]):
+        if not value.startswith('releases/'):
             raise ValueError('current 必须直接指向本安装的发布')
         name = value[len('releases/'):]
+        require_match(name, RELEASE, 'current 必须直接指向本安装的发布')
         self.release_path(name)
         return name
 
@@ -232,9 +224,9 @@ class Store:
         return name, manifest, receipt
 
     def pending(self) -> list[Operation]:
-        result = []
+        result: list[Operation] = []
         for path in sorted(self.operations.iterdir()):
-            if not re.fullmatch(r'[0-9a-f]{32}', path.name):
+            if not HEX32.fullmatch(path.name):
                 continue
             self.check_path(path, private=True)
             record = path / 'operation.json'
@@ -258,20 +250,18 @@ class Store:
         try:
             temporary.symlink_to('releases/' + name)
             os.replace(temporary, self.home / 'current')
-            descriptor = os.open(self.home, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+            fsync_dir(self.home)
         finally:
             temporary.unlink(missing_ok=True)
 
     def write_receipt(self, operation: Operation, original: dict[str, Any], status: str, target: str) -> None:
         manifest = self.manifest(target)
         source_sha = manifest.source_sha
-        value = dict(version=1, status=status, release=target, previous=operation.fromRelease,
-                     sourceSha=source_sha if source_sha is not None and SOURCE_SHA.fullmatch(source_sha) else None,
-                     artifactSetSha256=manifest.artifact_sha256, ports=original['ports'], services=original['services'],
-                     webListen=original['webListen'], operationId=operation.operationId)
+        value = dict(
+            version=1, status=status, release=target, previous=operation.fromRelease,
+            sourceSha=source_sha if source_sha is not None and SOURCE_SHA.fullmatch(source_sha) else None,
+            artifactSetSha256=manifest.artifact_sha256, ports=original['ports'], services=original['services'],
+            webListen=original['webListen'], operationId=operation.operationId,
+        )
         check_receipt(value)
         save(self.home / 'deployment.json', value, 0o644)

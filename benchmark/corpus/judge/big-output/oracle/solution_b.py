@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""参考解 B：逐个计数输出，与 A 一次拼接不同。"""
+"""参考解 B：逐行写出，与 A 的一次拼接不同。"""
+from __future__ import annotations
 import sys
 
-n = int(input())
-i = 0
-while i < n:
-    i += 1
-    sys.stdout.write(str(i) + "\n")
+for i in range(1, int(input()) + 1):
+    sys.stdout.write(f"{i}\n")

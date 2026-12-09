@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""参考解 B：逐行逐 token 读取累加，用计数器判断有没有整数，与 A 的一次读完不同。"""
+"""参考解 B：逐行累加，与 A 的一次读完不同。"""
+from __future__ import annotations
 import sys
 
-count = 0
-total = 0
+count = total = 0
 for line in sys.stdin:
-    for token in line.split():
-        total += int(token)
-        count += 1
+    for tok in line.split():
+        total, count = total + int(tok), count + 1
 if count:
-    sys.stdout.write(str(total) + "\n")
+    sys.stdout.write(f"{total}\n")

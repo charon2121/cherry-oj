@@ -10,43 +10,41 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from docs_test import repository_target_is_tracked  # noqa: E402
 import docs_test  # noqa: E402
+from docs_test import repository_target_is_tracked  # noqa: E402
 
 
 class RepositoryTargetTest(unittest.TestCase):
-    def setUp(self) -> None:
-        self.root = Path("/repository")
-
-    def test_accepts_tracked_file(self) -> None:
-        target = self.root / "docs" / "product.md"
-        self.assertTrue(repository_target_is_tracked(target, {target}))
-
-    def test_accepts_directory_with_tracked_content(self) -> None:
-        target = self.root / "docs"
-        tracked = {target / "README.md", target / "product.md"}
-        self.assertTrue(repository_target_is_tracked(target, tracked))
-
-    def test_rejects_existing_but_untracked_target(self) -> None:
-        target = self.root / "tutorial" / "README.md"
-        tracked = {self.root / "docs" / "README.md"}
-        self.assertFalse(repository_target_is_tracked(target, tracked))
+    def test_repository_target_tracking(self) -> None:
+        root = Path("/repository")
+        cases = (
+            ("tracked file", root / "docs/product.md", {root / "docs/product.md"}, True),
+            ("tracked dir", root / "docs", {root / "docs/README.md", root / "docs/product.md"}, True),
+            ("untracked", root / "tutorial/README.md", {root / "docs/README.md"}, False),
+        )
+        for name, target, tracked, expected in cases:
+            with self.subTest(name):
+                self.assertIs(repository_target_is_tracked(target, tracked), expected)
 
     def test_entrypoint_links_are_checked_like_other_document_links(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
-            entrypoints = tuple(root / path.relative_to(docs_test.ROOT) for path in docs_test.ACTIVE_ENTRYPOINTS)
+            entrypoints = tuple(root / p.relative_to(docs_test.ROOT) for p in docs_test.ACTIVE_ENTRYPOINTS)
             for path in entrypoints:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("# 入口\n", encoding="utf-8")
             (root / ".gitignore").write_text("", encoding="utf-8")
-            agents = root / "AGENTS.md"
-            agents.write_text("# 入口\n\n[协议](./docs/protocols/missing.md)\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("# 入口\n\n[协议](./docs/protocols/missing.md)\n", encoding="utf-8")
             tracked = set(entrypoints)
-            with patch.object(docs_test, "ROOT", root), patch.object(docs_test, "ACTIVE_ENTRYPOINTS", entrypoints), patch.object(docs_test, "tracked_paths", return_value=tracked), patch("sys.stdout", new_callable=io.StringIO), patch("sys.stderr", new_callable=io.StringIO):
+            with (
+                patch.object(docs_test, "ROOT", root),
+                patch.object(docs_test, "ACTIVE_ENTRYPOINTS", entrypoints),
+                patch.object(docs_test, "tracked_paths", return_value=tracked),
+                patch("sys.stdout", new_callable=io.StringIO),
+                patch("sys.stderr", new_callable=io.StringIO),
+            ):
                 self.assertEqual(docs_test.main(), 1)
                 target = root / "docs/protocols/missing.md"
                 target.parent.mkdir(parents=True, exist_ok=True)

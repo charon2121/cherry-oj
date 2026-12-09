@@ -32,12 +32,9 @@ def require_root_protected_path(path: Path) -> None:
             raise ValueError('not protected by root: ' + str(item))
 
 
-def digest(path):
-    h = hashlib.sha256()
+def digest(path: Path) -> str:
     with path.open('rb') as stream:
-        while chunk := stream.read(1 << 20):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def read_manifest(path, expected):

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import shutil
 import subprocess
 import sys
@@ -14,34 +13,26 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from artifacts import JARS, OPS, SOURCE_SHA, Manifest, artifact_digest, digest, unpack
-
+from artifacts import JARS, OPS, SOURCE_SHA, Manifest, artifact_digest, digest, require_match, unpack
+from host import run_logged
 
 ROOT = Path(__file__).resolve().parents[2]
+BUILD_ENV_KEYS = (
+    'PATH', 'HOME', 'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT',
+    'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'TMPDIR',
+)
 
 
 def command(argv: list[str], cwd: Path, log: Path, timeout: int = 1200) -> None:
-    environment = {key: os.environ[key] for key in (
-        'PATH', 'HOME', 'JAVA_HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH',
-        'DOCKER_TLS_VERIFY', 'TMPDIR') if key in os.environ}
-    environment.update(LANG='C.UTF-8', TZ='UTC')
-    with log.open('xb') as output:
-        log.chmod(0o600)
-        process = subprocess.Popen(argv, cwd=cwd, env=environment, stdout=output, stderr=output, start_new_session=True)
-        try:
-            if process.wait(timeout=timeout):
-                raise RuntimeError('构建命令失败，详见 ' + str(log))
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+    env = {k: os.environ[k] for k in BUILD_ENV_KEYS if k in os.environ}
+    env.update(LANG='C.UTF-8', TZ='UTC')
+    run_logged(argv, log, timeout=timeout, cwd=cwd, env=env, error_prefix='构建命令失败')
 
 
 def snapshot(repo: Path, ref: str, output: Path) -> str:
     sha = subprocess.check_output(['git', 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}'],
                                   cwd=repo, text=True, timeout=15).strip()
-    if not SOURCE_SHA.fullmatch(sha):
-        raise ValueError('不能解析提交身份')
+    require_match(sha, SOURCE_SHA, '不能解析提交身份')
     output.mkdir()
     error = output.parent / 'git-archive.log'
     archive_path = output.parent / (output.name + '.tar')
@@ -88,7 +79,7 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
         target.write('\n')
     archive = output / 'app.tar.gz.partial'
     with tarfile.open(archive, 'x:gz') as target:
-        for name, path in sorted(dict(inputs, **{'release.json': manifest}).items()):
+        for name, path in sorted({**inputs, 'release.json': manifest}.items()):
             info = tarfile.TarInfo(name)
             info.size = path.stat().st_size
             info.mode = 0o755 if name == OPS else 0o644
@@ -98,8 +89,10 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
     with tempfile.TemporaryDirectory(prefix='verify-', dir=output) as temporary:
         unpack(archive, expected, Path(temporary) / 'release')
     archive.rename(output / 'app.tar.gz')
-    result = dict(version=1, release=release, sourceSha=source_sha, sha256=expected,
-                  sizeBytes=(output / 'app.tar.gz').stat().st_size)
+    result: dict[str, str | int] = dict(
+        version=1, release=release, sourceSha=source_sha, sha256=expected,
+        sizeBytes=(output / 'app.tar.gz').stat().st_size,
+    )
     with (output / 'package.json').open('x') as target:
         json.dump(result, target, indent=2)
         target.write('\n')
@@ -124,11 +117,10 @@ def build(repo: Path, ref: str, output: Path) -> dict[str, str | int]:
     for label, argv, cwd, log in steps:
         print(label, flush=True)
         command(argv, cwd, output / log)
-    # 只核对最初导出的源码；构建缓存与生成目录不能被当成新输入混进身份。
     if any(not (work / name).is_file() or digest(work / name) != expected for name, expected in before.items()):
         raise ValueError('构建期间源码发生变化，拒绝标记来源提交')
-    files = {name: work / 'apps/server' / Path(name).stem / 'target' /
-             (Path(name).stem + '-0.0.1-SNAPSHOT.jar') for name in JARS}
+    files = {name: work / 'apps/server' / Path(name).stem / 'target' / (Path(name).stem + '-0.0.1-SNAPSHOT.jar')
+             for name in JARS}
     for path in (work / 'apps/web/dist').rglob('*'):
         if path.is_symlink():
             raise ValueError('Web 构建产物不允许符号链接')

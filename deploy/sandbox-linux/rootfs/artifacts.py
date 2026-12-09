@@ -19,6 +19,7 @@ EXPANDED_LIMIT = 512 << 20
 ENTRY_LIMIT = 65536
 NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
 PREFIX = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+-]*')
+LANGUAGE = re.compile(r'[a-z][a-z0-9-]{0,31}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
@@ -90,7 +91,7 @@ def read_lock(path: Path, *, for_build: bool = False) -> dict[str, Any]:
             or not 0 < len(document['packages']) <= 256):
         raise ValueError('锁文件必须声明 version=2、amd64、来源与非空 deb 闭包')
     if for_build and (not isinstance(document.get('language'), str)
-                      or not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', document['language'])
+                      or not LANGUAGE.fullmatch(document['language'])
                       or not isinstance(document.get('roots'), list) or not document['roots']
                       or any(not isinstance(root, str) or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', root)
                              for root in document['roots'])):

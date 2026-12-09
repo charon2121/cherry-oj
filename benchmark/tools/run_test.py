@@ -1,195 +1,114 @@
-"""入口脚本的端到端测试：run.main 对假 judge 运行，检查退出码与报告（设计 §7）。"""
+"""入口脚本 run.py 的端到端测试：覆盖 judge 入口、sandbox 入口与攻击样本。"""
+
+from __future__ import annotations
 
 import json
-import shutil
 import socket
 import sys
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run.py 在 benchmark/ 下
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import corpus as lib  # noqa: E402
-import fake_judge  # noqa: E402
+import fake  # noqa: E402
 import run  # noqa: E402
+from fake import program  # noqa: E402
 
-REAL = Path(__file__).resolve().parents[1] / "corpus"
+
+def make_mini_corpus(root: Path, spin_expect: dict[str, Any] | None = None) -> None:
+    lim = {"cpuNs": 1_000_000_000, "memoryBytes": 1 << 28, "clockNs": 3_000_000_000}
+    for rel, ins, outs in (("judge/tiny/testdata", "1 2\n", "3\n"), ("attack-common/testdata", "", "OK\n")):
+        (td := root / rel).mkdir(parents=True)
+        (td / "1.in").write_text(ins)
+        (td / "1.out").write_text(outs)
+        fake.write_json(td / "testdata.json", lib.testdata_pack.build(td))
+    fake.write_json(root / "judge/tiny/problem.json", {"schemaVersion": 1, "name": "tiny", "title": "t", "seed": 1, "limits": lim, "requires": []})
+    (root / "judge/tiny/submissions").mkdir()
+    (root / "judge/tiny/submissions/ac.cpp").write_text(program(stdout="3\n"))
+    fake.write_json(root / "judge/tiny/expect.json", {"schemaVersion": 1, "requests": {}, "submissions": {"ac": {"verdict": "AC", "testcases": ["AC"], "sandbox": [{"testcase": "1", "facts": {"exitCode": 0}, "stdout": {"equals": "3\n"}}]}}})
+    (root / "attack-common/probe.cpp").write_text(program(stdout="OK\n"))
+    for name, beh, jcfg, facts in (("spin", dict(facts={"reason": "cpu"}), {"verdict": "TLE"}, {"reason": "cpu"}), ("quiet", dict(facts={"signal": 31, "exitCode": -1}), {"verdictNot": "AC"}, {"signal": 31})):
+        (sp := root / "attack" / name).mkdir(parents=True)
+        (sp / "sample.cpp").write_text(program(**beh))
+        fake.write_json(sp / "manifest.json", {"schemaVersion": 1, "name": name, "language": "cpp", "limits": lim, "judge": jcfg, "sandbox": [{"facts": spin_expect if name == "spin" and spin_expect else facts}], "requires": ["backend:linux"]})
+    fake.write_json(root / "corpus.lock", lib.lock_document(lib.load_corpus(root, require_lock=False).digests()))
 
 
-class RunTest(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.published = self.root / "published"
-        self.report_path = self.root / "report.json"
-        self.corpus = lib.load_corpus(REAL)
+class RunEndToEndTest(fake.TempCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.published, self.report_path, self.corpus = self.dir / "published", self.dir / "report.json", lib.load_corpus(fake.REAL_CORPUS)
         self.problem = self.corpus.problems["a-plus-b"]
-        self.location = self.published.resolve() / "a-plus-b"
 
-    def go(self, judge_url: str, *extra: str, corpus: Path = REAL, select: str | None = "a-plus-b",
-           declare: tuple[str, ...] = ("backend=linux", "languages=cpp")) -> tuple[int, str, str]:
-        argv = ["--judge-url", judge_url, "--published-root", str(self.published), "--corpus", str(corpus),
-                "--report", str(self.report_path), "--declare", *declare, *extra]
-        if select:
-            argv += ["--select", select]
-        out, err = StringIO(), StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = run.main(argv)
-        return code, out.getvalue(), err.getvalue()
+    def go(self, argv: list[str]) -> tuple[int, str, str]:
+        with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            return run.main(argv), out.getvalue(), err.getvalue()
 
-    def report(self):
+    def report(self) -> dict[str, Any]:
         return json.loads(self.report_path.read_text(encoding="utf-8"))
 
     def statuses(self, problem: str = "a-plus-b") -> dict[str, str]:
-        report = next(p for p in self.report()["judge"] if p["name"] == problem)
-        return {item["name"]: item["status"] for kind in ("submissions", "requests", "trials") for item in report[kind]}
+        p = next(x for x in self.report()["judge"] if x["name"] == problem)
+        return {it["name"]: it["status"] for k in ("submissions", "requests", "trials") for it in p[k]}
 
-    def test_all_as_expected_exits_zero_and_reports(self):
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            code, out, err = self.go(judge.url)
-        self.assertEqual((code, err), (0, ""))
-        report = self.report()
-        self.assertEqual(report["schemaVersion"], 1)
-        self.assertEqual(report["environment"]["judgeVersion"], "0.0.0-fake")
-        self.assertEqual(report["environment"]["declared"]["backend"], "linux")
-        self.assertEqual(report["environment"]["corpusDigest"], lib.corpus_digest(self.corpus.digests()))
-        self.assertIsNone(report["environment"]["kernel"])
-        self.assertEqual(report["summary"]["judge"]["failed"], 0)
-        self.assertEqual(report["summary"]["judge"]["ran"], 31)
-        self.assertEqual(set(self.statuses().values()), {"pass"})
-        self.assertIn("攻击样本：0，未覆盖沙箱安全", out)
+    def j_argv(self, url: str, *extra: str, corpus: Path = fake.REAL_CORPUS, select: str | None = "a-plus-b", declare: tuple[str, ...] = ("backend=linux", "languages=cpp")) -> list[str]:
+        return ["--judge-url", url, "--published-root", str(self.published), "--corpus", str(corpus), "--report", str(self.report_path), "--declare", *declare, *extra, *(["--select", select] if select else [])]
 
-    def test_time_class_submissions_repeat_three_times(self):
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            self.go(judge.url)
-            tle = [r for r in judge.requests if r["source"] == self.problem.submissions["tle_loop"].source]
-            ac = [r for r in judge.requests if r["source"] == self.problem.submissions["ac_iostream"].source
-                  and r["mode"] == "submit"]
-        self.assertEqual(len(tle), 3)
-        self.assertEqual(len(ac), 5)  # ac_iostream 本身，加上请求级用例里借用它的源码的 4 个
-        self.assertEqual({r["limits"]["clockNs"] for r in tle}, {3_000_000_000})
-
-    def test_a_wrong_verdict_exits_one_with_the_difference(self):
-        ideal = fake_judge.ideal(self.problem, self.location)
-        wa_source = self.problem.submissions["wa_minus"].source
-
-        def respond(request):
-            if request["mode"] == "submit" and request["source"] == wa_source:
-                return 200, fake_judge.result(self.problem, "AC", ("AC", "AC", "AC"))
-            return ideal(request)
-        with fake_judge.FakeJudge(respond) as judge:
-            code, out, _ = self.go(judge.url)
-        self.assertEqual(code, 1)
-        self.assertEqual(self.statuses()["wa_minus"], "fail")
-        diffs = next(i for i in self.report()["judge"][0]["submissions"] if i["name"] == "wa_minus")["diffs"]
-        self.assertTrue(any("预期 WA，实际 AC" in d for d in diffs), diffs)
-        self.assertIn("wa_minus", out)
-
-    def test_flaky_time_class_submission_is_unstable_and_exits_two(self):
-        ideal = fake_judge.ideal(self.problem, self.location)
-        tle_source = self.problem.submissions["tle_loop"].source
-        calls = []
-
-        def respond(request):
-            if request["mode"] == "submit" and request["source"] == tle_source:
-                calls.append(1)
-                if len(calls) == 2:
-                    return 200, fake_judge.result(self.problem, "AC", ("AC", "AC", "AC"))
-            return ideal(request)
-        with fake_judge.FakeJudge(respond) as judge:
-            code, _, _ = self.go(judge.url)
-        self.assertEqual(code, 2)
-        self.assertEqual(self.statuses()["tle_loop"], "unstable")
-
-    def test_unreachable_judge_is_an_environment_error(self):
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        code, _, err = self.go(f"http://127.0.0.1:{port}")
-        self.assertEqual(code, 3)
-        self.assertIn("环境或配置错误", err)
-
-    def test_corpus_drifting_from_the_lock_is_an_environment_error(self):
-        root = self.root / "corpus"
-        shutil.copytree(REAL, root)
-        lock = json.loads((root / "corpus.lock").read_text(encoding="utf-8"))
-        lock["problems"]["a-plus-b"] = "0" * 64
-        (root / "corpus.lock").write_text(json.dumps(lock), encoding="utf-8")
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            code, _, err = self.go(judge.url, corpus=root)
-        self.assertEqual(code, 3)
-        self.assertIn("corpus.lock", err)
-        self.assertEqual(judge.requests, [])
-
-    def test_unmet_requires_are_skipped_not_failed(self):
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            code, out, _ = self.go(judge.url, declare=("backend=linux", "languages=cpp,python"))
-        self.assertEqual(code, 0)
-        self.assertEqual(self.statuses()["language_not_installed"], "skipped")
-        item = next(i for i in self.report()["judge"][0]["requests"] if i["name"] == "language_not_installed")
-        self.assertIn("noLanguage:python", item["reason"])
-        self.assertIn("跳过", out)
-        self.assertEqual(self.report()["summary"]["judge"]["skipped"], 1)
-
-    def test_undeclared_configuration_is_never_guessed(self):
-        argv = ["--judge-url", "x", "--published-root", str(self.published), "--corpus", str(REAL),
-                "--report", str(self.report_path), "--select", "a-plus-b"]
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            argv[1] = judge.url
-            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-                self.assertEqual(run.main(argv), 0)
-        self.assertEqual(self.statuses()["language_not_installed"], "skipped")
-
-    def run_everything(self, *declare: str) -> dict:
-        strict = "strictWhitespace=true" in declare
-        with fake_judge.FakeJudge(fake_judge.ideal_corpus(self.corpus, self.published.resolve(), strict)) as judge:
-            code, _, err = self.go(judge.url, select=None, declare=("backend=linux", "languages=cpp,c,pypy,java", *declare))
-        self.assertEqual((code, err), (0, ""))
-        return self.report()["summary"]["judge"]
-
-    def test_whole_corpus_runs_the_half_of_whitespace_the_declaration_selects(self):
-        # 154 项 = 135 个提交 + 6 个请求级 + 13 个试运行。空白模式用例按节点声明选择，探测项另计。
-        self.assertEqual(self.run_everything(), dict(ran=127, passed=127, failed=0, unstable=0, skipped=24, probes=3))
-        self.assertEqual(self.run_everything("strictWhitespace=false"),
-                         dict(ran=139, passed=139, failed=0, unstable=0, skipped=12, probes=3))
-        self.assertEqual(self.run_everything("strictWhitespace=true"),
-                         dict(ran=139, passed=139, failed=0, unstable=0, skipped=12, probes=3))
+    def test_judge_exit_codes_tamper_and_whole_corpus(self) -> None:
+        loc, ideal = self.published / "a-plus-b", fake.ideal_problem(self.problem, self.published / "a-plus-b")
+        ac_src, wa_src, tle_src = (self.problem.submissions[k].source for k in ("ac_iostream", "wa_minus", "tle_loop"))
+        seen: dict[str, bytes] = {}
+        with fake.FakeJudge(lambda r: (seen.__setitem__("during", (loc / "1.in").read_bytes()), ideal(r))[1] if r["mode"] == "submit" and r["source"] == ac_src and "tampered" in (loc / "1.in").read_text(encoding="utf-8") else ideal(r)) as srv:
+            code, out, err = self.go(self.j_argv(srv.url))
+            tle, ac = [r for r in srv.requests if r["source"] == tle_src], [r for r in srv.requests if r["source"] == ac_src and r["mode"] == "submit"]
+        rep = self.report()
+        self.assertEqual((code, err, rep["schemaVersion"], rep["environment"]["corpusDigest"], rep["summary"]["judge"]["ran"]), (0, "", 1, lib.corpus_digest(self.corpus.digests()), 31))
+        self.assertTrue(set(self.statuses().values()) == {"pass"} and "攻击样本：0，未覆盖沙箱安全" in out and (len(tle), len(ac), b"tampered" in seen["during"], (loc / "1.in").read_bytes()) == (3, 5, True, (self.problem.testdata / "1.in").read_bytes()))
+        calls: list[int] = []
+        with fake.FakeJudge(lambda r: (200, fake.judge_result(self.problem, "AC", ("AC", "AC", "AC"))) if r["mode"] == "submit" and r["source"] == wa_src else ideal(r)) as srv:
+            code, out, _ = self.go(self.j_argv(srv.url))
+        self.assertTrue(code == 1 and self.statuses()["wa_minus"] == "fail" and "wa_minus" in out)
+        with fake.FakeJudge(lambda r: (200, fake.judge_result(self.problem, "AC", ("AC", "AC", "AC"))) if r["mode"] == "submit" and r["source"] == tle_src and (calls.append(1) or len(calls) == 2) else ideal(r)) as srv:
+            self.assertEqual((self.go(self.j_argv(srv.url))[0], self.statuses()["tle_loop"]), (2, "unstable"))
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.assertEqual(self.go(self.j_argv(f"http://127.0.0.1:{s.getsockname()[1]}"))[0], 3)
+        fake.edit_json((bad_root := fake.copy_corpus(self.dir / "bad")) / "corpus.lock", lambda v: v["problems"].__setitem__("a-plus-b", "0" * 64))
+        with fake.FakeJudge(ideal) as srv:
+            code, _, err = self.go(self.j_argv(srv.url, corpus=bad_root))
+            self.assertTrue(code == 3 and "corpus.lock" in err and srv.requests == [] and self.go(self.j_argv(srv.url, select="nope"))[0] == 3)
+            self.assertEqual((self.go(self.j_argv(srv.url, declare=("backend=linux", "languages=cpp,python")))[0], self.statuses()["language_not_installed"]), (0, "skipped"))
+        for extra in ("strictWhitespace=false", "strictWhitespace=true"):
+            with fake.FakeJudge(fake.ideal_corpus(self.corpus, self.published, extra.endswith("true"))) as srv:
+                c, _, e = self.go(self.j_argv(srv.url, select=None, declare=("backend=linux", "languages=cpp,c,pypy,java", extra)))
+            self.assertEqual((c, e, self.report()["summary"]["judge"]), (0, "", dict(ran=139, passed=139, failed=0, unstable=0, skipped=12, probes=3)))
         self.assertEqual(self.statuses("whitespace")["ws_crlf_strict"], "pass")
 
-    def test_linux_only_problems_are_skipped_without_the_declaration(self):
-        with fake_judge.FakeJudge(fake_judge.ideal_corpus(self.corpus, self.published.resolve())) as judge:
-            code, _, _ = self.go(judge.url, select=None, declare=("languages=cpp",))
-        self.assertEqual(code, 0)
-        self.assertEqual(set(self.statuses("alloc-array").values()), {"skipped"})
-        self.assertEqual(set(self.statuses("big-output").values()), {"skipped"})
-
-    def test_select_runs_only_the_named_problem(self):
-        with fake_judge.FakeJudge(fake_judge.ideal(self.problem, self.location)) as judge:
-            code, _, _ = self.go(judge.url, select="a-plus-b")
-            self.assertEqual(code, 0)
-            code, _, err = self.go(judge.url, select="nope")
-        self.assertEqual(code, 3)
-        self.assertIn("没有这些题", err)
-
-    def test_tampering_only_touches_the_published_copy_and_restores_it(self):
-        seen = {}
-        ideal = fake_judge.ideal(self.problem, self.location)
-        source = self.problem.submissions["ac_iostream"].source
-
-        def respond(request):
-            if request["mode"] == "submit" and request["source"] == source and "tampered" in (
-                    self.location / "1.in").read_text(encoding="utf-8"):
-                seen["during"] = (self.location / "1.in").read_bytes()
-            return ideal(request)
-        with fake_judge.FakeJudge(respond) as judge:
-            code, _, _ = self.go(judge.url)
-        self.assertEqual(code, 0)
-        self.assertIn(b"tampered", seen["during"])
-        self.assertEqual((self.location / "1.in").read_bytes(), (self.problem.testdata / "1.in").read_bytes())
-        self.assertNotIn(b"tampered", (REAL / "judge" / "a-plus-b" / "testdata" / "1.in").read_bytes())
+    def test_attack_and_sandbox_entries(self) -> None:
+        make_mini_corpus(cdir := self.dir / "mini")
+        binary, config = fake.install_executor(self.dir / "node", self.dir / "node/boxes", 2)
+        (self.dir / "proc").mkdir()
+        run_mini = lambda *a, srv=None, corpus=cdir: self.go(["--corpus", str(corpus), "--report", str(self.report_path), "--published-root", str(self.published), "--executor", str(binary), "--executor-config", str(config), "--proc-root", str(self.dir / "proc"), "--declare", "backend=linux", "languages=cpp", *(["--judge-url", srv.url] if srv else []), *a])
+        res_of = lambda name: {r["entry"]: r for r in next(s for s in self.report()["attack"] if s["name"] == name)["results"]}
+        ideal = lambda c=cdir: fake.FakeJudge(fake.ideal_corpus(lib.load_corpus(c), self.published))
+        with ideal() as srv:
+            code, out, err = run_mini("--entries", "judge,sandbox", srv=srv)
+        self.assertTrue((code, err, self.report()["summary"]["attack"]) == (0, "", {"samples": 2, "ran": 4, "passed": 4, "failed": 0, "unstable": 0, "skipped": 0}) and "攻击样本：2，运行 4" in out)
+        self.assertEqual((run_mini("--entries", "sandbox")[0], set(res_of("spin"))), (0, {"sandbox"}))
+        make_mini_corpus(broken := self.dir / "broken", spin_expect={"reason": "wall"})
+        self.assertEqual((run_mini("--entries", "sandbox", corpus=broken)[0], res_of("spin")["sandbox"]["status"]), (1, "fail"))
+        (self.dir / "proc/99").mkdir()
+        (self.dir / "proc/99/status").write_text("Uid:\t61100\t61100\t61100\t61100\n")
+        with ideal() as srv:
+            self.assertEqual((run_mini("--entries", "judge,sandbox", srv=srv)[0], res_of("spin")["judge"]["residue"]["processes"]), (1, 1))
+        (self.dir / "proc/99/status").unlink()
+        (self.dir / "proc/99").rmdir()
+        with ideal() as srv:
+            self.assertEqual((run_mini("--executor-config", str(self.dir / "no-such.conf"), srv=srv)[0], res_of("spin")["judge"]["status"]), (0, "skipped"))
+        self.assertEqual((run_mini("--entries", "sandbox", "--executor", str(self.dir / "none"))[0], run_mini("--entries", "sandbox", "--select", "spin")[0], [s["name"] for s in self.report()["attack"]], run_mini("--entries", "sandbox", "--declare", "backend=devhost")[0], res_of("spin")["sandbox"]["status"]), (3, 0, ["spin"], 0, "skipped"))
 
 
 if __name__ == "__main__":

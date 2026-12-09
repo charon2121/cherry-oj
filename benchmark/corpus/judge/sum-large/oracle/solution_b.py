@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""参考解 B：分治求和（把序列对半分别求和再相加），与 A 的顺序累加不同。"""
+"""参考解 B：分治求和，与 A 的顺序累加不同。"""
+from __future__ import annotations
 
+def total(v: list[int]) -> int:
+    return v[0] if len(v) == 1 else total(v[:len(v) // 2]) + total(v[len(v) // 2:])
 
-def total(values: list[int]) -> int:
-    if len(values) == 1:
-        return values[0]
-    middle = len(values) // 2
-    return total(values[:middle]) + total(values[middle:])
-
-
-n = int(input())
+input()
 print(total(list(map(int, input().split()))))
