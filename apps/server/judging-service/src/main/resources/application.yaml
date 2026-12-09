@@ -49,6 +49,7 @@ cherry:
     testcase-overhead: 1s
   custom-run:
     max-execution-budget: "${CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET:180s}"
+    max-concurrency: "${CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:1}"
   judging:
     node:
       control-token: "${CHERRY_JUDGE_CONTROL_TOKEN:}"

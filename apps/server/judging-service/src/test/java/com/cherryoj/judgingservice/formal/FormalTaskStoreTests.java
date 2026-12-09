@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.formal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.domain.UuidV7;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -103,7 +104,14 @@ class FormalTaskStoreTests {
         when(testData.current(eq(problem), any()))
                 .thenReturn(new ProblemTestData("/data/p", "a".repeat(64), 1, 10, 0L));
         var runner = new FormalAttemptRunner(
-                store, judgeInputs, nodes, judge, testData, properties(), clock, new LanguageCatalog(json));
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
         for (int attempt = 1; attempt <= 3; attempt++) {
             runner.execute(store.claim(Duration.ofSeconds(30)));
             clock.advance(6);
@@ -151,7 +159,14 @@ class FormalTaskStoreTests {
                 .thenReturn(new JudgeGateway.JudgeResult("AC", 20L, 100L, 100, null, passed, currentDigest));
 
         var runner = new FormalAttemptRunner(
-                store, judgeInputs, nodes, judge, testData, properties, clock, new LanguageCatalog(json));
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties,
+                clock,
+                new LanguageCatalog(json));
         runner.execute(store.claim(Duration.ofSeconds(30)));
         clock.advance(2);
         runner.execute(store.claim(Duration.ofSeconds(30)));
@@ -173,6 +188,70 @@ class FormalTaskStoreTests {
         assertEquals(
                 2,
                 completion.path("payload").path("result").path("testcaseCount").asInt());
+    }
+
+    @Test
+    void retryFailsOverToAnotherOnlineNodeAcrossInstancesAndRecordsAttemptNodeId() throws Exception {
+        String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
+        var judgeInputs = mock(JudgeInputClient.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var judge = mock(JudgeGateway.class);
+        var testData = mock(ProblemTestDataClient.class);
+        var input = input(id, problem);
+        String digest = "c".repeat(64);
+        when(judgeInputs.get(id, null)).thenReturn(input);
+        when(testData.current(problem, null)).thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L));
+        var nodeA = new JudgeNodeRepository.Node("node-a", UUID.randomUUID().toString(), "http://node-a.test", null);
+        var nodeB = new JudgeNodeRepository.Node("node-b", UUID.randomUUID().toString(), "http://node-b.test", null);
+        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(nodeA, nodeB));
+        when(judge.judge(eq("http://node-a.test"), any(), any(), any()))
+                .thenReturn(new JudgeGateway.JudgeResult("SE", null, null, null));
+        when(judge.judge(eq("http://node-b.test"), any(), any(), any()))
+                .thenReturn(new JudgeGateway.JudgeResult(
+                        "AC",
+                        10L,
+                        100L,
+                        100,
+                        null,
+                        List.of(new JudgeGateway.TestcaseResult(1, "AC", 10L, 100L)),
+                        digest));
+
+        var firstRunner = new FormalAttemptRunner(
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+        firstRunner.execute(store.claim(Duration.ofSeconds(30)));
+        assertEquals(
+                "node-a", jdbc.queryForObject("SELECT node_id FROM judge_attempt WHERE attempt_no=1", String.class));
+
+        // 模拟跨实例重试：全新路由器内存不含冷却状态，仍能凭 judge_attempt.node_id 避开 node-a 切到 node-b。
+        clock.advance(2);
+        var secondRunner = new FormalAttemptRunner(
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+        secondRunner.execute(store.claim(Duration.ofSeconds(30)));
+
+        assertEquals(
+                "node-b", jdbc.queryForObject("SELECT node_id FROM judge_attempt WHERE attempt_no=2", String.class));
+        verify(judge, times(1)).judge(eq("http://node-a.test"), any(), any(), any());
+        verify(judge, times(1)).judge(eq("http://node-b.test"), any(), any(), any());
+        assertEquals(
+                1,
+                store.pending().stream()
+                        .filter(e -> e.payload().contains("JudgeCompleted"))
+                        .count());
     }
 
     private static FormalProperties properties() {

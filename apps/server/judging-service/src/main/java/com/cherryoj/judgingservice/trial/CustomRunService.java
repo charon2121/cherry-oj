@@ -4,12 +4,12 @@ import static com.cherryoj.judgingservice.trial.CustomRunErrors.*;
 
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
+import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.http.LimitedHttpBody;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.judge.LanguageFiles;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
-import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Request;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
@@ -20,8 +20,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,24 +41,26 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class CustomRunService {
     private final ExecutionProfileService profiles;
-    private final JudgeNodeRepository nodes;
+    private final JudgeNodeRouter router;
     private final FormalProperties budgets;
     private final ObjectMapper json;
     private final HttpClient http;
     private final LanguageCatalog languages;
-    private final Semaphore slots = new Semaphore(1);
+    private final Semaphore slots;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     CustomRunService(
             ExecutionProfileService profiles,
-            JudgeNodeRepository nodes,
+            JudgeNodeRouter router,
             FormalProperties budgets,
+            CustomRunProperties customRunProperties,
             ObjectMapper json,
             HttpClient http,
             LanguageCatalog languages) {
         this.profiles = profiles;
-        this.nodes = nodes;
+        this.router = router;
         this.budgets = budgets;
+        this.slots = new Semaphore(customRunProperties.maxConcurrency());
         this.json = json;
         this.http = http;
         this.languages = languages;
@@ -131,56 +131,64 @@ class CustomRunService {
                 limits.clockNs() != null ? limits.clockNs() : Math.multiplyExact(limits.cpuNs(), budgets.wallRatio());
         var effective = new EffectiveLimits(limits.cpuNs(), limits.memoryBytes(), clock);
         if (profile.executionBudgetNs() > TimeUnit.MILLISECONDS.toNanos(remaining(deadline))) throw timeout();
-        // 自测只用请求里的输入，不读测试数据：任何在线、声明了该语言的节点都行。
-        var online = nodes.online(r.languageId(), LocalDateTime.now(ZoneOffset.UTC));
-        if (online.isEmpty()) throw unavailable();
-        var node = online.getFirst();
-        Map<String, Object> body = new LinkedHashMap<>(Map.of(
-                "submissionId",
-                UUID.randomUUID().toString(),
-                "problemId",
-                r.problemId(),
-                "languageId",
-                r.languageId(),
-                "source",
-                r.source(),
-                "limits",
-                effective,
-                "mode",
-                "trial",
-                "testcases",
-                List.of(Map.of("input", r.inputText()))));
-        if (r.solutionSource() != null) body.put("solutionSource", r.solutionSource());
-        // CORE：报错里用户文件的行号按前缀行数换算；ACM 时两者为 null，只清理路径。
-        String solutionFile = r.solutionSource() == null ? null : solutionFile(r.languageId());
-        Integer prefixLines = r.solutionPrefixLineCount();
-        Duration wait = Duration.ofNanos(
-                Math.min(profile.executionBudgetNs(), TimeUnit.MILLISECONDS.toNanos(remaining(deadline))));
-        var builder = HttpRequest.newBuilder(URI.create(node.endpoint().replaceAll("/$", "") + "/judge"))
-                .timeout(wait)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
-        if (trace != null && trace.matches("[a-f0-9]{2}-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}"))
-            builder.header("traceparent", trace);
-        var response = http.sendAsync(builder.build(), ignored -> new LimitedHttpBody(2 * 1024 * 1024));
-        try {
-            var received = response.get(wait.toNanos(), TimeUnit.NANOSECONDS);
-            if (received.statusCode() != 200) {
-                org.slf4j.LoggerFactory.getLogger(getClass())
-                        .warn("custom.run.failed stage=judge httpStatus={}", received.statusCode());
+        // 自测只用请求里的输入，不读测试数据：由路由器优先分发到未运行正式判题且负载最低的健康节点。
+        var lease = router.acquire(r.languageId(), JudgeNodeRouter.Workload.TRIAL);
+        if (lease == null) throw unavailable();
+        try (lease) {
+            var node = lease.node();
+            Map<String, Object> body = new LinkedHashMap<>(Map.of(
+                    "submissionId",
+                    UUID.randomUUID().toString(),
+                    "problemId",
+                    r.problemId(),
+                    "languageId",
+                    r.languageId(),
+                    "source",
+                    r.source(),
+                    "limits",
+                    effective,
+                    "mode",
+                    "trial",
+                    "testcases",
+                    List.of(Map.of("input", r.inputText()))));
+            if (r.solutionSource() != null) body.put("solutionSource", r.solutionSource());
+            // CORE：报错里用户文件的行号按前缀行数换算；ACM 时两者为 null，只清理路径。
+            String solutionFile = r.solutionSource() == null ? null : solutionFile(r.languageId());
+            Integer prefixLines = r.solutionPrefixLineCount();
+            Duration wait = Duration.ofNanos(
+                    Math.min(profile.executionBudgetNs(), TimeUnit.MILLISECONDS.toNanos(remaining(deadline))));
+            var builder = HttpRequest.newBuilder(URI.create(node.endpoint().replaceAll("/$", "") + "/judge"))
+                    .timeout(wait)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
+            if (trace != null && trace.matches("[a-f0-9]{2}-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}"))
+                builder.header("traceparent", trace);
+            var response = http.sendAsync(builder.build(), ignored -> new LimitedHttpBody(2 * 1024 * 1024));
+            try {
+                var received = response.get(wait.toNanos(), TimeUnit.NANOSECONDS);
+                if (received.statusCode() != 200) {
+                    lease.markFailed();
+                    org.slf4j.LoggerFactory.getLogger(getClass())
+                            .warn("custom.run.failed stage=judge httpStatus={}", received.statusCode());
+                    throw unavailable();
+                }
+                Result result = TrialResultMapper.fromJudge(
+                        json.readTree(received.body()), effective, solutionFile, prefixLines);
+                lease.markSucceeded();
+                return result;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw timeout();
+            } catch (TimeoutException e) {
+                lease.markFailed();
+                throw timeout();
+            } catch (ExecutionException e) {
+                lease.markFailed();
+                if (e.getCause() instanceof HttpTimeoutException) throw timeout();
                 throw unavailable();
+            } finally {
+                if (!response.isDone()) response.cancel(true);
             }
-            return TrialResultMapper.fromJudge(json.readTree(received.body()), effective, solutionFile, prefixLines);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw timeout();
-        } catch (TimeoutException e) {
-            throw timeout();
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof HttpTimeoutException) throw timeout();
-            throw unavailable();
-        } finally {
-            if (!response.isDone()) response.cancel(true);
         }
     }
 

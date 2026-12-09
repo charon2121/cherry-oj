@@ -36,6 +36,11 @@ public class JudgeNodeRepository {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    public Node findForUpdate(String id) {
+        var rows = jdbc.query(SELECT + " WHERE n.node_id=? FOR UPDATE", JudgeNodeRepository::row, id);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     public List<Node> online(LocalDateTime now) {
         return jdbc.query(SELECT + " WHERE n.lease_expires_at>? ORDER BY n.node_id", JudgeNodeRepository::row, now);
     }

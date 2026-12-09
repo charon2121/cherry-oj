@@ -7,6 +7,7 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Reason;
+import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
@@ -14,6 +15,8 @@ import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -53,13 +56,15 @@ class CustomRunServiceTests {
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
                         3000000000L));
         var node = mock(JudgeNodeRepository.Node.class);
+        when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
                 .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
         when(nodes.online(eq("cpp"), any())).thenReturn(List.of(node));
         var service = new CustomRunService(
                 profiles,
-                nodes,
+                new JudgeNodeRouter(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
+                new CustomRunProperties(Duration.ofSeconds(180)),
                 json,
                 HttpClient.newHttpClient(),
                 new LanguageCatalog(json));
@@ -112,13 +117,15 @@ class CustomRunServiceTests {
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
                         3000000000L));
         var node = mock(JudgeNodeRepository.Node.class);
+        when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
                 .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
         when(nodes.online(eq("cpp"), any())).thenReturn(List.of(node));
         var service = new CustomRunService(
                 profiles,
-                nodes,
+                new JudgeNodeRouter(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
+                new CustomRunProperties(Duration.ofSeconds(180)),
                 json,
                 HttpClient.newHttpClient(),
                 new LanguageCatalog(json));
@@ -158,6 +165,7 @@ class CustomRunServiceTests {
         var http = mock(HttpClient.class);
         var problem = UUID.randomUUID();
         var node = mock(JudgeNodeRepository.Node.class);
+        when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint()).thenReturn("http://unused.invalid");
         when(nodes.online(eq("c"), any())).thenReturn(List.of(node));
         var budgets = mock(FormalProperties.class);
@@ -186,7 +194,13 @@ class CustomRunServiceTests {
                 .when(http)
                 .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
         var service = new CustomRunService(
-                profiles, nodes, budgets, new ObjectMapper(), http, new LanguageCatalog(new ObjectMapper()));
+                profiles,
+                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                budgets,
+                new CustomRunProperties(Duration.ofSeconds(180)),
+                new ObjectMapper(),
+                http,
+                new LanguageCatalog(new ObjectMapper()));
         try {
             var unsupported = assertThrows(JudgingApiException.class, () -> service.run(request, null));
             assertEquals(422, unsupported.status().value());
@@ -219,5 +233,69 @@ class CustomRunServiceTests {
     @Test
     void utf8ClippingNeverSplitsCharacters() {
         assertEquals("中", TrialResultMapper.clip("中文", 4));
+    }
+
+    @Test
+    void trialMarksFailedNodeAndFailsOverToHealthyNodeOnNextRequest() throws Exception {
+        var badServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        badServer.createContext("/judge", exchange -> {
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        badServer.start();
+        var goodServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        goodServer.createContext("/judge", exchange -> {
+            byte[] bytes =
+                    "{\"verdict\":\"RAN\",\"testcaseResults\":[{\"idx\":1,\"verdict\":\"RAN\",\"cpuNs\":1,\"memoryBytes\":1,\"output\":{\"excerpt\":\"ok\",\"bytes\":2},\"stderr\":{\"excerpt\":\"\",\"bytes\":0}}]}"
+                            .getBytes();
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+        goodServer.start();
+        var profiles = mock(ExecutionProfileService.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var problem = UUID.randomUUID();
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+                .thenReturn(new ExecutionProfileService.ExecutionProfile(
+                        new ResolvedLanguageLimits(
+                                "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
+                        3000000000L));
+        var badNode = new JudgeNodeRepository.Node(
+                "node-a",
+                UUID.randomUUID().toString(),
+                "http://127.0.0.1:" + badServer.getAddress().getPort(),
+                null);
+        var goodNode = new JudgeNodeRepository.Node(
+                "node-b",
+                UUID.randomUUID().toString(),
+                "http://127.0.0.1:" + goodServer.getAddress().getPort(),
+                null);
+        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(badNode, goodNode));
+        var json = new ObjectMapper();
+        var service = new CustomRunService(
+                profiles,
+                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                mock(FormalProperties.class),
+                new CustomRunProperties(Duration.ofSeconds(180), 2),
+                json,
+                HttpClient.newHttpClient(),
+                new LanguageCatalog(json));
+        var request = new CustomRunDtos.Request(
+                problem, "cpp", "int main(){}", null, null, "", System.currentTimeMillis() + 45000);
+        try {
+            assertThrows(JudgingApiException.class, () -> service.run(request, null));
+            // 坏节点进入冷却后，后续多次请求均应稳定路由至健康节点。
+            for (int i = 0; i < 3; i++) {
+                var result = service.run(request, null);
+                assertEquals("COMPLETED", result.status());
+                assertEquals("ok", result.stdout().text());
+            }
+        } finally {
+            service.close();
+            badServer.stop(0);
+            goodServer.stop(0);
+        }
     }
 }

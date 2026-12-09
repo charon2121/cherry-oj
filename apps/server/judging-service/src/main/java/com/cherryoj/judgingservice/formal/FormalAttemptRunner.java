@@ -1,15 +1,14 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
-import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.cherryoj.judgingservice.problem.ProblemTestData;
 import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
 import com.cherryoj.judgingservice.problem.ProblemTestDataException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Set;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -20,7 +19,7 @@ import org.springframework.stereotype.Component;
 class FormalAttemptRunner {
     private final FormalTaskStore store;
     private final JudgeInputClient judgeInputs;
-    private final JudgeNodeRepository nodes;
+    private final JudgeNodeRouter router;
     private final JudgeGateway judge;
     private final ProblemTestDataClient testData;
     private final FormalProperties properties;
@@ -30,7 +29,7 @@ class FormalAttemptRunner {
     FormalAttemptRunner(
             FormalTaskStore store,
             JudgeInputClient judgeInputs,
-            JudgeNodeRepository nodes,
+            JudgeNodeRouter router,
             JudgeGateway judge,
             ProblemTestDataClient testData,
             FormalProperties properties,
@@ -38,7 +37,7 @@ class FormalAttemptRunner {
             LanguageCatalog languages) {
         this.store = store;
         this.judgeInputs = judgeInputs;
-        this.nodes = nodes;
+        this.router = router;
         this.judge = judge;
         this.testData = testData;
         this.properties = properties;
@@ -69,24 +68,37 @@ class FormalAttemptRunner {
                     || budget.isZero()
                     || clock.instant().plus(budget).isAfter(deadline))
                 throw new FormalFailure("JUDGE_BUDGET_UNAVAILABLE");
-            // 派发时再选节点：任何在线、声明了该语言的节点都行，它们按同一个地址读同一份数据。
-            var online =
-                    nodes.online(judgeInput.languageId(), LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
-            if (online.isEmpty()) throw new FormalFailure("NO_MATCHING_JUDGE_NODE");
-            var result = judge.judge(
-                    online.getFirst().endpoint(),
-                    new JudgeGateway.JudgeRequest(
-                            judgeInput.submissionId(),
-                            judgeInput.problemId(),
-                            data.location(),
-                            judgeInput.languageId(),
-                            judgeInput.completeSource(),
-                            judgeInput.solutionSource(),
-                            judgeInput.effectiveLimits(),
-                            "submit"),
-                    task.traceParent(),
-                    budget);
-            if ("SE".equals(result.verdict())) throw new FormalFailure("JUDGE_SYSTEM_ERROR");
+            // 派发时选负载最低且健康的在线节点，重试时尽量避开本任务此前失败的节点。
+            var lease = router.acquire(
+                    judgeInput.languageId(), JudgeNodeRouter.Workload.FORMAL, store.failedNodeIds(task.id()));
+            if (lease == null) throw new FormalFailure("NO_MATCHING_JUDGE_NODE");
+            JudgeGateway.JudgeResult result;
+            try (lease) {
+                store.recordNode(task, lease.node().nodeId());
+                try {
+                    result = judge.judge(
+                            lease.node().endpoint(),
+                            new JudgeGateway.JudgeRequest(
+                                    judgeInput.submissionId(),
+                                    judgeInput.problemId(),
+                                    data.location(),
+                                    judgeInput.languageId(),
+                                    judgeInput.completeSource(),
+                                    judgeInput.solutionSource(),
+                                    judgeInput.effectiveLimits(),
+                                    "submit"),
+                            task.traceParent(),
+                            budget);
+                } catch (Exception error) {
+                    lease.markFailed();
+                    throw error;
+                }
+                if ("SE".equals(result.verdict())) {
+                    lease.markFailed();
+                    throw new FormalFailure("JUDGE_SYSTEM_ERROR");
+                }
+                lease.markSucceeded();
+            }
             store.finish(
                     task,
                     FormalResultMapper.toLifecycleResult(result, data.testcaseCount(), judgeInput, languages),

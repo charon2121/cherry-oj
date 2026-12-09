@@ -33,7 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class CalibrationService {
     private static final int MAX_SAFE_ERROR = 128;
-    private final JudgeNodeRepository nodes;
+    private final JudgeNodeRouter router;
     private final JudgingRepository repository;
     private final JudgeGateway judge;
     private final UuidV7 ids;
@@ -50,13 +50,13 @@ public class CalibrationService {
             Clock clock,
             ObjectMapper json,
             PlatformTransactionManager transactionManager,
-            JudgeNodeRepository nodes,
+            JudgeNodeRouter router,
             PlatformLimits platform,
             LanguageCatalog languages) {
         this.repository = repository;
         this.platform = platform;
         this.languages = languages;
-        this.nodes = nodes;
+        this.router = router;
         this.judge = judge;
         this.ids = ids;
         this.clock = clock;
@@ -76,26 +76,38 @@ public class CalibrationService {
                     "参考用户文件与前缀行数必须同时给出，且只用于支持核心代码模式的语言。");
         }
         requireAllowedKind(request);
-        CalibrationStart start = transactions.execute(status -> startCalibration(request, actorId, traceId));
+        var lease = router.acquire(request.languageId(), JudgeNodeRouter.Workload.CALIBRATION);
+        if (lease == null) throw noOnline();
+        CalibrationStart start;
         String sourceSha = sha256(request.referenceSource().getBytes(StandardCharsets.UTF_8));
         JudgeGateway.JudgeResult result;
-        try {
-            result = judge.judge(
-                    start.endpoint(),
-                    new JudgeGateway.JudgeRequest(
-                            start.calibrationId(),
-                            request.problemId(),
-                            request.testDataLocation(),
-                            request.languageId(),
-                            request.referenceSource(),
-                            request.referenceSolutionSource(),
-                            new JudgeGateway.JudgeLimits(request.cpuNs(), request.memoryBytes(), request.clockNs()),
-                            "submit"),
-                    traceId);
-        } catch (JudgeCallException error) {
-            BenchmarkSummary summary = new BenchmarkSummary(sourceSha, "SE", null, null, null);
-            finishFailedCalibration(start.calibrationId(), summary, safe(error.getMessage()), actorId, traceId);
-            return mapCalibration(repository.findCalibration(start.calibrationId()));
+        try (lease) {
+            var node = lease.node();
+            start = transactions.execute(status -> startCalibration(request, node, actorId, traceId));
+            try {
+                result = judge.judge(
+                        start.endpoint(),
+                        new JudgeGateway.JudgeRequest(
+                                start.calibrationId(),
+                                request.problemId(),
+                                request.testDataLocation(),
+                                request.languageId(),
+                                request.referenceSource(),
+                                request.referenceSolutionSource(),
+                                new JudgeGateway.JudgeLimits(request.cpuNs(), request.memoryBytes(), request.clockNs()),
+                                "submit"),
+                        traceId);
+            } catch (JudgeCallException error) {
+                lease.markFailed();
+                BenchmarkSummary summary = new BenchmarkSummary(sourceSha, "SE", null, null, null);
+                finishFailedCalibration(start.calibrationId(), summary, safe(error.getMessage()), actorId, traceId);
+                return mapCalibration(repository.findCalibration(start.calibrationId()));
+            }
+            if ("SE".equals(safeVerdict(result.verdict()))) {
+                lease.markFailed();
+            } else {
+                lease.markSucceeded();
+            }
         }
 
         String verdict = safeVerdict(result.verdict());
@@ -114,8 +126,8 @@ public class CalibrationService {
         return transactions.execute(status -> finishValidCalibration(start, request, summary, actorId, traceId));
     }
 
-    private CalibrationStart startCalibration(CalibrationRequest request, String actorId, String traceId) {
-        var node = requireOnlineNode(request.languageId());
+    private CalibrationStart startCalibration(
+            CalibrationRequest request, JudgeNodeRepository.Node node, String actorId, String traceId) {
         String id = ids.next().toString();
         repository.insertCalibration(
                 id,
@@ -255,11 +267,8 @@ public class CalibrationService {
         return rows;
     }
 
-    /** 任何在线且声明了该语言的节点都行：它们按同一个地址读同一份测试数据。 */
-    private JudgeNodeRepository.Node requireOnlineNode(String languageId) {
-        var online = nodes.online(languageId, now());
-        if (online.isEmpty()) throw noOnline();
-        return online.getFirst();
+    private void requireOnlineNode(String languageId) {
+        if (!router.hasOnline(languageId)) throw noOnline();
     }
 
     private static JudgingApiException noOnline() {

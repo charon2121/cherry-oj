@@ -135,6 +135,15 @@ class JudgeNodeRegistryIntegrationTests {
         assertThatThrownBy(() -> registry.register(fixture)).hasMessageContaining("conflicts");
         assertThatThrownBy(() -> registry.heartbeat(new Heartbeat(fixture.nodeId(), fixture.sessionId())))
                 .hasMessageContaining("conflicts");
+        // 不同节点的心跳仅锁各自 node_id 行，可并发续租而不互相阻塞。
+        String newSession = nodes.find(fixture.nodeId()).sessionId();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var h1 = executor.submit(() -> registry.heartbeat(new Heartbeat(fixture.nodeId(), newSession)));
+            var h2 = executor.submit(() -> registry.heartbeat(new Heartbeat("second", fixture.sessionId())));
+            assertThat(h1.get().nodeId()).isEqualTo(fixture.nodeId());
+            assertThat(h2.get().nodeId()).isEqualTo("second");
+        }
+        assertThat(nodes.online(atExpiry)).hasSize(2);
     }
 
     private Registration copy(Registration r, String id, String session) {

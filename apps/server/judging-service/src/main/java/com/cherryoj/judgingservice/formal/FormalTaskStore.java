@@ -115,6 +115,22 @@ public class FormalTaskStore {
                 == 1;
     }
 
+    public void recordNode(Task task, String nodeId) {
+        jdbc.update(
+                "UPDATE judge_attempt SET node_id=? WHERE task_id=? AND attempt_no=? AND lease_token=?",
+                nodeId,
+                task.id(),
+                task.attemptNo(),
+                task.leaseToken());
+    }
+
+    public Set<String> failedNodeIds(String taskId) {
+        return new LinkedHashSet<>(jdbc.queryForList(
+                "SELECT DISTINCT node_id FROM judge_attempt WHERE task_id=? AND status='FAILED' AND node_id IS NOT NULL",
+                String.class,
+                taskId));
+    }
+
     public boolean finish(
             Task task, Map<String, Object> result, String testDataDigest, String errorCode, Duration retry) {
         return Boolean.TRUE.equals(transaction.execute(status -> {

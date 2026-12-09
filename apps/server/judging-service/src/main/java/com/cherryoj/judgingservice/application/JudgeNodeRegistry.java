@@ -37,7 +37,7 @@ public class JudgeNodeRegistry {
             throw problem("NODE_METADATA_INVALID");
         }
         nodes.lockRegistry();
-        var existing = nodes.find(request.nodeId());
+        var existing = nodes.findForUpdate(request.nodeId());
         if (existing != null
                 && !existing.sessionId().equals(request.sessionId())
                 && nodes.knownSession(request.nodeId(), request.sessionId())) throw problem("NODE_IDENTITY_CONFLICT");
@@ -51,8 +51,8 @@ public class JudgeNodeRegistry {
 
     @Transactional
     public Lease heartbeat(Heartbeat request) {
-        nodes.lockRegistry();
-        var node = nodes.find(request.nodeId());
+        // 心跳只更新已存在节点，仅锁目标 node_id 行，避免多节点心跳在全局锁上串行化。
+        var node = nodes.findForUpdate(request.nodeId());
         if (node == null)
             throw new JudgingApiException(HttpStatus.NOT_FOUND, "NODE_NOT_REGISTERED", "Node registration required");
         if (!node.sessionId().equals(request.sessionId())) throw problem("NODE_IDENTITY_CONFLICT");
