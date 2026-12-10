@@ -13,7 +13,6 @@
 #include <limits.h>
 #include <poll.h>
 #include <linux/mount.h>
-#include <linux/openat2.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -120,103 +119,6 @@ static void prepare_root(const struct child_plan *plan) {
     TRY(PHASE_PIVOT, umount2("/.oldroot", MNT_DETACH));
 }
 
-static int openat2_beneath(int dir, const char *path, int flags, mode_t mode) {
-    struct open_how how = {.flags = (uint64_t)flags | O_CLOEXEC,
-                           .mode = mode,
-                           .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV};
-    return (int)syscall(SYS_openat2, dir, path, &how, sizeof how);
-}
-
-static int copy_exact(int src, int dst, int64_t size) {
-    char buf[64 << 10];
-    while (size > 0) {
-        ssize_t n = read(src, buf, size < (int64_t)sizeof buf ? (size_t)size : sizeof buf);
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            return errno = EIO, -1;
-        if (write_all(dst, buf, (size_t)n) != 0)
-            return -1;
-        size -= n;
-    }
-    // 源文件在复制期间变长也算失败：交付的必须正是检查时的那一份。
-    return read(src, buf, 1) == 0 ? 0 : (errno = EIO, -1);
-}
-
-// 逐层创建目录并用目录 FD 打开下一层；已有目录也要重新打开核验，不能只因 EEXIST 就信任。
-static int put_input(int work, const char *path, bool executable, int src, int64_t size, uid_t uid, gid_t gid) {
-    char copy[1024];
-    strcpy(copy, path);
-    int dir = dup(work);
-    char *part = copy;
-    for (char *slash; dir >= 0 && (slash = strchr(part, '/')); part = slash + 1) {
-        *slash = 0;
-        if (mkdirat(dir, part, 0755) != 0 && errno != EEXIST)
-            break;
-        int next = openat2_beneath(dir, part, O_RDONLY | O_DIRECTORY, 0);
-        close(dir);
-        dir = next;
-        if (dir >= 0 && fchown(dir, uid, gid) != 0) {
-            close(dir);
-            dir = -1;
-        }
-    }
-    if (dir < 0 || strchr(part, '/'))
-        return -1;
-    int fd = openat2_beneath(dir, part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    close(dir);
-    if (fd < 0)
-        return -1;
-    // 先改权限再改所有者：交出所有权之后，root 再改权限需要 CAP_FOWNER，而执行器不持有它。
-    int rc = copy_exact(src, fd, size);
-    if (rc == 0)
-        rc = fchmod(fd, executable ? 0755 : 0644);
-    if (rc == 0)
-        rc = fchown(fd, uid, gid);
-    return close(fd) != 0 ? -1 : rc;
-}
-
-// 输入在本执行组的计量下写入工作区。stdin 写成文件后重开为只读并删除：
-// 用户程序能读 FD 0，却不能通过文件名改写这份输入。
-static int load_inputs(const struct child_plan *plan, uid_t uid, gid_t gid, int *stdin_fd) {
-    int work = open("/work", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (work < 0)
-        return -1;
-    int64_t budget = MAX_INPUT_BYTES;
-    for (int i = 0; i < plan->spec->ninputs; i++) {
-        int64_t size;
-        int src = box_open_input(plan->box, plan->config, i, &size);
-        if (src < 0 || size > budget) {
-            if (src >= 0)
-                close(src);
-            close(work);
-            errno = src < 0 ? errno : EFBIG;
-            return -1;
-        }
-        budget -= size;
-        int rc = put_input(work, plan->spec->inputs[i].path, plan->spec->inputs[i].executable, src, size, uid, gid);
-        close(src);
-        if (rc != 0) {
-            close(work);
-            return -1;
-        }
-    }
-    struct stat st;
-    if (fstat(plan->box->stdin_file, &st) != 0 || st.st_size > budget) {
-        close(work);
-        return errno = EFBIG, -1;
-    }
-    int w = openat2_beneath(work, ".stdin", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    int rc = w < 0 ? -1 : copy_exact(plan->box->stdin_file, w, st.st_size);
-    if (w >= 0 && close(w) != 0)
-        rc = -1;
-    *stdin_fd = rc == 0 ? openat2_beneath(work, ".stdin", O_RDONLY, 0) : -1;
-    if (*stdin_fd < 0 || unlinkat(work, ".stdin", 0) != 0)
-        rc = -1;
-    close(work);
-    return rc;
-}
-
 // 命令先在工作区找（编译产物），再在只读 rootfs 的固定目录找；请求中的 PATH 不参与解析。
 static int resolve_command(const char *name, char *out, size_t cap) {
     static const char *dirs[] = {"/work", "/usr/bin", "/bin"};
@@ -299,22 +201,18 @@ _Noreturn void init_main(const struct child_plan *plan) {
     die_with_parent(PHASE_ROOTFS);
     prepare_root(plan);
     int slot = plan->box_index;
-    uid_t payload_uid = plan->config->payload_uid + (uid_t)slot;
-    gid_t payload_gid = plan->config->payload_gid + (gid_t)slot;
-    int stdin_fd;
-    TRY(PHASE_INPUTS, load_inputs(plan, payload_uid, payload_gid, &stdin_fd));
     char path[PATH_MAX];
     TRY(PHASE_COMMAND, resolve_command(plan->spec->args[0], path, sizeof path));
     pid_t child = fork();
     if (child < 0)
         init_fail(PHASE_FORK);
     if (child == 0)
-        payload_main(plan, path, stdin_fd);
+        payload_main(plan, path, plan->stdin_fd);
     // init 自己不需要这些句柄；尤其 exec_error 写端，留着会让父进程永远等不到 EOF。
     close(plan->exec_error_w);
     close(plan->stdout_w);
     close(plan->stderr_w);
-    close(stdin_fd);
+    close(plan->stdin_fd);
     close(plan->box->dir);
     close(plan->box->in);
     close(plan->box->out);

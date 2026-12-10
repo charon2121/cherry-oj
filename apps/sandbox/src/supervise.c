@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/mount.h>
+#include <linux/openat2.h>
 #include <linux/sched.h>
 #include <poll.h>
 #include <signal.h>
@@ -46,6 +47,101 @@ static int make_workspace(uid_t uid, gid_t gid) {
 fail:
     close(fs);
     return -1;
+}
+
+static int openat2_beneath(int dir, const char *path, int flags, mode_t mode) {
+    struct open_how how = {.flags = (uint64_t)flags | O_CLOEXEC,
+                           .mode = mode,
+                           .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV};
+    return (int)syscall(SYS_openat2, dir, path, &how, sizeof how);
+}
+
+static int copy_exact(int src, int dst, int64_t size) {
+    char buf[64 << 10];
+    while (size > 0) {
+        ssize_t n = read(src, buf, size < (int64_t)sizeof buf ? (size_t)size : sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return errno = EIO, -1;
+        if (write_all(dst, buf, (size_t)n) != 0)
+            return -1;
+        size -= n;
+    }
+    // 源文件在复制期间变长也算失败：交付的必须正是检查时的那一份。
+    return read(src, buf, 1) == 0 ? 0 : (errno = EIO, -1);
+}
+
+// 逐层创建目录并用目录 FD 打开下一层；已有目录也要重新打开核验，不能只因 EEXIST 就信任。
+static int put_input(int work, const char *path, bool executable, int src, int64_t size, uid_t uid, gid_t gid) {
+    char copy[1024];
+    strcpy(copy, path);
+    int dir = dup(work);
+    char *part = copy;
+    for (char *slash; dir >= 0 && (slash = strchr(part, '/')); part = slash + 1) {
+        *slash = 0;
+        if (mkdirat(dir, part, 0755) != 0 && errno != EEXIST)
+            break;
+        int next = openat2_beneath(dir, part, O_RDONLY | O_DIRECTORY, 0);
+        close(dir);
+        dir = next;
+        if (dir >= 0 && fchown(dir, uid, gid) != 0) {
+            close(dir);
+            dir = -1;
+        }
+    }
+    if (dir < 0 || strchr(part, '/'))
+        return -1;
+    int fd = openat2_beneath(dir, part, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    close(dir);
+    if (fd < 0)
+        return -1;
+    // 先改权限再改所有者：交出所有权之后，root 再改权限需要 CAP_FOWNER，而执行器不持有它。
+    int rc = copy_exact(src, fd, size);
+    if (rc == 0)
+        rc = fchmod(fd, executable ? 0755 : 0644);
+    if (rc == 0)
+        rc = fchown(fd, uid, gid);
+    return close(fd) != 0 ? -1 : rc;
+}
+
+// 在 supervisor cgroup 中（clone3 进入用户执行组之前）把输入与 stdin 写进 tmpfs：
+// 这样 tmpfs 页面记账在 supervisor，不污染用户的 memory.peak，也不会在大输入低内存题上触发虚假 MLE。
+static int load_inputs(const struct config *c, const struct spec *s, const struct box *b, int workspace,
+                       uid_t uid, gid_t gid, int *stdin_fd) {
+    *stdin_fd = -1;
+    int64_t budget = MAX_INPUT_BYTES;
+    for (int i = 0; i < s->ninputs; i++) {
+        int64_t size;
+        int src = box_open_input(b, c, i, &size);
+        if (src < 0 || size > budget) {
+            if (src >= 0)
+                close(src);
+            errno = src < 0 ? errno : EFBIG;
+            return -1;
+        }
+        budget -= size;
+        int rc = put_input(workspace, s->inputs[i].path, s->inputs[i].executable, src, size, uid, gid);
+        close(src);
+        if (rc != 0)
+            return -1;
+    }
+    struct stat st;
+    if (fstat(b->stdin_file, &st) != 0 || st.st_size > budget)
+        return errno = EFBIG, -1;
+    int w = openat2_beneath(workspace, ".stdin", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    int rc = w < 0 ? -1 : copy_exact(b->stdin_file, w, st.st_size);
+    if (w >= 0 && close(w) != 0)
+        rc = -1;
+    *stdin_fd = rc == 0 ? openat2_beneath(workspace, ".stdin", O_RDONLY, 0) : -1;
+    if (*stdin_fd < 0 || unlinkat(workspace, ".stdin", 0) != 0) {
+        if (*stdin_fd >= 0) {
+            close(*stdin_fd);
+            *stdin_fd = -1;
+        }
+        rc = -1;
+    }
+    return rc;
 }
 
 struct stream {
@@ -259,7 +355,9 @@ void execute(const struct config *c, const struct spec *s, const struct box *b, 
     r->stdout_data = malloc((size_t)s->limits.stdout_max_bytes + 1);
     r->stderr_data = malloc((size_t)s->limits.stderr_max_bytes + 1);
     int slot = b->index;
-    int workspace = make_workspace(c->payload_uid + (uid_t)slot, c->payload_gid + (gid_t)slot);
+    uid_t payload_uid = c->payload_uid + (uid_t)slot;
+    gid_t payload_gid = c->payload_gid + (gid_t)slot;
+    int workspace = make_workspace(payload_uid, payload_gid);
     int out[2] = {-1, -1}, err[2] = {-1, -1}, exec_error[2] = {-1, -1}, report[2] = {-1, -1};
     int timer = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     if (!r->stdout_data || !r->stderr_data || workspace < 0 || timer < 0 || pipe2(out, O_CLOEXEC) ||
@@ -268,9 +366,25 @@ void execute(const struct config *c, const struct spec *s, const struct box *b, 
         r->reclaimed = true; // 什么都还没启动，没有需要回收的进程
         return;
     }
+    int stdin_fd = -1;
+    if (load_inputs(c, s, b, workspace, payload_uid, payload_gid, &stdin_fd) != 0) {
+        fail(&f->supervision, "load inputs: %s", strerror(errno));
+        close(workspace);
+        close(timer);
+        close(out[0]);
+        close(out[1]);
+        close(err[0]);
+        close(err[1]);
+        close(exec_error[0]);
+        close(exec_error[1]);
+        close(report[0]);
+        close(report[1]);
+        r->reclaimed = true;
+        return;
+    }
     struct child_plan plan = {.config = c, .spec = s, .box = b, .box_index = slot, .workspace = workspace,
-                              .stdout_w = out[1], .stderr_w = err[1], .exec_error_w = exec_error[1],
-                              .report_w = report[1], .report_r = report[0]};
+                              .stdin_fd = stdin_fd, .stdout_w = out[1], .stderr_w = err[1],
+                              .exec_error_w = exec_error[1], .report_w = report[1], .report_r = report[0]};
     int pidfd = -1;
     struct clone_args args = {
         .flags = CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP |
@@ -283,6 +397,7 @@ void execute(const struct config *c, const struct spec *s, const struct box *b, 
     long pid = syscall(SYS_clone3, &args, sizeof args);
     if (pid == 0)
         init_main(&plan);
+    close(stdin_fd);
     close(out[1]);
     close(err[1]);
     close(exec_error[1]);

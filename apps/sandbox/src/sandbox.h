@@ -138,7 +138,8 @@ struct child_plan {
     const struct spec *spec;
     const struct box *box;
     int box_index;
-    int workspace; // fsmount 得到的独立 tmpfs
+    int workspace; // fsmount 得到的独立 tmpfs（输入与 .stdin 已在 supervisor cgroup 内写好）
+    int stdin_fd;  // 已 unlink 的只读 .stdin 文件描述符
     int stdout_w, stderr_w;
     int exec_error_w; // CLOEXEC：execve 成功即关闭
     int report_w;     // init 向父进程报告用户程序退出或自身失败

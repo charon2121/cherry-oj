@@ -127,8 +127,18 @@ static bool has_controllers(int dir, const char *file) {
 
 // 配置并读回：写进去的值与读回的不一致，说明内核或委派不是我们以为的样子。
 static int configure(int dir, const struct limits *l) {
+    // Linux cgroup v2 会将 memory.max 对齐到内核页边界；先向上页对齐再写入，避免读回比对误报 EINVAL。
+    int64_t mem_limit = l->memory_bytes;
+    long page = sysconf(_SC_PAGESIZE);
+    if (page > 0) {
+        int64_t rem = mem_limit % page;
+        if (rem != 0)
+            mem_limit += page - rem;
+        if (mem_limit > MAX_MEMORY_BYTES)
+            mem_limit = MAX_MEMORY_BYTES;
+    }
     char memory[32], pids[32];
-    snprintf(memory, sizeof memory, "%" PRId64, l->memory_bytes);
+    snprintf(memory, sizeof memory, "%" PRId64, mem_limit);
     snprintf(pids, sizeof pids, "%" PRId64, l->max_processes);
     // memory.oom.group 让 OOM 杀死整组而不只是某个子进程；cpu.max 把速率限制在一颗 CPU。
     const char *settings[][2] = {{"memory.max", memory}, {"memory.swap.max", "0"}, {"memory.oom.group", "1"},

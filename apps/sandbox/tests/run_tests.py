@@ -240,6 +240,20 @@ class ExecutorTest(unittest.TestCase):
         for _ in range(200):
             self.assertEqual(self.box.facts(["probe", "exit", "0"])["exitCode"], 0)
 
+    def test_unaligned_memory_limit_and_large_input_do_not_pollute_cgroup(self) -> None:
+        # 非 4096 页对齐内存限额经向上页对齐后应正常执行，不再因内核读回不等而报 EINVAL。
+        f = self.box.facts(["probe", "exit", "0"], memory_bytes=(64 << 20) + 123)
+        self.assertEqual((f["exitCode"], f["error"]), (0, ""))
+        # 12 MiB 输入与 stdin 应在 supervisor cgroup 内写入，不得挤爆 8 MiB 用户内存限额。
+        f = self.box.facts(
+            ["probe", "exit", "0"],
+            inputs=[("big.bin", b"A" * (6 << 20), False)],
+            stdin=b"B" * (6 << 20),
+            memory_bytes=8 << 20,
+        )
+        self.assertEqual((f["exitCode"], f["oom"], f["oomKill"], f["error"]), (0, 0, 0, ""))
+        self.assertLess(f["memoryBytes"], 8 << 20)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
