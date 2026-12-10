@@ -63,6 +63,7 @@ curl -sS --noproxy '*' -X POST http://127.0.0.1:5051/judge -H 'Content-Type: app
 | `400` | 请求体不合法（见 §2）。正文 `{"error":"…"}`，不会产生 `JudgeResult` |
 | `413` | 请求体超过 16 MiB |
 | `404` / `405` | 路径或方法不对 |
+| `503` | 节点过载（排队已满、自测配额已满或执行层已停止接单）。正文 `{"error":"…"}`，不会产生 `JudgeResult` |
 
 **HTTP 状态只描述「这次对话成不成」，不描述判题结论。** 调用方判断成败必须读 `verdict`，不能看状态码。
 
@@ -81,8 +82,8 @@ curl -sS --noproxy '*' -X POST http://127.0.0.1:5051/judge -H 'Content-Type: app
 ## 4. 并发与过载
 
 - judge 同时执行的数量是配置的 `parallelism`，等待队列长度是 `queueSize`。
-- **队列满时不排队、不阻塞，立刻返回 HTTP 200 加 `SE`**，`message` 为 `compile request: sandbox queue is full`（或执行阶段的同类原因）。
-  这是过载信号，不是用户程序的结论。调用方应重试，或减少并发。
+- **队列或入口准入已满时不排队、不阻塞，立刻返回 HTTP 503**，正文为 `{"error":"…"}`。这是过载信号，不是用户程序的结论。调用方应退避重试，或切换到其他在线节点。
+- 当总容量（`parallelism + queueSize`）≥ 2 时，自测（`mode=trial`）受独立配额约束（最多占用总容量的一半），为正式判题（`mode=submit`）保留保底容量。
 - 同一次判题的各测试点串行执行。
 - 想得到可重复的结论（例如 benchmark），**对同一节点串行提交**，不要超过 `parallelism + queueSize`。
 

@@ -98,10 +98,6 @@ func (s EngineSettings) Validate(prefix string) error {
 	if s.Backend == backend.NameLinux && !probeToolchainPattern.MatchString(s.ProbeToolchain) {
 		return fmt.Errorf("the linux backend requires %s.probeToolchain to be a language id, got %q", prefix, s.ProbeToolchain)
 	}
-	// 每次执行占用一个 box，执行器最多支持 4 个。
-	if s.Backend == backend.NameLinux && s.Parallelism > 4 {
-		return fmt.Errorf("the linux backend supports at most 4 parallel executions, got %d", s.Parallelism)
-	}
 	if s.QueueSize <= 0 || s.QueueSize > 1024 {
 		return fmt.Errorf("%s.queueSize must be 1 to 1024, got %d", prefix, s.QueueSize)
 	}

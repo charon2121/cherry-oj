@@ -35,23 +35,90 @@ const (
 	smokeMemoryBytes = int64(512 << 20)
 )
 
+type admissionError string
+
+func (e admissionError) Error() string     { return string(e) }
+func (e admissionError) Unavailable() bool { return true }
+
+var (
+	errJudgeBusy = admissionError("judge queue is full")
+	errTrialBusy = admissionError("trial queue is full")
+)
+
+// admission 在 /judge 入口做请求级并发准入：避免已进入测试点循环的正式提交在中途撞队满，
+// 并在多容量配置下限制 trial 最多占用总容量的一半，为正式判题保留保底容量。
+type admission struct {
+	total chan struct{}
+	trial chan struct{}
+}
+
+func newAdmission(totalCap int) *admission {
+	if totalCap < 1 {
+		totalCap = 1
+	}
+	trialCap := 1
+	if totalCap >= 2 {
+		trialCap = totalCap / 2
+	}
+	return &admission{
+		total: make(chan struct{}, totalCap),
+		trial: make(chan struct{}, trialCap),
+	}
+}
+
+func (a *admission) admit(mode contract.JudgeMode) (func(), error) {
+	if mode == contract.ModeTrial {
+		select {
+		case a.trial <- struct{}{}:
+		default:
+			return nil, errTrialBusy
+		}
+		select {
+		case a.total <- struct{}{}:
+		default:
+			<-a.trial
+			return nil, errJudgeBusy
+		}
+		return func() { <-a.total; <-a.trial }, nil
+	}
+	select {
+	case a.total <- struct{}{}:
+		return func() { <-a.total }, nil
+	default:
+		return nil, errJudgeBusy
+	}
+}
+
 // judgeService 把 HTTP API 的单次判题入口接到判题编排。
 // 它通过 flow.Execution 使用执行层，API 层只接触判题入口。
 type judgeService struct {
 	execution flow.Execution
 	config    judgeconfig.Settings
+	admission *admission
 	logger    *slog.Logger
 }
 
-func (s *judgeService) Judge(ctx context.Context, req contract.JudgeRequest) contract.JudgeResult {
-	result := flow.Judge(ctx, s.execution, s.config, req, s.logger)
+func (s *judgeService) Judge(ctx context.Context, req contract.JudgeRequest) (contract.JudgeResult, error) {
+	if s.admission != nil {
+		release, err := s.admission.admit(req.Mode)
+		if err != nil {
+			s.logger.Warn("judge.request.rejected", "submissionId", req.SubmissionID, "mode", req.Mode, "error", err)
+			return contract.JudgeResult{}, err
+		}
+		defer release()
+	}
+	result, err := flow.Judge(ctx, s.execution, s.config, req, s.logger)
+	if err != nil {
+		s.logger.Warn("judge.request.unavailable", "submissionId", req.SubmissionID, "mode", req.Mode, "error", err)
+		return contract.JudgeResult{}, err
+	}
 	if result.Verdict == contract.VerdictSE {
 		// SE 是平台自己的问题（执行层不可用、测试数据损坏……），原因只写在响应的 message 里；
 		// 不在这里留痕，排查就只能去调用方翻响应。WA、TLE 等正常结论不记。
 		s.logger.Warn("judge.result.system_error", "submissionId", req.SubmissionID,
 			"problemId", req.ProblemID, "testDataLocation", req.TestDataLocation, "reason", systemErrorReason(result))
 	}
-	return result
+	return result, nil
 }
 
 // systemErrorReason 取整次判题的 message；为空时取第一个判成 SE 的测试点的 message。
@@ -99,6 +166,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) (result error) {
 	service := &judgeService{
 		execution: engine,
 		config:    cfg.Judge,
+		admission: newAdmission(cfg.Execution.Parallelism + cfg.Execution.QueueSize),
 		logger:    logger,
 	}
 	handler := api.New(service).Handler()
@@ -151,7 +219,7 @@ func smokeLanguages(ctx context.Context, execution flow.Execution, settings judg
 		if !ok {
 			return fmt.Errorf("language %s is not registered", id)
 		}
-		result := flow.Judge(ctx, execution, settings, contract.JudgeRequest{
+		result, err := flow.Judge(ctx, execution, settings, contract.JudgeRequest{
 			SubmissionID: "preflight-smoke-" + id,
 			ProblemID:    "preflight-smoke",
 			LanguageID:   id,
@@ -160,6 +228,9 @@ func smokeLanguages(ctx context.Context, execution flow.Execution, settings judg
 			Testcases:    []contract.TestcaseSpec{{Input: language.SmokeInput}},
 			Limits:       contract.JudgeLimits{CPUNs: smokeCPUNs, MemoryBytes: smokeMemoryBytes},
 		}, logger)
+		if err != nil {
+			return fmt.Errorf("language %s smoke unavailable: %w", id, err)
+		}
 		if result.Verdict != contract.VerdictRAN {
 			return fmt.Errorf("language %s smoke failed: %s %s", id, result.Verdict, systemErrorReason(result))
 		}

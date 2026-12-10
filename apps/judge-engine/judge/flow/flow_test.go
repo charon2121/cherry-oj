@@ -19,6 +19,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"cherry-oj/judge-engine/execution/pool"
 	"cherry-oj/judge-engine/internal/contract"
 	"cherry-oj/judge-engine/judge/config"
 	"cherry-oj/judge-engine/judge/flow"
@@ -113,7 +114,7 @@ func TestInterpretedCoreRunsBothSourcesWithItsRuntimeEnvironment(t *testing.T) {
 	req := oneTestcaseRequest("pypy")
 	req.SolutionSource = "user source"
 	fake := &fakeExecution{runs: []runReply{runOK("answer\n")}}
-	result := flow.Judge(context.Background(), fake, judgeConfig(), req, nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), req, nil)
 	if result.Verdict != contract.VerdictAC || len(fake.calls) != 1 {
 		t.Fatalf("interpreted request unexpectedly compiled or failed: %+v, calls=%d", result, len(fake.calls))
 	}
@@ -134,7 +135,7 @@ func TestJavaCoreCompilesBothSourcesAndRunsOnlyJarWithFrozenMemory(t *testing.T)
 		Status: contract.StatusOK, Artifacts: map[string]string{"Main.jar": "jar-ref"},
 	}}, runOK("answer\n")}}
 	cfg := judgeConfig()
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictAC || len(fake.calls) != 2 {
 		t.Fatalf("Java CORE failed: %+v, calls=%d", result, len(fake.calls))
 	}
@@ -166,7 +167,7 @@ func TestJudgeCompiledACBuildsExpectedSpecs(t *testing.T) {
 		{result: contract.RunResult{Status: contract.StatusOK, Stdout: "7\n", CPUNs: 22, MemoryBytes: 30}},
 	}}
 
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 
 	if result.Verdict != contract.VerdictAC || result.Score != 100 {
 		t.Fatalf("result = %+v", result)
@@ -225,7 +226,7 @@ func TestJudgeCompiledACBuildsExpectedSpecs(t *testing.T) {
 
 func TestJudgeInterpretedLanguageSkipsCompile(t *testing.T) {
 	fake := &fakeExecution{runs: []runReply{runOK("answer\n")}}
-	result := flow.Judge(context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
 
 	if result.Verdict != contract.VerdictAC {
 		t.Fatalf("result = %+v", result)
@@ -254,7 +255,7 @@ func TestJudgeDefaultsEmptyModeToSubmit(t *testing.T) {
 	}
 	fake := &fakeExecution{runs: []runReply{runOK("answer")}}
 
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictAC || len(result.TestcaseResults) != 1 {
 		t.Fatalf("result = %+v", result)
 	}
@@ -267,7 +268,7 @@ func TestJudgeExplicitClockLimitOverridesConfiguredRatio(t *testing.T) {
 	req.Limits.ClockNs = 77
 	fake := &fakeExecution{runs: []runReply{runOK("answer\n")}}
 
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictAC {
 		t.Fatalf("result = %+v", result)
 	}
@@ -301,7 +302,7 @@ func TestJudgeMapsRunStatuses(t *testing.T) {
 				Stderr: "runtime failed",
 				Error:  tt.message,
 			}}}}
-			result := flow.Judge(context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
+			result := mustJudge(t, context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
 			if result.Verdict != tt.want || len(result.TestcaseResults) != 1 || result.TestcaseResults[0].Verdict != tt.want {
 				t.Fatalf("result = %+v, want %s", result, tt.want)
 			}
@@ -335,7 +336,7 @@ func TestJudgeCompileOutcomes(t *testing.T) {
 			cfg := judgeConfig()
 			cfg.MessageExcerptBytes = 4
 			fake := &fakeExecution{runs: []runReply{tt.reply}}
-			result := flow.Judge(context.Background(), fake, cfg, oneTestcaseRequest("cpp"), nil)
+			result := mustJudge(t, context.Background(), fake, cfg, oneTestcaseRequest("cpp"), nil)
 			if result.Verdict != tt.want {
 				t.Fatalf("result = %+v, want %s", result, tt.want)
 			}
@@ -387,7 +388,7 @@ func TestJudgeValidatesBeforeCallingSandbox(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeExecution{}
-			result := flow.Judge(context.Background(), fake, tt.cfg, tt.req, nil)
+			result := mustJudge(t, context.Background(), fake, tt.cfg, tt.req, nil)
 			if result.Verdict != contract.VerdictSE || result.Message == "" {
 				t.Fatalf("result = %+v", result)
 			}
@@ -400,7 +401,7 @@ func TestJudgeValidatesBeforeCallingSandbox(t *testing.T) {
 
 func TestJudgeUploadFailureIsSE(t *testing.T) {
 	fake := &fakeExecution{uploadErrors: map[int]error{1: errors.New("store unavailable")}}
-	result := flow.Judge(context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), oneTestcaseRequest("python"), nil)
 	if result.Verdict != contract.VerdictSE || !strings.Contains(result.Message, "store unavailable") {
 		t.Fatalf("result = %+v", result)
 	}
@@ -416,7 +417,7 @@ func TestJudgeCoreCompilesDriverWithSolutionFile(t *testing.T) {
 	req.SolutionSource = "#include <bits/stdc++.h>\nclass Solution {};\n"
 	fake := &fakeExecution{runs: []runReply{compileOK(), runOK("answer\n")}}
 
-	result := flow.Judge(context.Background(), fake, judgeConfig(), req, nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), req, nil)
 
 	if result.Verdict != contract.VerdictAC {
 		t.Fatalf("result = %+v", result)
@@ -443,7 +444,7 @@ func TestJudgeCoreSolutionUploadFailureIsSE(t *testing.T) {
 	req.SolutionSource = "class Solution {};\n"
 	fake := &fakeExecution{uploadErrors: map[int]error{2: errors.New("store unavailable")}}
 
-	result := flow.Judge(context.Background(), fake, judgeConfig(), req, nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), req, nil)
 
 	if result.Verdict != contract.VerdictSE || !strings.Contains(result.Message, "upload solution") {
 		t.Fatalf("result = %+v", result)
@@ -465,7 +466,7 @@ func TestJudgeSmallInputInlinesAndLargeInputUsesRef(t *testing.T) {
 	)
 	fake := &fakeExecution{runs: []runReply{runOK("ok"), runOK("ok")}}
 
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictAC {
 		t.Fatalf("result = %+v", result)
 	}
@@ -494,7 +495,7 @@ func TestJudgeCleanupSurvivesRequestCancellation(t *testing.T) {
 		},
 	}
 
-	result := flow.Judge(ctx, fake, cfg, trialRequest("python", contract.TestcaseSpec{Input: "large"}), nil)
+	result := mustJudge(t, ctx, fake, cfg, trialRequest("python", contract.TestcaseSpec{Input: "large"}), nil)
 	if result.Verdict != contract.VerdictSE {
 		t.Fatalf("result = %+v", result)
 	}
@@ -528,7 +529,7 @@ func TestJudgeConcealsAndRevealsExpectedOutput(t *testing.T) {
 			cfg.RevealExpected = reveal
 			fake := &fakeExecution{runs: []runReply{runOK("wrong-answer\n")}}
 
-			result := flow.Judge(context.Background(), fake, cfg, req, nil)
+			result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 			if result.Verdict != contract.VerdictWA || len(result.TestcaseResults) != 1 || result.TestcaseResults[0].Diff == nil {
 				t.Fatalf("result = %+v", result)
 			}
@@ -562,7 +563,7 @@ func TestJudgeWhitespacePolicyAndRAN(t *testing.T) {
 		cfg := judgeConfig()
 		cfg.StrictWhitespace = true
 		fake := &fakeExecution{runs: []runReply{runOK("3")}}
-		result := flow.Judge(context.Background(), fake, cfg,
+		result := mustJudge(t, context.Background(), fake, cfg,
 			trialRequest("python", contract.TestcaseSpec{Input: "", Expected: "3\n"}), nil)
 		if result.Verdict != contract.VerdictPE || result.TestcaseResults[0].Diff != nil {
 			t.Fatalf("result = %+v", result)
@@ -571,7 +572,7 @@ func TestJudgeWhitespacePolicyAndRAN(t *testing.T) {
 
 	t.Run("missing expected produces RAN", func(t *testing.T) {
 		fake := &fakeExecution{runs: []runReply{runOK("diagnostic output")}}
-		result := flow.Judge(context.Background(), fake, judgeConfig(),
+		result := mustJudge(t, context.Background(), fake, judgeConfig(),
 			trialRequest("python", contract.TestcaseSpec{Input: "input"}), nil)
 		if result.Verdict != contract.VerdictRAN || result.Score != 0 || result.TestcaseResults[0].Output == nil {
 			t.Fatalf("result = %+v", result)
@@ -588,7 +589,7 @@ func TestJudgeRunsAllCasesAndKeepsWorstVerdict(t *testing.T) {
 		{result: contract.RunResult{Status: contract.StatusTimeLimitExceeded, CPUNs: 50, MemoryBytes: 10}},
 		{result: contract.RunResult{Status: contract.StatusMemoryLimitExceeded, CPUNs: 20, MemoryBytes: 90}},
 	}}
-	result := flow.Judge(context.Background(), fake, judgeConfig(), req, nil)
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), req, nil)
 	if result.Verdict != contract.VerdictMLE || len(result.TestcaseResults) != 2 || len(fake.calls) != 2 {
 		t.Fatalf("result = %+v calls=%d", result, len(fake.calls))
 	}
@@ -601,7 +602,7 @@ func TestJudgeOutputExcerptPreservesUTF8Boundary(t *testing.T) {
 	cfg := judgeConfig()
 	cfg.OutputExcerptBytes = 3 // "a你" 需要 4 字节，不能留下半个“你”
 	fake := &fakeExecution{runs: []runReply{runOK("a你b")}}
-	result := flow.Judge(context.Background(), fake, cfg,
+	result := mustJudge(t, context.Background(), fake, cfg,
 		trialRequest("python", contract.TestcaseSpec{Input: "", Expected: "different"}), nil)
 
 	output := result.TestcaseResults[0].Output
@@ -644,7 +645,7 @@ func TestJudgeExpectedFileDisappearsIsSE(t *testing.T) {
 		},
 	}
 
-	result := flow.Judge(context.Background(), fake, cfg, req, nil)
+	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictSE || !strings.Contains(result.TestcaseResults[0].Message, "open expected output") {
 		t.Fatalf("result = %+v", result)
 	}
@@ -659,7 +660,7 @@ func TestJudgeReportsTheDigestOfTheTestData(t *testing.T) {
 	}
 	fake := &fakeExecution{runs: []runReply{runOK("answer")}}
 
-	result := flow.Judge(context.Background(), fake, submitConfig(t), req, nil)
+	result := mustJudge(t, context.Background(), fake, submitConfig(t), req, nil)
 	if result.Verdict != contract.VerdictAC || result.TestDataDigest != data.digest {
 		t.Fatalf("verdict=%s digest=%q, want AC and %q", result.Verdict, result.TestDataDigest, data.digest)
 	}
@@ -675,12 +676,12 @@ func TestJudgeDigestIsReportedOnCompileErrorButNotForTrial(t *testing.T) {
 	}
 	failedCompile := runReply{result: contract.RunResult{Status: contract.StatusNonzeroExit, ExitCode: 1, Stderr: "error"}}
 
-	result := flow.Judge(context.Background(), &fakeExecution{runs: []runReply{failedCompile}}, submitConfig(t), submit, nil)
+	result := mustJudge(t, context.Background(), &fakeExecution{runs: []runReply{failedCompile}}, submitConfig(t), submit, nil)
 	if result.Verdict != contract.VerdictCE || result.TestDataDigest != data.digest {
 		t.Errorf("CE: verdict=%s digest=%q, want CE and %q", result.Verdict, result.TestDataDigest, data.digest)
 	}
 
-	trial := flow.Judge(context.Background(), &fakeExecution{runs: []runReply{runOK("answer")}}, judgeConfig(), oneTestcaseRequest("python"), nil)
+	trial := mustJudge(t, context.Background(), &fakeExecution{runs: []runReply{runOK("answer")}}, judgeConfig(), oneTestcaseRequest("python"), nil)
 	if trial.TestDataDigest != "" {
 		t.Errorf("trial 结果不该带测试数据指纹: %q", trial.TestDataDigest)
 	}
@@ -708,7 +709,7 @@ func TestJudgeRemovesTheLocalCopyWhateverTheVerdict(t *testing.T) {
 				Limits: contract.JudgeLimits{CPUNs: 1_000, MemoryBytes: 2_000},
 			}
 
-			result := flow.Judge(context.Background(), &fakeExecution{runs: tt.runs}, cfg, req, nil)
+			result := mustJudge(t, context.Background(), &fakeExecution{runs: tt.runs}, cfg, req, nil)
 			if result.Verdict != tt.want {
 				t.Fatalf("verdict = %s, want %s", result.Verdict, tt.want)
 			}
@@ -733,7 +734,7 @@ func TestJudgeWithUnreadableTestDataIsSEWithoutTouchingTheSandbox(t *testing.T) 
 			}
 			fake := &fakeExecution{}
 
-			result := flow.Judge(context.Background(), fake, submitConfig(t), req, nil)
+			result := mustJudge(t, context.Background(), fake, submitConfig(t), req, nil)
 			if result.Verdict != contract.VerdictSE || !strings.Contains(result.Message, "load testcases") {
 				t.Fatalf("result = %+v", result)
 			}
@@ -813,7 +814,7 @@ func deletedRefs(deleted []deletion) []string {
 
 func TestTrialPreservesSuccessfulStderr(t *testing.T) {
 	sb := &fakeExecution{runs: []runReply{{result: contract.RunResult{Status: contract.StatusOK, Stderr: "debug\n", Stdout: "answer\n"}}}}
-	result := flow.Judge(context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{Input: ""}), nil)
+	result := mustJudge(t, context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{Input: ""}), nil)
 	if result.Verdict != contract.VerdictRAN || len(result.TestcaseResults) != 1 {
 		t.Fatalf("unexpected result: %s", result.Verdict)
 	}
@@ -825,7 +826,7 @@ func TestTrialPreservesSuccessfulStderr(t *testing.T) {
 
 func TestEmptyTrialInputSurvivesSandboxWireEncoding(t *testing.T) {
 	sb := &fakeExecution{runs: []runReply{{result: contract.RunResult{Status: contract.StatusOK}}}}
-	result := flow.Judge(context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{Input: ""}), nil)
+	result := mustJudge(t, context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{Input: ""}), nil)
 	if result.Verdict != contract.VerdictRAN {
 		t.Fatal(result.Verdict)
 	}
@@ -849,12 +850,71 @@ func TestJudgeLogsFailedBlobDeleteWithoutChangingVerdict(t *testing.T) {
 	fake := &fakeExecution{runs: []runReply{runOK("answer\n")}, deleteErr: errors.New("store unavailable")}
 	req := oneTestcaseRequest("python")
 	req.SubmissionID = "s-42"
-	result := flow.Judge(context.Background(), fake, judgeConfig(), req, slog.New(slog.NewJSONHandler(&logs, nil)))
+	result := mustJudge(t, context.Background(), fake, judgeConfig(), req, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if result.Verdict != contract.VerdictAC {
 		t.Fatalf("删除失败改变了结论: %+v", result)
 	}
 	out := logs.String()
 	if !strings.Contains(out, `"msg":"judge.blob.delete.failed"`) || !strings.Contains(out, "s-42") || !strings.Contains(out, "store unavailable") {
 		t.Fatalf("删除失败没有留痕: %s", out)
+	}
+}
+
+func mustJudge(t *testing.T, ctx context.Context, exec flow.Execution, cfg config.Settings, req contract.JudgeRequest, logger *slog.Logger) contract.JudgeResult {
+	t.Helper()
+	result, err := flow.Judge(ctx, exec, cfg, req, logger)
+	if err != nil {
+		t.Fatalf("unexpected judge error: %v", err)
+	}
+	return result
+}
+
+// 执行层队列满或池关闭（Unavailable）必须通过 error 透出给 HTTP 层返回 503，不能伪装成 VerdictSE。
+func TestJudgePropagatesUnavailableFromCompileAndTestcase(t *testing.T) {
+	t.Run("compile", func(t *testing.T) {
+		fake := &fakeExecution{runs: []runReply{{err: pool.ErrBusy}}}
+		_, err := flow.Judge(context.Background(), fake, judgeConfig(), oneTestcaseRequest("cpp"), nil)
+		if !errors.Is(err, pool.ErrBusy) {
+			t.Fatalf("err = %v, want pool.ErrBusy", err)
+		}
+	})
+	t.Run("testcase", func(t *testing.T) {
+		fake := &fakeExecution{runs: []runReply{compileOK(), {err: pool.ErrClosed}}}
+		_, err := flow.Judge(context.Background(), fake, judgeConfig(), oneTestcaseRequest("cpp"), nil)
+		if !errors.Is(err, pool.ErrClosed) {
+			t.Fatalf("err = %v, want pool.ErrClosed", err)
+		}
+	})
+}
+
+type cancellingExecution struct {
+	fakeExecution
+	cancel context.CancelFunc
+}
+
+func (c *cancellingExecution) Run(ctx context.Context, spec contract.RunSpec) (contract.RunResult, error) {
+	res, err := c.fakeExecution.Run(ctx, spec)
+	c.cancel()
+	return res, err
+}
+
+// 请求上下文取消后，测试点循环必须立即中止，不能继续遍历剩余测试点。
+func TestJudgeStopsTestcaseLoopWhenContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	exec := &cancellingExecution{
+		fakeExecution: fakeExecution{runs: []runReply{runOK("1\n"), runOK("2\n"), runOK("3\n")}},
+		cancel:        cancel,
+	}
+	req := trialRequest("python",
+		contract.TestcaseSpec{Input: "1\n", Expected: "1\n"},
+		contract.TestcaseSpec{Input: "2\n", Expected: "2\n"},
+		contract.TestcaseSpec{Input: "3\n", Expected: "3\n"},
+	)
+	result, err := flow.Judge(ctx, exec, judgeConfig(), req, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Verdict != contract.VerdictSE || len(exec.calls) != 1 {
+		t.Fatalf("verdict=%s calls=%d, want SE with 1 call", result.Verdict, len(exec.calls))
 	}
 }

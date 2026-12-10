@@ -26,9 +26,13 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// WA / TLE / CE / RE / SE 都是一次正常完成的判题结论。
-	// HTTP 只描述这次对话是否成功，因此统一返回 200。
-	result := s.judger.Judge(r.Context(), req)
+	// WA / TLE / CE / RE / SE 都是一次正常完成的判题结论，统一返回 200。
+	// 节点过载或执行层停止接单时返回 503，由调用方退避重试或切换节点。
+	result, err := s.judger.Judge(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 

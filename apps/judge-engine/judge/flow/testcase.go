@@ -10,7 +10,7 @@ import (
 	"cherry-oj/judge-engine/judge/testcase"
 )
 
-func (j *judgment) runTestcase(ctx context.Context, idx int, tc testcase.TestCase) contract.TestcaseResult {
+func (j *judgment) runTestcase(ctx context.Context, idx int, tc testcase.TestCase) (contract.TestcaseResult, error) {
 	exec, cfg, lang := j.execution, j.config, j.language
 	limits, clockNs := j.request.Limits, j.clockNs
 	executableRef := j.executableRef
@@ -22,7 +22,7 @@ func (j *judgment) runTestcase(ctx context.Context, idx int, tc testcase.TestCas
 			Name:    tc.Name,
 			Verdict: contract.VerdictSE,
 			Message: fmt.Sprintf("prepare stdin: %v", err),
-		}
+		}, nil
 	}
 
 	run, runErr := exec.Run(ctx, contract.RunSpec{
@@ -42,18 +42,21 @@ func (j *judgment) runTestcase(ctx context.Context, idx int, tc testcase.TestCas
 	cleanup() // 循环内资源必须在本轮释放，不能 defer 到整个 Judge 返回。
 
 	if runErr != nil {
+		if isUnavailable(runErr) {
+			return contract.TestcaseResult{}, fmt.Errorf("run sandbox command: %w", runErr)
+		}
 		return contract.TestcaseResult{
 			Idx:     idx,
 			Name:    tc.Name,
 			Verdict: contract.VerdictSE,
 			Message: fmt.Sprintf("run sandbox command: %v", runErr),
-		}
+		}, nil
 	}
 	result := evalTestcase(idx, tc, run, cfg)
 	if trial {
 		result.Stderr = makeOutput(run.Stderr, cfg.OutputExcerptBytes)
 	}
-	return result
+	return result, nil
 }
 
 // runInputs：编译型语言运行时只放编译产物，源码（含 CORE 的驱动文件与用户文件）不进运行沙箱；

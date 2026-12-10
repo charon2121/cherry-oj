@@ -23,10 +23,11 @@ type Executor struct {
 	boxes  chan int
 }
 
-// 执行器的退出码约定，见 apps/sandbox/README.md。
+// 执行器的退出码与容量约定，见 apps/sandbox/src/sandbox.h（MAX_BOX_COUNT = 256）。
 const (
 	executorRefused     = 1
 	executorUnreclaimed = 2
+	maxBoxes            = 256
 )
 
 // NewExecutor 在 root 下独占地建立 count 个 box。root 必须是本服务身份拥有的 0700 目录，
@@ -56,8 +57,8 @@ func checkExecutorBinary(binary string) error {
 }
 
 func openExecutor(binary, root string, count int) (*Executor, error) {
-	if count < 1 || count > 4 {
-		return nil, fmt.Errorf("the executor supports 1 to 4 boxes, got %d", count)
+	if count < 1 || count > maxBoxes {
+		return nil, fmt.Errorf("the executor supports 1 to %d boxes, got %d", maxBoxes, count)
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err

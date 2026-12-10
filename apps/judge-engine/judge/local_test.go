@@ -39,8 +39,8 @@ func TestJudgesThroughInProcessExecution(t *testing.T) {
 	req := contract.JudgeRequest{SubmissionID: "s-local", LanguageID: "python", Source: "print(input())",
 		Mode: contract.ModeTrial, Limits: contract.JudgeLimits{CPUNs: 2e9, MemoryBytes: 256 << 20},
 		Testcases: []contract.TestcaseSpec{{Input: "7\n", Expected: "7\n"}}}
-	if result := s.Judge(context.Background(), req); result.Verdict != contract.VerdictAC {
-		t.Fatalf("result = %+v", result)
+	if result, err := s.Judge(context.Background(), req); err != nil || result.Verdict != contract.VerdictAC {
+		t.Fatalf("result = %+v err = %v", result, err)
 	}
 }
 

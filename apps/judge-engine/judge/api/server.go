@@ -10,8 +10,9 @@ import (
 
 // Judger 是 HTTP 层完成一次请求所需要的能力。
 // sandbox client 与进程配置由 judge.Run 在启动时绑定，不进入每次请求的方法签名。
+// error 只用于表达节点过载或执行层不可用（HTTP 503），正常判题结论一律在 JudgeResult 中返回。
 type Judger interface {
-	Judge(ctx context.Context, req contract.JudgeRequest) contract.JudgeResult
+	Judge(ctx context.Context, req contract.JudgeRequest) (contract.JudgeResult, error)
 }
 
 type Server struct {

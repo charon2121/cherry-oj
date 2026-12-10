@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,14 +17,15 @@ type fakeJudger struct {
 	called int
 	got    contract.JudgeRequest
 	result contract.JudgeResult
+	err    error
 	ctx    context.Context
 }
 
-func (f *fakeJudger) Judge(ctx context.Context, req contract.JudgeRequest) contract.JudgeResult {
+func (f *fakeJudger) Judge(ctx context.Context, req contract.JudgeRequest) (contract.JudgeResult, error) {
 	f.called++
 	f.got = req
 	f.ctx = ctx
-	return f.result
+	return f.result, f.err
 }
 
 func TestVersion(t *testing.T) {
@@ -232,5 +234,21 @@ func TestJudgeRejectsOversizedBody(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge || fake.called != 0 {
 		t.Fatalf("status=%d called=%d", rec.Code, fake.called)
+	}
+}
+
+func TestJudgeReturns503WhenUnavailable(t *testing.T) {
+	fake := &fakeJudger{err: errors.New("sandbox queue is full")}
+	h := api.New(fake).Handler()
+	req := httptest.NewRequest(http.MethodPost, "/judge", strings.NewReader(
+		`{"submissionId":"s","problemId":"p","testDataLocation":"/data/p","languageId":"cpp","source":"x","limits":{"cpuNs":1,"memoryBytes":1}}`,
+	))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("code = %d, want 503: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "sandbox queue is full") {
+		t.Fatalf("body = %s", rec.Body)
 	}
 }

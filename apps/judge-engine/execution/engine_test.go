@@ -99,3 +99,21 @@ func TestOpenFailureReleasesResources(t *testing.T) {
 	}
 	e.Close()
 }
+
+// Linux 后端并发上限应与 C 执行器（MAX_BOX_COUNT=256）和 pool 一致，不再硬锁在 4。
+func TestLinuxBackendParallelismBounds(t *testing.T) {
+	s := DefaultEngineSettings()
+	s.Backend = backend.NameLinux
+	s.Parallelism = 16
+	if err := s.Validate("execution"); err != nil {
+		t.Fatalf("parallelism=16 rejected: %v", err)
+	}
+	s.Parallelism = 256
+	if err := s.Validate("execution"); err != nil {
+		t.Fatalf("parallelism=256 rejected: %v", err)
+	}
+	s.Parallelism = 257
+	if err := s.Validate("execution"); err == nil {
+		t.Fatal("parallelism=257 accepted")
+	}
+}
