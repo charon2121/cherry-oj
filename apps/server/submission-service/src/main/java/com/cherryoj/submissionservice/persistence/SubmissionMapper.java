@@ -37,6 +37,8 @@ public interface SubmissionMapper {
 
     record Outbox(String eventId, String messageKey, String payload, String traceParent) {}
 
+    record PendingOutbox(String eventId, String messageKey, String payload, String traceParent, int attempts) {}
+
     @Select("SELECT id,user_id,status,read_model,task_id,attempt_no,row_version FROM submission WHERE id=#{id}")
     Row get(String id);
 
@@ -82,15 +84,40 @@ public interface SubmissionMapper {
             @Param("now") LocalDateTime now);
 
     @Select(
-            "SELECT event_id,message_key,payload,trace_parent FROM outbox_event WHERE published=FALSE AND next_attempt_at<=UTC_TIMESTAMP(6) ORDER BY created_at LIMIT 50")
+            "SELECT event_id,message_key,payload,trace_parent FROM outbox_event WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=UTC_TIMESTAMP(6) ORDER BY created_at ASC,event_id ASC LIMIT 50")
     List<Outbox> pending();
 
-    @Update("UPDATE outbox_event SET published=TRUE WHERE event_id=#{id}")
-    void published(String id);
+    @Select(
+            "SELECT event_id,message_key,payload,trace_parent,attempts FROM outbox_event WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=#{now} AND (lease_until IS NULL OR lease_until<=#{now}) ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
+    List<PendingOutbox> lockPending(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    @Update("UPDATE outbox_event SET lease_token=#{token},lease_until=#{leaseUntil} WHERE event_id=#{id}")
+    void claimOutbox(
+            @Param("id") String id, @Param("token") String token, @Param("leaseUntil") LocalDateTime leaseUntil);
 
     @Update(
-            "UPDATE outbox_event SET attempts=attempts+1,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 5 SECOND) WHERE event_id=#{id}")
-    void retry(String id);
+            "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
+    void markPublished(@Param("id") String id, @Param("token") String token);
+
+    @Update(
+            "UPDATE outbox_event SET attempts=#{attempts},next_attempt_at=#{nextAttemptAt},lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
+    void retryOutbox(
+            @Param("id") String id,
+            @Param("token") String token,
+            @Param("attempts") int attempts,
+            @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
+            @Param("error") String error);
+
+    @Update(
+            "UPDATE outbox_event SET attempts=#{attempts},dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
+    void deadLetterOutbox(
+            @Param("id") String id,
+            @Param("token") String token,
+            @Param("attempts") int attempts,
+            @Param("error") String error);
+
+    @Update("UPDATE outbox_event SET lease_token=NULL,lease_until=NULL WHERE event_id=#{id} AND lease_token=#{token}")
+    void releaseOutboxLease(@Param("id") String id, @Param("token") String token);
 
     @Insert("INSERT IGNORE INTO inbox_event VALUES(#{id},UTC_TIMESTAMP(6))")
     int inbox(String id);

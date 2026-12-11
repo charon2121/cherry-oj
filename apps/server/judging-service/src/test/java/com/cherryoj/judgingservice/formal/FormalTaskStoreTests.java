@@ -254,6 +254,78 @@ class FormalTaskStoreTests {
                         .count());
     }
 
+    @Test
+    void outboxClaimIsDisjointAcrossReplicasAndRecoversAfterLeaseExpiry() {
+        String id1 = UUID.randomUUID().toString();
+        String id2 = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), id1, clock.instant(), "a".repeat(32), null);
+        store.receive(UUID.randomUUID().toString(), id2, clock.instant(), "a".repeat(32), null);
+        store.claim(Duration.ofSeconds(30));
+        store.claim(Duration.ofSeconds(30));
+
+        var batchA = store.claimOutbox(1, Duration.ofSeconds(30));
+        var batchB = store.claimOutbox(1, Duration.ofSeconds(30));
+        var batchC = store.claimOutbox(1, Duration.ofSeconds(30));
+
+        assertEquals(1, batchA.size());
+        assertEquals(1, batchB.size());
+        assertNotEquals(batchA.getFirst().id(), batchB.getFirst().id());
+        assertTrue(batchC.isEmpty());
+
+        store.markPublished(batchA.getFirst().id(), batchA.getFirst().leaseToken());
+
+        // 模拟 batchB 所在副本崩溃：租约到期后其他副本自动接管，已发布的 batchA 不会被重复认领。
+        clock.advance(31);
+        var recovered = store.claimOutbox(10, Duration.ofSeconds(30));
+        assertEquals(1, recovered.size());
+        assertEquals(batchB.getFirst().id(), recovered.getFirst().id());
+    }
+
+    @Test
+    void outboxBackoffPreventsHeadOfLineBlockingAndDeadLettersPoisonEvent() {
+        String poisonSubmission = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), poisonSubmission, clock.instant(), "a".repeat(32), null);
+        store.claim(Duration.ofSeconds(30));
+
+        var claimed = store.claimOutbox(1, Duration.ofSeconds(30));
+        assertEquals(1, claimed.size());
+        String poisonEventId = claimed.getFirst().id();
+
+        // 首次失败退避 5 秒；此时立刻入队的新事件应优先被认领，不受坏消息队头阻塞。
+        assertFalse(store.recordPublishFailure(poisonEventId, claimed.getFirst().leaseToken(), 0, "broker rejected"));
+        String healthySubmission = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), healthySubmission, clock.instant(), "b".repeat(32), null);
+        store.claim(Duration.ofSeconds(30));
+
+        var nextBatch = store.claimOutbox(1, Duration.ofSeconds(30));
+        assertEquals(1, nextBatch.size());
+        assertEquals(healthySubmission, nextBatch.getFirst().key());
+        store.markPublished(nextBatch.getFirst().id(), nextBatch.getFirst().leaseToken());
+
+        // 坏消息在 4 秒时尚未到期，5 秒后到期并继续按指数退避，直到达到上限转入死信。
+        clock.advance(4);
+        assertTrue(store.claimOutbox(10, Duration.ofSeconds(30)).isEmpty());
+
+        for (int attempt = 1; attempt < FormalTaskStore.MAX_OUTBOX_ATTEMPTS; attempt++) {
+            clock.advance(FormalTaskStore.outboxBackoffSeconds(attempt - 1));
+            var retryBatch = store.claimOutbox(10, Duration.ofSeconds(30));
+            assertEquals(1, retryBatch.size());
+            assertEquals(poisonEventId, retryBatch.getFirst().id());
+            assertEquals(attempt, retryBatch.getFirst().attempts());
+            boolean dead = store.recordPublishFailure(
+                    poisonEventId, retryBatch.getFirst().leaseToken(), attempt, "record too large");
+            assertEquals(attempt + 1 == FormalTaskStore.MAX_OUTBOX_ATTEMPTS, dead);
+        }
+
+        clock.advance(600);
+        assertTrue(store.claimOutbox(10, Duration.ofSeconds(30)).isEmpty());
+        assertTrue(store.pending().isEmpty());
+        assertEquals(
+                Boolean.TRUE,
+                jdbc.queryForObject(
+                        "SELECT dead_lettered FROM outbox_event WHERE event_id=?", Boolean.class, poisonEventId));
+    }
+
     private static FormalProperties properties() {
         return new FormalProperties(
                 false,

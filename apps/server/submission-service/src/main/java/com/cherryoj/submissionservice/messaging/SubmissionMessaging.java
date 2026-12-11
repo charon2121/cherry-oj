@@ -1,10 +1,12 @@
 package com.cherryoj.submissionservice.messaging;
 
-import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -16,20 +18,21 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @ConditionalOnProperty(name = "cherry.submission.messaging-enabled", havingValue = "true")
 public class SubmissionMessaging {
-    private final SubmissionMapper store;
+    private static final Logger log = LoggerFactory.getLogger(SubmissionMessaging.class);
+    private final SubmissionOutboxStore outbox;
     private final SubmissionLifecycle lifecycle;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper json;
     private final String requests, deadLetters;
 
     public SubmissionMessaging(
-            SubmissionMapper store,
+            SubmissionOutboxStore outbox,
             SubmissionLifecycle lifecycle,
             KafkaTemplate<String, String> kafka,
             ObjectMapper json,
             @Value("${cherry.submission.requests-topic}") String requests,
             @Value("${cherry.submission.lifecycle-topic}") String lifecycleTopic) {
-        this.store = store;
+        this.outbox = outbox;
         this.lifecycle = lifecycle;
         this.kafka = kafka;
         this.json = json;
@@ -39,18 +42,43 @@ public class SubmissionMessaging {
 
     @Scheduled(fixedDelay = 1000)
     public void publish() {
-        for (var event : store.pending()) {
+        List<SubmissionOutboxStore.ClaimedOutbox> batch =
+                outbox.claimOutbox(SubmissionOutboxStore.OUTBOX_BATCH_SIZE, SubmissionOutboxStore.OUTBOX_LEASE);
+        for (int i = 0; i < batch.size(); i++) {
+            var event = batch.get(i);
             try {
                 var record = new ProducerRecord<String, String>(requests, event.messageKey(), event.payload());
                 if (event.traceParent() != null)
                     record.headers().add("traceparent", event.traceParent().getBytes(StandardCharsets.US_ASCII));
                 kafka.send(record).get(10, TimeUnit.SECONDS);
-                store.published(event.eventId());
+                outbox.markPublished(event.eventId(), event.leaseToken());
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
+                List<String> remaining = batch.subList(i, batch.size()).stream()
+                        .map(SubmissionOutboxStore.ClaimedOutbox::eventId)
+                        .toList();
+                outbox.releaseOutboxLease(remaining, event.leaseToken());
                 return;
             } catch (Exception error) {
-                store.retry(event.eventId());
+                String summary = error.getClass().getSimpleName()
+                        + (error.getMessage() == null ? "" : ": " + error.getMessage());
+                boolean deadLettered =
+                        outbox.recordPublishFailure(event.eventId(), event.leaseToken(), event.attempts(), summary);
+                if (deadLettered) {
+                    log.error(
+                            "submission.outbox.dead_lettered eventId={} submissionId={} attempts={} error={}",
+                            event.eventId(),
+                            event.messageKey(),
+                            event.attempts() + 1,
+                            summary);
+                } else {
+                    log.warn(
+                            "submission.outbox.publish.retry eventId={} submissionId={} attempts={} error={}",
+                            event.eventId(),
+                            event.messageKey(),
+                            event.attempts() + 1,
+                            summary);
+                }
             }
         }
     }

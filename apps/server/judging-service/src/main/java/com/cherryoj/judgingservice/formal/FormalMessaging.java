@@ -2,11 +2,14 @@ package com.cherryoj.judgingservice.formal;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -17,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @ConditionalOnProperty(name = "cherry.formal.enabled", havingValue = "true")
 public class FormalMessaging {
+    private static final Logger log = LoggerFactory.getLogger(FormalMessaging.class);
     private final FormalTaskStore store;
     private final KafkaTemplate<String, String> kafka;
     private final FormalProperties properties;
@@ -85,19 +89,44 @@ public class FormalMessaging {
 
     @Scheduled(fixedDelay = 1000, scheduler = "formalTaskScheduler")
     public void publish() {
-        for (var event : store.pending()) {
+        List<FormalTaskStore.ClaimedOutbox> batch =
+                store.claimOutbox(FormalTaskStore.OUTBOX_BATCH_SIZE, FormalTaskStore.OUTBOX_LEASE);
+        for (int i = 0; i < batch.size(); i++) {
+            var event = batch.get(i);
             try {
                 var record =
                         new ProducerRecord<String, String>(properties.lifecycleTopic(), event.key(), event.payload());
                 if (event.traceParent() != null)
                     record.headers().add("traceparent", event.traceParent().getBytes(StandardCharsets.US_ASCII));
                 kafka.send(record).get(10, TimeUnit.SECONDS);
-                store.published(event.id());
+                store.markPublished(event.id(), event.leaseToken());
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
+                List<String> remaining = batch.subList(i, batch.size()).stream()
+                        .map(FormalTaskStore.ClaimedOutbox::id)
+                        .toList();
+                store.releaseOutboxLease(remaining, event.leaseToken());
                 return;
             } catch (Exception error) {
-                store.retryPublish(event.id());
+                String summary = error.getClass().getSimpleName()
+                        + (error.getMessage() == null ? "" : ": " + error.getMessage());
+                boolean deadLettered =
+                        store.recordPublishFailure(event.id(), event.leaseToken(), event.attempts(), summary);
+                if (deadLettered) {
+                    log.error(
+                            "judging.outbox.dead_lettered eventId={} submissionId={} attempts={} error={}",
+                            event.id(),
+                            event.key(),
+                            event.attempts() + 1,
+                            summary);
+                } else {
+                    log.warn(
+                            "judging.outbox.publish.retry eventId={} submissionId={} attempts={} error={}",
+                            event.id(),
+                            event.key(),
+                            event.attempts() + 1,
+                            summary);
+                }
             }
         }
     }

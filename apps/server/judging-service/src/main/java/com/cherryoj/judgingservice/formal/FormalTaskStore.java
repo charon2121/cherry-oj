@@ -35,7 +35,16 @@ public class FormalTaskStore {
             String traceId,
             String traceParent) {}
 
+    static final int OUTBOX_BATCH_SIZE = 50;
+    static final Duration OUTBOX_LEASE = Duration.ofSeconds(30);
+    static final int MAX_OUTBOX_ATTEMPTS = 20;
+    private static final long OUTBOX_BASE_BACKOFF_SECONDS = 5L;
+    private static final long OUTBOX_MAX_BACKOFF_SECONDS = 300L;
+
     public record Outbox(String id, String key, String payload, String traceParent) {}
+
+    public record ClaimedOutbox(
+            String id, String key, String payload, String traceParent, int attempts, String leaseToken) {}
 
     public void receive(String eventId, String submissionId, Instant occurredAt, String traceId, String traceParent) {
         transaction.executeWithoutResult(status -> {
@@ -212,20 +221,104 @@ public class FormalTaskStore {
 
     public List<Outbox> pending() {
         return jdbc.query(
-                "SELECT event_id,message_key,payload,trace_parent FROM outbox_event WHERE published=FALSE AND next_attempt_at<=? ORDER BY created_at LIMIT 50",
-                (rs, n) -> new Outbox(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)),
-                now());
+                """
+                SELECT event_id,message_key,payload,trace_parent
+                FROM outbox_event
+                WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=?
+                ORDER BY created_at ASC,event_id ASC LIMIT 50
+                """, (rs, n) -> new Outbox(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)), now());
     }
 
-    public void published(String id) {
-        jdbc.update("UPDATE outbox_event SET published=TRUE WHERE event_id=?", id);
+    public List<ClaimedOutbox> claimOutbox(int limit, Duration lease) {
+        if (limit <= 0) return List.of();
+        return transaction.execute(status -> {
+            LocalDateTime current = now();
+            String leaseToken = ids.next().toString();
+            var rows = jdbc.query(
+                    """
+                    SELECT event_id,message_key,payload,trace_parent,attempts
+                    FROM outbox_event
+                    WHERE published=FALSE AND dead_lettered=FALSE
+                      AND next_attempt_at<=?
+                      AND (lease_until IS NULL OR lease_until<=?)
+                    ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC
+                    LIMIT ? FOR UPDATE SKIP LOCKED
+                    """,
+                    (rs, n) -> new ClaimedOutbox(
+                            rs.getString(1),
+                            rs.getString(2),
+                            rs.getString(3),
+                            rs.getString(4),
+                            rs.getInt(5),
+                            leaseToken),
+                    current,
+                    current,
+                    limit);
+            if (rows.isEmpty()) return List.of();
+            LocalDateTime leaseUntil = current.plus(lease);
+            jdbc.batchUpdate(
+                    "UPDATE outbox_event SET lease_token=?,lease_until=? WHERE event_id=?",
+                    rows,
+                    rows.size(),
+                    (ps, row) -> {
+                        ps.setString(1, leaseToken);
+                        ps.setObject(2, leaseUntil);
+                        ps.setString(3, row.id());
+                    });
+            return rows;
+        });
     }
 
-    public void retryPublish(String id) {
+    public void markPublished(String id, String leaseToken) {
         jdbc.update(
-                "UPDATE outbox_event SET attempts=attempts+1,next_attempt_at=? WHERE event_id=?",
-                now().plusSeconds(5),
-                id);
+                "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
+                id,
+                leaseToken);
+    }
+
+    public boolean recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary) {
+        int nextAttempts = currentAttempts + 1;
+        String truncated = truncateError(errorSummary);
+        if (nextAttempts >= MAX_OUTBOX_ATTEMPTS) {
+            jdbc.update(
+                    "UPDATE outbox_event SET attempts=?,dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
+                    nextAttempts,
+                    truncated,
+                    id,
+                    leaseToken);
+            return true;
+        }
+        LocalDateTime nextAttemptAt = now().plusSeconds(outboxBackoffSeconds(currentAttempts));
+        jdbc.update(
+                "UPDATE outbox_event SET attempts=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
+                nextAttempts,
+                nextAttemptAt,
+                truncated,
+                id,
+                leaseToken);
+        return false;
+    }
+
+    public void releaseOutboxLease(List<String> idsToRelease, String leaseToken) {
+        if (idsToRelease.isEmpty()) return;
+        jdbc.batchUpdate(
+                "UPDATE outbox_event SET lease_token=NULL,lease_until=NULL WHERE event_id=? AND lease_token=?",
+                idsToRelease,
+                idsToRelease.size(),
+                (ps, id) -> {
+                    ps.setString(1, id);
+                    ps.setString(2, leaseToken);
+                });
+    }
+
+    static long outboxBackoffSeconds(int currentAttempts) {
+        int shift = Math.min(Math.max(currentAttempts, 0), 6);
+        return Math.min(OUTBOX_MAX_BACKOFF_SECONDS, OUTBOX_BASE_BACKOFF_SECONDS << shift);
+    }
+
+    private static String truncateError(String error) {
+        if (error == null || error.isBlank()) return "publish failed";
+        return error.length() <= 255 ? error : error.substring(0, 255);
     }
 
     private LocalDateTime now() {

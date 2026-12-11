@@ -90,7 +90,8 @@ class FormalAttemptRunner {
                             task.traceParent(),
                             budget);
                 } catch (Exception error) {
-                    lease.markFailed();
+                    // 线程中断多来自租约丢失或进程停机，不应把健康判题节点误标为故障。
+                    if (!Thread.currentThread().isInterrupted()) lease.markFailed();
                     throw error;
                 }
                 if ("SE".equals(result.verdict())) {
@@ -99,6 +100,7 @@ class FormalAttemptRunner {
                 }
                 lease.markSucceeded();
             }
+            if (Thread.currentThread().isInterrupted()) return;
             store.finish(
                     task,
                     FormalResultMapper.toLifecycleResult(result, data.testcaseCount(), judgeInput, languages),
@@ -106,6 +108,7 @@ class FormalAttemptRunner {
                     null,
                     null);
         } catch (Exception error) {
+            if (Thread.currentThread().isInterrupted()) return;
             String code = error instanceof FormalFailure ? error.getMessage() : "JUDGE_EXECUTION_FAILED";
             boolean retry = task.attemptNo() < properties.maxAttempts()
                     && clock.instant().isBefore(deadline)
