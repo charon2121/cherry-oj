@@ -21,8 +21,10 @@ const (
 
 // Options 的零值除 WorkRoot 外都是安全的默认：没配置不等于不限制，也不等于限制为 0。
 type Options struct {
-	// WorkRoot 是本地副本的父目录，每次 Load 在下面建一个子目录，Set.Close 时删除。
+	// WorkRoot 是本地副本的父目录；未配置 Cache 时每次 Load 在下面建临时子目录，Set.Close 时删除。
 	WorkRoot string
+	// Cache 非空时按 testdata.json 的 digest 复用本地只读副本，避免重复拷贝与 SHA-256 计算。
+	Cache *Cache
 	// MaxFileBytes 与 MaxTotalBytes 限制元数据声明的单个文件与全部文件的大小；超限整体拒绝。
 	MaxFileBytes  int64
 	MaxTotalBytes int64
@@ -47,47 +49,97 @@ func (o Options) withDefaults() Options {
 type Set struct {
 	Testcases []TestCase
 	// Digest 是 testdata.json 的 digest，判题结果带着它，用来追溯这次拿哪份数据判的。
-	Digest string
-	dir    string
+	Digest  string
+	dir     string
+	release func() error
 }
 
-// Close 删除本地副本。副本的目录属于这次判题，用完必须关。
+// Close 释放本地副本：非缓存模式删除临时目录，缓存模式归还引用计数。
 func (s Set) Close() error {
+	if s.release != nil {
+		return s.release()
+	}
 	if s.dir == "" {
 		return nil
 	}
 	return os.RemoveAll(s.dir)
 }
 
-// errChanged 表示文件与 testdata.json 对不上，多半是读取撞上了写入方替换数据。
-var errChanged = errors.New("test data does not match testdata.json")
+// Prepared 是已校验元数据（testdata.json）但尚未复制测试点文件的测试集描述，
+// 用于让编译型语言先拿到 Digest，待编译通过后再加载实际测试点文件。
+type Prepared struct {
+	Digest        string
+	TestcaseCount int
+	location      string
+	src           source
+	meta          metadata
+	opts          Options
+}
 
-// Load 按协议读取 location 下的测试数据并复制到本地。
-//
-// 测试点顺序以 testdata.json 的 testcases 为准。文件缺失、大小或 SHA-256 对不上时，重读一次
-// testdata.json 并重试一次，容忍读取撞上写入方的替换；testdata.json 本身读不到或不合规不重试。
-func Load(ctx context.Context, opts Options, location string) (Set, error) {
+// Inspect 仅读取并校验 testdata.json 与大小上限，不复制任何 .in/.out 测试点文件。
+func Inspect(ctx context.Context, opts Options, location string) (Prepared, error) {
 	opts = opts.withDefaults()
 	if opts.WorkRoot == "" {
-		return Set{}, errors.New("test data work root is not configured")
+		return Prepared{}, errors.New("test data work root is not configured")
 	}
 	src, err := newSource(location, opts.FetchTimeout)
 	if err != nil {
-		return Set{}, err
+		return Prepared{}, err
 	}
+	meta, err := readMetadata(ctx, src)
+	if err != nil {
+		return Prepared{}, fmt.Errorf("load test data from %s: %w", location, err)
+	}
+	if err := checkLimits(meta, opts); err != nil {
+		return Prepared{}, fmt.Errorf("load test data from %s: %w", location, err)
+	}
+	return Prepared{
+		Digest:        meta.Digest,
+		TestcaseCount: len(meta.Testcases),
+		location:      location,
+		src:           src,
+		meta:          meta,
+		opts:          opts,
+	}, nil
+}
+
+// Load 完成测试点文件的缓存命中或本地复制，并在撞上写入方替换数据时自动重读元数据重试一次。
+func (p Prepared) Load(ctx context.Context) (Set, error) {
+	meta := p.meta
 	for attempt := 1; ; attempt++ {
-		meta, err := readMetadata(ctx, src)
-		if err != nil {
-			return Set{}, fmt.Errorf("load test data from %s: %w", location, err)
+		if attempt > 1 {
+			var err error
+			meta, err = readMetadata(ctx, p.src)
+			if err != nil {
+				return Set{}, fmt.Errorf("load test data from %s: %w", p.location, err)
+			}
+			if err := checkLimits(meta, p.opts); err != nil {
+				return Set{}, fmt.Errorf("load test data from %s: %w", p.location, err)
+			}
 		}
-		set, err := copyData(ctx, src, meta, opts)
+		set, err := materialize(ctx, p.src, meta, p.opts)
 		if err == nil {
 			return set, nil
 		}
 		if attempt == 2 || ctx.Err() != nil || !retryable(err) {
-			return Set{}, fmt.Errorf("load test data from %s: %w", location, err)
+			return Set{}, fmt.Errorf("load test data from %s: %w", p.location, err)
 		}
 	}
+}
+
+// errChanged 表示文件与 testdata.json 对不上，多半是读取撞上了写入方替换数据。
+var errChanged = errors.New("test data does not match testdata.json")
+
+// Load 按协议读取 location 下的测试数据并复制到本地（配置了 Cache 时按 digest 复用）。
+//
+// 测试点顺序以 testdata.json 的 testcases 为准。文件缺失、大小或 SHA-256 对不上时，重读一次
+// testdata.json 并重试一次，容忍读取撞上写入方的替换；testdata.json 本身读不到或不合规不重试。
+func Load(ctx context.Context, opts Options, location string) (Set, error) {
+	prepared, err := Inspect(ctx, opts, location)
+	if err != nil {
+		return Set{}, err
+	}
+	return prepared.Load(ctx)
 }
 
 // retryable 判断复制数据时的错误是不是「读取撞上写入方替换数据」：文件对不上、不见了，或者读本地文件时
@@ -114,16 +166,26 @@ func readMetadata(ctx context.Context, src source) (metadata, error) {
 	return parseMetadata(data)
 }
 
-func copyData(ctx context.Context, src source, meta metadata, opts Options) (Set, error) {
+func checkLimits(meta metadata, opts Options) error {
 	if meta.TotalBytes > opts.MaxTotalBytes {
-		return Set{}, fmt.Errorf("test data is %d bytes, over the %d byte limit", meta.TotalBytes, opts.MaxTotalBytes)
+		return fmt.Errorf("test data is %d bytes, over the %d byte limit", meta.TotalBytes, opts.MaxTotalBytes)
 	}
 	for _, c := range meta.Testcases {
 		for _, f := range []fileMetadata{c.Input, c.Output} {
 			if f.SizeBytes > opts.MaxFileBytes {
-				return Set{}, fmt.Errorf("case %q has a %d byte file, over the %d byte limit", c.Name, f.SizeBytes, opts.MaxFileBytes)
+				return fmt.Errorf("case %q has a %d byte file, over the %d byte limit", c.Name, f.SizeBytes, opts.MaxFileBytes)
 			}
 		}
+	}
+	return nil
+}
+
+func materialize(ctx context.Context, src source, meta metadata, opts Options) (Set, error) {
+	if opts.Cache != nil {
+		return opts.Cache.acquire(ctx, meta, opts.WorkRoot, func(dir string) error {
+			_, err := copyFiles(ctx, src, dir, meta)
+			return err
+		})
 	}
 	if err := os.MkdirAll(opts.WorkRoot, 0o700); err != nil {
 		return Set{}, fmt.Errorf("create work root: %w", err)
@@ -132,29 +194,31 @@ func copyData(ctx context.Context, src source, meta metadata, opts Options) (Set
 	if err != nil {
 		return Set{}, fmt.Errorf("create work directory: %w", err)
 	}
-	complete := false
-	defer func() {
-		if !complete {
-			os.RemoveAll(dir)
-		}
-	}()
-	set := Set{Digest: meta.Digest, dir: dir}
+	cases, err := copyFiles(ctx, src, dir, meta)
+	if err != nil {
+		os.RemoveAll(dir)
+		return Set{}, err
+	}
+	return Set{Testcases: cases, Digest: meta.Digest, dir: dir}, nil
+}
+
+func copyFiles(ctx context.Context, src source, dir string, meta metadata) ([]TestCase, error) {
+	cases := make([]TestCase, 0, len(meta.Testcases))
 	for _, c := range meta.Testcases {
 		if err := ctx.Err(); err != nil {
-			return Set{}, err
+			return nil, err
 		}
 		in, err := copyFile(ctx, src, dir, c.inputFile(), c.Input)
 		if err != nil {
-			return Set{}, err
+			return nil, err
 		}
 		out, err := copyFile(ctx, src, dir, c.outputFile(), c.Output)
 		if err != nil {
-			return Set{}, err
+			return nil, err
 		}
-		set.Testcases = append(set.Testcases, TestCase{Name: c.Name, Input: in, Expected: &out})
+		cases = append(cases, TestCase{Name: c.Name, Input: in, Expected: &out})
 	}
-	complete = true
-	return set, nil
+	return cases, nil
 }
 
 // copyFile 把一个文件流式复制到 dir，同时算 SHA-256，复制完成后核对大小与 SHA-256。

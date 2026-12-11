@@ -95,6 +95,7 @@ type judgeService struct {
 	execution flow.Execution
 	config    judgeconfig.Settings
 	admission *admission
+	cache     *testcase.Cache
 	logger    *slog.Logger
 }
 
@@ -107,7 +108,7 @@ func (s *judgeService) Judge(ctx context.Context, req contract.JudgeRequest) (co
 		}
 		defer release()
 	}
-	result, err := flow.Judge(ctx, s.execution, s.config, req, s.logger)
+	result, err := flow.JudgeWithCache(ctx, s.execution, s.config, req, s.cache, s.logger)
 	if err != nil {
 		s.logger.Warn("judge.request.unavailable", "submissionId", req.SubmissionID, "mode", req.Mode, "error", err)
 		return contract.JudgeResult{}, err
@@ -167,6 +168,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) (result error) {
 		execution: engine,
 		config:    cfg.Judge,
 		admission: newAdmission(cfg.Execution.Parallelism + cfg.Execution.QueueSize),
+		cache:     testcase.NewCache(testcase.CacheOptions{}),
 		logger:    logger,
 	}
 	handler := api.New(service).Handler()

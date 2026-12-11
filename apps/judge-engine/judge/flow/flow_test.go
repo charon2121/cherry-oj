@@ -11,11 +11,14 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -916,5 +919,39 @@ func TestJudgeStopsTestcaseLoopWhenContextCancelled(t *testing.T) {
 	}
 	if result.Verdict != contract.VerdictSE || len(exec.calls) != 1 {
 		t.Fatalf("verdict=%s calls=%d, want SE with 1 call", result.Verdict, len(exec.calls))
+	}
+}
+
+// 编译失败（CE）只应读取 testdata.json 拿到指纹，不能下载或复制任何 .in/.out 测试点文件。
+func TestJudgeCompileErrorDoesNotFetchTestcaseFiles(t *testing.T) {
+	data := writeTestData(t, map[string][2]string{"1": {"input", "answer"}, "2": {"in2", "ans2"}})
+	var metaFetches, fileFetches atomic.Int32
+	fs := http.FileServer(http.Dir(data.location))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "testdata.json"):
+			metaFetches.Add(1)
+		case strings.HasSuffix(r.URL.Path, ".in") || strings.HasSuffix(r.URL.Path, ".out"):
+			fileFetches.Add(1)
+		}
+		fs.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	req := contract.JudgeRequest{
+		SubmissionID: "submission-ce", ProblemID: "problem-1", TestDataLocation: srv.URL,
+		LanguageID: "cpp", Source: "int main(",
+		Limits: contract.JudgeLimits{CPUNs: 1_000, MemoryBytes: 2_000},
+	}
+	failedCompile := runReply{result: contract.RunResult{Status: contract.StatusNonzeroExit, ExitCode: 1, Stderr: "error"}}
+	result := mustJudge(t, context.Background(), &fakeExecution{runs: []runReply{failedCompile}}, submitConfig(t), req, nil)
+	if result.Verdict != contract.VerdictCE || result.TestDataDigest != data.digest {
+		t.Fatalf("verdict=%s digest=%q, want CE and %q", result.Verdict, result.TestDataDigest, data.digest)
+	}
+	if got := metaFetches.Load(); got != 1 {
+		t.Fatalf("testdata.json fetches = %d, want 1", got)
+	}
+	if got := fileFetches.Load(); got != 0 {
+		t.Fatalf("CE should not fetch .in/.out files: got %d fetches", got)
 	}
 }

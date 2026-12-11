@@ -5,13 +5,26 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// sharedHTTPTransport 供所有 httpSource 复用 TCP 连接池，避免每次 Load 创建独立 Transport。
+var sharedHTTPTransport = &http.Transport{
+	DialContext: (&net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	MaxIdleConns:        64,
+	MaxIdleConnsPerHost: 16,
+	IdleConnTimeout:     90 * time.Second,
+}
 
 // source 是测试数据目录的一种读法：本地目录，或一个 HTTP 基地址。
 type source interface {
@@ -35,7 +48,8 @@ func newSource(location string, timeout time.Duration) (source, error) {
 type localSource struct{ dir string }
 
 func (s localSource) open(_ context.Context, name string) (io.ReadCloser, error) {
-	f, err := os.Open(filepath.Join(s.dir, name))
+	// 拒绝目录内的符号链接文件，防止测试数据目录夹带指向宿主机任意文件的软链。
+	f, err := os.OpenFile(filepath.Join(s.dir, name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -67,8 +81,15 @@ func newHTTPSource(location string, timeout time.Duration) (httpSource, error) {
 		return httpSource{}, fmt.Errorf("unsupported test data location %q: want an http(s) URL with a host and no credentials, query or fragment", u.Redacted())
 	}
 	return httpSource{
-		base:   strings.TrimRight(location, "/") + "/",
-		client: &http.Client{Timeout: timeout},
+		base: strings.TrimRight(location, "/") + "/",
+		client: &http.Client{
+			Timeout:   timeout,
+			Transport: sharedHTTPTransport,
+			// 禁用 30x 跳转，防止通过重定向触发内网或元数据服务 SSRF。
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
 }
 
