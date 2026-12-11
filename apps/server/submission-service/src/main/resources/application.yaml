@@ -5,6 +5,9 @@ spring:
     default: local
   application:
     name: submission-service
+  mvc:
+    async:
+      request-timeout: 205s
   datasource:
     url: "${CHERRY_SUBMISSION_DB_URL:jdbc:mysql://127.0.0.1:3306/cherry_oj_submission?serverTimezone=UTC}"
     username: "${CHERRY_SUBMISSION_DB_USERNAME:cherry_oj_submission}"
@@ -47,6 +50,7 @@ cherry:
     lifecycle-topic: "${CHERRY_JUDGE_LIFECYCLE_TOPIC:judge.lifecycle.v1}"
     problem-url: "${CHERRY_PROBLEM_SERVICE_URL:http://127.0.0.1:${CHERRY_PROBLEM_PORT:8082}}"
     judging-url: "${CHERRY_JUDGING_SERVICE_URL:http://127.0.0.1:${CHERRY_JUDGING_PORT:8084}}"
+    custom-run-max-concurrency: "${CHERRY_SUBMISSION_CUSTOM_RUN_MAX_CONCURRENCY:16}"
 
 server:
   port: "${CHERRY_SUBMISSION_PORT:8083}"

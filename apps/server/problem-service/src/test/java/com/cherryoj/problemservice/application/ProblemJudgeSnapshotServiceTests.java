@@ -137,4 +137,44 @@ class ProblemJudgeSnapshotServiceTests {
                 .thenReturn(List.of(new AdminProblemRows.LanguageRow("cpp", "C++", 1, "", null, null)));
         assertThrows(ProblemApiException.class, () -> service.resolve("p", "cpp"));
     }
+
+    @Test
+    void diskMetadataReadRunsOutsideReadOnlyDatabaseTransaction() throws Exception {
+        var inTransaction = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var txOps = new org.springframework.transaction.support.TransactionOperations() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+                inTransaction.set(true);
+                try {
+                    return action.doInTransaction(
+                            new org.springframework.transaction.support.SimpleTransactionStatus());
+                } finally {
+                    inTransaction.set(false);
+                }
+            }
+        };
+        var txService = new ProblemJudgeSnapshotService(problems, data, txOps);
+        var problem = mock(AdminProblemRows.ProblemRow.class);
+        when(problem.id()).thenReturn("p");
+        when(problem.title()).thenReturn("A+B");
+        when(problem.visibility()).thenReturn(Visibility.PUBLIC);
+        when(problem.status()).thenReturn(ProblemStatus.ACTIVE);
+        when(problem.codeMode()).thenReturn(CodeMode.ACM);
+        when(problem.testDataLocation()).thenReturn("/srv/problem/p");
+        when(problems.findProblem("p")).thenAnswer(inv -> {
+            assertEquals(true, inTransaction.get(), "DB query should run inside read-only transaction");
+            return problem;
+        });
+        when(problems.findLanguages("p"))
+                .thenReturn(List.of(new AdminProblemRows.LanguageRow("cpp", "C++", 1, "", null, null)));
+        org.mockito.Mockito.doAnswer(inv -> {
+                    assertFalse(inTransaction.get(), "disk describe must run after DB transaction closes");
+                    return new TestDataStore.Info("a".repeat(64), 3, 10L, 4L, null);
+                })
+                .when(data)
+                .describe("/srv/problem/p");
+
+        var snapshot = txService.resolve("p", "cpp");
+        assertEquals("p", snapshot.problemId());
+    }
 }

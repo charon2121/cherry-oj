@@ -6,6 +6,7 @@ import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.application.JudgeSources;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
+import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.net.URI;
@@ -15,14 +16,19 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
 public class CustomRunController {
     private static final Duration DEADLINE = Duration.ofSeconds(195);
+    private static final int DEFAULT_MAX_CONCURRENCY = 16;
 
     private final SubmissionPrerequisites prerequisites;
 
@@ -32,20 +38,31 @@ public class CustomRunController {
 
     private final CallTokenSigner calls;
 
+    private final Semaphore slots;
+
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
+    @Autowired
     public CustomRunController(
             SubmissionPrerequisites prerequisites,
             ObjectMapper json,
             @Value("${cherry.submission.judging-url}") String url,
-            CallTokenSigner calls) {
+            CallTokenSigner calls,
+            @Value("${cherry.submission.custom-run-max-concurrency:16}") int maxConcurrency) {
         this.prerequisites = prerequisites;
         this.json = json;
         this.url = url;
         this.calls = calls;
+        this.slots = new Semaphore(Math.max(1, maxConcurrency));
+    }
+
+    CustomRunController(SubmissionPrerequisites prerequisites, ObjectMapper json, String url, CallTokenSigner calls) {
+        this(prerequisites, json, url, calls, DEFAULT_MAX_CONCURRENCY);
     }
 
     public record Request(
@@ -62,19 +79,65 @@ public class CustomRunController {
         }
     }
 
+    /**
+     * 自测请求可能持续最长 195 秒，改为 Servlet 异步返回并施加独立并发舱壁，
+     * 避免自测洪峰占满 Tomcat 线程池而反向阻断正式提交与 judging-service 拉取 JudgeInput。
+     */
     @PostMapping("/api/custom-runs")
-    public ResponseEntity<tools.jackson.databind.JsonNode> run(
+    public CompletableFuture<ResponseEntity<JsonNode>> run(
             @Valid @RequestBody Request r,
             @RequestHeader(value = "X-Custom-Run-Deadline", required = false) Long outerDeadline,
             @RequestHeader(value = "traceparent", required = false) String trace) {
         long deadline = Math.min(
                 outerDeadline == null ? Long.MAX_VALUE : outerDeadline,
                 System.currentTimeMillis() + DEADLINE.toMillis());
-        if (deadline <= System.currentTimeMillis()) throw timeout();
+        long waitMs = deadline - System.currentTimeMillis();
+        if (waitMs <= 0) throw timeout();
         String userSource = r.source();
         if (userSource.getBytes(StandardCharsets.UTF_8).length > 262144
                 || r.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
             throw failure(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入超过大小限制。");
+        if (!slots.tryAcquire()) throw failure(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "运行服务繁忙，请稍后重试。");
+
+        var started = new AtomicInteger();
+        var released = new AtomicBoolean();
+        Runnable release = () -> {
+            if (released.compareAndSet(false, true)) slots.release();
+        };
+        var resultFuture = new CompletableFuture<ResponseEntity<JsonNode>>();
+        java.util.concurrent.Future<?> task;
+        try {
+            task = executor.submit(() -> {
+                if (!started.compareAndSet(0, 1)) return;
+                try {
+                    resultFuture.complete(execute(r, userSource, deadline, trace));
+                } catch (SubmissionException known) {
+                    resultFuture.completeExceptionally(known);
+                } catch (Throwable error) {
+                    resultFuture.completeExceptionally(unavailable());
+                } finally {
+                    release.run();
+                }
+            });
+        } catch (RejectedExecutionException stopped) {
+            release.run();
+            throw unavailable();
+        }
+        Runnable cancelRunning = () -> {
+            task.cancel(true);
+            if (started.compareAndSet(0, 2)) release.run();
+        };
+        CompletableFuture.delayedExecutor(Math.max(1, waitMs), TimeUnit.MILLISECONDS)
+                .execute(() -> {
+                    if (resultFuture.completeExceptionally(timeout())) cancelRunning.run();
+                });
+        resultFuture.whenComplete((ignored, error) -> {
+            if (resultFuture.isCancelled()) cancelRunning.run();
+        });
+        return resultFuture;
+    }
+
+    private ResponseEntity<JsonNode> execute(Request r, String userSource, long deadline, String trace) {
         ProblemJudgeSnapshot snapshot =
                 prerequisites.resolveProblemJudgeSnapshot(r.problemId().toString(), r.languageId());
         if (snapshot == null
@@ -148,6 +211,11 @@ public class CustomRunController {
         } finally {
             if (!future.isDone()) future.cancel(true);
         }
+    }
+
+    @PreDestroy
+    public void close() {
+        executor.shutdownNow();
     }
 
     private static SubmissionException failure(HttpStatus s, String c, String m) {

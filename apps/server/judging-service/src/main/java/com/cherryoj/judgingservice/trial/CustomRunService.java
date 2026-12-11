@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,6 +68,20 @@ class CustomRunService {
     }
 
     Result run(Request request, String trace) {
+        CompletableFuture<Result> future = runAsync(request, trace);
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw timeout();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof JudgingApiException known) throw known;
+            throw unavailable();
+        }
+    }
+
+    CompletableFuture<Result> runAsync(Request request, String trace) {
         if (request.source().getBytes(StandardCharsets.UTF_8).length > 1048576
                 || (request.solutionSource() != null
                         && request.solutionSource().getBytes(StandardCharsets.UTF_8).length > 327680)
@@ -76,7 +91,7 @@ class CustomRunService {
             throw error(HttpStatus.BAD_REQUEST, "INVALID_RUN_REQUEST", "用户文件与前缀行数必须同时给出。");
         long deadline = Math.min(
                 request.deadlineEpochMs(), System.currentTimeMillis() + CustomRunProperties.DEADLINE.toMillis());
-        remaining(deadline);
+        long waitMs = remaining(deadline);
         if (!slots.tryAcquire()) throw error(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "运行服务繁忙，请稍后重试。");
         // 0=未开始，1=工作线程持有槽位，2=启动前取消；取消与启动竞态只能释放一次。
         var started = new AtomicInteger();
@@ -84,43 +99,43 @@ class CustomRunService {
         Runnable release = () -> {
             if (released.compareAndSet(false, true)) slots.release();
         };
-        Future<Result> task;
+        var resultFuture = new CompletableFuture<Result>();
+        Future<?> task;
         try {
             task = executor.submit(() -> {
-                if (!started.compareAndSet(0, 1)) throw unavailable();
+                if (!started.compareAndSet(0, 1)) return;
                 try {
-                    return execute(request, trace, deadline);
+                    resultFuture.complete(execute(request, trace, deadline));
                 } catch (ExecutionProfileService.Rejected rejected) {
-                    throw JudgingApiException.from(rejected);
+                    resultFuture.completeExceptionally(JudgingApiException.from(rejected));
+                } catch (JudgingApiException known) {
+                    org.slf4j.LoggerFactory.getLogger(getClass())
+                            .warn("custom.run.failed stage=execution code={}", known.code());
+                    resultFuture.completeExceptionally(known);
+                } catch (Throwable error) {
+                    org.slf4j.LoggerFactory.getLogger(getClass())
+                            .warn("custom.run.failed stage=execution code=UNEXPECTED_FAILURE");
+                    resultFuture.completeExceptionally(unavailable());
                 } finally {
                     release.run();
                 }
             });
         } catch (RejectedExecutionException stopped) {
-            slots.release();
+            release.run();
             throw unavailable();
         }
-        try {
-            return task.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
+        Runnable cancelRunning = () -> {
             task.cancel(true);
             if (started.compareAndSet(0, 2)) release.run();
-            Thread.currentThread().interrupt();
-            throw timeout();
-        } catch (TimeoutException e) {
-            task.cancel(true);
-            if (started.compareAndSet(0, 2)) release.run();
-            throw timeout();
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof JudgingApiException known) {
-                org.slf4j.LoggerFactory.getLogger(getClass())
-                        .warn("custom.run.failed stage=execution code={}", known.code());
-                throw known;
-            }
-            org.slf4j.LoggerFactory.getLogger(getClass())
-                    .warn("custom.run.failed stage=execution code=UNEXPECTED_FAILURE");
-            throw unavailable();
-        }
+        };
+        CompletableFuture.delayedExecutor(Math.max(1, waitMs), TimeUnit.MILLISECONDS)
+                .execute(() -> {
+                    if (resultFuture.completeExceptionally(timeout())) cancelRunning.run();
+                });
+        resultFuture.whenComplete((ignored, error) -> {
+            if (resultFuture.isCancelled()) cancelRunning.run();
+        });
+        return resultFuture;
     }
 
     private Result execute(Request r, String trace, long deadline) {

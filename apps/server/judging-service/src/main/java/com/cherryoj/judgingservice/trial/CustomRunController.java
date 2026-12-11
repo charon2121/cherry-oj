@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.trial;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Request;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
 import jakarta.validation.Valid;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,8 +20,10 @@ public class CustomRunController {
     }
 
     @PostMapping("/internal/submission/trials")
-    public ResponseEntity<Result> run(
+    public CompletableFuture<ResponseEntity<Result>> run(
             @Valid @RequestBody Request request, @RequestHeader(value = "traceparent", required = false) String trace) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.run(request, trace));
+        return service.runAsync(request, trace)
+                .thenApply(result ->
+                        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result));
     }
 }

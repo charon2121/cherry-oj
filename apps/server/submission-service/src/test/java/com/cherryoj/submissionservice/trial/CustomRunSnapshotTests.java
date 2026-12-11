@@ -2,8 +2,10 @@ package com.cherryoj.submissionservice.trial;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallToken;
@@ -47,11 +49,14 @@ class CustomRunSnapshotTests {
                 .andExpect(status().isPayloadTooLarge())
                 .andExpect(jsonPath("$.code").value("RUN_INPUT_TOO_LARGE"));
         verifyNoInteractions(prerequisites);
-        mvc.perform(post("/api/custom-runs")
+        var mvcResult = mvc.perform(post("/api/custom-runs")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(atLimit))
-                .andExpect(status().isServiceUnavailable());
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mvc.perform(asyncDispatch(mvcResult)).andExpect(status().isServiceUnavailable());
         verify(prerequisites).resolveProblemJudgeSnapshot(id, "cpp");
+        controller.close();
     }
 
     @Test
@@ -61,10 +66,17 @@ class CustomRunSnapshotTests {
         when(prerequisite.resolveProblemJudgeSnapshot(id.toString(), "cpp"))
                 .thenReturn(new ProblemJudgeSnapshot(UUID.randomUUID().toString(), "title", "cpp", "ACM", null, null));
         var controller = new CustomRunController(prerequisite, new ObjectMapper(), "http://127.0.0.1:1", SIGNER);
-        var request = new CustomRunController.Request(id, "cpp", "int main(){}", "");
-        var error = assertThrows(SubmissionException.class, () -> controller.run(request, null, null));
-        assertEquals("CUSTOM_RUN_UNAVAILABLE", error.code());
-        verify(prerequisite, never()).resolveExecutionProfile(any());
+        try {
+            var request = new CustomRunController.Request(id, "cpp", "int main(){}", "");
+            var wrapped = assertThrows(
+                    java.util.concurrent.CompletionException.class,
+                    () -> controller.run(request, null, null).join());
+            var error = assertInstanceOf(SubmissionException.class, wrapped.getCause());
+            assertEquals("CUSTOM_RUN_UNAVAILABLE", error.code());
+            verify(prerequisite, never()).resolveExecutionProfile(any());
+        } finally {
+            controller.close();
+        }
     }
 
     @Test
@@ -96,11 +108,15 @@ class CustomRunSnapshotTests {
                     "http://127.0.0.1:" + server.getAddress().getPort(),
                     SIGNER);
             long before = System.currentTimeMillis();
-            var response = controller.run(new CustomRunController.Request(id, "cpp", "int main(){}", ""), null, null);
+            var response = controller
+                    .run(new CustomRunController.Request(id, "cpp", "int main(){}", ""), null, null)
+                    .join();
             long deadline = captured.get().path("deadlineEpochMs").asLong();
             assertTrue(deadline >= before + 194000 && deadline <= System.currentTimeMillis() + 195000);
             long outer = System.currentTimeMillis() + 60000;
-            controller.run(new CustomRunController.Request(id, "cpp", "int main(){}", ""), outer, null);
+            controller
+                    .run(new CustomRunController.Request(id, "cpp", "int main(){}", ""), outer, null)
+                    .join();
             assertEquals(outer, captured.get().path("deadlineEpochMs").asLong());
             assertEquals("COMPLETED", response.getBody().path("status").asText());
             assertEquals(id.toString(), response.getBody().path("problemId").asText());
@@ -159,7 +175,9 @@ class CustomRunSnapshotTests {
                     json,
                     "http://127.0.0.1:" + server.getAddress().getPort(),
                     SIGNER);
-            controller.run(new CustomRunController.Request(id, "cpp", "class Solution {};\n", "1 2\n"), null, null);
+            controller
+                    .run(new CustomRunController.Request(id, "cpp", "class Solution {};\n", "1 2\n"), null, null)
+                    .join();
             assertEquals(
                     "#include \"solution.cpp\"\nint main(){}\n",
                     captured.get().path("source").asText());
@@ -169,6 +187,38 @@ class CustomRunSnapshotTests {
             assertEquals(2, captured.get().path("solutionPrefixLineCount").asInt());
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void bulkheadRejectsExcessConcurrentCustomRunsWithoutBlockingServletThread() throws Exception {
+        var prerequisite = mock(SubmissionPrerequisites.class);
+        var id = UUID.randomUUID();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(prerequisite.resolveProblemJudgeSnapshot(id.toString(), "cpp")).thenAnswer(inv -> {
+            entered.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return new ProblemJudgeSnapshot(UUID.randomUUID().toString(), "title", "cpp", "ACM", null, null);
+        });
+        var controller = new CustomRunController(prerequisite, new ObjectMapper(), "http://127.0.0.1:1", SIGNER, 1);
+        try {
+            var request = new CustomRunController.Request(id, "cpp", "int main(){}", "");
+            var first = controller.run(request, null, null);
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            // 舱壁并发满时，第二个请求立即被 429 RUN_BUSY 拒绝，不占用线程也不调用下游。
+            var busy = assertThrows(SubmissionException.class, () -> controller.run(request, null, null));
+            assertEquals(429, busy.status().value());
+            assertEquals("RUN_BUSY", busy.code());
+
+            release.countDown();
+            assertThrows(java.util.concurrent.CompletionException.class, first::join);
+            // 释放后可再次进入舱壁。
+            var third = controller.run(request, null, null);
+            assertThrows(java.util.concurrent.CompletionException.class, third::join);
+        } finally {
+            controller.close();
         }
     }
 }

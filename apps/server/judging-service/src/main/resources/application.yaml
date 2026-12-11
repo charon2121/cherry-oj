@@ -5,6 +5,9 @@ spring:
     default: local
   application:
     name: judging-service
+  mvc:
+    async:
+      request-timeout: 205s
   kafka:
     bootstrap-servers: "${CHERRY_KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}"
     producer:

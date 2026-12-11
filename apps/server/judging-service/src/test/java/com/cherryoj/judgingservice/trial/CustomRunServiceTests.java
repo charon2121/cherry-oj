@@ -298,4 +298,44 @@ class CustomRunServiceTests {
             goodServer.stop(0);
         }
     }
+
+    @Test
+    void runAsyncReturnsImmediatelyWithoutBlockingCallerAndEnforcesConcurrencyLimit() throws Exception {
+        var profiles = mock(ExecutionProfileService.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var problem = UUID.randomUUID();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+                .thenAnswer(inv -> {
+                    entered.countDown();
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    throw new RuntimeException("stop");
+                });
+        var json = new ObjectMapper();
+        var service = new CustomRunService(
+                profiles,
+                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                mock(FormalProperties.class),
+                new CustomRunProperties(Duration.ofSeconds(180), 1),
+                json,
+                HttpClient.newHttpClient(),
+                new LanguageCatalog(json));
+        var request = new CustomRunDtos.Request(
+                problem, "cpp", "int main(){}", null, null, "", System.currentTimeMillis() + 45000);
+        try {
+            var first = service.runAsync(request, null);
+            assertFalse(first.isDone(), "runAsync must return before execution completes");
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+            var busy = assertThrows(JudgingApiException.class, () -> service.runAsync(request, null));
+            assertEquals(429, busy.status().value());
+            assertEquals("RUN_BUSY", busy.code());
+
+            release.countDown();
+            assertThrows(java.util.concurrent.CompletionException.class, first::join);
+        } finally {
+            service.close();
+        }
+    }
 }
