@@ -30,7 +30,7 @@ class AdminUserControllerTests {
         UserServiceClient userService = mock(UserServiceClient.class);
         MockServerWebExchange exchange = exchange();
         WebSession session = exchange.getSession().block();
-        when(authentication.current(eq(session), anyString())).thenReturn(Mono.just(state()));
+        when(authentication.currentFresh(eq(session), anyString())).thenReturn(Mono.just(state()));
         when(userService.listUsers(org.mockito.ArgumentMatchers.any(ActingUser.class), eq(1), eq(20)))
                 .thenReturn(Mono.just(userPage()));
 
@@ -45,7 +45,7 @@ class AdminUserControllerTests {
         assertThat(identity.getValue().user().role()).isEqualTo("ADMIN");
         assertThat(identity.getValue().requestId())
                 .isEqualTo(response.getBody().meta().requestId());
-        verify(authentication, times(1)).current(eq(session), anyString());
+        verify(authentication, times(1)).currentFresh(eq(session), anyString());
     }
 
     @Test
@@ -54,7 +54,7 @@ class AdminUserControllerTests {
         UserServiceClient userService = mock(UserServiceClient.class);
         MockServerWebExchange exchange = exchange();
         WebSession session = exchange.getSession().block();
-        when(authentication.current(eq(session), anyString())).thenReturn(Mono.just(state()));
+        when(authentication.currentFresh(eq(session), anyString())).thenReturn(Mono.just(state()));
         when(userService.listUsers(org.mockito.ArgumentMatchers.any(ActingUser.class), eq(1), eq(20)))
                 .thenReturn(
                         Mono.error(new UserServiceClientException(HttpStatus.UNAUTHORIZED, "CALL_UNAUTHENTICATED")));
@@ -67,7 +67,7 @@ class AdminUserControllerTests {
                     assertThat(error.code()).isEqualTo("SERVICE_UNAVAILABLE");
                 });
         verify(userService, times(1)).listUsers(org.mockito.ArgumentMatchers.any(ActingUser.class), eq(1), eq(20));
-        verify(authentication, times(1)).current(eq(session), anyString());
+        verify(authentication, times(1)).currentFresh(eq(session), anyString());
     }
 
     private static MockServerWebExchange exchange() {

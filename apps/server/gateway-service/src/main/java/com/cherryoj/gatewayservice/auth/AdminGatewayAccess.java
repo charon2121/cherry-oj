@@ -18,7 +18,7 @@ public final class AdminGatewayAccess {
 
     public Mono<ActingUser> actingUser(ServerWebExchange exchange, String requestId) {
         return exchange.getSession()
-                .flatMap(session -> authentication.current(session, requestId))
+                .flatMap(session -> authentication.currentFresh(session, requestId))
                 .map(state -> requireAdmin(state, requestId));
     }
 

@@ -37,6 +37,19 @@ class GatewayAuthenticationServiceTests {
     }
 
     @Test
+    void currentFreshBypassesThirtySecondCacheForImmediateRevocation() {
+        UserServiceClient client = mock(UserServiceClient.class);
+        MockWebSession session = session(state(NOW.minusSeconds(1), "ADMIN"));
+        when(client.validate(SESSION_ID, "req_admin")).thenReturn(Mono.just(validation("USER")));
+
+        AuthSessionState refreshed =
+                service(client).currentFresh(session, "req_admin").block();
+
+        assertThat(refreshed.user().role()).isEqualTo("USER");
+        verify(client).validate(SESSION_ID, "req_admin");
+    }
+
+    @Test
     void afterThirtySecondsTheSessionIsValidatedAndTheUserRefreshed() {
         UserServiceClient client = mock(UserServiceClient.class);
         MockWebSession session = session(state(NOW.minusSeconds(30), "ADMIN"));

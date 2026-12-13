@@ -50,6 +50,15 @@ final class GatewayAuthenticationService {
 
     /** 当前登录状态；超过 VALIDATE_AFTER 先向 user-service 核对。同一浏览器会话的并发请求只核对一次。 */
     Mono<AuthSessionState> current(WebSession session, String requestId) {
+        return resolveCurrent(session, requestId, false);
+    }
+
+    /** 高危管理入口绕过 30 秒本地会话缓存，强制向 user-service 实时核对，使禁用/降权/改密立即生效。 */
+    Mono<AuthSessionState> currentFresh(WebSession session, String requestId) {
+        return resolveCurrent(session, requestId, true);
+    }
+
+    private Mono<AuthSessionState> resolveCurrent(WebSession session, String requestId, boolean forceValidate) {
         AuthSessionState state = session.getAttribute(SESSION_STATE);
         if (state == null) {
             return Mono.error(unauthenticated());
@@ -65,7 +74,7 @@ final class GatewayAuthenticationService {
         if (!now.isBefore(state.sessionExpiresAt())) {
             return invalidateThenUnauthenticated(session);
         }
-        if (now.isBefore(state.validatedAt().plus(VALIDATE_AFTER))) {
+        if (!forceValidate && now.isBefore(state.validatedAt().plus(VALIDATE_AFTER))) {
             return Mono.just(state);
         }
         return validations

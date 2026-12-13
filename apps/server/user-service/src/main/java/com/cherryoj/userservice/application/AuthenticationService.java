@@ -66,33 +66,42 @@ public class AuthenticationService {
     }
 
     public AuthenticationResult authenticate(String username, String password) {
-        AuthenticationResult result = transactions.execute(ignored -> authenticateInTransaction(username, password));
+        String normalized;
+        try {
+            normalized = usernames.normalize(username);
+        } catch (IdentityValidationException error) {
+            passwords.burnUnknownPassword(password);
+            transactions.executeWithoutResult(ignored -> audit.record(null, null, "LOGIN_FAILED", username));
+            throw new AuthenticationFailedException();
+        }
+        // 在事务外无锁读取并完成慢密码哈希校验，避免并发登录把 InnoDB 行锁和连接池占满。
+        UserAccount snapshot = accounts.findByNormalizedUsername(normalized);
+        if (snapshot == null) {
+            passwords.burnUnknownPassword(password);
+            transactions.executeWithoutResult(ignored -> audit.record(null, null, "LOGIN_FAILED", normalized));
+            throw new AuthenticationFailedException();
+        }
+        boolean passwordMatches = passwords.matches(password, snapshot.passwordHash());
+        AuthenticationResult result = transactions.execute(
+                ignored -> finalizeAuthentication(normalized, snapshot.passwordHash(), passwordMatches));
         if (result == null) {
             throw new AuthenticationFailedException();
         }
         return result;
     }
 
-    private AuthenticationResult authenticateInTransaction(String username, String password) {
-        String normalized;
-        try {
-            normalized = usernames.normalize(username);
-        } catch (IdentityValidationException error) {
-            passwords.burnUnknownPassword(password);
-            audit.record(null, null, "LOGIN_FAILED", username);
-            return null;
-        }
+    private AuthenticationResult finalizeAuthentication(
+            String normalized, String verifiedHash, boolean passwordMatches) {
         UserAccount account = accounts.findByNormalizedUsernameForUpdate(normalized);
         if (account == null) {
-            passwords.burnUnknownPassword(password);
             audit.record(null, null, "LOGIN_FAILED", normalized);
             return null;
         }
-
+        // 慢哈希期间若密码已被并发修改，拒绝本次校验结果，防止用旧哈希签发会话或误记失败。
+        boolean effectiveMatch = passwordMatches && verifiedHash.equals(account.passwordHash());
         LocalDateTime now = now();
-        boolean passwordMatches = passwords.matches(password, account.passwordHash());
-        if (!passwordMatches || account.status() != UserStatus.ACTIVE || account.isLockedAt(now)) {
-            if (!passwordMatches && account.status() == UserStatus.ACTIVE && !account.isLockedAt(now)) {
+        if (!effectiveMatch || account.status() != UserStatus.ACTIVE || account.isLockedAt(now)) {
+            if (!effectiveMatch && account.status() == UserStatus.ACTIVE && !account.isLockedAt(now)) {
                 accounts.recordLoginFailure(account.id(), now, now.plus(LOCK_DURATION));
             }
             audit.record(null, account.id(), "LOGIN_FAILED");
@@ -136,22 +145,31 @@ public class AuthenticationService {
         sessions.revokeCurrent(sessionIds.digest(sessionId), now, "LOGOUT");
     }
 
-    @Transactional
     public void changePassword(String userId, String currentPassword, String newPassword) {
-        UserAccount account = accounts.findByIdForUpdate(userId);
-        if (account == null
-                || account.status() != UserStatus.ACTIVE
-                || !passwords.matches(currentPassword, account.passwordHash())) {
+        // 先无锁完成旧密码校验与新密码慢哈希，仅在最终写库与吊销会话时短暂持行锁。
+        UserAccount snapshot = accounts.findById(userId);
+        if (snapshot == null
+                || snapshot.status() != UserStatus.ACTIVE
+                || !passwords.matches(currentPassword, snapshot.passwordHash())) {
             throw new AuthenticationFailedException();
         }
-        passwords.validateNewPassword(newPassword, account.usernameNormalized());
+        passwords.validateNewPassword(newPassword, snapshot.usernameNormalized());
         String passwordHash = passwords.encode(newPassword);
-        LocalDateTime now = now();
-        if (accounts.updatePassword(account.id(), passwordHash, false, now, account.rowVersion()) != 1) {
-            throw new IdentityConflictException("USER_VERSION_CONFLICT", "账号状态已变化，请重试");
-        }
-        sessions.revokeAll(account.id(), now, "PASSWORD_CHANGED");
-        audit.record(account.id(), account.id(), "PASSWORD_CHANGED");
+        transactions.executeWithoutResult(ignored -> {
+            UserAccount account = accounts.findByIdForUpdate(userId);
+            if (account == null || account.status() != UserStatus.ACTIVE) {
+                throw new AuthenticationFailedException();
+            }
+            if (account.rowVersion() != snapshot.rowVersion()) {
+                throw new IdentityConflictException("USER_VERSION_CONFLICT", "账号状态已变化，请重试");
+            }
+            LocalDateTime now = now();
+            if (accounts.updatePassword(account.id(), passwordHash, false, now, account.rowVersion()) != 1) {
+                throw new IdentityConflictException("USER_VERSION_CONFLICT", "账号状态已变化，请重试");
+            }
+            sessions.revokeAll(account.id(), now, "PASSWORD_CHANGED");
+            audit.record(account.id(), account.id(), "PASSWORD_CHANGED");
+        });
     }
 
     private static Instant instant(LocalDateTime utc) {

@@ -53,6 +53,7 @@ class AuthenticationServiceTests {
             byte[] digest = {1, 2, 3};
             PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
             when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+            when(accounts.findByNormalizedUsername("learner01")).thenReturn(account());
             when(accounts.findByNormalizedUsernameForUpdate("learner01")).thenReturn(account());
             when(passwords.matches("correct-password", "stored-hash")).thenReturn(true);
             when(sessionIds.generate()).thenReturn("session-value");
@@ -98,6 +99,7 @@ class AuthenticationServiceTests {
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         TransactionStatus transaction = mock(TransactionStatus.class);
         when(transactionManager.getTransaction(any())).thenReturn(transaction);
+        when(accounts.findByNormalizedUsername("learner01")).thenReturn(account());
         when(accounts.findByNormalizedUsernameForUpdate("learner01")).thenReturn(account());
         when(passwords.matches("wrong-password", "stored-hash")).thenReturn(false);
         AuthenticationService service = service(
@@ -143,6 +145,39 @@ class AuthenticationServiceTests {
         assertThatThrownBy(() -> service.validate("unknown")).isInstanceOf(SessionInvalidException.class);
         assertThatThrownBy(() -> service.revoke("unknown")).isInstanceOf(SessionInvalidException.class);
         verify(sessions, never()).revokeCurrent(any(), any(), any());
+    }
+
+    @Test
+    void passwordHashingRunsOutsideDatabaseTransaction() {
+        UserAccountMapper accounts = mock(UserAccountMapper.class);
+        PasswordService passwords = mock(PasswordService.class);
+        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        TransactionStatus status = mock(TransactionStatus.class);
+        var txStarted = new java.util.concurrent.atomic.AtomicBoolean(false);
+        when(transactionManager.getTransaction(any())).thenAnswer(inv -> {
+            txStarted.set(true);
+            return status;
+        });
+        when(accounts.findByNormalizedUsername("learner01")).thenReturn(account());
+        when(accounts.findByNormalizedUsernameForUpdate("learner01")).thenReturn(account());
+        when(passwords.matches("wrong-password", "stored-hash")).thenAnswer(inv -> {
+            assertThat(txStarted.get())
+                    .as("slow password hash must complete before acquiring DB transaction / FOR UPDATE lock")
+                    .isFalse();
+            return false;
+        });
+
+        AuthenticationService service = service(
+                accounts,
+                mock(LoginSessionMapper.class),
+                passwords,
+                mock(SessionIdCodec.class),
+                mock(AuditService.class),
+                transactionManager);
+
+        assertThatThrownBy(() -> service.authenticate("Learner01", "wrong-password"))
+                .isInstanceOf(AuthenticationFailedException.class);
+        assertThat(txStarted.get()).isTrue();
     }
 
     private static AuthenticationService service(LoginSessionMapper sessions, SessionIdCodec sessionIds) {

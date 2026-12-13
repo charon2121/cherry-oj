@@ -37,6 +37,12 @@
         row_version
     </sql>
 
+    <select id="findByNormalizedUsername" resultMap="userAccount">
+        SELECT <include refid="columns"/>
+        FROM user_account
+        WHERE username_normalized = #{usernameNormalized}
+    </select>
+
     <select id="findByNormalizedUsernameForUpdate" resultMap="userAccount">
         SELECT <include refid="columns"/>
         FROM user_account

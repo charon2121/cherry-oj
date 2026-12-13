@@ -10,6 +10,8 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface UserAccountMapper {
 
+    UserAccount findByNormalizedUsername(String usernameNormalized);
+
     UserAccount findByNormalizedUsernameForUpdate(String usernameNormalized);
 
     UserAccount findById(String id);

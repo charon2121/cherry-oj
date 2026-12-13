@@ -65,9 +65,10 @@ final class AuthController {
     @PostMapping("/login")
     Mono<ResponseEntity<ApiSuccess<AuthenticatedSessionData>>> login(
             @Valid @RequestBody LoginRequest request, ServerWebExchange exchange) {
-        rateLimiter.check(exchange);
         String requestId = ApiRequestContext.requestId(exchange);
-        return exchange.getSession()
+        return rateLimiter
+                .check(exchange, request.username())
+                .then(exchange.getSession())
                 .flatMap(session -> authentication.login(session, request.username(), request.password(), requestId))
                 .map(state -> noStore(ApiSuccess.of(new AuthenticatedSessionData(true, state.user()), requestId)));
     }

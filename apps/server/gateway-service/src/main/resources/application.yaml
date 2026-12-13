@@ -48,6 +48,8 @@ cherry:
     trusted-origins:
       - "${CHERRY_WEB_ORIGIN:http://cherry.localhost:${CHERRY_WEB_PORT:5173}}"
     login-rate-limit-per-minute: 10
+    login-ip-rate-limit-per-minute: "${CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE:120}"
+    trusted-proxies: "${CHERRY_GATEWAY_TRUSTED_PROXIES:}"
     problem-service:
       base-url: "${CHERRY_PROBLEM_SERVICE_URL:http://127.0.0.1:${CHERRY_PROBLEM_PORT:8082}}"
       metadata-timeout: 10s
