@@ -58,16 +58,32 @@ function slugErrorMessage(error: unknown) {
 export function AdminProblemCreateDialog({
   creating,
   languages,
+  languageError,
+  loadingLanguages,
+  onRetryLanguages,
   onCreate,
 }: {
   creating: boolean;
   /** 平台语言表（管理端语言接口）；还在加载或加载失败时为 undefined。 */
   languages: readonly LanguageOption[] | undefined;
+  languageError: boolean;
+  loadingLanguages: boolean;
+  onRetryLanguages: () => void;
   onCreate: (values: CreateValues) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const [errors, setErrors] = useState<Partial<Record<'slug' | 'title' | 'form', string>>>({});
+  const slugInputRef = useRef<HTMLInputElement>(null);
+  const languageRef = useRef<HTMLButtonElement>(null);
+  const unavailable = !languages?.length;
+  const loadError = languageError
+    ? '语言目录加载失败。'
+    : languages?.length === 0
+      ? '暂无可选语言。'
+      : undefined;
+  const [errors, setErrors] = useState<
+    Partial<Record<'slug' | 'title' | 'language' | 'form', string>>
+  >({});
 
   useEffect(() => {
     if (open) titleInputRef.current?.focus();
@@ -76,6 +92,7 @@ export function AdminProblemCreateDialog({
   const form = useForm({
     defaultValues: defaults,
     onSubmit: async ({ value }) => {
+      if (unavailable || languageError || creating) return;
       const nextErrors: typeof errors = {};
       const title = value.title.trim();
       const slug = value.slug.trim();
@@ -85,9 +102,16 @@ export function AdminProblemCreateDialog({
       else if (slug.length < 3 || slug.length > 80 || !slugPattern.test(slug)) {
         nextErrors.slug = '请使用 3～80 位小写字母、数字和连字符。';
       }
-      if (!value.languageId) nextErrors.form = '请选择题目语言。';
+      if (!languages?.some(({ id }) => id === value.languageId))
+        nextErrors.language = '请选择题目语言。';
       if (Object.keys(nextErrors).length > 0) {
         setErrors(nextErrors);
+        (nextErrors.title
+          ? titleInputRef
+          : nextErrors.slug
+            ? slugInputRef
+            : languageRef
+        ).current?.focus();
         return;
       }
       try {
@@ -97,6 +121,7 @@ export function AdminProblemCreateDialog({
         setOpen(false);
       } catch (error) {
         const slugError = slugErrorMessage(error);
+        if (slugError) slugInputRef.current?.focus();
         setErrors(slugError ? { slug: slugError } : { form: createErrorMessage(error) });
       }
     },
@@ -165,6 +190,7 @@ export function AdminProblemCreateDialog({
               >
                 <Input
                   value={field.state.value}
+                  ref={slugInputRef}
                   spellCheck={false}
                   autoCapitalize="none"
                   minLength={3}
@@ -199,14 +225,35 @@ export function AdminProblemCreateDialog({
           <form.Field name="languageId">
             {(field) => (
               <SelectField
-                label="语言"
-                placeholder={languages ? '选择语言' : '正在加载语言…'}
-                disabled={!languages}
+                label="初始语言"
+                required
+                triggerRef={languageRef}
+                error={loadError ?? errors.language}
+                description={
+                  loadError ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={loadingLanguages}
+                      onClick={onRetryLanguages}
+                    >
+                      重新加载语言
+                    </Button>
+                  ) : (
+                    '选择初始作答语言，创建后还可以添加。'
+                  )
+                }
+                placeholder={loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'}
+                disabled={unavailable || languageError}
                 value={field.state.value}
                 onValueChange={(value) => {
                   field.handleChange(value);
                   setErrors((current) =>
-                    Object.fromEntries(Object.entries(current).filter(([key]) => key !== 'form')),
+                    Object.fromEntries(
+                      Object.entries(current).filter(
+                        ([key]) => key !== 'form' && key !== 'language',
+                      ),
+                    ),
                   );
                 }}
                 items={(languages ?? []).map((language) => ({
@@ -239,7 +286,12 @@ export function AdminProblemCreateDialog({
             <DialogClose render={<Button variant="secondary" />} disabled={creating}>
               取消
             </DialogClose>
-            <Button type="submit" loading={creating} loadingLabel="正在创建题目…">
+            <Button
+              type="submit"
+              disabled={unavailable || languageError}
+              loading={creating}
+              loadingLabel="正在创建题目…"
+            >
               创建题目
             </Button>
           </DialogFooter>

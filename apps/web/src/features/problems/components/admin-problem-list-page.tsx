@@ -133,6 +133,9 @@ export function AdminProblemListPage({
           <AdminProblemCreateDialog
             creating={create.isPending}
             languages={languages.data}
+            languageError={languages.isError}
+            loadingLanguages={languages.isFetching}
+            onRetryLanguages={() => void languages.refetch()}
             onCreate={async (value) => {
               await create.mutateAsync(value);
             }}

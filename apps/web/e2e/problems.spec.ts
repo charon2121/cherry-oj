@@ -826,11 +826,19 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   expect(adminListUrl.searchParams.get('page')).toBe('1');
   expect(adminListUrl.searchParams.get('size')).toBe('20');
   const originList = new URLSearchParams({ page: '1', q: '待归档', status: 'ARCHIVED' });
+  await page.route('**/api/admin/languages', (route) => success(route, { items: 'unavailable' }), {
+    times: 1,
+  });
   await page.goto(`/admin/problems?${originList}`);
   await page.getByRole('button', { name: '新建题目' }).click();
   await expect(page.getByRole('dialog', { name: '新建题目' })).toBeVisible();
   await page.getByLabel('题目标题').fill('两数之和');
   await page.getByLabel('题目标识').fill('two-sum');
+  await expect(page.getByRole('alert')).toHaveText('语言目录加载失败。');
+  await expect(page.getByRole('button', { name: '创建题目', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '重新加载语言' }).click();
+  await expect(page.getByRole('combobox', { name: '初始语言', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('题目标识')).toHaveValue('two-sum');
   await page.getByRole('combobox', { name: '初始难度' }).click();
   await page.getByRole('option', { name: '简单' }).click();
   let createdLanguageId: string | undefined;
@@ -839,9 +847,10 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
       createdLanguageId = (request.postDataJSON() as { languageId?: string }).languageId;
     }
   });
-  // 语言建题后改不了，不给默认值：没选就提交会被拦下。
+  // 初始语言由管理员明确选择。
   await page.getByRole('button', { name: '创建题目' }).click();
   await expect(page.getByRole('alert')).toHaveText('请选择题目语言。');
+  await expect(page.getByRole('combobox', { name: '初始语言', exact: true })).toBeFocused();
   await page.getByRole('combobox', { name: '语言' }).click();
   await page.getByRole('option', { name: 'C++', exact: true }).click();
   await page.getByRole('button', { name: '创建题目' }).click();

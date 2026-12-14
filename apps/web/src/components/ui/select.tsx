@@ -1,10 +1,10 @@
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, type Ref, useId } from 'react';
 
 import { cn } from '@/lib/utils';
 
-import { Field, FieldDescription, FieldLabel } from './field';
+import { Field, FieldDescription, FieldError, FieldLabel } from './field';
 
 // 基于 Base UI Select 封装的下拉选择器：保留完整的 Portal/Positioner/Popup 结构、
 // 无障碍语义与键盘导航，统一使用设计系统的语义表面、实线描边与焦点轮廓。
@@ -171,6 +171,9 @@ export {
 function SelectField({
   className,
   description,
+  error,
+  required,
+  triggerRef,
   disabled = false,
   items,
   label,
@@ -181,6 +184,9 @@ function SelectField({
 }: {
   className?: string;
   description?: ReactNode;
+  error?: ReactNode;
+  required?: boolean;
+  triggerRef?: Ref<HTMLButtonElement>;
   disabled?: boolean;
   items: ReadonlyArray<{ value: string; label: string }>;
   label: string;
@@ -205,6 +211,7 @@ function SelectField({
     <Field className={cn(compact && 'relative w-auto gap-0', className)}>
       <FieldLabel htmlFor={triggerId} className={compact ? 'sr-only' : undefined}>
         {label}
+        {required && <span aria-hidden="true"> *</span>}
       </FieldLabel>
       {/* items 必须交给 Root：否则 SelectValue 只能显示原始 value（例如显示 EASY 而不是「简单」）。 */}
       <Select
@@ -215,9 +222,14 @@ function SelectField({
       >
         <SelectTrigger
           id={triggerId}
+          ref={triggerRef}
+          aria-required={required}
+          aria-invalid={error ? true : undefined}
           size={compact ? 'sm' : 'default'}
           aria-label={compact ? label : undefined}
-          {...(description === undefined ? {} : { 'aria-describedby': descriptionId })}
+          aria-describedby={
+            error ? `${triggerId}-error` : description !== undefined ? descriptionId : undefined
+          }
         >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
@@ -229,6 +241,7 @@ function SelectField({
           ))}
         </SelectContent>
       </Select>
+      {error && <FieldError id={`${triggerId}-error`}>{error}</FieldError>}
       {description === undefined ? null : (
         <FieldDescription id={descriptionId}>{description}</FieldDescription>
       )}
