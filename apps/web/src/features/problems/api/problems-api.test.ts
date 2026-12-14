@@ -97,7 +97,8 @@ test('keeps valid admin filters in the backend query', async () => {
     }),
   );
 
-  await listAdminProblems('two sum', 'ARCHIVED', 2);
+  await listAdminProblems('two sum', 'ARCHIVED', 2, undefined, 'PRIVATE');
+  expect(requestUrl?.searchParams.get('visibility')).toBe('PRIVATE');
 
   expect(requestUrl?.searchParams.get('q')).toBe('two sum');
   expect(requestUrl?.searchParams.get('status')).toBe('ARCHIVED');

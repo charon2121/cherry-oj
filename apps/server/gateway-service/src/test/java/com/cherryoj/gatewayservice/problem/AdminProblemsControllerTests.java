@@ -45,15 +45,16 @@ class AdminProblemsControllerTests {
         String requestId = requestId(exchange);
         ActingUser identity = identity(requestId);
         when(adminAccess.actingUser(exchange, requestId)).thenReturn(Mono.just(identity));
-        when(problemService.listAdmin(identity, null, null, 1, 20)).thenReturn(Mono.just(page()));
+        when(problemService.listAdmin(identity, "sum", "ACTIVE", "PRIVATE", 1, 20))
+                .thenReturn(Mono.just(page()));
 
         var response = new AdminProblemsController(adminAccess, problemService)
-                .list(null, null, 1, 20, exchange)
+                .list("sum", "ACTIVE", "PRIVATE", 1, 20, exchange)
                 .block();
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         verify(adminAccess, times(1)).actingUser(exchange, requestId);
-        verify(problemService, times(1)).listAdmin(identity, null, null, 1, 20);
+        verify(problemService, times(1)).listAdmin(identity, "sum", "ACTIVE", "PRIVATE", 1, 20);
     }
 
     @Test

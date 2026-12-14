@@ -10,6 +10,7 @@ export const adminProblemSearchSchema = z.object({
     .catch(defaultAdminProblemSearch.page)
     .default(defaultAdminProblemSearch.page),
   q: z.string().max(100).catch(defaultAdminProblemSearch.q).default(defaultAdminProblemSearch.q),
+  visibility: z.enum(['PRIVATE', 'PUBLIC']).optional().catch(undefined),
   status: z
     .enum(['ALL', 'ACTIVE', 'ARCHIVED'])
     .catch(defaultAdminProblemSearch.status)

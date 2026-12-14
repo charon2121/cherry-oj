@@ -490,11 +490,13 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
     const params = new URL(route.request().url()).searchParams;
     const keyword = params.get('q') ?? '';
     const status = params.get('status');
+    const visibility = params.get('visibility');
     const page = Number(params.get('page') ?? 1);
     const size = 20;
     if (status === 'ARCHIVED') await archivedResponse;
     const matches = problems.filter(
       (problem) =>
+        (visibility === null || problem.visibility === visibility) &&
         (status === null || problem.status === status) &&
         (problem.title.includes(keyword) || problem.slug.includes(keyword)),
     );
@@ -581,6 +583,22 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   await page.keyboard.press('ArrowDown');
   await expect(list.getByRole('link', { name: '样例题目 1', exact: true })).toBeFocused();
 
+  await page.route('**/api/admin/problems/*/publish-check', (route) =>
+    success(route, {
+      ready: false,
+      checks: [{ code: 'CALIBRATION', passed: false, message: '待标定' }],
+    }),
+  );
+  await table.getByRole('button', { name: '检查进度 · 样例题目 1', exact: true }).click();
+  await expect(
+    table.getByRole('button', { name: '待标定 · 样例题目 1', exact: true }),
+  ).toBeVisible();
+  const visibilityFilter = page.getByRole('group', { name: '题目可见性' });
+  await visibilityFilter.getByRole('button', { name: '私有' }).click();
+  await expect(page.getByText('共 21 道题', { exact: true })).toBeVisible();
+  await expect(list.getByRole('link', { name: '样例题目 1', exact: true })).toHaveCount(0);
+  await visibilityFilter.getByRole('button', { name: '全部可见性' }).click();
+  await expect(page.getByText('共 42 道题', { exact: true })).toBeVisible();
   const archived = filter.getByRole('button', { name: '已归档', exact: true });
   await search.fill('待应用关键词');
   await archived.press('Enter');

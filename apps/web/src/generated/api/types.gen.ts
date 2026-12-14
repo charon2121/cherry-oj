@@ -1544,6 +1544,10 @@ export type ListAdminProblemsData = {
     query?: {
         q?: string;
         status?: ProblemStatus;
+        /**
+         * 省略时包含全部可见性。与 q、status 同时筛选后分页。
+         */
+        visibility?: ProblemVisibility;
         page?: number;
         size?: number;
     };

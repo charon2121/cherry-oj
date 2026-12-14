@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Archive, Globe, LockKeyhole } from 'lucide-react';
 
+import { Button } from '@/components/ui/button';
 import { dataListRowLinkClasses } from '@/components/ui/data-list';
 import {
   Table,
@@ -13,13 +15,71 @@ import {
 import type { AdminProblemSummary } from '@/generated/api';
 import { cn } from '@/lib/utils';
 
+import { getPublishCheck, problemKeys } from '../api/problems-api';
 import type { AdminProblemSearch } from '../lib/admin-problem-search';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemPackageExportLink } from './problem-package-export-link';
 import { problemResultKeyboardProps } from './problem-result-keyboard';
 
+const checkTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
 const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' });
+
+// 公开检查涉及判题节点和标定查询。只按管理员选中的题目检查，避免列表加载时逐题扇出。
+function ProblemProgress({ problem }: { problem: AdminProblemSummary }) {
+  const check = useQuery({
+    queryKey: [...problemKeys.publishCheck(problem.id), 'list', problem.updatedAt],
+    queryFn: ({ signal }) => getPublishCheck(problem.id, signal),
+    enabled: false,
+    retry: false,
+  });
+  const missing = check.data?.checks.filter((item) => !item.passed);
+  const labels = {
+    DEPLOYMENT: '检查部署',
+    CONTENT: '补全题面',
+    SAMPLES: '补全样例',
+    LANGUAGE: '检查语言',
+    TEST_DATA: '准备数据',
+    CALIBRATION: '待标定',
+    ONLINE_JUDGE_NODE: '检查节点',
+  };
+  const progress = check.isFetching
+    ? '检查中…'
+    : check.isError
+      ? '检查失败，重试'
+      : !check.data
+        ? '检查进度'
+        : check.data.ready
+          ? problem.visibility === 'PUBLIC'
+            ? '可作答'
+            : '可以公开'
+          : missing?.map((item) => labels[item.code]).join(' · ') || '查看公开检查';
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="text-link relative z-10 -ml-2 h-auto min-h-7 max-w-full px-2 text-left text-xs whitespace-normal"
+      aria-label={`${progress} · ${problem.title}`}
+      title="按公开检查结果显示进度，点击重新检查"
+      disabled={check.isFetching}
+      onClick={() => void check.refetch()}
+    >
+      <span role="status">
+        {progress}
+        {check.isSuccess && !check.isFetching && (
+          <span className="text-fg-meta block tabular-nums">
+            检查于 {checkTime.format(check.dataUpdatedAt)}
+          </span>
+        )}
+      </span>
+    </Button>
+  );
+}
 
 type AdminProblemTableProps = {
   items: readonly AdminProblemSummary[];
@@ -43,7 +103,7 @@ export function AdminProblemTable({ items, busy, detailSearch }: AdminProblemTab
               难度
             </TableHead>
             <TableHead scope="col" className="hidden w-28 px-2 @2xl:table-cell @4xl:w-1/7">
-              测试数据
+              出题进度
             </TableHead>
             <TableHead scope="col" className="hidden w-1/9 px-2 @4xl:table-cell">
               最近更新
@@ -72,15 +132,20 @@ export function AdminProblemTable({ items, busy, detailSearch }: AdminProblemTab
               </span>
             );
             const testData = (
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'size-1.5 rounded-full',
-                    problem.hasTestData ? 'bg-success' : 'bg-warning',
-                  )}
-                />
-                {problem.hasTestData ? '有测试数据' : '没有测试数据'}
+              <span className="flex min-w-0 flex-col items-start">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'size-1.5 rounded-full',
+                      problem.hasTestData ? 'bg-fg-meta' : 'bg-warning',
+                    )}
+                  />
+                  {problem.hasTestData ? '有测试数据' : '没有测试数据'}
+                </span>
+                {problem.status === 'ACTIVE' && problem.hasTestData && (
+                  <ProblemProgress problem={problem} />
+                )}
               </span>
             );
             const date = new Date(problem.updatedAt);

@@ -42,12 +42,15 @@ export function AdminProblemListPage({
     setKeyword({ applied: search.q, value: search.q });
   }
   const hasFilters =
-    search.q !== defaultAdminProblemSearch.q || search.status !== defaultAdminProblemSearch.status;
+    search.visibility !== undefined ||
+    search.q !== defaultAdminProblemSearch.q ||
+    search.status !== defaultAdminProblemSearch.status;
   const detailSearch =
     hasFilters || search.page !== defaultAdminProblemSearch.page ? { list: search } : {};
   const problems = useQuery({
-    queryKey: problemKeys.adminList(search.q, search.status, search.page),
-    queryFn: ({ signal }) => listAdminProblems(search.q, search.status, search.page, signal),
+    queryKey: problemKeys.adminList(search.q, search.status, search.page, search.visibility),
+    queryFn: ({ signal }) =>
+      listAdminProblems(search.q, search.status, search.page, signal, search.visibility),
     placeholderData: keepPreviousData,
   });
   const openCreated = async (created: { id: string }) => {
@@ -149,6 +152,18 @@ export function AdminProblemListPage({
                   { value: 'ALL', label: '全部' },
                   { value: 'ACTIVE', label: '在用' },
                   { value: 'ARCHIVED', label: '已归档' },
+                ]}
+              />
+              <ToolbarFilterGroup
+                label="题目可见性"
+                value={search.visibility ?? 'ALL'}
+                onValueChange={(value) =>
+                  navigate({ ...search, page: 1, visibility: value === 'ALL' ? undefined : value })
+                }
+                options={[
+                  { value: 'ALL', label: '全部可见性' },
+                  { value: 'PRIVATE', label: '私有' },
+                  { value: 'PUBLIC', label: '已公开' },
                 ]}
               />
               {pagination && problems.isSuccess && !problems.isPlaceholderData ? (

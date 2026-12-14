@@ -11,6 +11,7 @@ import type {
   ProblemDetail,
   ProblemStatus,
   ProblemSummary,
+  ProblemVisibility,
   PublishCheck,
   ReplaceProblemLanguagesRequest,
   TestData,
@@ -204,8 +205,12 @@ export const problemKeys = {
   limits: (id: string) => [...problemKeys.admin, id, 'limits'] as const,
   detail: (slug: string) => [...problemKeys.all, 'detail', slug] as const,
   admin: ['admin-problems'] as const,
-  adminList: (q: string, status: ProblemStatus | 'ALL', page: number) =>
-    [...problemKeys.admin, 'list', q, status, page] as const,
+  adminList: (
+    q: string,
+    status: ProblemStatus | 'ALL',
+    page: number,
+    visibility?: ProblemVisibility,
+  ) => [...problemKeys.admin, 'list', q, status, page, visibility] as const,
   adminProblem: (id: string) => [...problemKeys.admin, id] as const,
   testData: (problemId: string) => [...problemKeys.admin, problemId, 'test-data'] as const,
   publishCheck: (problemId: string) => [...problemKeys.admin, problemId, 'publish-check'] as const,
@@ -247,10 +252,11 @@ export async function listAdminProblems(
   status: ProblemStatus | 'ALL',
   page: number,
   signal?: AbortSignal,
+  visibility?: ProblemVisibility,
 ) {
   const apiStatus = status === 'ALL' ? undefined : status;
   const response = await requestJson(
-    `/api/admin/problems?${query({ q, status: apiStatus, page, size: 20 })}`,
+    `/api/admin/problems?${query({ q, status: apiStatus, visibility, page, size: 20 })}`,
     z.object({ items: z.array(adminSummarySchema) }).loose(),
     { ...(signal === undefined ? {} : { signal }) },
   );

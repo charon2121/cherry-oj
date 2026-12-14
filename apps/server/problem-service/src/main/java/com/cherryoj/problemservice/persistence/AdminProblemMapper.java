@@ -1,6 +1,7 @@
 package com.cherryoj.problemservice.persistence;
 
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
+import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
@@ -13,11 +14,13 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface AdminProblemMapper {
 
-    long countProblems(@Param("q") String q, @Param("status") ProblemStatus status);
+    long countProblems(
+            @Param("q") String q, @Param("status") ProblemStatus status, @Param("visibility") Visibility visibility);
 
     List<ProblemRow> listProblems(
             @Param("q") String q,
             @Param("status") ProblemStatus status,
+            @Param("visibility") Visibility visibility,
             @Param("offset") long offset,
             @Param("limit") int limit);
 

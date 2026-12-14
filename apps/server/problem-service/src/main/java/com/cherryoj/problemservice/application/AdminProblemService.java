@@ -62,25 +62,26 @@ public class AdminProblemService {
     }
 
     @Transactional(readOnly = true)
-    public ProblemPage list(String q, ProblemStatus status, int page, int size) {
+    public ProblemPage list(String q, ProblemStatus status, Visibility visibility, int page, int size) {
         if (page < 1 || size < 1 || size > 100) {
             throw validation("分页参数无效。");
         }
         String query = normalizeSearch(q);
-        long total = mapper.countProblems(query, status);
-        List<ProblemSummary> items = mapper.listProblems(query, status, (long) (page - 1) * size, size).stream()
-                .map(row -> new ProblemSummary(
-                        row.id(),
-                        row.slug(),
-                        row.title(),
-                        row.visibility(),
-                        row.status(),
-                        row.difficulty(),
-                        row.testDataLocation() != null,
-                        row.updatedAt(),
-                        row.publishedAt(),
-                        row.rowVersion()))
-                .toList();
+        long total = mapper.countProblems(query, status, visibility);
+        List<ProblemSummary> items =
+                mapper.listProblems(query, status, visibility, (long) (page - 1) * size, size).stream()
+                        .map(row -> new ProblemSummary(
+                                row.id(),
+                                row.slug(),
+                                row.title(),
+                                row.visibility(),
+                                row.status(),
+                                row.difficulty(),
+                                row.testDataLocation() != null,
+                                row.updatedAt(),
+                                row.publishedAt(),
+                                row.rowVersion()))
+                        .toList();
         return new ProblemPage(items, page, size, total, total == 0 ? 0 : (int) ((total + size - 1) / size));
     }
 

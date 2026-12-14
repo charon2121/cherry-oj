@@ -794,6 +794,14 @@
             }
           },
           {
+            "name": "visibility",
+            "in": "query",
+            "description": "省略时包含全部可见性。与 q、status 同时筛选后分页。",
+            "schema": {
+              "$ref": "#/components/schemas/ProblemVisibility"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "schema": {

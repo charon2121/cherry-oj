@@ -6,6 +6,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.RowVersionRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
+import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
@@ -54,9 +55,10 @@ public class AdminProblemController {
     AdminProblemDtos.ProblemPage list(
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) ProblemStatus status,
+            @RequestParam(required = false) Visibility visibility,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return problems.list(q, status, page, size);
+        return problems.list(q, status, visibility, page, size);
     }
 
     @PostMapping

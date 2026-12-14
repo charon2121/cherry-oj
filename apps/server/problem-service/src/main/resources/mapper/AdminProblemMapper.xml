@@ -65,6 +65,7 @@
                  OR title LIKE CONCAT('%', #{q}, '%') ESCAPE '\\')
             </if>
             <if test="status != null">AND status = #{status}</if>
+            <if test="visibility != null">AND visibility = #{visibility}</if>
         </where>
     </sql>
 

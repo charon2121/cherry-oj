@@ -64,11 +64,15 @@ public class AdminProblemsController {
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.AdminProblemListData>>> list(
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) @Pattern(regexp = "^(ACTIVE|ARCHIVED)$") String status,
+            @RequestParam(required = false) @Pattern(regexp = "^(PRIVATE|PUBLIC)$") String visibility,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             ServerWebExchange exchange) {
         String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.listAdmin(identity, q, status, page, size))
+        return admin(
+                        exchange,
+                        requestId,
+                        identity -> problemService.listAdmin(identity, q, status, visibility, page, size))
                 .map(result -> ResponseEntity.ok()
                         .cacheControl(CacheControl.noStore())
                         .body(ApiSuccess.of(

@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
+import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
@@ -71,6 +72,28 @@ class AdminProblemPersistenceIntegrationTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Test
+    void visibilityFiltersBothTotalAndRowsBeforePagination() {
+        ProblemFixtures.insertPublic(
+                jdbc, "filter-visible", "可见性组合", "EASY", "search", LocalDateTime.of(2026, 1, 1, 0, 0));
+        for (String slug : List.of("filter-first", "filter-second")) {
+            admin.create(new CreateProblemRequest(slug, "可见性组合", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        }
+        var page = admin.list("可见性组合", ProblemStatus.ACTIVE, Visibility.PRIVATE, 2, 1);
+        assertThat(page.totalElements()).isEqualTo(2);
+        assertThat(page.totalPages()).isEqualTo(2);
+        assertThat(page.items())
+                .singleElement()
+                .satisfies(item -> assertThat(item.visibility()).isEqualTo(Visibility.PRIVATE));
+        assertThat(admin.list("可见性组合", null, Visibility.PUBLIC, 1, 20).items())
+                .extracting(item -> item.slug())
+                .containsExactly("filter-visible");
+        assertThat(admin.list("可见性组合", ProblemStatus.ARCHIVED, Visibility.PRIVATE, 1, 20)
+                        .totalElements())
+                .isZero();
+        assertThat(admin.list("可见性组合", null, null, 1, 20).totalElements()).isEqualTo(3);
+    }
 
     @Test
     void searchMatchesUnicodeTitlesAndLiteralWildcardsAndKeepsSlugCaseSensitivity() {
@@ -284,7 +307,7 @@ class AdminProblemPersistenceIntegrationTests {
         String slug = "live-" + UUID.randomUUID().toString().substring(0, 8);
         ProblemFixtures.insertPublic(jdbc, slug, "Live problem", "EASY", "live", LocalDateTime.now(ZoneOffset.UTC));
         var before = admin.getProblem(
-                admin.list(slug, null, 1, 10).items().getFirst().id());
+                admin.list(slug, null, null, 1, 10).items().getFirst().id());
         assertThat(publicProblems.detail(slug).statementMarkdown()).isEqualTo("statement");
 
         var edited = admin.update(
@@ -387,7 +410,7 @@ class AdminProblemPersistenceIntegrationTests {
         ProblemFixtures.insertPublic(
                 jdbc, slug, "Published fixture", "MEDIUM", "fixture", LocalDateTime.now(ZoneOffset.UTC));
         var before = admin.getProblem(
-                admin.list(slug, null, 1, 10).items().getFirst().id());
+                admin.list(slug, null, null, 1, 10).items().getFirst().id());
         assertThat(publicProblems.detail(slug).title()).isEqualTo("Published fixture");
 
         var archived = admin.archive(before.id(), before.rowVersion(), ACTOR);
@@ -433,7 +456,7 @@ class AdminProblemPersistenceIntegrationTests {
         String slug = "never-delete-" + UUID.randomUUID().toString().substring(0, 8);
         ProblemFixtures.insertPublic(jdbc, slug, "Published", "EASY", "x", LocalDateTime.now(ZoneOffset.UTC));
         var published = admin.getProblem(
-                admin.list(slug, null, 1, 10).items().getFirst().id());
+                admin.list(slug, null, null, 1, 10).items().getFirst().id());
         assertThatThrownBy(() -> admin.delete(published.id(), published.rowVersion()))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
@@ -443,7 +466,7 @@ class AdminProblemPersistenceIntegrationTests {
     }
 
     private void assertSearchMatches(String query, String... expectedIds) {
-        var adminPage = admin.list(query, null, 1, 10);
+        var adminPage = admin.list(query, null, null, 1, 10);
         assertThat(adminPage.totalElements()).as("Admin count for %s", query).isEqualTo(expectedIds.length);
         assertThat(adminPage.items())
                 .extracting(problem -> problem.id())

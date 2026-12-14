@@ -180,13 +180,15 @@ final class ProblemServiceClient {
                 ProblemDtos.ProblemLanguageLimitsList.class);
     }
 
-    Mono<ProblemDtos.AdminProblemPage> listAdmin(ActingUser identity, String q, String status, int page, int size) {
+    Mono<ProblemDtos.AdminProblemPage> listAdmin(
+            ActingUser identity, String q, String status, String visibility, int page, int size) {
         return json(
                 requests.authenticated(
                         client.get().uri(builder -> {
                             builder.path("/internal/admin/problems");
                             query(builder, "q", q);
                             query(builder, "status", status);
+                            query(builder, "visibility", visibility);
                             return builder.queryParam("page", page)
                                     .queryParam("size", size)
                                     .build();
