@@ -624,6 +624,7 @@ test('edits paired files atomically and preserves the draft when the server has 
   const confirm = page.getByRole('dialog', { name: '保存公开题目的测试数据' });
   await expect(confirm).toBeVisible();
   expect(writes).toHaveLength(0);
+  await expect(confirm).toContainText('保存后共 2 组');
   await confirm.getByRole('button', { name: '确认保存' }).click();
   await expect(dialog.getByText(/已保存 2 组测试数据/)).toBeVisible();
   expect(writes[0]).toEqual({

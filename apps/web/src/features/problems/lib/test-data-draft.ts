@@ -61,6 +61,22 @@ export function isTestDataDraftDirty(draft: TestDataDraft): boolean {
   );
 }
 
+export function describeTestDataChanges({ testcases, baseCaseCount }: TestDataDraft) {
+  const added = testcases.filter(({ source }) => !source).length;
+  const removed = baseCaseCount + added - testcases.length;
+  const changed = testcases.filter(
+    ({ source, name, input, output }) => source && (source.name !== name || input || output),
+  ).length;
+  return [
+    added && `新增 ${added} 组`,
+    changed && `修改 ${changed} 组`,
+    removed && `删除 ${removed} 组`,
+    `保存后共 ${testcases.length} 组`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function testDataEditRequest(draft: TestDataDraft): EditTestDataRequest {
   return {
     baseDigest: draft.baseDigest,

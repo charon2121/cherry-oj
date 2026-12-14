@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import {
   createTestDataDraft,
   decodeTestDataText,
+  describeTestDataChanges,
   emptyTestDataFile,
   encodeTestDataText,
   isTestDataDraftDirty,
@@ -50,6 +51,9 @@ test('keeps paired files in manifest order, including dotted names and untouched
     ],
   };
   expect(isTestDataDraftDirty(changed)).toBe(true);
+  expect(describeTestDataChanges(changed)).toBe(
+    '新增 1 组 · 修改 1 组 · 删除 1 组 · 保存后共 2 组',
+  );
   expect(testDataEditRequest(changed)).toEqual({
     baseDigest: digest,
     testcases: [

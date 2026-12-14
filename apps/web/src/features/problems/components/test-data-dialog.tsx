@@ -24,6 +24,7 @@ import { modKey } from '@/lib/use-mod-enter';
 import { editTestData, TEST_DATA_EDIT_FILE_MAX_BYTES } from '../api/test-data-files-api';
 import {
   createTestDataDraft,
+  describeTestDataChanges,
   type DraftTestcase,
   fileExtensions,
   isTestDataDraftDirty,
@@ -87,6 +88,7 @@ export function TestDataDialog({
   const testcases = current?.testcases ?? emptyCases;
   const selected = testcases.find((item) => item.key === selectedKey) ?? testcases[0];
   const dirty = draft !== undefined;
+  const scope = draft && describeTestDataChanges(draft);
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
@@ -226,6 +228,8 @@ export function TestDataDialog({
         className="bg-panel flex h-[calc(100svh-1.5rem)] max-w-[88rem] flex-col gap-0 overflow-hidden p-0 sm:h-[min(92svh,58rem,calc(100svh-3rem))] sm:p-0"
         onKeyDown={(event) => {
           if (
+            event.defaultPrevented ||
+            event.shiftKey ||
             view !== 'files' ||
             event.nativeEvent.isComposing ||
             event.altKey ||
@@ -235,7 +239,7 @@ export function TestDataDialog({
             return;
           event.preventDefault();
           event.stopPropagation();
-          if (!confirmation && !nameAction) requestSave();
+          if (!event.repeat && !confirmation && !nameAction) requestSave();
         }}
       >
         <DialogHeader className="border-border-soft flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-5 sm:py-3">
@@ -384,11 +388,7 @@ export function TestDataDialog({
                     ) : null}
                     {blockedReason ??
                       status ??
-                      (dirty
-                        ? testcases.length
-                          ? '有未保存的修改'
-                          : '至少保留一组测试点才能保存'
-                        : '')}
+                      (dirty ? (testcases.length ? scope : '至少保留一组测试点才能保存') : '')}
                   </Text>
                 )}
               </div>
@@ -468,7 +468,9 @@ export function TestDataDialog({
         }}
         title={confirmation === 'public-save' ? '保存公开题目的测试数据' : '放弃测试数据修改'}
         description={
-          confirmation === 'public-save' ? publicTestDataImpact : '当前未保存的文件修改将丢失。'
+          confirmation === 'public-save'
+            ? `${scope ?? ''}。${publicTestDataImpact}`
+            : '当前未保存的文件修改将丢失。'
         }
         confirmLabel={confirmation === 'public-save' ? '确认保存' : '放弃修改'}
         onConfirm={async () => {
