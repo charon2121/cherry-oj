@@ -106,7 +106,12 @@ function RichMarkdownEditor({
       editor={editor}
       data-slot="rich-markdown-editor"
       data-disabled={disabled ? '' : undefined}
-      className={cn('min-w-0', className)}
+      className={cn(
+        'min-w-0',
+        !disabled &&
+          'rounded-field hover:bg-surface-hover focus-within:outline-ring focus-within:outline-1',
+        className,
+      )}
     />
   );
 }

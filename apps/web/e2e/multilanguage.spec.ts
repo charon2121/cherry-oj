@@ -365,6 +365,13 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   ).toBeVisible();
   await page.getByRole('button', { name: '公开题目', exact: true }).click();
   await expect.poll(() => state.problem.visibility).toBe('PUBLIC');
+  await expect(
+    page.getByRole('status').filter({ hasText: `已公开 · ${state.problem.title}` }),
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: '查看学生端' })).toHaveAttribute(
+    'href',
+    '/problems/multi-sum',
+  );
   await expect(page.getByRole('dialog')).toBeHidden();
   await choose(page, '编辑语言', 'C');
   const updatedStarter = c.starterCode + '\n// published edit';
@@ -373,7 +380,9 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await page
     .getByRole('textbox', { name: '题目标题', exact: true })
     .fill('同题多语言求和 · 已编辑');
-  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole('button', { name: '保存题面和语言并生效', exact: true }),
+  ).toBeEnabled();
   await starterEditor.press('Control+s');
   await expect.poll(() => state.problem.title).toBe('同题多语言求和 · 已编辑');
   await expect
@@ -397,6 +406,33 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
   await expect(page.getByRole('button', { name: '保存语言', exact: true })).toBeVisible();
   await page.screenshot({ path: '/tmp/cherry-multilang-admin-320-forced.png' });
+});
+
+test('a narrow published workbench distinguishes pending languages and saves the two edits together', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = {
+    ...state.problem,
+    visibility: 'PUBLIC',
+    publishedAt: time,
+    allowedLanguages: [cpp, c],
+  };
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`/admin/problems/${problemId}`);
+  await page.getByRole('textbox', { name: '题目标题', exact: true }).fill('求和修订');
+  await choose(page, '添加语言', 'Java 21');
+  const pending = page.getByText('已保存 2 门 · 待新增 1 门');
+  await expect(pending).toBeVisible();
+  await expect(page.getByText(/请用顶栏「保存题面和语言并生效」/)).toBeVisible();
+  expect(state.problem.allowedLanguages).toHaveLength(2);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: '保存题面和语言并生效', exact: true }).click();
+  await expect(pending).toBeHidden();
+  expect(state.problem.title).toBe('求和修订');
+  expect(state.problem.allowedLanguages.map((item) => item.id)).toEqual(['cpp', 'c', 'java']);
 });
 
 test('published workbench reports partial saves and retries just the language draft', async ({
@@ -437,7 +473,7 @@ test('published workbench reports partial saves and retries just the language dr
   const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
   await page.getByRole('textbox', { name: '题目标题', exact: true }).fill(title);
   await editor.fill(starter);
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: '保存题面和语言并生效', exact: true }).click();
 
   const failure = page.getByRole('alert').filter({ hasText: '题面已保存并生效，语言配置保存失败' });
   await expect(failure).toBeVisible();
@@ -550,6 +586,8 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   await run.click();
   await expect(dialog.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
   await expect(reference).toHaveText('');
+  await reference.fill('new reference');
+  await expect(dialog.getByRole('status').filter({ hasText: '标定已生效' })).toHaveCount(0);
   expect(sent).toEqual(
     Array.from({ length: 2 }, () => ({
       languageId: 'c',

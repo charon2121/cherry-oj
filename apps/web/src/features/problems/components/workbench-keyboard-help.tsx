@@ -69,7 +69,7 @@ export function WorkbenchKeyboardHelp({ editable }: { editable: boolean }) {
   const shortcuts = [
     { label: '切换分区按钮', keys: ['←', '→'] },
     { label: '进入聚焦的分区', keys: ['Enter'] },
-    ...(editable ? [{ label: '保存当前题目的修改', keys: [saveShortcut] }] : []),
+    ...(editable ? [{ label: '保存当前题目的修改（弹窗内不生效）', keys: [saveShortcut] }] : []),
   ];
 
   return (

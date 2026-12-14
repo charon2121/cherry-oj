@@ -1,6 +1,6 @@
 import { Toolbar as KeyboardToolbar } from '@base-ui/react/toolbar';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Archive,
   Check,
@@ -65,6 +65,7 @@ import {
   getEffectivePublishCheck,
   hasLocalLanguageIssue,
   type PublishContentField,
+  publishContentLabels,
 } from '../lib/publish-check-status';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemAuthoringDialog } from './problem-authoring-dialog';
@@ -195,6 +196,7 @@ function WorkbenchEditor({
   );
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
+  const [driverStatus, setDriverStatus] = useState<string>();
   const [hasPlanDraft, setHasPlanDraft] = useState(false);
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
   const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
@@ -230,6 +232,7 @@ function WorkbenchEditor({
   const {
     form,
     formValues,
+    previewDraft,
     saveLabel,
     title,
     titleMissing,
@@ -356,6 +359,7 @@ function WorkbenchEditor({
     ) ??
     problem.allowedLanguages.find(({ id }) => id === calibrationCandidates?.[0]?.languageId) ??
     calibration.language;
+  const targetKind = calibration.kindFor(calibrationTarget.id);
   const canCalibrate =
     !publication.checkError &&
     Boolean(check) &&
@@ -447,8 +451,10 @@ function WorkbenchEditor({
       label: '语言',
       id: languagesId,
       icon: Terminal,
-      done: !incompleteLanguages,
-      status: incompleteLanguages ? '待配置' : `${problem.allowedLanguages.length} 门`,
+      done: !incompleteLanguages && !driverStatus,
+      status:
+        driverStatus ??
+        (incompleteLanguages ? '缺语言配置' : `${problem.allowedLanguages.length} 门`),
     },
     {
       label: '判题准备',
@@ -615,8 +621,19 @@ function WorkbenchEditor({
             </KeyboardToolbar.Root>
           </nav>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            {isPublic && editable && (
+              <Link
+                to="/problems/$slug"
+                params={{ slug: problem.slug }}
+                target="_blank"
+                rel="noopener"
+                className="text-link rounded-field focus-visible:outline-ring inline-flex min-h-8 items-center px-1 text-xs underline-offset-4 hover:underline focus-visible:outline-1"
+              >
+                查看学生端
+              </Link>
+            )}
             <WorkbenchKeyboardHelp editable={editable} />
-            <ProblemStatementPreview problem={problem} variant="ghost" />
+            <ProblemStatementPreview problem={problem} draft={previewDraft} variant="ghost" />
             {!wide && publishControl}
           </div>
         </div>
@@ -817,6 +834,8 @@ function WorkbenchEditor({
               onSavingChange={setLanguageSaving}
               onSaveSettled={onLanguageSaveSettled}
               onCalibrate={openLanguageCalibration}
+              onDriverStatus={setDriverStatus}
+              onPrepareTestData={() => openPanel('test-data')}
               validatedCalibrations={calibration.validated}
             />
           </div>
@@ -834,7 +853,35 @@ function WorkbenchEditor({
             padding="sm"
             className="focus-visible:outline-ring row-start-1 scroll-mt-44 shadow-none focus-visible:outline-1 md:scroll-mt-32 lg:scroll-mt-20 lg:rounded-none lg:border-0 lg:border-b lg:bg-transparent"
           >
-            <Heading size="base">判题准备</Heading>
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <Heading size="base">判题准备</Heading>
+              {wide && showCheckCount && (
+                <span className="text-fg-meta text-xs tabular-nums">
+                  检查通过 {passedChecks} / {totalChecks}
+                </span>
+              )}
+            </div>
+            {isPublic && publication.justPublished && (
+              <p role="status" className="text-success truncate text-xs" title={problem.title}>
+                已公开 · {problem.title}
+              </p>
+            )}
+            {firstIncompleteSection && firstIncompleteSection !== preparationId && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-link w-fit max-w-full justify-start px-0 text-left text-xs whitespace-normal"
+                onClick={() => goToSection(firstIncompleteSection)}
+              >
+                下一步 ·{' '}
+                {firstIncompleteSection === titleId
+                  ? `填写${publishContentLabels[draftIssues.missingFields[0] ?? 'statementMarkdown']}`
+                  : firstIncompleteSection === samplesId
+                    ? '完善样例'
+                    : '补全语言配置'}
+                <ChevronRight aria-hidden="true" />
+              </Button>
+            )}
             <section
               aria-label="隐藏测试数据"
               className="border-border-soft grid gap-2.5 border-t pt-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-y-1"
@@ -908,7 +955,15 @@ function WorkbenchEditor({
                           ? '已标定'
                           : publication.checkError
                             ? '状态未确认'
-                            : '待标定'}
+                            : !check
+                              ? '检查中'
+                              : nodeUnavailable && !canCalibrate
+                                ? '请检查判题节点'
+                                : incompleteLanguages
+                                  ? '请先配置语言'
+                                  : canCalibrate
+                                    ? `${calibrationTarget.displayName} 待标定`
+                                    : '等待公开检查'}
                   </Text>
                 </div>
               </div>
@@ -957,6 +1012,20 @@ function WorkbenchEditor({
                   ) : null}
                 </div>
               )}
+              {problem.testData &&
+                canCalibrate &&
+                !calibrationReady &&
+                !calibration.isRunning &&
+                problem.allowedLanguages.length > 1 &&
+                !calibration.limitsContext.loading && (
+                  <Text size="xs" tone="meta" className="lg:col-span-full">
+                    {calibrationTarget.displayName} ·{' '}
+                    {targetKind === 'BASE'
+                      ? '基础标定可供其他语言推导限制'
+                      : '覆盖标定只影响这门语言'}
+                    。标定语言可单独切换。
+                  </Text>
+                )}
             </section>
             {wide && <div className="border-border-soft border-t pt-3">{publishControl}</div>}
           </Card>
@@ -1100,6 +1169,7 @@ function WorkbenchEditor({
         onCalibrate={() => openPanel('calibration')}
       />
       <CalibrationDialog
+        problem={problem}
         open={panel === 'calibration'}
         onOpenChange={(open) => openPanel(open ? 'calibration' : undefined)}
         hasTestData={Boolean(problem.testData)}
@@ -1159,6 +1229,7 @@ function WorkbenchEditor({
           // 先让对话框完成焦点归还，再把键盘焦点和视口移到编辑区。
           window.requestAnimationFrame(() => focusSection(target));
         }}
+        problem={problem}
         check={check}
         draftIssues={draftIssues}
         codeMode={problem.codeMode}
@@ -1167,7 +1238,7 @@ function WorkbenchEditor({
         checkFetching={publication.isRefreshingCheck}
         checkError={publication.checkError}
         onRecheck={publication.refreshCheck}
-        previewAction={<ProblemStatementPreview problem={problem} />}
+        previewAction={<ProblemStatementPreview problem={problem} draft={previewDraft} />}
         isPublic={isPublic}
         blockedReason={unsavedReason}
         acting={publication.isChangingVisibility}
@@ -1195,7 +1266,12 @@ function WorkbenchEditor({
         onConfirm={() => remove.mutateAsync().then(() => undefined)}
       />
 
-      <Dialog open={blocker.status === 'blocked'}>
+      <Dialog
+        open={blocker.status === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+      >
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>离开前确认未提交内容</DialogTitle>

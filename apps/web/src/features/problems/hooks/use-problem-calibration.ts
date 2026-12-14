@@ -76,18 +76,22 @@ export function useProblemCalibration(
     problem.allowedLanguages[0];
   if (!language) throw new Error('题目语言配置为空。');
   const languageId = language.id;
-  const currentLimit =
-    !problem.testData || effective.isError
+  function limitFor(id: string) {
+    return !problem.testData || effective.isError
       ? undefined
-      : effective.data?.find((item) => item.languageId === languageId);
+      : effective.data?.find((item) => item.languageId === id);
+  }
+  function kindFor(id: string) {
+    const limit = limitFor(id);
+    const needsOverride =
+      limit?.limitSource === 'DERIVED' ||
+      limit?.limitSource === 'OVERRIDE' ||
+      limit?.unavailableReason === 'NO_LIMIT_MODEL';
+    return kinds[id] ?? (needsOverride ? 'OVERRIDE' : 'BASE');
+  }
+  const currentLimit = limitFor(languageId);
   const effectiveLimits = fromEffective(currentLimit);
-  const inferredKind =
-    currentLimit?.limitSource === 'DERIVED' ||
-    currentLimit?.limitSource === 'OVERRIDE' ||
-    currentLimit?.unavailableReason === 'NO_LIMIT_MODEL'
-      ? 'OVERRIDE'
-      : 'BASE';
-  const kind = kinds[languageId] ?? inferredKind;
+  const kind = kindFor(languageId);
   const draftKey = `${languageId}:${kind}`;
   const draft = drafts[draftKey];
   const limits = draft ?? effectiveLimits ?? defaultLimits;
@@ -112,11 +116,15 @@ export function useProblemCalibration(
     loading: readingLimits,
     retry: effective.isError ? () => void effective.refetch() : undefined,
   };
-  const setLimits = (value: CalibrationLimits) =>
+  const setLimits = (value: CalibrationLimits) => {
+    if (!calibration.isPending) calibration.reset();
     setDrafts((previous) => ({ ...previous, [draftKey]: value }));
+  };
   const referenceSource = references[languageId] ?? '';
-  const setReferenceSource = (value: string) =>
+  const setReferenceSource = (value: string) => {
+    if (!calibration.isPending) calibration.reset();
     setReferences((previous) => ({ ...previous, [languageId]: value }));
+  };
   const hasReferenceSource = Object.values(references).some((value) => value.trim().length > 0);
 
   const calibration = useMutation({
@@ -187,6 +195,7 @@ export function useProblemCalibration(
   return {
     language,
     kind,
+    kindFor,
     limits,
     limitsContext,
     referenceSource,

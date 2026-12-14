@@ -1412,17 +1412,15 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await expect(prefixSection.getByText(/#include <bits\/stdc\+\+\.h>/)).toBeVisible();
   await expect(prefixSection.getByRole('button')).toHaveCount(0);
 
-  // 驱动代码为空时给出骨架；填入后自动保存，并提示改过的驱动代码需要重新标定。
+  // 驱动骨架仍需补全，没有测试数据时直接引导到准备数据。
   await driverSection.getByRole('button', { name: '填入骨架' }).click();
   await expect.poll(() => savedDriver).toContain('#include "solution.cpp"');
   await expect(driverSection.getByRole('button', { name: '填入骨架' })).toHaveCount(0);
-  await expect(driverSection.getByRole('status')).toHaveText('已修改，建议重新标定');
-
-  await driverSection.getByRole('button', { name: '重新标定' }).click();
-  await expect(page).toHaveURL(/panel=calibration/);
-  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
-  await expect(calibration.getByText('先准备测试数据。')).toBeVisible();
-  await calibration.getByRole('button', { name: '去准备测试数据' }).click();
+  await expect(driverSection.getByRole('status')).toContainText('仅填入驱动骨架');
+  await expect(driverSection.getByRole('button', { name: '重新标定' })).toHaveCount(0);
+  await driverSection.getByRole('textbox', { name: 'C++ 驱动代码' }).fill('int main() {return 0;}');
+  await expect.poll(() => savedDriver).toBe('int main() {return 0;}');
+  await driverSection.getByRole('button', { name: '准备测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
   await expect(page.getByRole('dialog', { name: '测试数据', exact: true })).toBeVisible();
 });

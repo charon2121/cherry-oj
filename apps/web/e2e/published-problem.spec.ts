@@ -222,31 +222,49 @@ test('a public problem is edited in place and the change is saved without any dr
   await expect(page.getByText(/^已保存/)).toBeVisible();
 });
 
-test('desktop section navigation follows a long statement when scrolling to its last editor and back', async ({
+test('calibration shortcuts never publish the background statement and preview compares without writing', async ({
   page,
 }) => {
   const state = {
-    problem: adminProblem({
-      statementMarkdown: Array.from({ length: 45 }, (_, index) => `第 ${index + 1} 段题面。`).join(
-        '\n\n',
-      ),
-    }),
+    problem: adminProblem(),
     requests: [] as { method: string; path: string; body: unknown }[],
   };
   await mockBackend(page, state);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/package/materials', (route) =>
+    success(route, {
+      rowVersion: 4,
+      references: [{ languageId: 'cpp', referenceSource: 'int main() {}' }],
+      authoring: null,
+      limitHints: [],
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`/admin/problems/${problemId}`);
-  const nav = page.getByRole('navigation', { name: '工作台分区' });
-  const statement = nav.getByRole('button', { name: '题面', exact: true });
-  const language = nav.getByRole('button', { name: '语言', exact: true });
-  await page.getByRole('textbox', { name: '题目标题' }).click();
-  await expect(statement).toHaveAttribute('aria-current', 'location');
-  await page.mouse.wheel(0, 10000);
-  await expect(page.getByRole('region', { name: '题目语言配置' })).toBeInViewport();
-  await expect(language).toHaveAttribute('aria-current', 'location');
-  await page.mouse.wheel(0, -10000);
-  await expect(page.getByRole('textbox', { name: '题目标题' })).toBeInViewport();
-  await expect(statement).toHaveAttribute('aria-current', 'location');
+  const title = page.getByLabel('题目标题');
+  await title.fill('未发布的标题');
+  await page.getByRole('button', { name: '重新标定', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '标定', exact: true });
+  await expect(dialog.getByRole('button', { name: '运行参考程序标定' })).toBeInViewport({
+    ratio: 1,
+  });
+  await dialog.getByRole('button', { name: '载入已保存标程' }).click();
+  const editor = dialog.getByRole('textbox', { name: 'C++ 参考程序编辑器' });
+  await expect(editor).toContainText('int main() {}');
+  await editor.press('Meta+s');
+  await editor.press('Control+s');
+  await expect(dialog.getByText('先保存题目修改。')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '预览本次修改' }).click();
+  const preview = page.getByRole('dialog', { name: '学生视角预览' });
+  await expect(preview.getByRole('heading', { name: '未发布的标题' })).toBeVisible();
+  await page.keyboard.press('Meta+s');
+  await preview.getByRole('tab', { name: '线上已保存' }).click();
+  await expect(preview.getByRole('heading', { name: '已公开题目' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  expect(state.requests).toEqual([]);
+  await title.press('Control+s');
+  await expect.poll(() => state.problem.title).toBe('未发布的标题');
+  expect(state.requests).toHaveLength(1);
 });
 
 test('unfinished build edits survive tool changes, block leaving and transfer only after explicit save', async ({
@@ -428,6 +446,58 @@ test('structured build uses protocol units and retains sources for retry after a
   expect(state.requests).toEqual([]);
 });
 
+test('the workbench focuses new and copied sample inputs and retains edited content', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem(),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.setViewportSize({ width: 640, height: 720 });
+  await page.goto(`/admin/problems/${problemId}`);
+  await page.getByRole('button', { name: '添加样例' }).press('Enter');
+  const added = page.getByRole('textbox', { name: '样例 2输入' });
+  await expect(added).toBeFocused();
+  await added.fill('new input');
+  await page.getByRole('button', { name: '将样例 2复制为新样例' }).press('Enter');
+  const copy = page.getByRole('textbox', { name: '样例 3输入' });
+  await expect(copy).toBeFocused();
+  await expect(copy).toContainText('new input');
+  await expect(added).toContainText('new input');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(1);
+  expect(state.requests).toHaveLength(0);
+});
+
+test('desktop section navigation follows a long statement when scrolling to its last editor and back', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({
+      statementMarkdown: Array.from({ length: 45 }, (_, index) => `第 ${index + 1} 段题面。`).join(
+        '\n\n',
+      ),
+    }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/admin/problems/${problemId}`);
+  const nav = page.getByRole('navigation', { name: '工作台分区' });
+  const statement = nav.getByRole('button', { name: '题面', exact: true });
+  const language = nav.getByRole('button', { name: '语言', exact: true });
+  await page.getByRole('textbox', { name: '题目标题' }).click();
+  await expect(statement).toHaveAttribute('aria-current', 'location');
+  await page.mouse.wheel(0, 10000);
+  await expect(page.getByRole('region', { name: '题目语言配置' })).toBeInViewport();
+  await expect(language).toHaveAttribute('aria-current', 'location');
+  await page.mouse.wheel(0, -10000);
+  await expect(page.getByRole('textbox', { name: '题目标题' })).toBeInViewport();
+  await expect(statement).toHaveAttribute('aria-current', 'location');
+});
+
 test('an author retries a failed check, calibrates an eligible language and reviews before publishing', async ({
   page,
 }) => {
@@ -509,6 +579,7 @@ test('an author retries a failed check, calibrates an eligible language and revi
   await expect(review).toBeHidden();
   await preparation.press('Enter');
   const calibrate = page.getByRole('button', { name: '标定 C++', exact: true });
+  await expect(page.getByText(/C\+\+ · 覆盖标定只影响这门语言/)).toBeVisible();
   await calibrate.press('Enter');
   const calibration = page.getByRole('dialog', { name: '标定', exact: true });
   await expect(calibration.getByRole('combobox', { name: '标定语言' })).toContainText('C++');
@@ -522,6 +593,7 @@ test('an author retries a failed check, calibrates an eligible language and revi
   stage = 'ready';
   await page.reload();
   await page.getByRole('button', { name: '可以公开', exact: true }).press('Enter');
+  await expect(review.getByText('2 组测试数据 · 可作答语言 C++')).toBeVisible();
   await expect(review.getByRole('button', { name: '公开题目', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   expect(state.requests).toHaveLength(0);
@@ -894,7 +966,7 @@ test('an archived problem is read-only', async ({ page }) => {
   );
 });
 
-test('previews the saved statement of a private problem from the workbench and publish check', async ({
+test('previews both the draft and saved statement of a private problem from the workbench and publish check', async ({
   page,
 }) => {
   const state = {
@@ -912,10 +984,12 @@ test('previews the saved statement of a private problem from the workbench and p
 
   const title = page.getByRole('textbox', { name: '题目标题' });
   await title.fill('');
-  const openPreview = page.getByRole('button', { name: '预览题面', exact: true });
+  const openPreview = page.getByRole('button', { name: '预览本次修改', exact: true });
   await openPreview.press('Enter');
   const preview = page.getByRole('dialog', { name: '学生视角预览' });
   await expect(preview.getByRole('heading', { name: '学生视角预览' })).toBeFocused();
+  await expect(preview.getByRole('heading', { name: '（未填写标题）' })).toBeVisible();
+  await preview.getByRole('tab', { name: '最近保存' }).click();
   await expect(preview.getByText(/最近一次保存/)).toBeVisible();
   await expect(preview.getByRole('heading', { name: '两数之和' })).toBeVisible();
   await expect(preview.locator('strong').getByText('两个整数')).toBeVisible();
@@ -930,8 +1004,13 @@ test('previews the saved statement of a private problem from the workbench and p
 
   await page.getByRole('button', { name: /^(公开检查 \d|公开前先保存)/ }).press('Enter');
   const checks = page.getByRole('dialog', { name: '检查与公开' });
-  const nestedPreview = checks.getByRole('button', { name: '预览题面' });
+  const nestedPreview = checks.getByRole('button', { name: '预览本次修改' });
   await nestedPreview.press('Enter');
+  await expect(preview.getByRole('tab', { name: '当前编辑' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await preview.getByRole('tab', { name: '最近保存' }).click();
   await expect(preview.getByRole('heading', { name: '两数之和' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(nestedPreview).toBeFocused();

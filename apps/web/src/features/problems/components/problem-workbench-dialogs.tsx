@@ -1,5 +1,5 @@
 import { ArrowLeft, CheckCircle2, ChevronRight, RotateCcw, XCircle } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ import type { AdminProblem, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
+import { getMaterials } from '../api/problem-package-api';
 import type { CalibrationLimits, CalibrationLimitsContext } from '../hooks/use-problem-calibration';
 import {
   getPublishCheckLanguage,
@@ -79,7 +80,56 @@ function LimitInput({
   );
 }
 
+// 按需读取并立即提取当前语言的标程。切换题目、语言、输入源码或关闭时取消读取。
+function LoadReference({
+  problem,
+  languageId,
+  onLoad,
+}: {
+  problem: AdminProblem;
+  languageId: string;
+  onLoad: (source: string) => void;
+}) {
+  const request = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => () => request.current?.abort(), []);
+  async function load() {
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    setError('');
+    try {
+      const material = await getMaterials(problem.id, controller.signal);
+      if (controller.signal.aborted) return;
+      const source = material.references.find(
+        (item) => item.languageId === languageId,
+      )?.referenceSource;
+      if (material.rowVersion !== problem.rowVersion) setError('题目已更新，请刷新后再载入。');
+      else if (source?.trim()) onLoad(source);
+      else setError('出题材料中没有这门语言的标程，可直接填写。');
+    } catch (error) {
+      if (!controller.signal.aborted) setError(apiErrorMessage(error, '标程读取失败，请重试。'));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+  return (
+    <>
+      <Button variant="secondary" size="sm" loading={loading} onClick={() => void load()}>
+        载入已保存标程
+      </Button>
+      {error && (
+        <span className="text-danger text-xs" role="alert">
+          {error}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function CalibrationDialog({
+  problem,
   open,
   onOpenChange,
   limits,
@@ -104,6 +154,7 @@ export function CalibrationDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  problem: AdminProblem;
   limits: CalibrationLimits;
   limitsContext: CalibrationLimitsContext;
   onLimitsChange: (limits: CalibrationLimits) => void;
@@ -130,9 +181,20 @@ export function CalibrationDialog({
   const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size={showForm ? 'lg' : 'md'}>
-        <DialogHeader>
-          <DialogTitle>标定</DialogTitle>
+      <DialogContent
+        size={showForm ? 'lg' : 'md'}
+        className={cn(
+          'flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:p-0',
+          showForm && 'max-w-5xl',
+        )}
+      >
+        <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-3 pr-14 sm:px-6 sm:pr-14">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+            <DialogTitle>标定</DialogTitle>
+            <span className="text-fg-muted min-w-0 truncate text-sm">
+              {problem.title} · {languageName}
+            </span>
+          </div>
           {onReturnToCheck ? (
             <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onReturnToCheck}>
               <ArrowLeft aria-hidden="true" />
@@ -140,109 +202,127 @@ export function CalibrationDialog({
             </Button>
           ) : null}
         </DialogHeader>
-        {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-        {!hasTestData ? (
-          <div className="grid justify-items-start gap-2">
-            <Text size="sm">先准备测试数据。</Text>
-            <Button variant={showForm ? 'secondary' : 'primary'} onClick={onOpenTestData}>
-              去准备测试数据
-            </Button>
-          </div>
-        ) : null}
-        {showForm ? (
-          <>
-            {configuration}
-            <section aria-label="标定用正确解法" className="grid min-w-0 gap-2">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h3 className="text-foreground font-heading text-sm">标定用正确解法</h3>
-                <span className="text-fg-meta text-xs">
-                  {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
-                </span>
+        <div className="grid min-h-0 gap-4 overflow-y-auto px-4 py-4 sm:px-6">
+          {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+          {!hasTestData ? (
+            <div className="grid justify-items-start gap-2">
+              <Text size="sm">先准备测试数据。</Text>
+              <Button variant={showForm ? 'secondary' : 'primary'} onClick={onOpenTestData}>
+                去准备测试数据
+              </Button>
+            </div>
+          ) : null}
+          {showForm ? (
+            <>
+              {configuration}
+              <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <section aria-label="标定用正确解法" className="grid min-w-0 gap-2">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <h3 className="text-foreground font-heading text-sm">标定用正确解法</h3>
+                    <span className="text-fg-meta text-xs">
+                      {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
+                    </span>
+                    {open && editable && !running && !referenceSource && (
+                      <LoadReference
+                        key={languageId + ':' + problem.rowVersion}
+                        problem={problem}
+                        languageId={languageId}
+                        onLoad={onReferenceSourceChange}
+                      />
+                    )}
+                  </div>
+                  <CodeBlockEditor
+                    key={languageId}
+                    mode="code"
+                    language={editorSyntax(languageId)}
+                    size="compact"
+                    value={referenceSource}
+                    readOnly={!editable || running}
+                    aria-label={`${languageName} ${referenceLabel}编辑器`}
+                    onChange={onReferenceSourceChange}
+                  />
+                </section>
+                <section
+                  aria-label="运行限制"
+                  className="border-border-soft grid min-w-0 gap-2 border-t pt-3"
+                >
+                  <h3 className="text-foreground font-heading text-sm">运行限制</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Text size="sm" role="status">
+                      {limitsContext.current}
+                    </Text>
+                    {limitsContext.retry ? (
+                      <Button type="button" size="sm" variant="ghost" onClick={limitsContext.retry}>
+                        重试读取当前限制
+                      </Button>
+                    ) : null}
+                  </div>
+                  {!limitsContext.loading ? (
+                    <Text size="sm" tone="meta">
+                      {limitsContext.origin}
+                    </Text>
+                  ) : null}
+                  <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+                    <LimitInput
+                      label="CPU 时间"
+                      unit="秒"
+                      value={limits.cpuSeconds}
+                      disabled={!canEditLimits}
+                      onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
+                    />
+                    <LimitInput
+                      label="内存"
+                      unit="MiB"
+                      value={limits.memoryMib}
+                      disabled={!canEditLimits}
+                      onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
+                    />
+                    <LimitInput
+                      label="墙钟时间"
+                      unit="秒"
+                      placeholder="可选"
+                      value={limits.clockSeconds}
+                      disabled={!canEditLimits}
+                      onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
+                    />
+                  </div>
+                  {hasTestData && editable ? (
+                    <Text size="sm" tone="muted">
+                      {limitsContext.impact}
+                    </Text>
+                  ) : null}
+                </section>
               </div>
-              <CodeBlockEditor
-                key={languageId}
-                mode="code"
-                language={editorSyntax(languageId)}
-                size="compact"
-                value={referenceSource}
-                readOnly={!editable || running}
-                aria-label={`${languageName} ${referenceLabel}编辑器`}
-                onChange={onReferenceSourceChange}
-              />
-            </section>
-            <section
-              aria-label="运行限制"
-              className="border-border-soft grid min-w-0 gap-2 border-t pt-3"
-            >
-              <h3 className="text-foreground font-heading text-sm">运行限制</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <Text size="sm" role="status">
-                  {limitsContext.current}
-                </Text>
-                {limitsContext.retry ? (
-                  <Button type="button" size="sm" variant="ghost" onClick={limitsContext.retry}>
-                    重试读取当前限制
-                  </Button>
-                ) : null}
-              </div>
-              {!limitsContext.loading ? (
-                <Text size="sm" tone="meta">
-                  {limitsContext.origin}
-                </Text>
-              ) : null}
-              <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
-                <LimitInput
-                  label="CPU 时间"
-                  unit="秒"
-                  value={limits.cpuSeconds}
-                  disabled={!canEditLimits}
-                  onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
-                />
-                <LimitInput
-                  label="内存"
-                  unit="MiB"
-                  value={limits.memoryMib}
-                  disabled={!canEditLimits}
-                  onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
-                />
-                <LimitInput
-                  label="墙钟时间"
-                  unit="秒"
-                  placeholder="可选"
-                  value={limits.clockSeconds}
-                  disabled={!canEditLimits}
-                  onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
-                />
-              </div>
-              {hasTestData && editable ? (
-                <Text size="sm" tone="muted">
-                  {limitsContext.impact}
-                </Text>
-              ) : null}
-            </section>
-          </>
-        ) : null}
-        {resultMessage ? (
-          <Text size="sm" role="status">
-            {resultMessage}
-          </Text>
-        ) : null}
-        {errorMessage ? (
-          <Text className="text-danger" size="sm" role="alert">
-            {errorMessage}
-          </Text>
-        ) : null}
-        {showForm ? (
-          <DialogFooter>
-            <Button
-              loading={running}
-              disabled={blockedReason !== undefined || !canEditLimits || !referenceSource.trim()}
-              onClick={onRun}
-            >
-              运行{referenceLabel}标定
-            </Button>
-          </DialogFooter>
-        ) : null}
+            </>
+          ) : null}
+        </div>
+        <div className="border-border-soft grid max-h-[40dvh] shrink-0 gap-2 overflow-y-auto border-t px-4 py-3 empty:hidden sm:px-6">
+          {resultMessage ? (
+            <Text size="sm" role="status">
+              {resultMessage}
+            </Text>
+          ) : null}
+          {errorMessage ? (
+            <Text className="text-danger" size="sm" role="alert">
+              {errorMessage}
+            </Text>
+          ) : null}
+          {showForm ? (
+            <DialogFooter className="items-center justify-between pt-0 sm:justify-between">
+              <Text size="xs" tone="meta">
+                {languageName} · {problem.testData?.testcaseCount ?? 0} 组测试数据 ·
+                标定源码仅供本次运行，不写入出题材料
+              </Text>
+              <Button
+                loading={running}
+                disabled={blockedReason !== undefined || !canEditLimits || !referenceSource.trim()}
+                onClick={onRun}
+              >
+                运行{referenceLabel}标定
+              </Button>
+            </DialogFooter>
+          ) : null}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -351,6 +431,7 @@ function PublishCheckGroup({
 }
 
 export function PublishDialog({
+  problem,
   open,
   onOpenChange,
   onCloseComplete,
@@ -373,6 +454,7 @@ export function PublishDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  problem: AdminProblem;
   onCloseComplete: () => void;
   check: WorkbenchPublishCheck | undefined;
   draftIssues: PublishDraftIssues;
@@ -424,6 +506,15 @@ export function PublishDialog({
       waits,
     };
   });
+  const readyNames =
+    checkError || checkPending
+      ? []
+      : (check?.languages ?? [])
+          .filter((item) => item.ready)
+          .map(
+            (item) =>
+              languages.find((lang) => lang.id === item.languageId)?.displayName ?? item.languageId,
+          );
   const waitingLanguages = languageRows.filter((row) => row.waits);
   const checkedLanguages = languageRows.filter((row) => !row.waits);
   const waitingLabels = groups.waiting
@@ -441,6 +532,16 @@ export function PublishDialog({
       <DialogContent size="md" className="flex flex-col gap-0 overflow-hidden p-0 sm:p-0">
         <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-4 pr-14 sm:px-6 sm:pr-14">
           <DialogTitle>{isPublic ? '公开设置' : '检查与公开'}</DialogTitle>
+          <div className="text-fg-2 min-w-0 text-sm">
+            <p className="line-clamp-2 wrap-anywhere" title={problem.title}>
+              {problem.title}
+            </p>
+            <p className="text-fg-meta font-mono text-xs wrap-anywhere">{problem.slug}</p>
+            <p className="text-fg-muted mt-1 text-xs wrap-anywhere">
+              {problem.testData?.testcaseCount ?? 0} 组测试数据
+              {readyNames.length > 0 && ` · 可作答语言 ${readyNames.join('、')}`}
+            </p>
+          </div>
           <DialogDescription>
             {isPublic
               ? '题目已公开。取消公开后变回私有，已有提交记录保留。'

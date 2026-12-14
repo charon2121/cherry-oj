@@ -11,7 +11,7 @@ import { codeModeLabels } from '../lib/code-mode';
 import { DifficultyBadge } from './difficulty-icon';
 import { SafeMarkdown } from './safe-markdown';
 
-type StatementContent = Pick<
+export type StatementContent = Pick<
   ProblemDetail,
   | 'title'
   | 'difficulty'

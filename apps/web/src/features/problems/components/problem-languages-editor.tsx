@@ -48,6 +48,8 @@ export function ProblemLanguagesEditor({
   onSavingChange,
   onSaveSettled,
   onCalibrate,
+  onPrepareTestData,
+  onDriverStatus,
   validatedCalibrations,
 }: {
   sectionId: string;
@@ -58,6 +60,8 @@ export function ProblemLanguagesEditor({
   onSavingChange: (saving: boolean) => void;
   onSaveSettled: (error: Error | null) => void;
   onCalibrate: (languageId: string) => void;
+  onPrepareTestData: () => void;
+  onDriverStatus: (status: string | undefined) => void;
   validatedCalibrations: Record<string, string>;
 }) {
   const client = useQueryClient();
@@ -75,6 +79,8 @@ export function ProblemLanguagesEditor({
   const [removing, setRemoving] = useState<string>();
   const [edited, setEdited] = useState<Record<string, string>>({});
   const dirty = JSON.stringify(drafts) !== JSON.stringify(saved);
+  const added = drafts.filter((item) => !saved.some((original) => original.id === item.id)).length;
+  const removed = saved.length + added - drafts.length;
   if (seen !== problem) {
     setSeen(problem);
     if (!dirty) {
@@ -104,6 +110,8 @@ export function ProblemLanguagesEditor({
         client.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) }),
         client.invalidateQueries({ queryKey: problemKeys.limits(problem.id) }),
         client.invalidateQueries({ queryKey: problemKeys.readyLanguages(problem.slug) }),
+        client.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) }),
+        client.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] }),
       ]);
     },
     onSettled: (_, error) => onSaveSettled(error),
@@ -151,6 +159,29 @@ export function ProblemLanguagesEditor({
     );
   }
 
+  const isSkeleton = Boolean(
+    current?.judgeTemplate && current.judgeTemplate.trim() === driverSkeleton(current.id)?.trim(),
+  );
+  const changedDriver =
+    current &&
+    Object.hasOwn(edited, current.id) &&
+    (validatedCalibrations[current.id] ?? '') === edited[current.id];
+  const limit = limits.data?.find((item) => item.languageId === current?.id);
+  const calibrated = Boolean(!limits.isError && limit?.limitSource);
+  const driverStatus =
+    problem.codeMode !== 'CORE'
+      ? undefined
+      : !current?.judgeTemplate?.trim()
+        ? '缺驱动'
+        : isSkeleton
+          ? '仅有骨架'
+          : prefix == null
+            ? '缺平台前缀'
+            : changedDriver
+              ? '驱动待验证'
+              : undefined;
+  const driverLabel = driverStatus && desktop ? `${displayName} ${driverStatus}` : driverStatus;
+  useEffect(() => onDriverStatus(driverLabel), [driverLabel, onDriverStatus]);
   const saveStatus = (
     <span className="text-fg-meta text-xs" role="status">
       {save.isPending ? (
@@ -246,7 +277,7 @@ export function ProblemLanguagesEditor({
               loading={save.isPending}
               onClick={() => save.mutate({ languages: drafts, rowVersion: problem.rowVersion })}
             >
-              保存语言
+              {problem.visibility === 'PUBLIC' && dirty ? '保存语言并生效' : '保存语言'}
             </Button>
           ) : null}
           {editable && !desktop ? (
@@ -262,9 +293,17 @@ export function ProblemLanguagesEditor({
           ) : null}
         </div>
       </div>
+      {added > 0 || removed > 0 ? (
+        <p className="text-fg-2 text-xs" role="status">
+          已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
+          {removed > 0 && ` · 待移除 ${removed} 门`}
+        </p>
+      ) : null}
       {blocked && dirty ? (
         <p className="text-fg-2 text-xs" role="status">
-          先保存题面修改，再保存语言配置。
+          {problem.visibility === 'PUBLIC'
+            ? '请用顶栏「保存题面和语言并生效」，按顺序提交两项修改。'
+            : '题面保存后将继续自动保存语言配置。'}
         </p>
       ) : null}
       {editable && !desktop && drafts.length === 1 ? (
@@ -311,20 +350,37 @@ export function ProblemLanguagesEditor({
                 aria-label={`${displayName} 驱动代码`}
                 onChange={(value) => change('judgeTemplate', value)}
               />
-              {Object.hasOwn(edited, current.id) &&
-              (validatedCalibrations[current.id] ?? '') === edited[current.id] ? (
-                <div className="flex flex-wrap items-center gap-2">
+              {editable && (driverStatus || !problem.testData || !calibrated) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span role="status" className="text-warning text-xs">
-                    已修改，建议重新标定
+                    {!current.judgeTemplate?.trim()
+                      ? `请填写 ${displayName} 驱动代码。`
+                      : isSkeleton
+                        ? '仅填入驱动骨架，请补全读入、调用和输出逻辑。'
+                        : prefix == null
+                          ? '请先配置平台前缀。'
+                          : !problem.testData
+                            ? '驱动已填写，准备测试数据后可标定。'
+                            : dirty
+                              ? '驱动尚未保存，保存后再标定。'
+                              : limits.isPending || limits.isError
+                                ? '等待确认当前运行限制。'
+                                : calibrated
+                                  ? '驱动已修改，现有限制仍生效，建议重新标定。'
+                                  : '驱动已填写，尚未标定。'}
                   </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => onCalibrate(current.id)}
-                  >
-                    重新标定
-                  </Button>
+                  {current.judgeTemplate?.trim() &&
+                    prefix != null &&
+                    !isSkeleton &&
+                    (!problem.testData ? (
+                      <Button size="sm" variant="secondary" onClick={onPrepareTestData}>
+                        准备测试数据
+                      </Button>
+                    ) : known && !dirty && limits.isSuccess ? (
+                      <Button size="sm" variant="secondary" onClick={() => onCalibrate(current.id)}>
+                        {calibrated ? '重新标定' : '开始标定'} {displayName}
+                      </Button>
+                    ) : null)}
                 </div>
               ) : null}
             </section>
