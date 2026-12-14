@@ -92,7 +92,7 @@
 | `difficulty`、`tags` | 难度为 `UNRATED`、`EASY`、`MEDIUM`、`HARD` 之一。标签为有序字符串数组，0–20 项，每项 1–32 字符、非空白、无首尾空格且唯一。 |
 | `codeMode`、`checkerType` | 模式为 `ACM` 或 `CORE`。v1 的比对器只支持 `DEFAULT`。遇到其他值须报告不兼容。 |
 | 五段 Markdown | `statementMarkdown`、`inputDescriptionMarkdown`、`outputDescriptionMarkdown` 为字符串，草稿允许空串。`constraintsMarkdown`、`hintMarkdown` 为字符串或 `null`。每段最多 16,777,215 字节。保留 Markdown 源文与链接地址。外链或相对地址指向的资源须另行迁移。 |
-| `samples` | 0–100 个有序样例。每项有整数 `ordinal`，从 1 连续且等于数组位置。`input`、`output` 为字符串，`explanationMarkdown` 为字符串或 `null`，三者各至多 1,048,576 字符。`intentionallyEmpty` 为布尔值，仅当输入和输出都恰好为 `""` 时可为 `true`。双空且为 `false` 是可以迁移的未确认草稿。 |
+| `samples` | 0–100 个有序样例。每项有整数 `ordinal`，从 1 连续且等于数组位置。`input`、`output` 为字符串，`explanationMarkdown` 为字符串或 `null`，三者各至多 1,048,576 字符。`intentionallyEmpty` 仅用于兼容 v1。新导出固定写 `false`。旧包仅当两侧都是 `""` 时允许为 `true`，导入时忽略此标记，保留样例原文。双空样例可以保存在私有题目中，公开前必须填写至少一侧或删除该组。 |
 | `languages` | 题目持有的语言材料数组，`id` 唯一。按数组顺序取 `allowed: true` 的项目即配置的作答语言，须有 1–32 门。`allowed: false` 用于题目仍持有材料、但未向学生开放的语言。 |
 | `limitHints` | 显式标定限额的建议数组，没有已保存的建议时写 `[]`。定义见下。 |
 

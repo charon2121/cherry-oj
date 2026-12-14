@@ -127,9 +127,7 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of("入门", "数学"),
-                List.of(
-                        new SampleInput(1, "1 2\n", "3\n", null, false),
-                        new SampleInput(2, "4 5\n", "9\n", "解释", false)),
+                List.of(new SampleInput(1, "1 2\n", "3\n", null), new SampleInput(2, "4 5\n", "9\n", "解释")),
                 "int main() {}",
                 null,
                 0);
@@ -156,7 +154,7 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of(),
-                List.of(new SampleInput(2, "x", "y", null, false)),
+                List.of(new SampleInput(2, "x", "y", null)),
                 "",
                 null,
                 1);
@@ -288,7 +286,7 @@ class AdminProblemPersistenceIntegrationTests {
                 null,
                 Difficulty.EASY,
                 List.of(),
-                List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
+                List.of(new SampleInput(1, "1 2\n", "3\n", null)),
                 "class Solution {};",
                 judgeTemplate,
                 rowVersion);
@@ -322,7 +320,7 @@ class AdminProblemPersistenceIntegrationTests {
                         null,
                         Difficulty.HARD,
                         List.of("live"),
-                        List.of(new SampleInput(1, "1", "1", null, false)),
+                        List.of(new SampleInput(1, "1", "1", null)),
                         "int main() {}",
                         null,
                         before.rowVersion()),
@@ -344,7 +342,7 @@ class AdminProblemPersistenceIntegrationTests {
                                 null,
                                 Difficulty.HARD,
                                 List.of(),
-                                List.of(new SampleInput(1, "1", "1", null, false)),
+                                List.of(new SampleInput(1, "1", "1", null)),
                                 "",
                                 null,
                                 edited.rowVersion()),

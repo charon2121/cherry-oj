@@ -137,7 +137,7 @@ public class AdminProblemService {
             throw state("归档题目不可修改。");
         }
         List<String> tags = normalizeTags(request.tags());
-        validateSamples(request.samples());
+        validateSamples(request.samples(), current.visibility() == Visibility.PUBLIC);
         validateJudgeTemplate(current.codeMode(), request.judgeTemplate());
         // 公开题目的修改立即生效，所以不能把它改成用户看不懂的样子；要大改请先转为私有。
         if (current.visibility() == Visibility.PUBLIC
@@ -185,10 +185,7 @@ public class AdminProblemService {
                     sample.ordinal(),
                     sample.input(),
                     sample.output(),
-                    sample.explanationMarkdown(),
-                    Boolean.TRUE.equals(sample.intentionallyEmpty())
-                            && sample.input().isEmpty()
-                            && sample.output().isEmpty());
+                    sample.explanationMarkdown());
         }
         LanguageRow language = mapper.findLanguages(problemId).getFirst();
         boolean templateChanged =
@@ -320,8 +317,7 @@ public class AdminProblemService {
                         sample.ordinal(),
                         sample.inputText(),
                         sample.expectedOutputText(),
-                        sample.explanationMarkdown(),
-                        sample.intentionallyEmpty()))
+                        sample.explanationMarkdown()))
                 .toList();
         List<AdminProblemDtos.Language> languages = mapper.findLanguages(row.id()).stream()
                 .map((LanguageRow language) -> new AdminProblemDtos.Language(
@@ -395,10 +391,14 @@ public class AdminProblemService {
         }
     }
 
-    private static void validateSamples(List<AdminProblemDtos.SampleInput> samples) {
+    private static void validateSamples(List<AdminProblemDtos.SampleInput> samples, boolean published) {
         for (int index = 0; index < samples.size(); index++) {
-            if (samples.get(index).ordinal() != index + 1) {
+            var sample = samples.get(index);
+            if (sample.ordinal() != index + 1) {
                 throw validation("样例序号必须从 1 开始连续编号。");
+            }
+            if (published && sample.input().isEmpty() && sample.output().isEmpty()) {
+                throw validation("样例 " + sample.ordinal() + " 的输入和输出均为空，请填写至少一侧或删除该组。");
             }
         }
     }

@@ -53,8 +53,7 @@ public interface AdminProblemMapper {
             @Param("ordinal") int ordinal,
             @Param("inputText") String inputText,
             @Param("expectedOutputText") String expectedOutputText,
-            @Param("explanationMarkdown") String explanationMarkdown,
-            @Param("intentionallyEmpty") boolean intentionallyEmpty);
+            @Param("explanationMarkdown") String explanationMarkdown);
 
     int insertLanguage(
             @Param("problemId") String problemId,

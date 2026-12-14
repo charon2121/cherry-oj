@@ -250,12 +250,16 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
-    void publicationRequiresConfirmationOnlyForSamplesWithTwoExactlyEmptyStrings() throws Exception {
+    void publicationAndLiveEditsRequireContentEvenForLegacyEmptySamples() throws Exception {
         Fixture fixture = fixture("publish-samples");
-        var emptyInput = new SampleInput(1, "", "answer\n", null, false);
-        var whitespaceInput = new SampleInput(3, " \t\n", "\n ", null, true);
+        var emptyInput = new SampleInput(1, "", "answer\n", null);
+        var whitespaceInput = new SampleInput(3, " \t\n", "\n ", null);
         var draft = saveSamples(
-                fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null, false), whitespaceInput));
+                fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null), whitespaceInput));
+        jdbc.update(
+                "UPDATE problem_sample SET intentionally_empty = TRUE WHERE problem_id = UUID_TO_BIN(?) AND ordinal = 2",
+                fixture.problemId());
+        assertThat(admin.getProblem(fixture.problemId()).samples()).isEqualTo(draft.samples());
 
         var check = publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null);
         assertThat(check.ready()).isFalse();
@@ -274,13 +278,13 @@ class ProblemPublicationIntegrationTests {
                 });
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
 
-        saveSamples(fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null, true), whitespaceInput));
-        var confirmed = admin.getProblem(fixture.problemId());
-        assertThat(confirmed.samples())
+        saveSamples(fixture.problemId(), List.of(emptyInput, new SampleInput(2, "7", "", null), whitespaceInput));
+        var corrected = admin.getProblem(fixture.problemId());
+        assertThat(corrected.samples())
                 .containsExactly(
-                        new AdminProblemDtos.AdminProblemSample(1, "", "answer\n", null, false),
-                        new AdminProblemDtos.AdminProblemSample(2, "", "", null, true),
-                        new AdminProblemDtos.AdminProblemSample(3, " \t\n", "\n ", null, false));
+                        new AdminProblemDtos.AdminProblemSample(1, "", "answer\n", null),
+                        new AdminProblemDtos.AdminProblemSample(2, "7", "", null),
+                        new AdminProblemDtos.AdminProblemSample(3, " \t\n", "\n ", null));
         assertThat(JsonMapper.builder().build().writeValueAsString(admin.preview(fixture.problemId())))
                 .doesNotContain("intentionallyEmpty");
         assertThat(publication
@@ -288,9 +292,14 @@ class ProblemPublicationIntegrationTests {
                         .ready())
                 .isTrue();
         assertThat(publication
-                        .publish(fixture.problemId(), confirmed.rowVersion(), TestCallTokens.ADMIN, null, ACTOR)
+                        .publish(fixture.problemId(), corrected.rowVersion(), TestCallTokens.ADMIN, null, ACTOR)
                         .visibility())
                 .isEqualTo(Visibility.PUBLIC);
+        var live = admin.getProblem(fixture.problemId());
+        assertThatThrownBy(() -> saveSamples(fixture.problemId(), List.of(new SampleInput(1, "", "", null))))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("样例 1");
+        assertThat(admin.getProblem(fixture.problemId())).isEqualTo(live);
     }
 
     private AdminProblemDtos.Problem saveSamples(String problemId, List<SampleInput> samples) {
@@ -697,7 +706,7 @@ class ProblemPublicationIntegrationTests {
                         null,
                         Difficulty.EASY,
                         List.of(),
-                        List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
+                        List.of(new SampleInput(1, "1 2\n", "3\n", null)),
                         starterCode,
                         driver,
                         0),
@@ -742,7 +751,7 @@ class ProblemPublicationIntegrationTests {
                         null,
                         Difficulty.EASY,
                         List.of("math"),
-                        List.of(new SampleInput(1, "1 2\n", "3\n", null, false)),
+                        List.of(new SampleInput(1, "1 2\n", "3\n", null)),
                         "int main() {}",
                         null,
                         0),

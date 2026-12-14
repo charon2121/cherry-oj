@@ -87,7 +87,7 @@ Problem p-a-plus-b  （PUBLIC / ACTIVE）
   └─ test_data_location → <root>/.store/published/<problemId>-<uploadId>/
 ```
 
-管理员改了题目，改动立即生效；公开题目不能被改成空题面或没有样例。测试数据上传成功后整体替换，判题按领取时的地址
+管理员改了题目，改动立即生效；公开题目须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空。测试数据上传成功后整体替换，判题按领取时的地址
 读对应的完整目录，结果记录实际读取的数据指纹（`testDataDigest`）。
 标定绑定数据指纹：数据换了，旧标定过期，新提交被挡住，直到按新数据重新标定。
 
@@ -186,7 +186,7 @@ user_audit_event
 不变量：
 
 - PUBLIC Problem 必须有测试数据地址和 `publishedAt`（数据库约束）。
-- 公开题目的修改立即生效，但不能被改成空题面或没有样例。
+- 公开题目的修改立即生效，但必须保留完整题面和至少一个样例，每组样例的输入和输出不能同时为空字符串。
 - 归档后只读。
 
 ### 4.2 ProblemSample
@@ -199,7 +199,8 @@ user_audit_event
 | `inputText` | 是 | stdin 文本 |
 | `expectedOutputText` | 是 | 期望 stdout |
 | `explanationMarkdown` | 否 | 样例解释 |
-| `intentionallyEmpty` | 是 | 两段文本都为空字符串时的管理端留空确认，默认 false |
+
+私有草稿可暂存未填写的样例。历史列 `intentionally_empty` 不再参与读写和公开检查。
 
 `(problemId, ordinal)` 唯一。ACM 与 CORE 都使用文本 stdin/stdout。
 
@@ -901,7 +902,7 @@ contracts → Go contract/实现 → Java DTO/服务 → Gateway OpenAPI → web
 
 - [ ] 每个核心实体只有一个写入服务。
 - [ ] role 枚举严格使用 USER/ADMIN。
-- [ ] 公开题目的修改立即生效，但不能被改成空题面或没有样例；只有从未公开过的题目可以删除。
+- [ ] 公开题目的修改立即生效，须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空；只有从未公开过的题目可以删除。
 - [ ] ProblemJudgeSnapshot 只在题目公开且测试数据可读时返回，不含测试数据地址。
 - [ ] ExecutionProfile 同时验证在线节点、可读测试数据和对应当前数据指纹的有效标定。
 - [ ] 创建提交失败时不留下半条 Submission。

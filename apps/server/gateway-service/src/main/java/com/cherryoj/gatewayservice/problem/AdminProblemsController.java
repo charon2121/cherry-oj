@@ -357,10 +357,7 @@ public class AdminProblemsController {
             @Min(1) @Max(100) int ordinal,
             @NotNull @Size(max = 1_048_576) String input,
             @NotNull @Size(max = 1_048_576) String output,
-            @Size(max = 1_048_576) String explanationMarkdown,
-
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-            Boolean intentionallyEmpty) {}
+            @Size(max = 1_048_576) String explanationMarkdown) {}
 
     record CalibrateProblemRequest(
             @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")

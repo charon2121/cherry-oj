@@ -62,7 +62,6 @@ import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import { useWorkbenchSection } from '../hooks/use-workbench-section';
 import { codeModeLabels } from '../lib/code-mode';
 import {
-  getDraftPublishIssues,
   getEffectivePublishCheck,
   hasLocalLanguageIssue,
   type PublishContentField,
@@ -230,8 +229,11 @@ function WorkbenchEditor({
   const {
     form,
     formValues,
+    saveLabel,
     title,
     titleMissing,
+    draftIssues,
+    sampleBlockReason,
     editable,
     isPublic,
     autosave,
@@ -258,7 +260,6 @@ function WorkbenchEditor({
     calibration.hasReferenceSource,
     hasTestDataDraft || hasMaterialDraft,
   );
-  const draftIssues = getDraftPublishIssues(formValues);
   const check = getEffectivePublishCheck(publication.check, draftIssues);
   const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
   const totalChecks = check?.checks.length ?? 0;
@@ -278,7 +279,6 @@ function WorkbenchEditor({
         editorId: allocateSampleEditorId(),
         input: sample.input,
         output: sample.output,
-        intentionallyEmpty: false,
         explanationMarkdown: sample.explanationMarkdown ?? '',
       })),
     );
@@ -439,7 +439,7 @@ function WorkbenchEditor({
       status: !draftIssues.hasSamples
         ? '未添加'
         : incompleteSamples
-          ? '有空样例'
+          ? '待填写'
           : `${formValues.samples.length} 组`,
     },
     {
@@ -512,13 +512,15 @@ function WorkbenchEditor({
         {autosave || !editable ? null : (
           <Button
             size="sm"
-            disabled={!hasUnsavedEdits || titleMissing || isSaving}
+            title={sampleBlockReason ?? saveLabel}
+            aria-keyshortcuts="Meta+S Control+S"
+            disabled={!hasUnsavedEdits || titleMissing || !!sampleBlockReason || isSaving}
             loading={isSaving}
             onClick={() => void form.handleSubmit()}
           >
             <Save aria-hidden="true" />
             {/* 窄屏顶栏放不下文字（导航、品牌、保存、更多、主题、账号），只留图标；名字仍给读屏。 */}
-            <span className="max-sm:sr-only">保存</span>
+            <span className="max-sm:sr-only">{saveLabel}</span>
           </Button>
         )}
         <DropdownMenu>
@@ -645,9 +647,21 @@ function WorkbenchEditor({
                 className="lg:text-fg-muted lg:border-transparent lg:bg-transparent lg:shadow-none"
               />
             </div>
+            {sampleBlockReason && (
+              <p role="alert" className="text-warning mb-2 text-sm">
+                {sampleBlockReason}
+              </p>
+            )}
+            {editable && isPublic && hasUnsavedEdits && !sampleBlockReason && (
+              <p role="status" className="text-warning mb-2 text-xs sm:hidden">
+                顶栏操作 · {saveLabel}
+              </p>
+            )}
             <form.Field name="title">
               {(field) => (
                 <textarea
+                  aria-invalid={titleMissing}
+                  aria-describedby={titleMissing && editable ? `${titleId}-error` : undefined}
                   id={titleId}
                   aria-label="题目标题"
                   rows={1}
@@ -666,12 +680,12 @@ function WorkbenchEditor({
                       document.getElementById(statementId)?.focus();
                     }
                   }}
-                  className="text-foreground leading-heading font-heading tracking-heading placeholder:text-muted-foreground block field-sizing-content w-full resize-none scroll-mt-44 bg-transparent py-1 text-2xl outline-none sm:text-3xl md:scroll-mt-32 lg:scroll-mt-20"
+                  className="text-foreground leading-heading font-heading tracking-heading placeholder:text-muted-foreground rounded-field read-write:hover:bg-surface-hover read-write:focus-visible:outline-ring read-write:focus-visible:outline-1 block field-sizing-content w-full resize-none scroll-mt-44 bg-transparent py-1 text-2xl outline-none sm:text-3xl md:scroll-mt-32 lg:scroll-mt-20"
                 />
               )}
             </form.Field>
             {titleMissing && editable ? (
-              <Text className="text-danger mt-1" size="sm" role="alert">
+              <Text id={`${titleId}-error`} className="text-danger mt-1" size="sm" role="alert">
                 标题不能为空，填写之前修改不会保存。
               </Text>
             ) : null}
@@ -774,6 +788,9 @@ function WorkbenchEditor({
             </section>
 
             <EditorSection id={samplesId} title="样例" marker="随题面展示">
+              {sampleBlockReason && !draftIssues.hasSamples && (
+                <p className="text-warning text-sm">{sampleBlockReason}</p>
+              )}
               <form.Field name="samples">
                 {(field) => (
                   <ProblemSampleList

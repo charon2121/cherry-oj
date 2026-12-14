@@ -27,14 +27,7 @@ final class ProblemDtos {
 
     record ProblemSample(int ordinal, String input, String output, String explanationMarkdown) {}
 
-    record AdminProblemSample(
-            int ordinal,
-            String input,
-            String output,
-            String explanationMarkdown,
-
-            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-            Boolean intentionallyEmpty) {}
+    record AdminProblemSample(int ordinal, String input, String output, String explanationMarkdown) {}
 
     record ProblemSummary(
             String problemId,

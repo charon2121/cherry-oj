@@ -157,6 +157,39 @@ async function mockBackend(
   );
 }
 
+test('a public edit requires at least one side of each sample, including with keyboard save', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem(),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.goto(`/admin/problems/${problemId}`);
+  await page.getByRole('button', { name: '添加样例' }).click();
+  const save = page.getByRole('button', { name: '保存题面并生效', exact: true });
+  await expect(save).toBeDisabled();
+  await expect(
+    page.getByRole('alert').filter({ hasText: '样例 2 的输入和输出均为空' }),
+  ).toBeVisible();
+  await page.keyboard.press('Control+s');
+  const output = page.getByRole('textbox', { name: '样例 2输出', exact: true });
+  await output.click();
+  await page.keyboard.insertText('0');
+  await expect(save).toBeEnabled();
+  await page.keyboard.press('Control+s');
+  await expect
+    .poll(() => state.requests.filter(({ method }) => method === 'PATCH').map(({ body }) => body))
+    .toEqual([
+      expect.objectContaining({
+        samples: [
+          ...adminProblem().samples,
+          { ordinal: 2, input: '', output: '0', explanationMarkdown: null },
+        ],
+      }),
+    ]);
+});
+
 test('a public problem is edited in place and the change is saved without any draft step', async ({
   page,
 }) => {
@@ -175,7 +208,7 @@ test('a public problem is edited in place and the change is saved without any dr
   const title = page.getByLabel('题目标题');
   await expect(title).toBeEnabled();
   await title.fill('已公开题目（改了就是改了）');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: '保存题面并生效', exact: true }).click();
 
   await expect.poll(() => state.requests.find((item) => item.method === 'PATCH')).toBeTruthy();
   const patch = state.requests.find((item) => item.method === 'PATCH');

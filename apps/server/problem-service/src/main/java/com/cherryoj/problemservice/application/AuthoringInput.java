@@ -34,7 +34,6 @@ final class AuthoringInput {
 
     record Language(LanguageRow row, String prefix) {}
 
-    // 留空确认仅用于公开检查，保持自动出题快照的样例内容与指纹口径。
     record Sample(int ordinal, String inputText, String expectedOutputText, String explanationMarkdown) {}
 
     record Snapshot(

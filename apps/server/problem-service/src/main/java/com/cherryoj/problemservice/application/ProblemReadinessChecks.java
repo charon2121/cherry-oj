@@ -106,13 +106,12 @@ class ProblemReadinessChecks {
         for (int index = 0; index < samples.size(); index++) {
             if (samples.get(index).ordinal() != index + 1) return "样例编号必须从 1 开始连续。";
         }
-        String unconfirmed = samples.stream()
+        String emptySamples = samples.stream()
                 .filter(sample -> sample.inputText().isEmpty()
-                        && sample.expectedOutputText().isEmpty()
-                        && !sample.intentionallyEmpty())
+                        && sample.expectedOutputText().isEmpty())
                 .map(sample -> Integer.toString(sample.ordinal()))
                 .collect(Collectors.joining("、"));
-        return unconfirmed.isEmpty() ? null : "样例 " + unconfirmed + " 的输入和输出均为空，请填写或确认留空。";
+        return emptySamples.isEmpty() ? null : "样例 " + emptySamples + " 的输入和输出均为空，请填写至少一侧或删除该组。";
     }
 
     private static boolean nonBlank(String value) {

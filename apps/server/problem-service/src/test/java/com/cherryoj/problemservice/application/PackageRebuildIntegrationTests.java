@@ -116,6 +116,30 @@ class PackageRebuildIntegrationTests {
     ObjectMapper json;
 
     @Test
+    void legacyEmptySampleKeepsItsTextButNotItsConfirmation() throws Exception {
+        var original = admin.create(
+                new CreateProblemRequest("legacy-source", "Legacy", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        var envelope = packages.buildMaterials(original.id());
+        ((ObjectNode) envelope.get("problem"))
+                .putArray("samples")
+                .addObject()
+                .put("ordinal", 1)
+                .put("input", "")
+                .put("output", "")
+                .put("explanationMarkdown", "保留解释")
+                .put("intentionallyEmpty", true);
+        String id = packages.importPackage(
+                        new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "legacy-copy", key(), ACTOR)
+                .id();
+        var sample = packages.buildMaterials(id).at("/problem/samples/0");
+        assertThat(sample.path("input").textValue()).isEmpty();
+        assertThat(sample.path("output").textValue()).isEmpty();
+        assertThat(sample.path("explanationMarkdown").textValue()).isEqualTo("保留解释");
+        assertThat(sample.path("intentionallyEmpty").booleanValue()).isFalse();
+        assertThat(sample.has("intentionallyEmpty")).isTrue();
+    }
+
+    @Test
     void comparesACompletedBuildAppliesItsExactOrderAndRejectsConcurrentEdits() throws Exception {
         var original = admin.create(
                 new CreateProblemRequest("fixture-source", "Fixture", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);

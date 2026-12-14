@@ -210,8 +210,7 @@ public class ProblemPackageService {
                     sample.get("ordinal").asInt(),
                     text(sample, "input"),
                     text(sample, "output"),
-                    text(sample, "explanationMarkdown"),
-                    sample.get("intentionallyEmpty").asBoolean());
+                    text(sample, "explanationMarkdown"));
         }
         int order = 0;
         for (var lang : p.get("languages")) {

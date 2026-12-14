@@ -1025,7 +1025,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   );
 });
 
-test('publish checks locate only the missing sections and unconfirmed blank samples', async ({
+test('publish checks locate only the missing sections and samples missing both input and output', async ({
   page,
 }) => {
   const timestamp = '2026-12-02T01:00:00Z';
@@ -1086,7 +1086,7 @@ test('publish checks locate only the missing sections and unconfirmed blank samp
   await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
     const contentPassed = Boolean(problem.statementMarkdown && problem.inputDescriptionMarkdown);
     const samplesPassed = problem.samples.every(
-      (sample) => sample.input !== '' || sample.output !== '' || sample.intentionallyEmpty,
+      (sample) => sample.input !== '' || sample.output !== '',
     );
     return success(route, {
       ready: false,
@@ -1155,19 +1155,18 @@ test('publish checks locate only the missing sections and unconfirmed blank samp
   await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(0);
   await editSample.click();
   await expect(sampleInput).toBeFocused();
-  const confirmEmpty = firstSample.getByRole('checkbox', {
-    name: '确认样例 1 的输入和输出均为空',
-  });
-  await confirmEmpty.check();
+  await expect(firstSample.getByRole('checkbox')).toHaveCount(0);
+  await expect(firstSample.getByText('请填写输入或输出，或删除这组样例。')).toBeVisible();
+  await page.keyboard.insertText('7');
   await expect(openChecks).toHaveText(/2 \/ 6/);
   expect(problem.samples.map(({ input, output }) => [input, output])).toEqual([
-    ['', ''],
+    ['7', ''],
     ['', '0'],
     [' \n', ''],
   ]);
 
   await page.reload();
-  await expect(confirmEmpty).toBeChecked();
+  await expect(sampleInput).toContainText('7');
   const preparation = nav.getByRole('button', { name: '判题准备', exact: true });
   await expect(preparation).toHaveAttribute('aria-current', 'step');
   await preparation.press('Enter');

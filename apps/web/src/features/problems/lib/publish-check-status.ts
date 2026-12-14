@@ -26,7 +26,7 @@ export type WorkbenchPublishCheck = Omit<PublishCheck, 'checks'> & {
 
 export function getDraftPublishIssues(
   content: Record<PublishContentField, string> & {
-    samples: readonly { input: string; output: string; intentionallyEmpty?: boolean }[];
+    samples: readonly { input: string; output: string }[];
   },
 ): PublishDraftIssues {
   const fields: PublishContentField[] = [
@@ -38,10 +38,18 @@ export function getDraftPublishIssues(
   return {
     missingFields: fields.filter((field) => !content[field].trim()),
     emptySampleOrdinals: content.samples.flatMap((sample, index) =>
-      sample.input === '' && sample.output === '' && !sample.intentionallyEmpty ? [index + 1] : [],
+      sample.input === '' && sample.output === '' ? [index + 1] : [],
     ),
     hasSamples: content.samples.length > 0,
   };
+}
+
+export function getSampleIssueMessage(issues: PublishDraftIssues): string | undefined {
+  if (!issues.hasSamples) return '至少需要一组样例。';
+  if (issues.emptySampleOrdinals.length > 0) {
+    return `样例 ${issues.emptySampleOrdinals.join('、')} 的输入和输出均为空，请填写至少一侧或删除该组。`;
+  }
+  return undefined;
 }
 
 export function getEffectivePublishCheck(
@@ -55,12 +63,8 @@ export function getEffectivePublishCheck(
       return { ...item, passed: false, message: '题面有必填字段待填写。' };
     }
     if (item.code === 'SAMPLES') {
-      if (!draftIssues.hasSamples) {
-        return { ...item, passed: false, message: '至少需要一个样例。' };
-      }
-      if (draftIssues.emptySampleOrdinals.length > 0) {
-        return { ...item, passed: false, message: '这些样例的输入和输出均为空。' };
-      }
+      const message = getSampleIssueMessage(draftIssues);
+      if (message) return { ...item, passed: false, message };
     }
     return item;
   });

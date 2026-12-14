@@ -7,6 +7,7 @@ import type { AdminProblem, AdminProblemSample, ProblemDifficulty } from '@/gene
 import { ApiError } from '@/lib/api/api-client';
 
 import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
+import { getDraftPublishIssues, getSampleIssueMessage } from '../lib/publish-check-status';
 import type { ProblemLanguagesHandle } from './problem-languages-editor';
 import type { EditableProblemSample } from './problem-sample-list';
 
@@ -56,7 +57,6 @@ function toFormValues(
       editorId: sampleEditorId(index),
       input: sample.input,
       output: sample.output,
-      intentionallyEmpty: sample.intentionallyEmpty ?? false,
       explanationMarkdown: sample.explanationMarkdown ?? '',
     })),
     starterCode: language.starterCode,
@@ -69,9 +69,22 @@ function toProblemSamples(samples: EditableProblemSample[]): AdminProblemSample[
     ordinal: index + 1,
     input: sample.input,
     output: sample.output,
-    ...(sample.intentionallyEmpty ? { intentionallyEmpty: true } : {}),
     explanationMarkdown: sample.explanationMarkdown.trim() || null,
   }));
+}
+
+function statementFields(value: WorkbenchValues) {
+  return {
+    title: value.title.trim(),
+    statementMarkdown: value.statementMarkdown,
+    inputDescriptionMarkdown: value.inputDescriptionMarkdown,
+    outputDescriptionMarkdown: value.outputDescriptionMarkdown,
+    constraintsMarkdown: value.constraintsMarkdown.trim() || null,
+    hintMarkdown: value.hintMarkdown.trim() || null,
+    difficulty: value.difficulty,
+    tags: [...new Set(value.tags.map((tag) => tag.trim()).filter(Boolean))],
+    samples: toProblemSamples(value.samples),
+  };
 }
 
 function sameWorkbenchValues(left: WorkbenchValues, right: WorkbenchValues): boolean {
@@ -81,11 +94,10 @@ function sameWorkbenchValues(left: WorkbenchValues, right: WorkbenchValues): boo
 function workbenchContent(value: WorkbenchValues) {
   return {
     ...value,
-    samples: value.samples.map(({ input, output, explanationMarkdown, intentionallyEmpty }) => ({
+    samples: value.samples.map(({ input, output, explanationMarkdown }) => ({
       input,
       output,
       explanationMarkdown,
-      ...(intentionallyEmpty ? { intentionallyEmpty: true } : {}),
     })),
   };
 }
@@ -108,7 +120,7 @@ function isSaveConflict(error: unknown): boolean {
 export function useProblemWorkbenchSave(
   problem: AdminProblem,
   hasReferenceSource: boolean,
-  hasTestDataDraft: boolean,
+  hasToolDraft: boolean,
 ) {
   const queryClient = useQueryClient();
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
@@ -140,6 +152,7 @@ export function useProblemWorkbenchSave(
     onSubmit: async ({ value }) => {
       // 标题为空时不保存；提示就在标题下方，不打断输入。
       if (!value.title.trim() || languageSaving) return;
+      if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
       let rowVersion = problem.rowVersion;
       let statementSaved = languageSaveFailure?.statementSaved ?? false;
       if (isDirty) {
@@ -167,15 +180,7 @@ export function useProblemWorkbenchSave(
     mutationFn: ({ values: value }: SaveSubmission) =>
       updateProblem(problem.id, {
         slug: problem.slug,
-        title: value.title.trim(),
-        statementMarkdown: value.statementMarkdown,
-        inputDescriptionMarkdown: value.inputDescriptionMarkdown,
-        outputDescriptionMarkdown: value.outputDescriptionMarkdown,
-        constraintsMarkdown: value.constraintsMarkdown.trim() || null,
-        hintMarkdown: value.hintMarkdown.trim() || null,
-        difficulty: value.difficulty,
-        tags: [...new Set(value.tags.map((tag) => tag.trim()).filter(Boolean))],
-        samples: toProblemSamples(value.samples),
+        ...statementFields(value),
         starterCode: problem.allowedLanguages[0]?.starterCode ?? '',
         // 驱动代码省略表示不改；ACM 题目不能带它。
 
@@ -188,7 +193,7 @@ export function useProblemWorkbenchSave(
       setLastSavedAt(new Date());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: problemKeys.admin }),
-        queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) }),
+        queryClient.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) }),
       ]);
     },
   });
@@ -197,6 +202,8 @@ export function useProblemWorkbenchSave(
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
   const isDirty = !sameWorkbenchValues(formValues, savedValues);
   const titleMissing = !formValues.title.trim();
+  const draftIssues = getDraftPublishIssues(formValues);
+  const sampleBlockReason = isPublic && isDirty ? getSampleIssueMessage(draftIssues) : undefined;
 
   const markChanged = () => {
     if (!save.isPending) save.reset();
@@ -221,7 +228,7 @@ export function useProblemWorkbenchSave(
   ]);
 
   const hasUnsavedEdits = isDirty || languagesDirty;
-  const hasUnsavedContent = hasUnsavedEdits || hasReferenceSource || hasTestDataDraft;
+  const hasUnsavedContent = hasUnsavedEdits || hasReferenceSource || hasToolDraft;
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && hasUnsavedContent,
     enableBeforeUnload: hasUnsavedContent,
@@ -231,15 +238,28 @@ export function useProblemWorkbenchSave(
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
-        editable &&
-        hasUnsavedEdits &&
-        !isSubmitting &&
-        !languageSaving &&
-        (event.metaKey || event.ctrlKey) &&
-        event.key.toLowerCase() === 's' &&
-        !event.isComposing
-      ) {
-        event.preventDefault();
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== 's'
+      )
+        return;
+      event.preventDefault();
+      // 弹窗可能由 Portal 或放大后的编辑器承载，焦点切换时也不能保存背景题目。
+      if (
+        event.repeat ||
+        document.querySelector(
+          '[role="dialog"][data-open], [role="alertdialog"][data-open], dialog[open]',
+        ) ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+          ))
+      )
+        return;
+      if (editable && hasUnsavedEdits && !isSubmitting && !languageSaving) {
         void form.handleSubmit();
       }
     };
@@ -252,6 +272,7 @@ export function useProblemWorkbenchSave(
   if (!editable) unsavedReason = '题目已归档，不能再修改。';
   else if (hasUnsavedEdits) {
     if (titleMissing) unsavedReason = '填写标题后才能保存题目修改。';
+    else if (sampleBlockReason) unsavedReason = sampleBlockReason;
     else if (save.isError || languageSaveFailure)
       unsavedReason = '保存失败，请返回工作台处理后再继续。';
     else unsavedReason = autosave ? '正在保存修改，完成后即可继续。' : '先保存题目修改。';
@@ -275,8 +296,25 @@ export function useProblemWorkbenchSave(
   return {
     form,
     formValues,
+    previewDraft: isDirty
+      ? {
+          ...statementFields(formValues),
+          codeMode: problem.codeMode,
+          title: formValues.title.trim() || '（未填写标题）',
+        }
+      : undefined,
+    saveLabel:
+      isDirty && languagesDirty
+        ? '保存题面和语言并生效'
+        : languagesDirty
+          ? '保存语言并生效'
+          : isDirty
+            ? '保存题面并生效'
+            : '保存',
     title: formValues.title,
     titleMissing,
+    draftIssues,
+    sampleBlockReason,
     editable,
     isPublic,
     autosave,

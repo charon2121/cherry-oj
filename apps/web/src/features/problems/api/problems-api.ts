@@ -30,7 +30,6 @@ const sampleSchema = z
     explanationMarkdown: z.string().nullable(),
   })
   .strip();
-const adminSampleSchema = sampleSchema.extend({ intentionallyEmpty: z.boolean().default(false) });
 const languageSummarySchema = z.object({ id: z.string(), displayName: z.string() }).strip();
 const difficulty = z.enum(['UNRATED', 'EASY', 'MEDIUM', 'HARD']);
 const problemSummarySchema = z
@@ -108,7 +107,7 @@ const adminProblemSchema = z
     hintMarkdown: z.string().nullable(),
     difficulty,
     tags: z.array(z.string()),
-    samples: z.array(adminSampleSchema),
+    samples: z.array(sampleSchema),
     allowedLanguages: z
       .array(
         z

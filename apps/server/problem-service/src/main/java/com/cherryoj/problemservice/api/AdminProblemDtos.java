@@ -96,11 +96,9 @@ public final class AdminProblemDtos {
             @Min(1) @Max(100) int ordinal,
             @NotNull @Size(max = 1_048_576) String input,
             @NotNull @Size(max = 1_048_576) String output,
-            @Size(max = 1_048_576) String explanationMarkdown,
-            Boolean intentionallyEmpty) {}
+            @Size(max = 1_048_576) String explanationMarkdown) {}
 
-    public record AdminProblemSample(
-            int ordinal, String input, String output, String explanationMarkdown, boolean intentionallyEmpty) {}
+    public record AdminProblemSample(int ordinal, String input, String output, String explanationMarkdown) {}
 
     public record ProblemSummary(
             String id,

@@ -10,7 +10,6 @@ type ProblemSampleContent = {
   input: string;
   output: string;
   explanationMarkdown: string;
-  intentionallyEmpty: boolean;
 };
 
 export type EditableProblemSample = ProblemSampleContent & { editorId: number };
@@ -19,10 +18,7 @@ const emptySample: ProblemSampleContent = {
   input: '',
   output: '',
   explanationMarkdown: '',
-  intentionallyEmpty: false,
 };
-
-// 输入输出直接在代码块内录入；全空的样例可以在本组明确确认留空。
 
 export function ProblemSampleList({
   value,
@@ -39,14 +35,7 @@ export function ProblemSampleList({
 }) {
   const update = (editorId: number, next: Partial<ProblemSampleContent>) =>
     onChange((samples) =>
-      samples.map((sample) => {
-        if (sample.editorId !== editorId) return sample;
-        const updated = { ...sample, ...next };
-        if (updated.input !== sample.input || updated.output !== sample.output) {
-          updated.intentionallyEmpty = false;
-        }
-        return updated;
-      }),
+      samples.map((sample) => (sample.editorId === editorId ? { ...sample, ...next } : sample)),
     );
   const move = (editorId: number, offset: -1 | 1) =>
     onChange((samples) => {
@@ -60,18 +49,22 @@ export function ProblemSampleList({
       next[target] = current;
       return next;
     });
+  function focusInput(editorId: number) {
+    window.requestAnimationFrame(() => {
+      const block = document.getElementById(`${idPrefix}-${editorId}`);
+      block?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true });
+      block?.scrollIntoView({ block: 'center' });
+    });
+  }
   const duplicate = (sourceId: number) => {
     const editorId = allocateEditorId();
     onChange((samples) => {
       const index = samples.findIndex((sample) => sample.editorId === sourceId);
       const source = samples[index];
       if (!source) return samples;
-      return [
-        ...samples.slice(0, index + 1),
-        { ...source, editorId, intentionallyEmpty: false },
-        ...samples.slice(index + 1),
-      ];
+      return [...samples.slice(0, index + 1), { ...source, editorId }, ...samples.slice(index + 1)];
     });
+    focusInput(editorId);
   };
 
   return (
@@ -101,6 +94,7 @@ export function ProblemSampleList({
           onClick={() => {
             const sample = { ...emptySample, editorId: allocateEditorId() };
             onChange((samples) => [...samples, sample]);
+            focusInput(sample.editorId);
           }}
         >
           <Plus aria-hidden="true" />
@@ -194,18 +188,10 @@ function SampleBlock({
           onChange={(output) => onChange({ output })}
         />
       </div>
-      {sample.input === '' && sample.output === '' ? (
-        <label className="text-fg-2 flex min-h-8 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            aria-label={`确认${label} 的输入和输出均为空`}
-            checked={sample.intentionallyEmpty}
-            disabled={disabled}
-            className="accent-primary focus-visible:outline-ring rounded-field size-4 shrink-0 focus-visible:outline-1 focus-visible:outline-offset-2"
-            onChange={(event) => onChange({ intentionallyEmpty: event.currentTarget.checked })}
-          />
-          确认输入和输出均为空
-        </label>
+      {!disabled && sample.input === '' && sample.output === '' ? (
+        <p role="status" className="text-warning text-xs">
+          请填写输入或输出，或删除这组样例。
+        </p>
       ) : null}
       <RichMarkdownEditor
         aria-label={`${label}解释`}

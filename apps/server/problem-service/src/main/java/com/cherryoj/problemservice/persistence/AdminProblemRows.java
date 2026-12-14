@@ -31,12 +31,7 @@ public final class AdminProblemRows {
             LocalDateTime publishedAt,
             long rowVersion) {}
 
-    public record SampleRow(
-            int ordinal,
-            String inputText,
-            String expectedOutputText,
-            String explanationMarkdown,
-            boolean intentionallyEmpty) {}
+    public record SampleRow(int ordinal, String inputText, String expectedOutputText, String explanationMarkdown) {}
 
     /** judgeTemplate 是 CORE 的驱动代码，ACM 或尚未填写时为 null；judgeTemplateUpdatedAt 与它同时为 null。 */
     public record LanguageRow(
