@@ -249,6 +249,185 @@ test('desktop section navigation follows a long statement when scrolling to its 
   await expect(statement).toHaveAttribute('aria-current', 'location');
 });
 
+test('unfinished build edits survive tool changes, block leaving and transfer only after explicit save', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({ visibility: 'PRIVATE', publishedAt: null }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  await page.route('**/authoring/jobs', (route) => success(route, { items: [] }));
+  let material = {
+    rowVersion: 4,
+    references: [{ languageId: 'cpp', referenceSource: 'saved reference' }],
+    authoring: null,
+    limitHints: [],
+  };
+  const writes: unknown[] = [];
+  await page.route('**/package/materials', (route) => {
+    if (route.request().method() === 'PUT') {
+      material = route.request().postDataJSON() as typeof material;
+      writes.push(material);
+    }
+    return success(route, material);
+  });
+  await page.goto(`/admin/problems/${problemId}`);
+  const open = page.getByRole('button', { name: /^自动出题/ });
+  await open.click();
+  const tool = page.getByRole('dialog', { name: '自动出题' });
+  await tool.getByRole('tab', { name: '生成数据' }).click();
+  const generator = tool.getByRole('textbox', { name: '生成器', exact: true });
+  await tool.getByRole('button', { name: '生成并验题' }).click();
+  await expect(generator).toBeFocused();
+  await expect(tool.getByRole('alert')).toContainText('生成器');
+  await tool.getByRole('button', { name: '查看 5 项问题' }).click();
+  await tool.getByRole('button', { name: /输入校验器不能为空/ }).click();
+  await expect(tool.getByRole('textbox', { name: '输入校验器' })).toBeFocused();
+  await generator.fill('int main() {return 0;}');
+  await generator.press('Control+s');
+  await tool.getByRole('tab', { name: '语言与标程' }).click();
+  const cpu = tool.getByLabel('CPU 时间（秒）');
+  await cpu.fill('1.001');
+  await tool.getByRole('tab', { name: '高级 JSON' }).click();
+  const json = tool.getByRole('textbox', { name: '本次构建计划 JSON' });
+  await expect(json).toContainText('1001000000');
+  await expect(json).toContainText('return 0;');
+  await tool.getByRole('tab', { name: '工具程序' }).click();
+  await page.keyboard.press('Escape');
+  await expect(tool).toBeHidden();
+  const back = page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题目', exact: true });
+  await back.click();
+  const leave = page.getByRole('dialog', { name: '离开前确认未提交内容' });
+  await expect(leave).toContainText('本次构建计划');
+  await leave.getByRole('button', { name: '留在工作台' }).click();
+  await open.click();
+  await expect(generator).toContainText('return 0;');
+  await page.setViewportSize({ width: 320, height: 720 });
+  for (const name of ['工具程序', '测试点', '语言与标程', '高级 JSON']) {
+    await tool.getByRole('tab', { name, exact: true }).click();
+    const panel = tool.getByRole('tabpanel', { name: '生成数据 · 临时' });
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await tool.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(tool.getByRole('button', { name: '生成并验题' })).toBeInViewport({ ratio: 1 });
+  }
+  await tool.getByRole('button', { name: '转到出题材料' }).click();
+  await tool.getByRole('button', { name: '载入本次构建计划' }).click();
+  await expect(tool.getByText(/已载入本次计划/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await tool.getByRole('button', { name: '保存材料' }).click();
+  await expect(tool.getByText('出题材料已保存。')).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    references: [{ languageId: 'cpp', referenceSource: 'saved reference' }],
+    authoring: {
+      generatorSource: 'int main() {return 0;}',
+      oracleSource: null,
+      validatorSource: null,
+      languages: [{ languageId: 'cpp', limits: { cpuNs: 1001000000 }, wrongSolutions: [] }],
+    },
+  });
+  await expect(tool.getByRole('tab', { name: '生成数据', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(tool).toBeVisible();
+  await tool.getByRole('tab', { name: '出题材料' }).click();
+  await tool.getByRole('button', { name: '用已保存材料填写计划' }).click();
+  await expect(generator).toContainText('return 0;');
+  await tool.getByRole('tab', { name: '语言与标程' }).click();
+  await expect(cpu).toHaveValue('1.001');
+  await expect(tool.getByRole('textbox', { name: 'C++ 参考解法' })).toHaveText('saved reference');
+  expect(writes).toHaveLength(1);
+  expect(state.requests).toHaveLength(0);
+});
+
+test('structured build uses protocol units and retains sources for retry after a failed request', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({ visibility: 'PRIVATE', publishedAt: null }),
+    requests: [] as { method: string; path: string; body: unknown }[],
+  };
+  await mockBackend(page, state);
+  const builds: unknown[] = [];
+  const job = {
+    id: problemId,
+    kind: 'BUILD',
+    status: 'QUEUED',
+    stage: 'QUEUED',
+    rowVersion: 4,
+    attempt: 1,
+    createdAt: time,
+    updatedAt: time,
+    appliedAt: null,
+  };
+  const detail = {
+    job,
+    buildResult: null,
+    proposal: null,
+    errorCode: null,
+    reportAvailable: false,
+  };
+  await page.route('**/authoring/jobs/*', (route) => success(route, detail));
+  await page.route('**/authoring/jobs', (route) => {
+    if (route.request().method() === 'GET')
+      return success(route, { items: builds.length > 1 ? [job] : [] });
+    builds.push(route.request().postDataJSON());
+    if (builds.length === 1)
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: '服务暂时不可用',
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          meta: { requestId },
+        }),
+      });
+    return success(route, detail);
+  });
+  await page.goto(`/admin/problems/${problemId}`);
+  await page.getByRole('button', { name: '自动出题' }).click();
+  const tool = page.getByRole('dialog', { name: '自动出题' });
+  await tool.getByRole('tab', { name: '生成数据' }).click();
+  for (const name of ['生成器', '输入校验器', '独立核对解']) {
+    await tool.getByRole('textbox', { name, exact: true }).fill('int main() {}');
+  }
+  await tool.getByRole('tab', { name: '语言与标程' }).click();
+  await tool.getByLabel('CPU 时间（秒）').fill('0.25');
+  await tool.getByLabel('内存（MiB）').fill('128');
+  await tool.getByRole('textbox', { name: 'C++ 参考解法' }).fill('int main() {return 0;}');
+  const wrong = tool.getByRole('textbox', { name: 'C++ 错误解法源码' });
+  await wrong.fill('int main() {}');
+  const run = tool.getByRole('button', { name: '生成并验题' });
+  await run.click();
+  await expect(tool.getByRole('alert')).toBeVisible();
+  expect(builds[0]).toMatchObject({
+    kind: 'BUILD',
+    rowVersion: 4,
+    input: {
+      answerLanguageId: 'cpp',
+      cases: [{ name: 'sample-1', oracle: true, sampleOrdinal: 1 }],
+      languages: [
+        {
+          languageId: 'cpp',
+          limits: { cpuNs: 250000000, clockNs: 3000000000, memoryBytes: 134217728 },
+          referenceSource: 'int main() {return 0;}',
+          wrongSolutions: [{ source: 'int main() {}', witnessCaseName: 'sample-1' }],
+        },
+      ],
+    },
+  });
+  await expect(wrong).toHaveText('int main() {}');
+  await run.click();
+  await expect(tool.getByRole('button', { name: '取消任务' })).toBeVisible();
+  expect(builds).toEqual([builds[0], builds[0]]);
+  expect(state.requests).toEqual([]);
+});
+
 test('an author retries a failed check, calibrates an eligible language and reviews before publishing', async ({
   page,
 }) => {

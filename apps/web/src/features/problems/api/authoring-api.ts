@@ -20,38 +20,55 @@ const limits = z.strictObject({
   memoryBytes: z.number().int().min(1).max(1_073_741_824),
 });
 
-export const authoringPlanSchema = z.strictObject({
-  generatorSource: source,
-  validatorSource: source,
-  oracleSource: source,
-  answerLanguageId: languageId,
-  cases: z
-    .array(
-      z.strictObject({
-        name: caseName,
-        generatorInput: z.string().max(65_536),
-        oracle: z.boolean(),
-        expectedOutput: source.optional(),
-        sampleOrdinal: z.number().int().min(1).max(100).optional(),
-      }),
-    )
-    .min(1)
-    .max(64),
-  languages: z
-    .array(
-      z.strictObject({
-        languageId,
-        limits,
-        referenceSource: source,
-        wrongSolutions: z
-          .array(z.strictObject({ source, witnessCaseName: caseName }))
-          .min(1)
-          .max(16),
-      }),
-    )
-    .min(1)
-    .max(4),
-});
+// 编辑器允许空源码和未完成的测试点。提交及服务端响应仍使用完整约束。
+function planSchema(mode: 'editing' | 'materials' | 'build') {
+  const editing = mode === 'editing';
+  const sourceField = editing ? z.string() : mode === 'materials' ? z.string().max(65_536) : source;
+  const nameField = editing ? z.string() : caseName;
+  return z.strictObject({
+    generatorSource: sourceField,
+    validatorSource: sourceField,
+    oracleSource: sourceField,
+    answerLanguageId: editing ? languageId.or(z.literal('')) : languageId,
+    cases: z
+      .array(
+        z.strictObject({
+          name: nameField,
+          generatorInput: z.string().max(65_536),
+          oracle: z.boolean(),
+          expectedOutput: sourceField.optional(),
+          sampleOrdinal: z.number().int().min(1).max(100).optional(),
+        }),
+      )
+      .min(mode === 'build' ? 1 : 0)
+      .max(64),
+    languages: z
+      .array(
+        z.strictObject({
+          languageId,
+          limits: editing
+            ? z.strictObject({ cpuNs: z.number(), clockNs: z.number(), memoryBytes: z.number() })
+            : limits,
+          referenceSource: sourceField,
+          wrongSolutions: z
+            .array(
+              z.strictObject({
+                source: sourceField,
+                witnessCaseName: mode === 'materials' ? z.string() : nameField,
+              }),
+            )
+            .min(1)
+            .max(16),
+        }),
+      )
+      .min(1)
+      .max(4),
+  });
+}
+
+export const authoringPlanSchema = planSchema('build');
+export const editablePlanSchema = planSchema('editing');
+export const materialPlanSchema = planSchema('materials');
 
 const stage = z.enum([
   'INPUT',

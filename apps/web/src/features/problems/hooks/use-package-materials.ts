@@ -81,6 +81,7 @@ export function usePackageMaterials(
       onDirty(false);
       setSaveState({ status: 'success' });
       await refresh();
+      return true;
     } catch (error) {
       if (!mounted.current) return;
       setSaveState({ status: 'error', error });
@@ -121,9 +122,10 @@ export function usePackageMaterials(
       value.references.map((item) => [item.languageId, item.referenceSource]),
     );
     const languages = plan.languages.map(({ languageId, referenceSource, ...item }) => {
-      sources.set(languageId, referenceSource);
+      if (referenceSource) sources.set(languageId, referenceSource);
       return {
         ...item,
+        wrongSolutions: item.wrongSolutions.filter((wrong) => wrong.source !== ''),
         languageId,
         solutionPrefix:
           problem.allowedLanguages.find((lang) => lang.id === languageId)?.solutionPrefix ?? null,
@@ -135,7 +137,17 @@ export function usePackageMaterials(
         languageId,
         referenceSource,
       })),
-      authoring: JSON.stringify({ ...plan, languages }, null, 2),
+      authoring: JSON.stringify(
+        {
+          ...plan,
+          generatorSource: plan.generatorSource || null,
+          validatorSource: plan.validatorSource || null,
+          oracleSource: plan.oracleSource || null,
+          languages,
+        },
+        null,
+        2,
+      ),
     });
   }
   return { query, draft, edit, adopt, save, rebuild };

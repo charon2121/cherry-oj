@@ -195,6 +195,7 @@ function WorkbenchEditor({
   );
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
+  const [hasPlanDraft, setHasPlanDraft] = useState(false);
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
   const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
   const [toolTrail, setToolTrail] = useState<ProblemWorkbenchPanel[]>([]);
@@ -258,7 +259,7 @@ function WorkbenchEditor({
   } = useProblemWorkbenchSave(
     problem,
     calibration.hasReferenceSource,
-    hasTestDataDraft || hasMaterialDraft,
+    hasTestDataDraft || hasMaterialDraft || hasPlanDraft,
   );
   const check = getEffectivePublishCheck(publication.check, draftIssues);
   const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
@@ -878,7 +879,7 @@ function WorkbenchEditor({
                   className="lg:col-span-full lg:row-start-2 lg:-ml-2.5 lg:justify-self-start"
                   onClick={() => openPanel('authoring')}
                 >
-                  自动出题
+                  自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
                 </PropertyButton>
               </div>
             </section>
@@ -1093,6 +1094,7 @@ function WorkbenchEditor({
         check={publication.check}
         blockedReason={unsavedReason}
         refresh={refresh}
+        onPlanDirty={setHasPlanDraft}
         onMaterialsDirty={setHasMaterialDraft}
         onAdopt={adoptProposal}
         onCalibrate={() => openPanel('calibration')}
@@ -1201,6 +1203,7 @@ function WorkbenchEditor({
               {hasUnsavedEdits ? '题目修改尚未保存。' : ''}
               {calibration.hasReferenceSource ? '参考程序只在当前页面内存中，离开后会丢失。' : ''}
               {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
+              {hasPlanDraft ? '本次构建计划仅保留在当前工作台，离开后会丢失。' : ''}
               {hasMaterialDraft ? '出题材料的修改尚未保存。' : ''}
             </DialogDescription>
           </DialogHeader>

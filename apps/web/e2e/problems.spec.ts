@@ -1779,8 +1779,10 @@ test('at 320px preparation offers a next step and requires confirmation before a
   const history = dialog.getByRole('tab', { name: '任务记录' });
   await expect(dialog.getByText('还没有出题任务。')).toBeVisible();
   await dialog.getByRole('button', { name: '填写构建计划' }).press('Enter');
-  await expect(dialog.getByRole('textbox', { name: '构建计划 JSON' })).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: '生成器', exact: true })).toBeVisible();
   await expect(dialog.getByRole('tab', { name: '生成数据' })).toBeFocused();
+  await dialog.getByRole('tab', { name: '高级 JSON' }).click();
+  await expect(dialog.getByRole('textbox', { name: '构建计划 JSON' })).toBeVisible();
   await history.click();
   await dialog.getByRole('button', { name: '创建 AI 提案' }).click();
   await expect(dialog.getByRole('textbox', { name: '知识点' })).toBeVisible();

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { AsyncState } from '@/components/ui/async-state';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { SelectField } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TextEditor } from '@/components/ui/text-editor';
 import { Text } from '@/components/ui/typography';
-import type { AdminProblem, BuildPlan, ProblemDifficulty, PublishCheck } from '@/generated/api';
+import type { AdminProblem, ProblemDifficulty, PublishCheck } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
@@ -18,7 +18,7 @@ import {
   applyAuthoringBuild,
   type AuthoringJob,
   type AuthoringJobDetail,
-  authoringPlanSchema,
+  type AuthoringPlan as BuildPlan,
   type AuthoringProposal,
   authoringReportPath,
   changeAuthoringJob,
@@ -30,6 +30,8 @@ import {
 import { compareBuild } from '../api/problem-package-api';
 import { problemKeys } from '../api/problems-api';
 import { usePackageMaterials } from '../hooks/use-package-materials';
+import { buildTemplate, planFromMaterials, readPlan, validateBuildPlan } from '../lib/build-plan';
+import { BuildPlanEditor } from './build-plan-editor';
 import { difficultyLabel } from './difficulty-icon';
 import { ProblemBuildComparison } from './problem-build-comparison';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
@@ -70,29 +72,6 @@ function isActive(status: AuthoringJob['status']) {
   return status === 'QUEUED' || status === 'RUNNING';
 }
 
-function buildTemplate(problem: AdminProblem): string {
-  const cases = problem.samples.map((sample) => ({
-    name: `sample-${sample.ordinal}`,
-    generatorInput: '',
-    oracle: true,
-    sampleOrdinal: sample.ordinal,
-  }));
-  const plan: BuildPlan = {
-    generatorSource: '',
-    validatorSource: '',
-    oracleSource: '',
-    answerLanguageId: problem.allowedLanguages[0]?.id ?? 'cpp',
-    cases,
-    languages: problem.allowedLanguages.slice(0, 4).map((language) => ({
-      languageId: language.id,
-      limits: { cpuNs: 1_000_000_000, clockNs: 3_000_000_000, memoryBytes: 268_435_456 },
-      referenceSource: '',
-      wrongSolutions: [{ source: '', witnessCaseName: cases[0]?.name ?? '' }],
-    })),
-  };
-  return JSON.stringify(plan, null, 2);
-}
-
 export function ProblemAuthoringDialog({
   open,
   onOpenChange,
@@ -103,6 +82,7 @@ export function ProblemAuthoringDialog({
   onAdopt,
   onCalibrate,
   onMaterialsDirty,
+  onPlanDirty,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -112,6 +92,7 @@ export function ProblemAuthoringDialog({
   refresh: () => Promise<void>;
   onAdopt: (proposal: AuthoringProposal) => void;
   onCalibrate: () => void;
+  onPlanDirty: (value: boolean) => void;
   onMaterialsDirty: (value: boolean) => void;
 }) {
   const client = useQueryClient();
@@ -119,8 +100,11 @@ export function ProblemAuthoringDialog({
   const [view, setView] = useState<AuthoringView>('jobs');
   const buildTab = useRef<HTMLButtonElement>(null);
   const proposalTab = useRef<HTMLButtonElement>(null);
-  const [editedPlan, setPlan] = useState<string>();
-  const plan = editedPlan ?? buildTemplate(problem);
+  const [editedPlan, setPlan] = useState<BuildPlan | string>();
+  const [loadedPlan, setLoadedPlan] = useState<BuildPlan | string>();
+  const [savedPlan, setSavedPlan] = useState<BuildPlan | string>();
+  const planDirty = editedPlan !== undefined && editedPlan !== savedPlan;
+  useEffect(() => onPlanDirty(planDirty), [planDirty, onPlanDirty]);
   const [selected, setSelected] = useState<string>();
   const [formError, setFormError] = useState('');
   const [knowledgePoint, setKnowledgePoint] = useState('');
@@ -232,21 +216,51 @@ export function ProblemAuthoringDialog({
     },
   });
 
-  function queueBuild() {
+  function resumePlan() {
+    const saved = materials.query.data;
+    if (!saved || materials.draft || planDirty) return;
+    if (saved.rowVersion !== problem.rowVersion) {
+      setFormError('题目已更新，请重新读取材料。');
+      return;
+    }
+    const result = planFromMaterials(problem, saved);
+    if (result.issue) {
+      setFormError(result.issue.message);
+      return;
+    }
+    setPlan(result.data);
+    setSavedPlan(result.data);
+    switchView('build');
+    setFormError('已载入出题材料。请核对样例、验题语言和限制。');
+  }
+  function loadPlan() {
+    if (editedPlan === undefined || materials.draft) return;
+    const result = typeof editedPlan === 'string' ? readPlan(editedPlan) : { data: editedPlan };
+    if (result.issue) {
+      setFormError(result.issue.message);
+      return;
+    }
+    const issue = validateBuildPlan(result.data, problem, 'materials')[0];
+    if (issue) {
+      setFormError('请先在「生成数据」中修改。' + issue.message);
+      return;
+    }
+    materials.adopt(result.data);
+    setLoadedPlan(editedPlan);
     setFormError('');
-    try {
-      const raw: unknown = JSON.parse(plan);
-      const parsed = authoringPlanSchema.safeParse(raw);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        setFormError(
-          issue ? `请检查构建计划字段 ${issue.path.join('.') || 'JSON'}。` : '构建计划格式无效。',
-        );
-        return;
-      }
-      create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input: parsed.data });
-    } catch {
-      setFormError('请输入有效的 JSON 构建计划。');
+  }
+  const canSaveMaterials =
+    !materialChangeBlocked &&
+    materials.draft &&
+    materials.draft.rowVersion === problem.rowVersion &&
+    !materials.save.isPending;
+  async function saveMaterials() {
+    if (!canSaveMaterials || !materials.draft) return;
+    const loaded = loadedPlan;
+    const saved = await materials.save.mutate(materials.draft);
+    if (saved && loaded !== undefined) {
+      setLoadedPlan(undefined);
+      setSavedPlan(loaded);
     }
   }
 
@@ -280,16 +294,50 @@ export function ProblemAuthoringDialog({
       open={open}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) setView('jobs');
+        if (!isOpen && !planDirty && !materials.draft) {
+          setView('jobs');
+          setPlan(undefined);
+          setSavedPlan(undefined);
+          setFormError('');
+        }
       }}
     >
-      <DialogContent size="lg">
+      <DialogContent
+        size="lg"
+        className="flex max-w-5xl min-w-0 flex-col gap-3 overflow-hidden p-4 sm:p-5"
+        onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.altKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing ||
+            !(event.metaKey || event.ctrlKey) ||
+            event.key.toLowerCase() !== 's'
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (
+            event.repeat ||
+            confirmed ||
+            (event.target instanceof Element &&
+              event.target.closest('[role="dialog"]') !== event.currentTarget)
+          )
+            return;
+          if (view === 'materials') void saveMaterials();
+          if (view === 'build')
+            setFormError('本次计划仅在工作台保留。如需长期保存，请转到出题材料。');
+        }}
+      >
         <DialogHeader>
           <DialogTitle>自动出题</DialogTitle>
+          <p className="text-fg-meta min-w-0 truncate text-xs">
+            {problem.title} · {problem.slug}
+          </p>
         </DialogHeader>
         <Tabs
           value={view}
-          className="gap-4"
+          className="min-h-0 gap-3"
           onValueChange={(next: unknown) => {
             if (next === 'jobs' || next === 'build' || next === 'proposal' || next === 'materials')
               switchView(next);
@@ -301,7 +349,7 @@ export function ProblemAuthoringDialog({
               出题材料{materials.draft ? ' · 未保存' : ''}
             </TabsTrigger>
             <TabsTrigger ref={buildTab} value="build">
-              生成数据
+              生成数据{planDirty ? ' · 临时' : ''}
             </TabsTrigger>
             <TabsTrigger ref={proposalTab} value="proposal">
               AI 提案
@@ -318,7 +366,19 @@ export function ProblemAuthoringDialog({
             </Text>
           ) : null}
 
-          <TabsContent value="materials" className="grid min-w-0 gap-4">
+          <TabsContent
+            value="materials"
+            className="grid min-w-0 grid-cols-1 gap-4 overflow-y-auto px-1"
+          >
+            {planDirty && (
+              <p className="text-fg-2 text-sm">
+                {loadedPlan !== undefined && loadedPlan === editedPlan
+                  ? '已载入本次计划，请核对后保存材料。'
+                  : materials.draft
+                    ? '已有材料草稿，请先保存或放弃修改。'
+                    : '载入会替换生成方案和已填写语言的标程，忽略空白错误解。核对后再保存材料。'}
+              </p>
+            )}
             {materials.query.isPending && !materialValue && (
               <Text size="sm">正在读取已保存的材料…</Text>
             )}
@@ -338,11 +398,28 @@ export function ProblemAuthoringDialog({
             )}
             {materialValue && (
               <>
+                {!planDirty &&
+                  !materials.draft &&
+                  !materialChangeBlocked &&
+                  (materialValue.authoring !== 'null' ||
+                    materialValue.references.some((item) => item.referenceSource)) && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={resumePlan}>
+                        用已保存材料填写计划
+                      </Button>
+                      <Text size="xs" tone="meta">
+                        仅复制到本次计划，使用当前题目的语言配置。
+                      </Text>
+                    </div>
+                  )}
                 <ProblemMaterialsEditor
                   problem={problem}
                   value={materialValue}
                   readOnly={materialChangeBlocked || materials.save.isPending}
-                  onChange={materials.edit}
+                  onChange={(next) => {
+                    setLoadedPlan(undefined);
+                    materials.edit(next);
+                  }}
                 />
                 {materials.save.isSuccess && !materials.draft && (
                   <Text size="xs" tone="muted" role="status">
@@ -359,20 +436,9 @@ export function ProblemAuthoringDialog({
                     {apiErrorMessage(materials.save.error ?? materials.rebuild.error, '操作失败。')}
                   </Text>
                 )}
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {editedPlan && !materials.draft && (
-                    <Button
-                      variant="ghost"
-                      disabled={materialChangeBlocked}
-                      onClick={() => {
-                        try {
-                          materials.adopt(authoringPlanSchema.parse(JSON.parse(editedPlan)));
-                          setFormError('');
-                        } catch {
-                          setFormError('请在「生成数据」中补全构建计划。');
-                        }
-                      }}
-                    >
+                <div className="bg-surface-raised border-border-soft sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-2">
+                  {planDirty && !materials.draft && (
+                    <Button variant="ghost" disabled={materialChangeBlocked} onClick={loadPlan}>
                       载入本次构建计划
                     </Button>
                   )}
@@ -399,15 +465,10 @@ export function ProblemAuthoringDialog({
                     从头重建
                   </Button>
                   <Button
-                    disabled={
-                      materialChangeBlocked ||
-                      !materials.draft ||
-                      materials.draft.rowVersion !== problem.rowVersion
-                    }
+                    disabled={!canSaveMaterials}
                     loading={materials.save.isPending}
-                    onClick={() => {
-                      if (materials.draft) void materials.save.mutate(materials.draft);
-                    }}
+                    aria-keyshortcuts="Control+S Meta+S"
+                    onClick={() => void saveMaterials()}
                   >
                     保存材料
                   </Button>
@@ -421,41 +482,37 @@ export function ProblemAuthoringDialog({
             )}
           </TabsContent>
 
-          <TabsContent value="build">
-            <div className="grid min-w-0 gap-3">
-              {plan.length === 0 ? (
-                <div>
-                  <Button variant="ghost" onClick={() => setPlan(buildTemplate(problem))}>
-                    填入题目模板
-                  </Button>
-                </div>
-              ) : null}
-              <CodeBlockEditor
-                mode="code"
-                caption="本次构建计划 JSON"
-                aria-label="本次构建计划 JSON"
-                value={plan}
-                onChange={setPlan}
-                size="compact"
-              />
-              {formError ? (
-                <Text role="alert" size="sm" className="text-danger">
-                  {formError}
-                </Text>
-              ) : null}
-              <div className="flex justify-end">
-                <Button
-                  disabled={Boolean(disabledReason)}
-                  loading={create.isPending}
-                  onClick={queueBuild}
-                >
-                  生成并验题
-                </Button>
-              </div>
-            </div>
+          <TabsContent value="build" className="overflow-y-auto px-1">
+            {formError && (
+              <Text role="status" size="sm" tone="muted">
+                {formError}
+              </Text>
+            )}
+            <BuildPlanEditor
+              problem={problem}
+              value={editedPlan ?? buildTemplate(problem)}
+              dirty={planDirty}
+              disabled={Boolean(disabledReason) || materials.save.isPending}
+              transferBlocked={materialChangeBlocked || materials.save.isPending}
+              loading={create.isPending}
+              onChange={(next) => {
+                setPlan(next);
+                setFormError('');
+              }}
+              onReset={() => {
+                setPlan(undefined);
+                setFormError('');
+              }}
+              onBuild={(input) =>
+                create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
+              }
+              onTransfer={() => {
+                switchView('materials');
+              }}
+            />
           </TabsContent>
 
-          <TabsContent value="proposal">
+          <TabsContent value="proposal" className="overflow-y-auto px-1">
             <div className="grid min-w-0 gap-3">
               <div className="grid gap-2">
                 <label htmlFor={knowledgeId} className="text-fg-2 text-sm">
@@ -521,7 +578,7 @@ export function ProblemAuthoringDialog({
             </div>
           </TabsContent>
 
-          <TabsContent value="jobs">
+          <TabsContent value="jobs" className="overflow-y-auto px-1">
             <div className="grid min-w-0 gap-4">
               {jobs.isPending ? <Text size="sm">正在加载出题任务…</Text> : null}
               {jobs.error ? (
@@ -814,7 +871,7 @@ export function ProblemAuthoringDialog({
               ? problem.testData
                 ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
                 : '将把验题产物用作草稿的测试数据。'
-              : '将替换当前草稿的题面、样例和语言配置，并载入提案的构建计划。'
+              : '将替换当前草稿的题面、样例、语言配置和本次构建计划。'
         }
         confirmLabel={
           confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? '应用到草稿' : '采用提案'
@@ -823,13 +880,14 @@ export function ProblemAuthoringDialog({
         confirmDisabled={confirmed === 'apply' && !sameReview}
         onConfirm={async () => {
           if (confirmed === 'discard') {
+            setLoadedPlan(undefined);
             materials.edit(undefined);
             materials.query.refetch();
           } else if (confirmed === 'apply' && sameReview && reviewed) {
             await apply.mutateAsync({ id: reviewed.id, digest: reviewed.digest });
           } else if (proposal && canAdopt) {
             onAdopt(proposal);
-            setPlan(JSON.stringify(proposal.input, null, 2));
+            setPlan(proposal.input);
             setView('build');
           }
         }}
