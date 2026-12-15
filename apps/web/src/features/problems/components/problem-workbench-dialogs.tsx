@@ -257,6 +257,7 @@ export function CalibrationDialog({
                   <CodeBlockEditor
                     key={languageId}
                     mode="code"
+                    caption={languageName}
                     language={editorSyntax(languageId)}
                     size="compact"
                     value={referenceSource}

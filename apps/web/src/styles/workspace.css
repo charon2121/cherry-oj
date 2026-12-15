@@ -192,9 +192,6 @@
   .code-comparison[data-compare='true'] {
     @apply lg:grid-cols-2;
   }
-  .code-comparison h3 {
-    @apply text-muted-foreground mb-2 text-sm;
-  }
   @media (max-width: 30rem) {
     .activity-item time {
       @apply ml-0 block;

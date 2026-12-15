@@ -36,6 +36,32 @@ function renderEditor(onChange = vi.fn()) {
 }
 
 describe('TextEditor', () => {
+  it.each(['compact', 'expanded'] as const)(
+    'indents C and C++ blocks by four spaces in the %s admin editor',
+    (size) => {
+      const source = 'int main() {\n    if (true) {}\n}';
+      render(
+        <ThemeProvider>
+          <TextEditor
+            value={source}
+            onChange={vi.fn()}
+            mode="code"
+            size={size}
+            language="cpp"
+            aria-label="驱动代码"
+          />
+        </ThemeProvider>,
+      );
+      const editor = screen.getByRole('textbox', { name: '驱动代码' });
+      const view = EditorView.findFromDOM(editor);
+      if (!view) throw new Error('CodeMirror view was not mounted');
+      act(() => view.dispatch({ selection: { anchor: source.indexOf('}') } }));
+      fireEvent.keyDown(editor, { key: 'Enter', code: 'Enter', keyCode: 13 });
+      expect(view.state.doc.toString()).toBe('int main() {\n    if (true) {\n        \n    }\n}');
+      expect(view.state.tabSize).toBe(4);
+    },
+  );
+
   it('parses Python blocks and indents a new body by four spaces', () => {
     render(
       <ThemeProvider>

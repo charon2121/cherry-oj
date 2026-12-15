@@ -45,6 +45,7 @@ import {
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
+import { codeHighlighting, codeStyles } from './code-block-theme';
 import { editorSearch } from './text-editor-search';
 
 type TextEditorLanguage = 'plain' | 'markdown' | 'cpp' | 'python' | 'java';
@@ -127,8 +128,8 @@ const syntaxTheme = syntaxHighlighting(
 function languageExtension(language: TextEditorLanguage): Extension {
   if (language === 'markdown') return markdown();
   if (language === 'cpp') return cpp();
-  if (language === 'java') return [java(), indentUnit.of('    '), EditorState.tabSize.of(4)];
-  if (language === 'python') return [python(), indentUnit.of('    '), EditorState.tabSize.of(4)];
+  if (language === 'java') return java();
+  if (language === 'python') return python();
   return [];
 }
 
@@ -136,6 +137,7 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
   const auto = size === 'auto';
   const expanded = size === 'expanded';
   const sample = mode === 'sample';
+  const defaultPadding = bare && !expanded ? '0 0.75rem' : '0.75rem';
   return EditorView.theme({
     '&': {
       height: editorHeights[size],
@@ -153,33 +155,31 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
       fontFamily: 'var(--font-geist-mono)',
       lineHeight: '1.5rem',
     },
-    // 行内代码块紧接标题，弹窗里的编辑区留出独立的上下内边距。
     '.cm-content': {
       caretColor: 'var(--foreground)',
-      paddingBlock: bare && !expanded ? '0 0.75rem' : '0.75rem',
+      paddingBlock: mode === 'code' ? (expanded ? '1rem' : '0.625rem') : defaultPadding,
       ...(sample ? { alignSelf: 'stretch' } : {}),
     },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
-    '.cm-selectionBackground, ::selection': {
-      backgroundColor: 'var(--accent) !important',
-      color: 'var(--accent-foreground)',
-    },
-    '.cm-activeLine, .cm-activeLineGutter': {
-      backgroundColor: 'transparent',
-    },
-    '&.cm-focused .cm-activeLine': {
-      backgroundColor: 'var(--muted)',
-    },
-    '&.cm-focused .cm-activeLineGutter': { color: 'var(--foreground)' },
-    // 行号与代码共用底色，通过更柔和的字色区分。
-    '.cm-gutters': {
-      backgroundColor: 'transparent',
-      color: 'var(--muted-foreground)',
-      border: 'none',
-      ...(expanded ? { fontVariantNumeric: 'tabular-nums' } : {}),
-    },
-    '.cm-lineNumbers .cm-gutterElement': { paddingInline: '16px 12px', minWidth: '2ch' },
-    '.cm-foldGutter': { display: 'none' },
+    ...(mode === 'code'
+      ? codeStyles
+      : {
+          '.cm-selectionBackground, ::selection': {
+            backgroundColor: 'var(--accent) !important',
+            color: 'var(--accent-foreground)',
+          },
+          '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'transparent' },
+          '&.cm-focused .cm-activeLine': { backgroundColor: 'var(--muted)' },
+          '&.cm-focused .cm-activeLineGutter': { color: 'var(--foreground)' },
+          '.cm-gutters': {
+            backgroundColor: 'transparent',
+            color: 'var(--muted-foreground)',
+            border: 'none',
+            ...(expanded ? { fontVariantNumeric: 'tabular-nums' } : {}),
+          },
+          '.cm-lineNumbers .cm-gutterElement': { paddingInline: '16px 12px', minWidth: '2ch' },
+          '.cm-foldGutter': { display: 'none' },
+        }),
     // 样例沿标题对齐，源码使用行号定位。
     ...(bare && mode !== 'code' && mode !== 'test-data'
       ? {
@@ -229,6 +229,23 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
     },
     '.cm-placeholder': { color: 'var(--muted-foreground)' },
   });
+}
+
+function captureCodeScroll(view: EditorView) {
+  // 从大窗口返回时优先保住可见的光标。若已滚去别处阅读，就保留视口首行。
+  const { head } = view.state.selection.main;
+  const caret = view.coordsAtPos(head);
+  const bounds = view.scrollDOM.getBoundingClientRect();
+  if (
+    caret &&
+    caret.bottom > bounds.top &&
+    caret.top < bounds.bottom &&
+    caret.left >= bounds.left &&
+    caret.right <= bounds.right
+  ) {
+    return EditorView.scrollIntoView(head);
+  }
+  return view.scrollSnapshot();
 }
 
 type TextEditorProps = Readonly<{
@@ -286,7 +303,7 @@ function TextEditor({
   const composingRef = useRef(false);
   const lastReportedValueRef = useRef(value);
   const settings = useRef(new Compartment());
-  const scrollAfterResize = useRef<ReturnType<EditorView['scrollSnapshot']> | undefined>(undefined);
+  const scrollAfterResize = useRef<ReturnType<typeof captureCodeScroll> | undefined>(undefined);
   const { colorScheme } = useTheme();
 
   useImperativeHandle(
@@ -305,13 +322,14 @@ function TextEditor({
       captureScroll() {
         const view = viewRef.current;
         if (!view) return undefined;
-        const snapshot = view.scrollSnapshot();
+        const snapshot =
+          mode === 'code' && size === 'expanded' ? captureCodeScroll(view) : view.scrollSnapshot();
         return () => {
           scrollAfterResize.current = snapshot;
         };
       },
     }),
-    [],
+    [mode, size],
   );
 
   useEffect(() => {
@@ -350,7 +368,6 @@ function TextEditor({
       parent: hostRef.current,
       doc: initialValueRef.current,
       extensions: [
-        syntaxTheme,
         EditorView.updateListener.of((update) => {
           if (
             update.docChanged &&
@@ -400,6 +417,7 @@ function TextEditor({
     if (!view) return;
     const attributes: Record<string, string> = {
       id: contentId,
+      tabindex: disabled ? '-1' : '0',
       'aria-readonly': String(readOnly || disabled),
       'aria-label': ariaLabel ?? '文本编辑器',
       'aria-required': String(required),
@@ -409,6 +427,7 @@ function TextEditor({
     if (disabled) attributes['aria-disabled'] = 'true';
 
     const extensions: Extension[] = [
+      mode === 'code' ? codeHighlighting : syntaxTheme,
       editorSetups[mode],
       EditorView.contentAttributes.of(attributes),
       EditorState.readOnly.of(readOnly || disabled),
@@ -417,6 +436,9 @@ function TextEditor({
       EditorView.darkTheme.of(colorScheme === 'dark'),
       editorTheme(size, appearance === 'bare', mode),
     ];
+    if (mode === 'code' || language === 'java' || language === 'python') {
+      extensions.push(indentUnit.of('    '), EditorState.tabSize.of(4));
+    }
     if (wrap) extensions.push(EditorView.lineWrapping);
     if (showWhitespace) extensions.push(highlightWhitespace());
     if (placeholder) extensions.push(placeholderExtension(placeholder));

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useBlocker } from '@tanstack/react-router';
+import { LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
@@ -101,37 +102,39 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
 
       <div className="code-comparison" data-compare={compare}>
         {compare && (
-          <div>
-            <h3>已保存版本</h3>
-            <CodeBlockEditor
-              mode="code"
-              language={editorSyntax(language.id)}
-              aria-label="已保存版本"
-              readOnly
-              value={language.solutionPrefix}
-              onChange={() => undefined}
-            />
-          </div>
-        )}
-        <div>
-          {compare && <h3>当前编辑</h3>}
           <CodeBlockEditor
-            key={language.id}
+            caption={
+              <h3 className="flex items-center gap-1.5">
+                <LockKeyhole className="text-muted-foreground size-3.5" aria-hidden />
+                已保存版本
+              </h3>
+            }
+            dialogTitle={`${language.displayName} 前缀代码 · 已保存版本`}
             mode="code"
             language={editorSyntax(language.id)}
-            value={draft}
-            readOnly={save.isPending}
-            aria-label={`${language.displayName} 前缀代码`}
-            onChange={(value) => {
-              setEdit(
-                value === language.solutionPrefix
-                  ? undefined
-                  : { value, updatedAt: edit?.updatedAt ?? language.updatedAt },
-              );
-              if (save.isError && !conflict) save.reset();
-            }}
+            aria-label="已保存版本"
+            readOnly
+            value={language.solutionPrefix}
+            onChange={() => undefined}
           />
-        </div>
+        )}
+        <CodeBlockEditor
+          caption={compare ? <h3>当前编辑</h3> : language.displayName}
+          key={language.id}
+          mode="code"
+          language={editorSyntax(language.id)}
+          value={draft}
+          readOnly={save.isPending}
+          aria-label={`${language.displayName} 前缀代码`}
+          onChange={(value) => {
+            setEdit(
+              value === language.solutionPrefix
+                ? undefined
+                : { value, updatedAt: edit?.updatedAt ?? language.updatedAt },
+            );
+            if (save.isError && !conflict) save.reset();
+          }}
+        />
       </div>
       {save.isSuccess && !dirty && save.data.updatedAt === language.updatedAt && (
         <p className="text-emerald-700 dark:text-emerald-400" role="status">
