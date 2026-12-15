@@ -1,87 +1,67 @@
 @reference './globals.css';
 @layer components {
+  .studio-header {
+    @apply bg-background sticky top-0 z-20 border-b;
+  }
+  .studio-bar {
+    @apply flex h-11 min-w-0 items-center justify-between gap-1 px-3 sm:gap-3 sm:px-6 md:h-14 lg:px-8;
+  }
+  .studio-bar a {
+    @apply hover:text-foreground;
+  }
+  .studio-index {
+    @apply bg-background sticky top-[calc(2.75rem+1px)] z-10 mb-5 flex min-h-12 min-w-0 items-center border-b md:top-[calc(3.5rem+1px)] md:mb-6;
+  }
+  .studio-steps {
+    @apply grid min-w-0 flex-1 grid-cols-5 @md:flex @md:gap-1 @xl:gap-2;
+  }
+  .studio-steps button[aria-current]::after {
+    content: '';
+    @apply border-foreground absolute inset-x-1 -bottom-1.5 border-b-2;
+  }
+  .studio-steps button[data-next]::before {
+    content: '';
+    @apply absolute top-1 right-0 size-1 rounded-full border-2 border-amber-500 @md:size-1.5 @md:border-3;
+  }
   .studio {
     @apply grid min-w-0 grid-cols-[minmax(0,1fr)] items-start;
   }
-  .studio-index {
-    @apply bg-background sticky top-14 z-10 min-w-0 border-b;
+  .studio[data-preview] {
+    @apply grid-cols-2;
   }
-  .studio-steps {
-    @apply grid grid-cols-3 gap-1 p-2 md:grid-cols-6;
-  }
-  .studio-steps button > span:first-child {
-    @apply border-border grid size-5 shrink-0 place-items-center rounded-full border font-mono text-xs;
-  }
-  .studio-steps button[aria-current] > span:first-child {
-    @apply border-foreground;
-  }
-  .studio-steps button[data-done] > span:first-child {
-    @apply border-transparent bg-emerald-500/10 text-emerald-700 dark:text-emerald-400;
-  }
-  .studio-steps button svg {
-    @apply size-3.5;
-  }
-  .studio-info {
-    @apply grid grid-cols-[minmax(0,1fr)] gap-4 border-t p-4 text-sm sm:grid-cols-2;
-  }
-  .studio-info > section {
-    @apply grid grid-cols-[minmax(0,1fr)] content-start gap-3;
-  }
-  .studio-info p {
-    @apply text-muted-foreground mt-1 text-xs;
-  }
-  .studio-info [data-slot='property-button'] {
-    @apply text-primary p-0;
-  }
-  .studio-info h2,
-  .next-step h2 {
-    @apply text-muted-foreground text-xs;
-  }
-  .next-step {
-    @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 p-4 pb-0 lg:grid-cols-1 lg:gap-2 lg:pt-1 lg:pb-4;
-  }
-  .next-step + .studio-info {
-    @apply lg:border-0 lg:pt-0;
+  .studio-preview {
+    @apply sticky top-[calc(3.5rem+1px)] h-[calc(100dvh-3.5rem-1px)] min-w-0 overflow-y-auto overscroll-contain border-l text-sm wrap-anywhere;
   }
   .studio-paper {
-    @apply min-w-0 px-4 py-5 sm:p-7 lg:px-10;
+    @apply min-w-0 px-4 pb-8 sm:px-8 lg:px-12;
+  }
+  .studio[data-preview] .studio-paper {
+    @apply px-7;
   }
   .studio-paper
     :is(section, textarea, [data-slot='rich-markdown-editor'], [data-slot='code-block-editor']) {
-    @apply scroll-mt-44 md:scroll-mt-32 lg:scroll-mt-20;
+    @apply scroll-mt-28 md:scroll-mt-32;
   }
-  @media (min-width: 64rem) {
-    .studio {
-      @apply min-h-[calc(100dvh-3.5rem)] grid-cols-[15rem_minmax(0,1fr)];
-    }
-    .studio-index {
-      @apply static border-none bg-transparent;
-    }
-    .studio-rail {
-      @apply sticky top-14 h-[calc(100dvh-3.5rem)] min-w-0 overflow-y-auto overscroll-contain border-r;
-    }
-    .studio-steps {
-      @apply grid-cols-[minmax(0,1fr)] p-4;
-    }
-    .studio-steps button > span:last-child {
-      @apply flex flex-1 flex-wrap items-center justify-between gap-1;
-    }
-    .studio-steps button > span:first-child {
-      @apply size-6;
-    }
-    .studio-info {
-      @apply grid-cols-[minmax(0,1fr)] gap-5;
-    }
-    .studio-info > section + section {
-      @apply border-t pt-4;
+  .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] {
+    @apply bg-muted/50 text-muted-foreground mb-2 rounded-t-[inherit] border-b pl-3 @sm:pl-4;
+  }
+  .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] button {
+    @apply hover:text-foreground hover:bg-foreground/5;
+  }
+  @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    .studio-paper
+      [data-mode='sample']:not(:hover, :focus-within)
+      [data-slot='code-block-toolbar']
+      button:not([aria-pressed='true']) {
+      @apply opacity-0;
     }
   }
-  @media (max-width: 63.99rem) {
-    .studio-rail {
-      display: contents;
+  @media (forced-colors: active) {
+    .studio-steps button[aria-current]::after {
+      border-color: Highlight;
     }
-    .studio-info {
-      @apply order-3;
+    .studio-steps button[data-next]::before {
+      border-color: ButtonText;
     }
   }
   .task-view {
@@ -98,9 +78,6 @@
   }
   .task-title strong {
     @apply min-w-0 truncate border-l pl-2 font-semibold sm:pl-5;
-  }
-  .task-title > span {
-    @apply text-muted-foreground ml-auto shrink-0 text-xs tabular-nums;
   }
   .task-content {
     @apply mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-col overflow-hidden wrap-anywhere;

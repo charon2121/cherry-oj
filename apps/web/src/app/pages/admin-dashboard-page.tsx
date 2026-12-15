@@ -1,6 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, ArrowRight, FileText, RefreshCw, Server } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Files,
+  FileText,
+  ListChecks,
+  RefreshCw,
+  Server,
+} from 'lucide-react';
 
 import { RequestState } from '@/components/request-state';
 import { Button } from '@/components/ui/button';
@@ -87,23 +95,28 @@ function DraftQueue() {
         <div className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6">
           <FileText aria-hidden="true" />
           <strong>还没有在用的私有题</strong>
-          <p>新建题目或导入题包后，可以在这里继续编辑。</p>
         </div>
       ) : (
         <ul className="activity-list">
           {drafts.data.items.slice(0, 5).map((problem) => (
             <li key={problem.id}>
               <Link
-                className="activity-item"
+                className="activity-item group min-w-0 flex-1 items-center! py-1"
                 to="/admin/problems/$problemId"
                 params={{ problemId: problem.id }}
                 search={{ list: draftList }}
               >
-                <FileText aria-hidden="true" />
-                <span>
-                  <strong>{problem.title}</strong>
+                <span className="bg-muted group-hover:bg-accent hidden size-10 shrink-0 place-items-center rounded-xl sm:grid">
+                  {problem.hasTestData ? (
+                    <ListChecks className="size-5" aria-hidden="true" />
+                  ) : (
+                    <Files className="size-5" aria-hidden="true" />
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <strong className="group-hover:underline">{problem.title}</strong>
                   <small>
-                    <span>{problem.slug}</span>{' '}
+                    <span className="mr-3 hidden font-mono sm:inline">{problem.slug}</span>
                     <time dateTime={problem.updatedAt}>
                       {draftTimeFormat.format(new Date(problem.updatedAt))}
                     </time>
@@ -126,18 +139,6 @@ function DraftQueue() {
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-        <span className="text-muted-foreground mt-1 text-xs">按最近更新时间排列</span>
-        <Link
-          className={
-            'text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
-          }
-          to="/admin/problems"
-          search={defaultAdminProblemSearch}
-        >
-          所有题目 <ArrowRight aria-hidden="true" />
-        </Link>
-      </div>
     </section>
   );
 }
@@ -254,7 +255,7 @@ function JudgeNodes() {
         <NodeList items={nodes.data} />
       )}
       {nodes.isSuccess && (
-        <p className="text-muted-foreground mt-1 px-5 py-3 text-xs">
+        <p className="text-muted-foreground mt-1 py-3 text-xs">
           更新于{' '}
           <time dateTime={new Date(nodes.dataUpdatedAt).toISOString()}>
             {updateFormat.format(nodes.dataUpdatedAt)}
@@ -275,7 +276,7 @@ export function AdminDashboardPage({
 }) {
   if (returnProblemId)
     return (
-      <div className="mx-auto grid w-full max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-8 sm:py-8">
+      <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-6 sm:px-8 sm:py-10">
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">判题服务</h1>
@@ -300,7 +301,7 @@ export function AdminDashboardPage({
       </div>
     );
   return (
-    <div className="mx-auto grid w-full max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-6 sm:px-8 sm:py-10">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">工作总览</h1>

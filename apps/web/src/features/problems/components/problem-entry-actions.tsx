@@ -10,15 +10,24 @@ import { ProblemPackageImportDialog } from './problem-package-import-dialog';
 export function ProblemEntryActions({ list }: { list?: AdminProblemSearch | undefined }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const openCreated = async (created: { id: string }) => {
+  const openCreated = async (created: { id: string }, panel?: 'test-data') => {
     await queryClient.invalidateQueries({ queryKey: problemKeys.admin });
     await navigate({
       to: '/admin/problems/$problemId',
       params: { problemId: created.id },
-      search: { list },
+      search: { list, panel },
     });
   };
-  const create = useMutation({ mutationFn: createProblem, onSuccess: openCreated });
+  const create = useMutation({
+    mutationFn: ({
+      values,
+    }: {
+      values: Parameters<typeof createProblem>[0];
+      start: 'statement' | 'test-data';
+    }) => createProblem(values),
+    onSuccess: (created, { start }) =>
+      openCreated(created, start === 'test-data' ? start : undefined),
+  });
   return (
     <>
       <ProblemPackageImportDialog
@@ -27,8 +36,8 @@ export function ProblemEntryActions({ list }: { list?: AdminProblemSearch | unde
       />
       <AdminProblemCreateDialog
         creating={create.isPending}
-        onCreate={async (value) => {
-          await create.mutateAsync(value);
+        onCreate={async (values, start) => {
+          await create.mutateAsync({ values, start });
         }}
       />
     </>

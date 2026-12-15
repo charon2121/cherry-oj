@@ -2,9 +2,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 
-import { FilterButtons } from '@/components/filter-buttons';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
@@ -12,7 +12,6 @@ import { listAdminProblems, problemKeys } from '../api/problems-api';
 import { type AdminProblemSearch, defaultAdminProblemSearch } from '../lib/admin-problem-search';
 import { AdminProblemTable } from './admin-problem-table';
 import { ProblemEntryActions } from './problem-entry-actions';
-import { ProblemResultKeyboardHint } from './problem-result-keyboard';
 
 export function AdminProblemListPage({
   navigate,
@@ -102,30 +101,6 @@ export function AdminProblemListPage({
       <div className="min-w-0">
         <div className="min-w-0">
           <div className="list-toolbar">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <FilterButtons
-                label="题目状态"
-                value={search.status}
-                onChange={(status) => navigate({ ...search, page: 1, status })}
-                options={[
-                  { value: 'ALL', label: '全部' },
-                  { value: 'ACTIVE', label: '在用' },
-                  { value: 'ARCHIVED', label: '已归档' },
-                ]}
-              />
-              <FilterButtons
-                label="题目可见性"
-                value={search.visibility ?? 'ALL'}
-                onChange={(value) =>
-                  navigate({ ...search, page: 1, visibility: value === 'ALL' ? undefined : value })
-                }
-                options={[
-                  { value: 'ALL', label: '全部可见性' },
-                  { value: 'PRIVATE', label: '私有' },
-                  { value: 'PUBLIC', label: '已公开' },
-                ]}
-              />
-            </div>
             <form
               role="search"
               className="list-search"
@@ -142,34 +117,68 @@ export function AdminProblemListPage({
                 containerClassName="min-h-8 flex-1"
                 onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
               />
-              <Button type="submit" variant="outline">
+              <Button
+                type="submit"
+                variant={keyword.value.trim() === search.q ? 'outline' : 'default'}
+              >
                 搜索
               </Button>
             </form>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-4">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span role="status" className="text-muted-foreground tabular-nums">
-                {pagination && problems.isSuccess && !problems.isPlaceholderData
-                  ? `共 ${pagination.totalElements} 道题`
-                  : null}
-              </span>
-              {search.q && <span className="max-w-full wrap-anywhere">搜索“{search.q}”</span>}
-              {hasFilters && items.length > 0 && (
-                <Button
-                  variant="link"
-                  type="button"
-                  className="h-auto gap-1 p-0 text-xs"
-                  onClick={() => {
-                    setKeyword({ applied: search.q, value: '' });
-                    navigate(defaultAdminProblemSearch);
-                  }}
-                >
-                  清除筛选
-                </Button>
-              )}
+            <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-60">
+              <SelectField
+                label="题目状态"
+                labelPlacement="hidden"
+                value={search.status}
+                onValueChange={(status) => {
+                  if (status === 'ALL' || status === 'ACTIVE' || status === 'ARCHIVED')
+                    navigate({ ...search, page: 1, status });
+                }}
+                items={[
+                  { value: 'ALL', label: '全部状态' },
+                  { value: 'ACTIVE', label: '在用' },
+                  { value: 'ARCHIVED', label: '已归档' },
+                ]}
+              />
+              <SelectField
+                label="题目可见性"
+                labelPlacement="hidden"
+                value={search.visibility ?? 'ALL'}
+                onValueChange={(visibility) => {
+                  if (visibility === 'ALL' || visibility === 'PRIVATE' || visibility === 'PUBLIC')
+                    navigate({
+                      ...search,
+                      page: 1,
+                      visibility: visibility === 'ALL' ? undefined : visibility,
+                    });
+                }}
+                items={[
+                  { value: 'ALL', label: '全部可见性' },
+                  { value: 'PRIVATE', label: '私有' },
+                  { value: 'PUBLIC', label: '已公开' },
+                ]}
+              />
             </div>
-            {!state && items.length > 1 && <ProblemResultKeyboardHint />}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2 py-3 text-xs">
+            <span role="status" className="text-muted-foreground tabular-nums">
+              {pagination && problems.isSuccess && !problems.isPlaceholderData
+                ? `共 ${pagination.totalElements} 道题`
+                : null}
+            </span>
+            {search.q && <span className="max-w-full wrap-anywhere">搜索“{search.q}”</span>}
+            {hasFilters && items.length > 0 && (
+              <Button
+                variant="link"
+                type="button"
+                className="h-auto gap-1 p-0 text-xs"
+                onClick={() => {
+                  setKeyword({ applied: search.q, value: '' });
+                  navigate(defaultAdminProblemSearch);
+                }}
+              >
+                清除筛选
+              </Button>
+            )}
           </div>
           {state ?? (
             <AdminProblemTable

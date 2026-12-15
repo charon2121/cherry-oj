@@ -270,9 +270,9 @@ test('renders judge-node status inside the admin shell at both routes', async ({
     const header = await page.getByRole('banner').boundingBox();
     const bounds = await main.boundingBox();
     if (!header || !bounds) throw new Error('Admin landmarks missing');
-    const rail = (page.viewportSize()?.width ?? 0) >= 768;
-    expect(bounds.y).toBe(rail ? 0 : header.height);
-    expect(bounds.x).toBe(rail ? header.width : 0);
+    const sidebar = (page.viewportSize()?.width ?? 0) >= 768;
+    expect(bounds.y).toBe(sidebar ? 0 : header.height);
+    expect(bounds.x).toBe(sidebar ? header.width : 0);
     expect(bounds.x + bounds.width).toBe(page.viewportSize()?.width);
     expect(bounds.height + bounds.y).toBe(page.viewportSize()?.height);
   }

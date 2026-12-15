@@ -13,7 +13,7 @@ type ProblemTagPropertyProps = Readonly<{
   disabled?: boolean;
 }>;
 
-// 题目属性卡片中的标签选择器：已有标签以带框小徽章展示并支持一键移除；点击"添加标签"在弹出框内连续回车录入。
+// 题目属性行中的标签选择器：已有标签以小徽章展示并支持一键移除；点击"添加标签"在弹出框内连续回车录入。
 export function ProblemTagProperty({ value, onChange, disabled = false }: ProblemTagPropertyProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
@@ -40,7 +40,7 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
       event.preventDefault();
       addDraft();
@@ -54,7 +54,7 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
       {value.map((tag) => (
         <span
           key={tag}
-          className="border-border bg-muted text-secondary-foreground inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+          className="bg-muted text-secondary-foreground inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1 pl-2 text-xs"
         >
           <span className="min-w-0 wrap-anywhere">{tag}</span>
           {disabled ? null : (
@@ -63,7 +63,7 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
               size="icon-xs"
               type="button"
               aria-label={`删除标签 ${tag}`}
-              className="text-muted-foreground size-4"
+              className="text-muted-foreground hover:bg-foreground/10 size-5 rounded-sm"
               onClick={() => onChange(value.filter((item) => item !== tag))}
             >
               <X className="size-3" aria-hidden="true" />
@@ -77,9 +77,10 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
         ) : null
       ) : (
         <Popover
-          onOpenChange={(open) => {
+          onOpenChange={(open, details) => {
             if (!open) {
-              addDraft();
+              if (details.reason === 'escape-key') setDraft('');
+              else addDraft();
               setMessage('');
             }
           }}

@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, FileArchive, FileCode2, FlaskConical, Plus } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { Button } from '@/components/ui/button';
@@ -89,6 +89,8 @@ export function TestDataDialog({
   const [draft, setDraft] = useState<TestDataDraft>();
   const nextKey = useRef(0);
   const firstMethod = useRef<HTMLButtonElement>(null);
+  const chooseZip = useRef<HTMLButtonElement>(null);
+  const fileAction = useRef<HTMLButtonElement>(null);
   const baseline = useMemo(() => createTestDataDraft(problem.testData), [problem.testData]);
   const current = draft ?? baseline;
   const testcases = current?.testcases ?? emptyCases;
@@ -128,38 +130,46 @@ export function TestDataDialog({
   const archiveIsStale = archive !== undefined && archive.baseDigest !== savedDigest;
 
   const choosing = view === 'methods' || (view === 'files' && !problem.testData && !dirty);
+  const compact = choosing || view === 'zip';
   const emptyOutputs = testcases.filter((item) => !item.source && !item.output?.text).length;
   const imported = !!problem.testData && uploadedDigest === savedDigest && !isUploading;
   const allowGeneration = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
+
+  // 换页会卸载当前按钮。在焦点管理器将焦点退回弹窗之前，移交给新页面的首个操作。
+  const lastView = useRef(view);
+  useLayoutEffect(() => {
+    if (lastView.current === view) return;
+    lastView.current = view;
+    if (!open) return;
+    const target = view === 'zip' ? chooseZip.current : firstMethod.current;
+    (target && !target.disabled ? target : fileAction.current)?.focus();
+  }, [view, open]);
+
   const methods = [
     {
       title: 'ZIP 导入',
-      source: '已有完整输入和答案',
-      detail: '上传包含同名 .in 和 .out 文件的 ZIP。',
+      detail: '同名 .in 与 .out 文件',
       icon: FileArchive,
       action: () => setView('zip'),
       enabled: canImport,
     },
     {
       title: '用标程生成答案',
-      source: '已有输入和标准程序',
-      detail: '上传 .in 或手填输入，生成 .out 后核对并应用。',
+      detail: '上传或手填输入，用标程生成 .out',
       icon: FileCode2,
       action: () => onGenerate('answers'),
       enabled: allowGeneration && canImport,
     },
     {
       title: '新增测试点',
-      source: '只有少量测试点',
-      detail: '在线填写一组输入和预期输出。',
+      detail: '手填输入和预期输出',
       icon: Plus,
       action: () => setNameAction('add'),
       enabled: canEdit,
     },
     {
       title: '高级生成与验题',
-      source: '需要生成输入并验证',
-      detail: '运行生成器和标程，再用独立解与错误解法验证。',
+      detail: '生成器、标程与独立解',
       icon: FlaskConical,
       action: () => onGenerate('build'),
       enabled: allowGeneration && canImport,
@@ -270,6 +280,7 @@ export function TestDataDialog({
       }}
     >
       <ProblemStage
+        compact={compact}
         stage="data"
         title={problem.title}
         initialFocus={choosing && canImport ? firstMethod : undefined}
@@ -290,18 +301,26 @@ export function TestDataDialog({
           if (!event.repeat && !confirmation && !nameAction) requestSave();
         }}
       >
-        <DialogHeader className="border-border flex shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-5 sm:py-3">
-          <DialogTitle className="shrink-0 text-xl">测试数据</DialogTitle>
+        <DialogHeader className="border-border flex shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 pr-14 sm:py-3 sm:pl-5">
+          <div className="flex min-w-0 items-baseline gap-3">
+            <DialogTitle className="shrink-0 text-lg">测试数据</DialogTitle>
+            {compact && (
+              <span className="text-muted-foreground truncate text-xs" title={problem.title}>
+                {problem.title}
+              </span>
+            )}
+          </div>
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             {!choosing && view === 'files' && allowGeneration && (
               <Button variant="ghost" disabled={!canImport} onClick={() => setView('methods')}>
                 生成数据
               </Button>
             )}
-            {(!choosing || !!problem.testData) && (
+            {(!choosing || !!problem.testData) && !(view === 'zip' && imported) && (
               <Button
-                variant="outline"
-                onClick={() => setView(!choosing && view === 'files' ? 'zip' : 'files')}
+                ref={fileAction}
+                variant={compact ? 'ghost' : 'outline'}
+                onClick={() => setView(compact ? 'files' : 'zip')}
               >
                 {!choosing && view === 'files' ? (
                   <>
@@ -331,53 +350,39 @@ export function TestDataDialog({
           </div>
         ) : null}
         {choosing ? (
-          <section
-            aria-label="选择测试数据来源"
-            className="min-h-0 grow overflow-y-auto px-4 py-6 sm:px-8 sm:py-10"
-          >
-            <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)] lg:gap-14">
-              <div>
-                <h3 className="text-foreground text-xl font-semibold tracking-tight">
-                  你准备好了哪些数据？
-                </h3>
-                <p className="text-muted-foreground mt-2 text-sm">
-                  {problem.testData
-                    ? '当前已有 ' +
-                      problem.testData.testcaseCount +
-                      ' 组。应用生成结果时将整份替换。'
-                    : '隐藏测试点用于判题，学生只能看到题面中的样例。'}
+          <section aria-label="选择测试数据来源" className="min-h-0 overflow-y-auto p-2">
+            <div className="grid min-w-0">
+              {problem.testData && (
+                <p className="text-muted-foreground px-3 py-2 text-xs">
+                  应用生成结果将替换现有 {problem.testData.testcaseCount} 组数据。
                 </p>
-              </div>
-              <div className="grid min-w-0 border-t">
-                {methods.map(({ title, source, detail, icon: Icon, action, enabled }, index) => (
-                  <Button
-                    key={title}
-                    ref={index === 0 ? firstMethod : undefined}
-                    aria-label={title}
-                    aria-describedby={'method-' + index}
-                    variant="outline"
-                    disabled={!enabled}
-                    onClick={action}
-                    className="group/method border-border focus-visible:inset-ring-ring h-auto w-full min-w-0 justify-start gap-4 rounded-none border-0 border-b bg-transparent px-2 py-4 text-left whitespace-normal focus-visible:inset-ring-2 sm:px-4"
-                    size="lg"
-                  >
-                    <Icon aria-hidden="true" className="size-5" />
-                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-                      <strong className="text-sm font-semibold sm:text-base">{title}</strong>
-                      <small className="text-foreground/75 text-xs">{source}</small>
-                      <span
-                        className="text-muted-foreground group-hover/method:text-foreground/75 w-full text-xs font-normal sm:text-sm"
-                        id={'method-' + index}
-                      >
-                        {detail}
-                      </span>
+              )}
+              {methods.map(({ title, detail, icon: Icon, action, enabled }, index) => (
+                <Button
+                  key={title}
+                  ref={index === 0 ? firstMethod : undefined}
+                  aria-label={title}
+                  aria-describedby={'method-' + index}
+                  variant="ghost"
+                  disabled={!enabled}
+                  onClick={action}
+                  className="group/method h-auto w-full min-w-0 justify-start gap-4 px-3 py-3 text-left whitespace-normal focus-visible:ring-inset"
+                >
+                  <Icon aria-hidden="true" className="size-4" />
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    {title}
+                    <span
+                      className="text-muted-foreground group-hover/method:text-foreground/75 text-xs font-normal"
+                      id={'method-' + index}
+                    >
+                      {detail}
                     </span>
-                    <ChevronRight aria-hidden="true" />
-                  </Button>
-                ))}
-              </div>
+                  </span>
+                  <ChevronRight className="text-muted-foreground" aria-hidden="true" />
+                </Button>
+              ))}
               {(blockedReason || !allowGeneration) && (
-                <p role="status" className="text-muted-foreground text-sm">
+                <p role="status" className="text-muted-foreground p-3 text-xs">
                   {blockedReason ?? '生成答案和高级验题仅适用于在用的私有题目。'}
                 </p>
               )}
@@ -529,6 +534,7 @@ export function TestDataDialog({
               </div>
             )}
             <TestDataArchivePanel
+              chooseRef={chooseZip}
               imported={imported}
               isPublic={problem.visibility === 'PUBLIC'}
               testData={problem.testData}

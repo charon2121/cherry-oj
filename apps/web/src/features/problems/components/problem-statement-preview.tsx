@@ -22,7 +22,7 @@ export function ProblemStatementPreview({
 }: {
   problem: AdminProblem;
   draft: StatementContent | undefined;
-  variant?: 'outline' | 'ghost';
+  variant?: 'outline' | 'default';
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -34,9 +34,17 @@ export function ProblemStatementPreview({
         if (open) setSaved(false);
       }}
     >
-      <DialogTrigger render={<Button variant={variant} className="w-fit" />}>
+      <DialogTrigger
+        render={
+          <Button
+            variant={variant}
+            className="w-fit max-sm:size-8 max-sm:px-0"
+            title={draft ? '预览本次修改' : '预览题面'}
+          />
+        }
+      >
         <Eye aria-hidden="true" />
-        {draft ? '预览本次修改' : '预览题面'}
+        <span className="max-sm:sr-only">{draft ? '预览本次修改' : '预览题面'}</span>
       </DialogTrigger>
       <DialogContent
         initialFocus={heading}

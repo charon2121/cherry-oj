@@ -1,7 +1,7 @@
 import '@/styles/workspace.css';
 import '@/styles/authoring.css';
 
-import { Outlet, useMatch } from '@tanstack/react-router';
+import { Outlet } from '@tanstack/react-router';
 
 import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
@@ -18,17 +18,17 @@ function Utilities() {
     </div>
   );
 }
+
 export function Console() {
-  const editing = useMatch({ from: '/admin/problems/$problemId', shouldThrow: false });
   return (
-    <div className="console" data-writing={editing ? 'true' : undefined}>
+    <div className="console">
       <a
         href="#admin-main"
         className="focus:bg-background sr-only focus:not-sr-only focus:fixed focus:z-60 focus:p-2"
       >
         跳到主要内容
       </a>
-      <header className="console-rail">
+      <header className="console-header">
         <PhoneMenu name="管理导航" className="md:hidden">
           {(close) => (
             <>
@@ -42,12 +42,9 @@ export function Console() {
             </>
           )}
         </PhoneMenu>
-        <AppBrand destination="admin" className="console-brand" />
+        <AppBrand destination="admin" className="md:mx-5 md:min-h-14" />
         <QuickNavigation scope="admin" className="console-quick" />
-        <nav
-          aria-label="管理主导航"
-          className="hidden min-h-0 flex-1 content-start gap-6 overflow-y-auto md:grid"
-        >
+        <nav aria-label="管理主导航" className="console-navigation">
           <AdminNavigation />
         </nav>
         <Utilities />

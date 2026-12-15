@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import type { ComponentProps } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -8,28 +8,47 @@ import { DialogClose, DialogContent } from '@/components/ui/dialog';
 export function ProblemStage({
   stage,
   title,
+  compact = false,
   children,
   ...props
 }: Pick<ComponentProps<typeof DialogContent>, 'children' | 'initialFocus' | 'onKeyDown'> & {
   stage: 'data' | 'authoring' | 'calibration' | 'review';
   title: string;
+  compact?: boolean;
 }) {
-  const number = stage === 'review' ? 6 : stage === 'calibration' ? 5 : 4;
   return (
     <DialogContent
       {...props}
       showCloseButton={false}
-      className="task-view bg-background inset-0 flex h-dvh max-h-none w-full max-w-none translate-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 data-open:animate-none sm:max-w-none"
+      className={
+        compact
+          ? 'flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-lg sm:p-0'
+          : 'task-view bg-background inset-0 flex h-dvh max-h-none w-full max-w-none translate-0 flex-col gap-0 overflow-hidden rounded-none p-0 ring-0 data-open:animate-none sm:max-w-none'
+      }
       data-stage={stage}
     >
-      <div className="task-title">
-        <DialogClose render={<Button variant="ghost" />}>
-          <ArrowLeft aria-hidden="true" />
-          返回题目
+      {compact ? (
+        <DialogClose
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="absolute top-2.5 right-3"
+              aria-label="返回题目"
+            />
+          }
+        >
+          <X aria-hidden="true" />
         </DialogClose>
-        <strong title={title}>{title}</strong>
-        <span>{number} / 6</span>
-      </div>
+      ) : (
+        <div className="task-title">
+          <DialogClose render={<Button variant="ghost" />}>
+            <ArrowLeft aria-hidden="true" />
+            返回题目
+          </DialogClose>
+          <strong title={title}>{title}</strong>
+        </div>
+      )}
       <div className="task-content">{children}</div>
     </DialogContent>
   );

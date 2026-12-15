@@ -61,9 +61,17 @@ export function StatementPasteDialog({
         setChoices({});
       }}
     >
-      <DialogTrigger render={<Button variant="outline" />}>
+      <DialogTrigger
+        render={
+          <Button
+            title={source ? '继续粘贴' : '粘贴题面'}
+            variant="ghost"
+            className="text-secondary-foreground hover:bg-foreground/5 size-8 p-0 text-[0.8125rem] @sm:w-auto @sm:px-2"
+          />
+        }
+      >
         <ClipboardPaste aria-hidden />
-        {source ? '继续粘贴' : '粘贴题面'}
+        <span className="sr-only @sm:not-sr-only">{source ? '继续粘贴' : '粘贴题面'}</span>
       </DialogTrigger>
       <DialogContent initialFocus={input} className="scroll-pb-24 gap-4 max-sm:p-4 sm:max-w-3xl">
         <DialogHeader>

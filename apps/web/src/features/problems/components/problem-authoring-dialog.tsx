@@ -361,13 +361,6 @@ export function ProblemAuthoringDialog({
               </Button>
             )}
           </div>
-          <p className="text-muted-foreground min-w-0 text-xs">
-            {view === 'answers'
-              ? '提供输入和标程 → 生成候选答案 → 核对并应用 → 标定'
-              : view === 'build'
-                ? '生成输入和答案 → 独立验题 → 核对并应用 → 标定'
-                : problem.slug}
-          </p>
         </DialogHeader>
         <Tabs
           value={view}

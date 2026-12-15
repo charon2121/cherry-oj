@@ -3,12 +3,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
   Archive,
+  ArrowDown,
   Check,
   ChevronDown,
-  ChevronRight,
+  CodeXml,
+  Columns2,
   Copy,
+  Database,
+  Download,
+  ExternalLink,
+  FileText,
   FlaskConical,
-  Globe,
+  Gauge,
+  Keyboard,
+  ListChecks,
   Lock,
   MoreHorizontal,
   RotateCcw,
@@ -16,12 +24,11 @@ import {
   Server,
   Trash2,
 } from 'lucide-react';
-import { type ReactNode, useId, useRef, useState } from 'react';
+import { type ReactNode, useDeferredValue, useId, useRef, useState } from 'react';
 
 import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
 import { RequestState } from '@/components/request-state';
 import { SelectField } from '@/components/select-field';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -35,9 +42,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLinkItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
 import type { AdminProblem, ProblemDifficulty, PublishCheckItem } from '@/generated/api';
@@ -45,12 +53,13 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { cn } from '@/lib/utils';
 
 import type { AuthoringPlan, AuthoringProposal } from '../api/authoring-api';
+import { packageUrl } from '../api/problem-package-api';
 import { archiveProblem, deleteProblem, getAdminProblem, problemKeys } from '../api/problems-api';
 import { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useProblemPublication } from '../hooks/use-problem-publication';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
-import { useWorkbenchSection } from '../hooks/use-workbench-section';
+import { moveBetweenFields, useWorkbenchStage } from '../hooks/use-workbench-stage';
 import type { AnswerDraft } from '../lib/answer-plan';
 import { readPlan } from '../lib/build-plan';
 import { codeModeLabels } from '../lib/code-mode';
@@ -59,23 +68,16 @@ import {
   getEffectivePublishCheck,
   hasLocalLanguageIssue,
   type PublishContentField,
-  publishContentLabels,
 } from '../lib/publish-check-status';
 import { sectionLabels, type StatementKey } from '../lib/statement-sections';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { type AuthoringView, ProblemAuthoringDialog } from './problem-authoring-dialog';
 import { ProblemLanguagesEditor } from './problem-languages-editor';
-import { ProblemPackageExportLink } from './problem-package-export-link';
 import { focusSampleInput, ProblemSampleList } from './problem-sample-list';
+import { ProblemStatement } from './problem-statement';
 import { ProblemStatementPreview } from './problem-statement-preview';
 import { ProblemTagProperty } from './problem-tag-property';
-import {
-  CalibrationDialog,
-  ConfirmationDialog,
-  formatBytes,
-  PublishDialog,
-} from './problem-workbench-dialogs';
-import { PropertyButton } from './property-button';
+import { CalibrationDialog, ConfirmationDialog, PublishDialog } from './problem-workbench-dialogs';
 import { StatementPasteDialog } from './statement-paste-dialog';
 import { TestDataDialog } from './test-data-dialog';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
@@ -85,14 +87,6 @@ import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 export type ProblemWorkbenchPanel = 'test-data' | 'calibration' | 'publish' | 'authoring';
 
 const difficulties: ReadonlyArray<ProblemDifficulty> = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
-
-function focusSection(target: HTMLElement) {
-  if (!target.isConnected) return;
-  target.focus({ preventScroll: true });
-  const scrollTarget =
-    target.closest('[data-slot="rich-markdown-editor"], [data-slot="code-block-editor"]') ?? target;
-  scrollTarget.scrollIntoView({ block: 'start' });
-}
 
 export function AdminProblemWorkbench({
   problemId,
@@ -157,7 +151,7 @@ export function AdminProblemWorkbench({
   );
 }
 
-// 前三步共享文档与撤销历史。数据、标定和发布通过 URL 切换，保留编辑会话。
+// 基础信息、语言配置分开编辑，共用一次保存会话。数据、标定和发布通过 URL 切换。
 // 保存策略：私有题目停止输入后自动保存；已公开题目的修改会立即对学生生效，因此改为手动保存（或 ⌘S）确认。
 function WorkbenchEditor({
   problem,
@@ -179,13 +173,20 @@ function WorkbenchEditor({
   const dataId = `${ids}-data`;
   const calibrationId = `${ids}-calibration`;
   const publishId = `${ids}-publish`;
-  const wide = useWorkbenchMedia('(min-width: 1024px)');
-  const { toolbarRef, section: visibleSection } = useWorkbenchSection(
-    wide,
-    titleId,
-    samplesId,
-    languagesId,
-  );
+  const wide = useWorkbenchMedia('(min-width: 1152px)');
+  const more = useRef<HTMLButtonElement>(null);
+  const statementError = useRef<HTMLDivElement>(null);
+  const languageError = useRef<HTMLDivElement>(null);
+  const focusEmptyStatement =
+    useWorkbenchMedia('(pointer: fine)') &&
+    !panel &&
+    problem.visibility === 'PRIVATE' &&
+    !problem.statementMarkdown?.trim();
+  const [keyboardHelp, setKeyboardHelp] = useState(false);
+  const { stage, formRef, openStage, locateField, rememberEditor } = useWorkbenchStage(languagesId);
+  const configuring = stage === 'languages';
+  const [livePreview, setLivePreview] = useState(false);
+  const split = wide && livePreview && !configuring;
   const publicationFocus = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
   const [driverStatus, setDriverStatus] = useState<string>();
@@ -247,6 +248,8 @@ function WorkbenchEditor({
     onLanguageSaveSettled,
     lastSavedAt,
     languageEditor,
+    setComposing,
+    composing,
     blockLanguageSave,
     setLanguagesDirty,
     setLanguageSaving,
@@ -311,7 +314,7 @@ function WorkbenchEditor({
       publicationFocus.current = target;
       openPanel(undefined);
     } else if (target) {
-      focusSection(target);
+      locateField(target);
     }
   };
 
@@ -344,7 +347,6 @@ function WorkbenchEditor({
   };
 
   const readyToPublish = check?.ready && !publication.checkError && !unsavedReason;
-  const languageNames = problem.allowedLanguages.map((item) => item.displayName).join(' / ');
   const incompleteContent = draftIssues.missingFields.length;
   const incompleteSamples = !draftIssues.hasSamples || draftIssues.emptySampleOrdinals.length > 0;
   const incompleteLanguages = problem.allowedLanguages.every((language) =>
@@ -363,7 +365,6 @@ function WorkbenchEditor({
     ) ??
     problem.allowedLanguages.find(({ id }) => id === calibrationCandidates?.[0]?.languageId) ??
     calibration.language;
-  const targetKind = calibration.kindFor(calibrationTarget.id);
   const canCalibrate =
     !publication.checkError &&
     Boolean(check) &&
@@ -375,29 +376,18 @@ function WorkbenchEditor({
   const firstIncompleteSection =
     !editable || isPublic
       ? undefined
-      : incompleteContent > 0
+      : incompleteContent > 0 || incompleteSamples
         ? titleId
-        : incompleteSamples
-          ? samplesId
-          : incompleteLanguages
-            ? languagesId
-            : !problem.testData
-              ? dataId
-              : !calibrationReady && canCalibrate
-                ? calibrationId
-                : publishId;
-  function goToSection(id: string) {
-    if (editable && !isPublic) {
-      if (id === titleId && incompleteContent) {
-        resolveCheck('CONTENT');
-        return;
-      }
-      if (id === samplesId && incompleteSamples) {
-        resolveCheck('SAMPLES');
-        return;
-      }
-    }
-    goToField(document.getElementById(id));
+        : incompleteLanguages
+          ? languagesId
+          : !problem.testData
+            ? dataId
+            : !calibrationReady && canCalibrate
+              ? calibrationId
+              : publishId;
+  function goToSamples() {
+    if (editable && incompleteSamples) resolveCheck('SAMPLES');
+    else goToField(document.getElementById(samplesId));
   }
 
   function openLanguageCalibration(id: string) {
@@ -450,56 +440,55 @@ function WorkbenchEditor({
       if (!calibrationReady && canCalibrate && problem.testData)
         openLanguageCalibration(calibrationTarget.id);
       else openPanel('calibration');
-    } else goToSection(id);
+    } else if (id === languagesId) {
+      openStage('languages', configuring ? document.getElementById(languagesId) : undefined);
+    } else if (configuring) {
+      openStage('basics');
+    } else if (editable && incompleteContent) {
+      resolveCheck('CONTENT');
+    } else goToField(document.getElementById(titleId));
   }
   const steps = [
     {
-      label: '题面',
+      icon: FileText,
+      label: '基础信息',
+      short: '基础',
       id: titleId,
-      done: incompleteContent === 0,
-      status: incompleteContent ? `缺 ${incompleteContent} 项` : '已填写',
-      next: `填写${publishContentLabels[draftIssues.missingFields[0] ?? 'statementMarkdown']}`,
-    },
-    {
-      label: '样例',
-      id: samplesId,
-      done: !incompleteSamples,
-      status: !draftIssues.hasSamples
-        ? '未添加'
+      status: incompleteContent
+        ? '缺 ' + incompleteContent + ' 项'
         : incompleteSamples
-          ? '待填写'
-          : `${formValues.samples.length} 组`,
-      next: draftIssues.hasSamples ? '完善样例' : '填写第一组样例',
+          ? '待补充样例'
+          : '已填写',
     },
     {
-      label: '语言',
+      icon: CodeXml,
+      label: '语言配置',
+      short: '语言',
       id: languagesId,
-      done: !incompleteLanguages && !driverStatus,
       status:
         driverStatus ??
         (incompleteLanguages ? '缺语言配置' : `${problem.allowedLanguages.length} 门`),
-      next: '补全语言配置',
     },
     {
+      icon: Database,
       label: '测试数据',
+      short: '数据',
       id: dataId,
-      done: !!problem.testData,
       name: problem.testData ? '管理测试数据' : '准备测试数据',
       status: problem.testData ? `${problem.testData.testcaseCount} 组` : '待准备',
-      next: '选择数据来源',
     },
     {
+      icon: Gauge,
       label: '标定',
       id: calibrationId,
-      done: !!problem.testData && calibrationReady && !publication.checkError,
       name: calibrationLabel,
       status: calibrationStatus,
-      next: calibration.isRunning ? '查看进度' : '运行标程标定',
     },
     {
+      icon: ListChecks,
       label: isPublic ? '公开设置' : '公开检查',
+      short: isPublic ? '设置' : '公开',
       id: publishId,
-      done: isPublic,
       name: showCheckCount ? `${publishLabel} ${passedChecks} / ${totalChecks}` : publishLabel,
       status: publication.checkError
         ? '检查失败'
@@ -510,17 +499,10 @@ function WorkbenchEditor({
             : isPublic
               ? '已公开'
               : publishLabel,
-      next: readyToPublish
-        ? '确认公开'
-        : publication.checkError
-          ? '重试检查'
-          : check?.ready
-            ? '查看保存要求'
-            : '查看检查结果',
     },
   ];
-  const nextStep = steps.find((step) => step.id === firstIncompleteSection);
 
+  const deferredStatement = useDeferredValue(split ? (previewDraft ?? problem) : problem);
   function addSample() {
     const editorId = allocateSampleEditorId();
     form.setFieldValue('samples', (current) => [
@@ -529,6 +511,7 @@ function WorkbenchEditor({
     ]);
     markChanged();
     focusSampleInput(samplesId, editorId);
+    return editorId;
   }
 
   const markdownField = (name: StatementKey, placeholder: string) => {
@@ -536,49 +519,62 @@ function WorkbenchEditor({
     const required = name !== 'constraintsMarkdown' && name !== 'hintMarkdown';
     const label = sectionLabels[name];
     const id = primary ? statementId : ids + '-' + name;
+    const heading = (
+      <h3 className="text-sm font-medium">
+        {label}
+        {editable && required && (
+          <span aria-hidden="true" className="text-muted-foreground ml-1">
+            *
+          </span>
+        )}
+      </h3>
+    );
+    function renderToolbar(controls: ReactNode) {
+      return (
+        <div className="bg-muted/50 flex min-h-11 flex-wrap items-center gap-x-1 rounded-t-[inherit] border-b py-1 pr-1 pl-3 @md:gap-x-3 @md:pr-2 @md:pl-4">
+          {heading}
+          {controls && <span aria-hidden className="bg-border mx-0.5 h-4 w-px @md:mx-0" />}
+          {controls}
+          {editable && (
+            <div className="ml-auto">
+              <StatementPasteDialog
+                values={formValues}
+                autosave={autosave}
+                onApply={(parts, samples) => {
+                  for (const part of parts) form.setFieldValue(part.field, part.text);
+                  if (samples.length) {
+                    const added = samples.map((sample) => ({
+                      ...sample,
+                      editorId: allocateSampleEditorId(),
+                    }));
+                    form.setFieldValue('samples', (current) => [...current, ...added]);
+                  }
+                  markChanged();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
     return (
       <form.Field name={name}>
         {(field) => (
-          <div className="grid min-w-0 content-start gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold tracking-tight">{label}</h3>
-              {editable && (
-                <p className="text-muted-foreground min-w-0 text-xs">
-                  {required ? '必填' : '选填'}
-                </p>
-              )}
-              {primary && editable && (
-                <div className="ml-auto">
-                  <StatementPasteDialog
-                    values={formValues}
-                    autosave={autosave}
-                    onApply={(parts, samples) => {
-                      for (const part of parts) form.setFieldValue(part.field, part.text);
-                      if (samples.length) {
-                        const added = samples.map((sample) => ({
-                          ...sample,
-                          editorId: allocateSampleEditorId(),
-                        }));
-                        form.setFieldValue('samples', (current) => [...current, ...added]);
-                      }
-                      markChanged();
-                    }}
-                  />
-                </div>
-              )}
-            </div>
+          <div className={primary ? 'min-w-0' : 'grid min-w-0 grid-rows-[auto_1fr] gap-2'}>
+            {!primary && heading}
             <RichMarkdownEditor
               id={id}
               aria-label={label}
               required={required}
-              formatting={primary}
+              {...(primary ? { renderToolbar } : {})}
+              initialFocus={primary && focusEmptyStatement}
               placeholder={placeholder}
               className={cn(
+                'hover:not-focus-within:border-foreground/35 focus-within:border-foreground/75 transition-colors focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:px-3.5 [&_.tiptap]:py-3',
                 primary
-                  ? '[&_.tiptap]:min-h-32'
-                  : required
-                    ? '[&_.tiptap]:min-h-20'
-                    : '[&_.tiptap]:min-h-14',
+                  ? 'shadow-xs [&_.tiptap]:min-h-32 [&_.tiptap]:px-4 [&_.tiptap]:py-3.5'
+                  : 'bg-muted/20 focus-within:bg-background [&_.tiptap]:h-full [&_.tiptap]:min-h-16 [&>div]:h-full',
               )}
               value={field.state.value}
               disabled={!editable}
@@ -593,415 +589,423 @@ function WorkbenchEditor({
     );
   };
 
+  const navigation = (
+    <nav aria-label="工作台分区" className="studio-index">
+      <KeyboardToolbar.Root
+        aria-label="出题步骤"
+        orientation="horizontal"
+        className="studio-steps"
+        onKeyDownCapture={(event) => {
+          const keys = ['ArrowUp', 'ArrowDown'];
+          if (!keys.includes(event.key)) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+          const position = buttons.findIndex((item) => item === event.target);
+          if (position < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          buttons[
+            (position + buttons.length + (event.key === keys[0] ? -1 : 1)) % buttons.length
+          ]?.focus();
+        }}
+      >
+        {steps.map((step) => (
+          <KeyboardToolbar.Button
+            key={step.id}
+            render={
+              <Button
+                variant="ghost"
+                className="text-muted-foreground hover:text-foreground aria-[current]:text-foreground relative h-9 min-w-0 gap-2 rounded-md border-0 px-0 text-sm font-medium focus-visible:ring-inset aria-[current]:font-semibold @md:px-2 @2xl:px-3"
+              />
+            }
+            aria-label={step.name ?? step.label}
+            aria-current={
+              step.id === (configuring ? languagesId : titleId) ? 'location' : undefined
+            }
+            aria-describedby={step.id + '-status'}
+            aria-haspopup={step.name ? 'dialog' : undefined}
+            title={step.label + ' · ' + step.status}
+            data-next={step.id === firstIncompleteSection || undefined}
+            onClick={() => goToStep(step.id)}
+          >
+            <step.icon className="hidden size-4 @2xl:block" aria-hidden />
+            <span className="hidden @md:inline">{step.label}</span>
+            <span className="@md:hidden">{step.short ?? step.label}</span>
+            <span id={step.id + '-status'} className="sr-only">
+              {step.status}
+            </span>
+          </KeyboardToolbar.Button>
+        ))}
+      </KeyboardToolbar.Root>
+      <Button
+        variant="ghost"
+        className="text-secondary-foreground size-8 shrink-0 px-0 text-[0.8125rem] @xl:w-auto @xl:px-2"
+        title="自动出题"
+        aria-haspopup="dialog"
+        onClick={() => openPanel('authoring')}
+      >
+        <FlaskConical aria-hidden="true" />
+        <span className="sr-only @xl:not-sr-only">
+          自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
+        </span>
+      </Button>
+      {editable &&
+        problem.testData &&
+        !canCalibrate &&
+        !publication.checkError &&
+        (nodeUnavailable ||
+          check?.checks.some(
+            (item) => item.code === 'LANGUAGE' && !item.passed && !incompleteLanguages,
+          )) && (
+          <Button
+            variant="ghost"
+            className="size-8 shrink-0 px-0 text-amber-800 dark:text-amber-400"
+            title="查看判题节点"
+            onClick={() => resolveCheck('ONLINE_JUDGE_NODE')}
+          >
+            <Server aria-hidden="true" />
+            <span className="sr-only">查看判题节点</span>
+          </Button>
+        )}
+    </nav>
+  );
+
   return (
     <div className="flex min-h-full min-w-0 flex-col">
-      <div ref={toolbarRef} className="studio-bar">
-        <ObjectPath name={title || problem.title} />
-        <div className="flex shrink-0 items-center gap-1.5">
-          <SaveStatus
-            autosave={autosave}
-            isDirty={hasUnsavedEdits}
-            isSaving={isSaving}
-            isError={saveError !== null || languageSaveFailure !== null}
-            titleMissing={titleMissing}
-            lastSavedAt={lastSavedAt}
-          />
-          {autosave || !editable ? null : (
-            <Button
-              title={sampleBlockReason ?? saveLabel}
-              aria-keyshortcuts="Meta+S Control+S"
-              disabled={!hasUnsavedEdits || titleMissing || !!sampleBlockReason || isSaving}
-              loading={isSaving}
-              onClick={() => void form.handleSubmit()}
-            >
-              <Save aria-hidden="true" />
-              {/* 窄屏顶栏放不下文字（导航、品牌、保存、更多、主题、账号），只留图标；名字仍给读屏。 */}
-              <span className="max-sm:sr-only">{saveLabel}</span>
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button aria-label="更多操作" title="更多操作" variant="ghost" size="icon-lg">
-                  <MoreHorizontal aria-hidden="true" />
-                </Button>
+      <div className="studio-header">
+        <div className="studio-bar">
+          <ObjectPath name={problem.slug} />
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {isPublic && editable ? (
+              <Link
+                to="/problems/$slug"
+                params={{ slug: problem.slug }}
+                target="_blank"
+                rel="noopener"
+                aria-label="查看学生端"
+                title="查看学生端"
+                className="text-muted-foreground hover:text-foreground flex min-h-8 items-center gap-1 px-1 text-xs"
+              >
+                <ExternalLink aria-hidden className="size-3.5" />
+                <span className="hidden sm:inline">已公开</span>
+              </Link>
+            ) : (
+              <span className="text-muted-foreground mr-1 flex shrink-0 items-center gap-1.5 text-xs sm:mr-2 sm:border-r sm:pr-3 max-sm:[&_svg]:hidden">
+                {editable ? (
+                  <Lock aria-hidden className="size-3.5" />
+                ) : (
+                  <Archive aria-hidden className="size-3.5" />
+                )}
+                {editable ? '私有' : '已归档'}
+              </span>
+            )}
+            <SaveStatus
+              autosave={autosave}
+              isDirty={hasUnsavedEdits}
+              isSaving={isSaving}
+              onErrorClick={
+                saveError || languageSaveFailure
+                  ? () => {
+                      const problemAlert = statementError.current ?? languageError.current;
+                      problemAlert?.focus({ preventScroll: true });
+                      problemAlert?.scrollIntoView({ block: 'center' });
+                    }
+                  : undefined
               }
+              titleMissing={titleMissing}
+              lastSavedAt={lastSavedAt}
             />
-            <DropdownMenuContent align="end" className="w-auto max-w-(--available-width) min-w-44">
-              <DropdownMenuItem
-                disabled={hasUnsavedContent || !editable || isPublic}
-                onClick={() => setConfirming('archive')}
+            {autosave || !editable ? null : (
+              <Button
+                title={sampleBlockReason ?? saveLabel}
+                aria-keyshortcuts="Meta+S Control+S"
+                disabled={!hasUnsavedEdits || titleMissing || !!sampleBlockReason || isSaving}
+                loading={isSaving}
+                onClick={() => void form.handleSubmit()}
               >
-                <Archive aria-hidden="true" />
-                归档题目
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={hasUnsavedContent || problem.publishedAt !== null}
-                onClick={() => setConfirming('delete')}
+                <Save aria-hidden="true" />
+                {/* 窄屏顶栏放不下文字（导航、品牌、保存、更多、主题、账号），只留图标；名字仍给读屏。 */}
+                <span className="max-sm:sr-only">{saveLabel}</span>
+              </Button>
+            )}
+
+            {wide && !configuring && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={livePreview ? '关闭分屏' : '边写边看'}
+                title={livePreview ? '关闭分屏' : '边写边看'}
+                aria-pressed={livePreview}
+                onClick={() => setLivePreview(!livePreview)}
               >
-                <Trash2 aria-hidden="true" />
-                删除题目
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <Columns2 aria-hidden />
+              </Button>
+            )}
+            <ProblemStatementPreview
+              problem={problem}
+              draft={previewDraft}
+              variant={autosave ? 'default' : 'outline'}
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                ref={more}
+                render={
+                  <Button aria-label="更多操作" title="更多操作" variant="ghost" size="icon-lg">
+                    <MoreHorizontal aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <DropdownMenuContent
+                align="end"
+                className="w-auto max-w-(--available-width) min-w-44"
+              >
+                <DropdownMenuLinkItem
+                  href={packageUrl(problem.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Download aria-hidden="true" />
+                  {hasUnsavedContent ? '导出已保存题包' : '导出题包'}
+                </DropdownMenuLinkItem>
+                <DropdownMenuItem onClick={() => setKeyboardHelp(true)}>
+                  <Keyboard aria-hidden="true" />
+                  工作台快捷键
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={hasUnsavedContent || !editable || isPublic}
+                  onClick={() => setConfirming('archive')}
+                >
+                  <Archive aria-hidden="true" />
+                  归档题目
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={hasUnsavedContent || problem.publishedAt !== null}
+                  onClick={() => setConfirming('delete')}
+                >
+                  <Trash2 aria-hidden="true" />
+                  删除题目
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
-
-      <div className="studio">
-        <div className="studio-rail">
-          <div className="studio-index">
-            <nav aria-label="工作台分区">
-              <KeyboardToolbar.Root
-                aria-label="出题步骤"
-                orientation={wide ? 'vertical' : 'horizontal'}
-                className="studio-steps"
-                onKeyDownCapture={(event) => {
-                  if (!wide || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-                  const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
-                  const position = buttons.findIndex((item) => item === event.target);
-                  if (position < 0) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  buttons[
-                    (position + buttons.length + (event.key === 'ArrowLeft' ? -1 : 1)) %
-                      buttons.length
-                  ]?.focus();
-                }}
-              >
-                {steps.map((step, index) => (
-                  <KeyboardToolbar.Button
-                    key={step.id}
-                    render={
-                      <Button
-                        variant="ghost"
-                        className="group/step text-muted-foreground hover:text-foreground aria-[current]:bg-accent aria-[current]:text-foreground h-auto min-w-0 justify-start gap-1 border-0 px-1 py-1 text-left text-xs font-normal whitespace-normal aria-[current]:font-semibold lg:gap-3 lg:px-2.5 lg:py-2 lg:text-sm forced-colors:aria-[current]:outline"
-                      />
-                    }
-                    aria-label={step.name ?? step.label}
-                    aria-current={
-                      wide
-                        ? step.id === visibleSection
-                          ? 'location'
-                          : undefined
-                        : step === nextStep
-                          ? 'step'
-                          : undefined
-                    }
-                    aria-describedby={`${step.id}-status`}
-                    aria-haspopup={step.name ? 'dialog' : undefined}
-                    data-done={step.done || undefined}
-                    onClick={() => goToStep(step.id)}
-                  >
-                    <span aria-hidden="true">
-                      {step.done ? <Check aria-hidden="true" /> : index + 1}
-                    </span>
-                    <span>
-                      {step.label}
-                      <small
-                        className="text-muted-foreground group-hover/step:text-foreground/75 group-aria-[current]/step:text-foreground/75 block text-xs font-normal wrap-anywhere"
-                        id={`${step.id}-status`}
-                      >
-                        {step.status}
-                      </small>
-                    </span>
-                  </KeyboardToolbar.Button>
-                ))}
-              </KeyboardToolbar.Root>
-            </nav>
-          </div>
-          {nextStep && (
-            <div className="next-step">
-              <h2>下一步</h2>
-              <Button
-                className="w-full justify-between"
-                onClick={
-                  nextStep.id === samplesId && !draftIssues.hasSamples
-                    ? addSample
-                    : () => goToStep(nextStep.id)
-                }
-                size="lg"
-              >
-                {nextStep.next}
-                <ChevronRight aria-hidden="true" />
-              </Button>
-            </div>
-          )}
-          <aside aria-label="题目设置" className="studio-info">
-            <section aria-label="判题准备" className="min-w-0">
-              {isPublic && publication.justPublished && (
-                <p role="status" className="wrap-anywhere text-emerald-700 dark:text-emerald-400">
-                  已公开 · {problem.title}
-                </p>
-              )}
-              <section aria-label="隐藏测试数据">
-                <h2 className="text-sm font-semibold tracking-tight">判题准备</h2>
-                <p>
-                  {problem.testData
-                    ? `测试数据 ${problem.testData.testcaseCount} 组 · ${formatBytes(problem.testData.totalBytes)}`
-                    : '暂无隐藏测试点'}
-                </p>
-                {!problem.testData && editable && (
-                  <p>上传成对的输入与答案，或提供输入，用标程生成答案。</p>
-                )}
-                <p>{!problem.testData ? '标定 · 等待测试数据' : `标定 · ${calibrationStatus}`}</p>
-                {problem.testData &&
-                  canCalibrate &&
-                  !calibrationReady &&
-                  !calibration.isRunning &&
-                  problem.allowedLanguages.length > 1 &&
-                  !calibration.limitsContext.loading && (
-                    <p>
-                      {calibrationTarget.displayName} ·{' '}
-                      {targetKind === 'BASE'
-                        ? '基础标定可供其他语言推导限制'
-                        : '覆盖标定只影响这门语言'}
-                      。标定语言可单独切换。
-                    </p>
-                  )}
-                {editable &&
-                  problem.testData &&
-                  !canCalibrate &&
-                  !publication.checkError &&
-                  (nodeUnavailable ||
-                    check?.checks.some(
-                      (item) => item.code === 'LANGUAGE' && !item.passed && !incompleteLanguages,
-                    )) && (
-                    <PropertyButton
-                      icon={<Server aria-hidden="true" />}
-                      onClick={() => resolveCheck('ONLINE_JUDGE_NODE')}
-                    >
-                      查看判题节点
-                    </PropertyButton>
-                  )}
-              </section>
-              <PropertyButton
-                icon={<FlaskConical aria-hidden="true" />}
-                aria-haspopup="dialog"
-                onClick={() => openPanel('authoring')}
-              >
-                自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
-              </PropertyButton>
-            </section>
-            <section className="min-w-0">
-              <h2 className="text-sm font-semibold tracking-tight">题目属性</h2>
-              <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5">
-                <PropertyRow label="难度">
-                  <form.Field name="difficulty">
-                    {(field) =>
-                      editable ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <Button
-                                variant="ghost"
-                                className="-ml-2 h-8 min-w-0 justify-start gap-1.5 px-2"
-                                aria-label={`难度：${difficultyLabel(field.state.value)}`}
-                              />
-                            }
-                          >
-                            <DifficultyIcon difficulty={field.state.value} />
-                            {difficultyLabel(field.state.value)}
-                            <ChevronDown className="text-muted-foreground" aria-hidden="true" />
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            align="start"
-                            className="w-auto max-w-(--available-width) min-w-44 min-w-48"
-                          >
-                            {difficulties.map((value) => (
-                              <DropdownMenuItem
-                                key={value}
-                                onClick={() => {
-                                  field.handleChange(value);
-                                  markChanged();
-                                }}
-                              >
-                                <DifficultyIcon difficulty={value} />
-                                <span className="flex-1">{difficultyLabel(value)}</span>
-                                {value === field.state.value ? (
-                                  <Check className="text-secondary-foreground" aria-hidden="true" />
-                                ) : null}
-                              </DropdownMenuItem>
-                            ))}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      ) : (
-                        difficultyLabel(field.state.value)
-                      )
-                    }
-                  </form.Field>
-                </PropertyRow>
-                {!wide && (
-                  <PropertyRow label="可见性">
-                    {editable ? (
-                      <Button
-                        aria-haspopup="dialog"
-                        variant="ghost"
-                        className="-ml-2 h-8 justify-start gap-1.5 px-2"
-                        onClick={() => openPanel('publish')}
-                      >
-                        {isPublic ? <Globe aria-hidden="true" /> : <Lock aria-hidden="true" />}
-                        {isPublic ? '已公开' : '私有'}
-                        <ChevronRight className="text-muted-foreground" aria-hidden="true" />
-                      </Button>
-                    ) : isPublic ? (
-                      '已公开'
-                    ) : (
-                      '私有'
-                    )}
-                  </PropertyRow>
-                )}
-                <PropertyRow label="代码模式">{codeModeLabels[problem.codeMode]}</PropertyRow>
-                {!wide && (
-                  <PropertyRow label="语言">
-                    {editable ? (
-                      <Button
-                        aria-label={`配置语言，当前 ${languageNames}`}
-                        variant="ghost"
-                        className="-ml-2 h-auto min-h-8 max-w-full justify-start gap-1.5 px-2 py-1.5 text-left whitespace-normal"
-                        onClick={() => goToField(document.getElementById(languagesId))}
-                      >
-                        <span className="min-w-0 wrap-anywhere">{languageNames}</span>
-                        <ChevronRight className="text-muted-foreground" aria-hidden="true" />
-                      </Button>
-                    ) : (
-                      languageNames
-                    )}
-                  </PropertyRow>
-                )}
-              </dl>
-
-              <PropertyGroup title="标签">
-                <form.Field name="tags">
-                  {(field) => (
-                    <ProblemTagProperty
-                      value={field.state.value}
-                      disabled={!editable}
-                      onChange={(value) => {
-                        field.handleChange(value);
-                        markChanged();
-                      }}
-                    />
-                  )}
-                </form.Field>
-              </PropertyGroup>
-            </section>
-          </aside>
-        </div>{' '}
+      <WorkbenchKeyboardHelp
+        editable={editable}
+        open={keyboardHelp}
+        setOpen={setKeyboardHelp}
+        trigger={more}
+      />
+      <div className="studio" data-preview={split || undefined}>
         <form
+          ref={formRef}
           noValidate
+          onCompositionStartCapture={() => setComposing(true)}
+          onCompositionEndCapture={() => setComposing(false)}
+          onBlurCapture={() => setComposing(false)}
+          onKeyDownCapture={editable && !configuring ? moveBetweenFields : undefined}
+          onFocusCapture={(event) => rememberEditor(event.target)}
           className="studio-paper"
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
           }}
         >
-          <div className="mx-auto max-w-[52rem] min-w-0">
-            <h1 className="sr-only">{title || '题目工作台'}</h1>
-            <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
-              <div className="mr-auto flex min-h-8 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                <Badge variant={isPublic && editable ? 'success' : 'secondary'}>
-                  <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-                  {!editable ? '已归档' : isPublic ? '已公开' : '私有草稿'}
-                </Badge>
-                <p className="text-muted-foreground min-w-0 font-mono text-xs wrap-anywhere">
-                  {problem.slug}
-                </p>
-              </div>
-              <ProblemPackageExportLink
-                problemId={problem.id}
-                title={problem.title}
-                hasUnsavedContent={hasUnsavedContent}
-                className="lg:text-muted-foreground lg:border-transparent lg:bg-transparent lg:shadow-none"
-              />
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {isPublic && editable && (
-                  <Link
-                    to="/problems/$slug"
-                    params={{ slug: problem.slug }}
-                    target="_blank"
-                    rel="noopener"
-                    className={
-                      'text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
-                    }
-                  >
-                    查看学生端
-                  </Link>
-                )}
-                <WorkbenchKeyboardHelp editable={editable} />
-                <ProblemStatementPreview problem={problem} draft={previewDraft} variant="ghost" />
-              </div>
-            </div>
+          <div className="@container mx-auto max-w-[60rem] min-w-0">
+            {navigation}
+            <h1
+              className={
+                configuring
+                  ? 'mb-2 py-1 text-2xl leading-tight font-semibold tracking-tight wrap-anywhere md:text-[1.75rem]'
+                  : 'sr-only'
+              }
+            >
+              {title || '题目工作台'}
+            </h1>
             {sampleBlockReason && (
               <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-400">
                 {sampleBlockReason}
+                {configuring && (
+                  <Button variant="link" className="h-auto py-0" onClick={goToSamples}>
+                    返回样例
+                  </Button>
+                )}
               </p>
             )}
-            {editable && isPublic && hasUnsavedEdits && !sampleBlockReason && (
+            {configuring && titleMissing && editable && (
+              <Button
+                variant="link"
+                className="text-destructive h-auto p-0"
+                onClick={() => goToField(document.getElementById(titleId))}
+              >
+                返回基础信息填写标题
+              </Button>
+            )}
+            <div data-basic-fields hidden={configuring}>
+              <form.Field name="title">
+                {(field) => (
+                  <div className="grid min-w-0 gap-2">
+                    <div className="contents">
+                      {editable && field.state.value.length >= problemTitleLimit - 50 && (
+                        <span className="text-muted-foreground ml-auto text-xs">
+                          {field.state.value.length} / {problemTitleLimit}
+                        </span>
+                      )}
+                    </div>
+                    <Textarea
+                      maxLength={problemTitleLimit}
+                      required={editable}
+                      aria-invalid={titleMissing}
+                      aria-describedby={titleMissing && editable ? `${titleId}-error` : undefined}
+                      id={titleId}
+                      aria-label="题目标题"
+                      rows={1}
+                      value={field.state.value}
+                      readOnly={!editable}
+                      placeholder="题目标题"
+                      onChange={(event) => {
+                        // 标题是一行：粘贴进来的换行折成空格。
+                        field.handleChange(event.target.value.replace(/\s*\n\s*/g, ' '));
+                        markChanged();
+                      }}
+                      onKeyDown={(event) => {
+                        // 在标题里按 Enter 直接将焦点移入正文。
+                        if (
+                          event.key === 'Enter' &&
+                          !event.nativeEvent.isComposing &&
+                          event.nativeEvent.keyCode !== 229
+                        ) {
+                          event.preventDefault();
+                          document.getElementById(statementId)?.focus();
+                        }
+                      }}
+                      className="hover:not-focus-visible:read-write:border-input focus-visible:border-foreground field-sizing-content min-h-10 resize-none rounded-none border-0 border-b border-transparent bg-transparent px-0 py-1 text-2xl leading-tight font-semibold tracking-tight shadow-none focus-visible:ring-0 md:text-[1.75rem] dark:bg-transparent"
+                    />
+                  </div>
+                )}
+              </form.Field>
+              {titleMissing && editable ? (
+                <p
+                  id={`${titleId}-error`}
+                  role="alert"
+                  className="text-destructive mt-1 min-w-0 text-sm"
+                >
+                  标题不能为空，填写之前修改不会保存。
+                </p>
+              ) : null}
+
+              <div
+                role="group"
+                aria-label="题目属性"
+                className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm"
+              >
+                <span className="text-secondary-foreground bg-muted inline-flex min-h-6 items-center rounded-md px-2 text-xs font-medium">
+                  <span className="sr-only">代码模式</span>
+                  {codeModeLabels[problem.codeMode]}
+                </span>
+                <form.Field name="difficulty">
+                  {(field) =>
+                    editable ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              className="h-8 min-w-0 justify-start gap-1.5 px-1.5 text-[0.8125rem]"
+                              aria-label={`难度：${difficultyLabel(field.state.value)}`}
+                            />
+                          }
+                        >
+                          <DifficultyIcon difficulty={field.state.value} />
+                          {difficultyLabel(field.state.value)}
+                          <ChevronDown className="text-muted-foreground" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          align="start"
+                          className="w-auto max-w-(--available-width) min-w-44 min-w-48"
+                        >
+                          {difficulties.map((value) => (
+                            <DropdownMenuItem
+                              key={value}
+                              onClick={() => {
+                                field.handleChange(value);
+                                markChanged();
+                              }}
+                            >
+                              <DifficultyIcon difficulty={value} />
+                              <span className="flex-1">{difficultyLabel(value)}</span>
+                              {value === field.state.value ? (
+                                <Check className="text-secondary-foreground" aria-hidden="true" />
+                              ) : null}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
+                      difficultyLabel(field.state.value)
+                    )
+                  }
+                </form.Field>
+                <form.Field name="tags">
+                  {(field) => (
+                    <div className="order-last w-full min-w-0 @md:order-none @md:w-auto @md:flex-1">
+                      <ProblemTagProperty
+                        value={field.state.value}
+                        disabled={!editable}
+                        onChange={(value) => {
+                          field.handleChange(value);
+                          markChanged();
+                        }}
+                      />
+                    </div>
+                  )}
+                </form.Field>
+                <Button
+                  variant="ghost"
+                  className="text-secondary-foreground ml-auto gap-1.5 px-2 text-[0.8125rem] font-normal"
+                  aria-label="样例"
+                  aria-describedby={samplesId + '-status'}
+                  onClick={goToSamples}
+                >
+                  <span className="tabular-nums">{formValues.samples.length} 组样例</span>
+                  <ArrowDown aria-hidden className="text-muted-foreground size-3.5" />
+                </Button>
+                <span className="sr-only" id={samplesId + '-status'}>
+                  {!draftIssues.hasSamples
+                    ? '未添加'
+                    : incompleteSamples
+                      ? '待填写'
+                      : formValues.samples.length + ' 组'}
+                </span>
+              </div>
+            </div>
+            {!editable && (
+              <p className="text-muted-foreground mt-2 text-xs">这道题已归档，当前为只读状态</p>
+            )}
+            {isPublic && editable && (
               <p
                 role="status"
-                className="mb-2 text-xs text-amber-800 sm:hidden dark:text-amber-400"
+                className={cn(
+                  'mt-2 text-xs',
+                  hasUnsavedEdits ? 'text-amber-800 dark:text-amber-400' : 'text-muted-foreground',
+                )}
               >
-                顶栏操作 · {saveLabel}
+                这道题已公开，保存会立即对学生生效
               </p>
             )}
-            <form.Field name="title">
-              {(field) => (
-                <div className="grid min-w-0 gap-2">
-                  <div className="flex items-center gap-2">
-                    <Label htmlFor={titleId}>题目标题</Label>
-                    {editable && <p className="text-muted-foreground min-w-0 text-xs">必填</p>}
-                    {editable && field.state.value.length >= problemTitleLimit - 50 && (
-                      <span className="text-muted-foreground ml-auto text-xs">
-                        {field.state.value.length} / {problemTitleLimit}
-                      </span>
-                    )}
-                  </div>
-                  <Textarea
-                    maxLength={problemTitleLimit}
-                    required={editable}
-                    aria-invalid={titleMissing}
-                    aria-describedby={titleMissing && editable ? `${titleId}-error` : undefined}
-                    id={titleId}
-                    aria-label="题目标题"
-                    rows={1}
-                    value={field.state.value}
-                    readOnly={!editable}
-                    placeholder="题目标题"
-                    onChange={(event) => {
-                      // 标题是一行：粘贴进来的换行折成空格。
-                      field.handleChange(event.target.value.replace(/\s*\n\s*/g, ' '));
-                      markChanged();
-                    }}
-                    onKeyDown={(event) => {
-                      // 在标题里按 Enter 直接将焦点移入正文。
-                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                        event.preventDefault();
-                        document.getElementById(statementId)?.focus();
-                      }
-                    }}
-                    className="field-sizing-content min-h-9 resize-none py-2 text-lg leading-tight font-semibold"
-                  />
-                </div>
-              )}
-            </form.Field>
-            {titleMissing && editable ? (
-              <p
-                id={`${titleId}-error`}
-                role="alert"
-                className="text-destructive mt-1 min-w-0 text-sm"
-              >
-                标题不能为空，填写之前修改不会保存。
+            {isPublic && publication.justPublished && !hasUnsavedEdits && (
+              <p role="status" className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
+                已公开 · {problem.title}
               </p>
-            ) : null}
-            {!editable || isPublic ? (
-              <p className="text-muted-foreground mt-1 min-w-0 text-xs">
-                {!editable ? '这道题已归档，当前为只读状态' : '这道题已公开，保存会立即对学生生效'}
-              </p>
-            ) : null}
-
+            )}
             {saveError !== null ? (
-              <div className="bg-destructive/10 mt-6 grid gap-2 rounded-md p-4" role="alert">
+              <div
+                ref={statementError}
+                tabIndex={-1}
+                className="bg-destructive/10 mt-6 grid gap-2 rounded-md p-4"
+                role="alert"
+              >
                 <p className="min-w-0 text-sm font-medium">
                   {conflict ? '服务端已有更新，本地内容仍保留' : '保存失败'}
                 </p>
@@ -1030,7 +1034,12 @@ function WorkbenchEditor({
             ) : null}
 
             {languageSaveFailure ? (
-              <div className="bg-destructive/10 mt-6 grid gap-2 rounded-md p-4" role="alert">
+              <div
+                ref={languageError}
+                tabIndex={-1}
+                className="bg-destructive/10 mt-6 grid gap-2 rounded-md p-4"
+                role="alert"
+              >
                 <p className="min-w-0 text-sm font-medium">
                   {languageSaveFailure.statementSaved
                     ? isPublic
@@ -1041,7 +1050,7 @@ function WorkbenchEditor({
                 <p className="text-destructive min-w-0 text-sm">
                   {languageSaveFailure.conflict
                     ? '服务端版本已更新，语言草稿仍保留。请核对最新版本后再保存。'
-                    : '语言草稿仍保留在此页面。'}
+                    : apiErrorMessage(languageSaveFailure.error, '语言草稿仍保留在此页面。')}
                 </p>
                 {languageSaveFailure.conflict ? null : (
                   <div>
@@ -1058,67 +1067,82 @@ function WorkbenchEditor({
               </div>
             ) : null}
 
-            <section aria-label="题面" className="mt-4 grid min-w-0 gap-5">
-              <h2 className="sr-only">题面</h2>
-              {markdownField('statementMarkdown', '描述已知条件、要解决的问题和需要求出的结果…')}
-              <div className="grid min-w-0 items-start gap-5 sm:grid-cols-2">
-                {markdownField(
-                  'inputDescriptionMarkdown',
-                  problem.codeMode === 'CORE'
-                    ? '说明函数参数的含义和输入格式'
-                    : '逐行说明输入的内容和分隔方式',
-                )}
-                {markdownField(
-                  'outputDescriptionMarkdown',
-                  problem.codeMode === 'CORE'
-                    ? '说明返回值或需要修改的参数'
-                    : '说明输出内容、顺序和精度要求',
-                )}
-                {markdownField('constraintsMarkdown', '例如 1 ≤ n ≤ 100 000')}
-                {markdownField('hintMarkdown', '补充思路或容易遗漏的边界情况')}
-              </div>
-            </section>
+            <div data-basic-fields hidden={configuring}>
+              <section aria-label="题面" className="mt-5 grid min-w-0 gap-5 @md:mt-6">
+                <h2 className="sr-only">题面</h2>
+                {markdownField('statementMarkdown', '输入题目内容…')}
+                <div className="grid min-w-0 gap-x-5 gap-y-4 @md:grid-cols-2">
+                  {markdownField(
+                    'inputDescriptionMarkdown',
+                    problem.codeMode === 'CORE' ? '说明函数参数的含义和输入格式' : '输入格式',
+                  )}
+                  {markdownField(
+                    'outputDescriptionMarkdown',
+                    problem.codeMode === 'CORE' ? '说明返回值或需要修改的参数' : '输出格式',
+                  )}
+                  {markdownField('constraintsMarkdown', '例如 1 ≤ n ≤ 100 000')}
+                  {markdownField('hintMarkdown', '选填')}
+                </div>
+              </section>
 
-            <EditorSection
-              id={samplesId}
-              title="样例"
-              marker={editable ? '至少一组，随题面展示' : '随题面展示'}
-            >
-              {sampleBlockReason && !draftIssues.hasSamples && (
-                <p className="text-sm text-amber-800 dark:text-amber-400">{sampleBlockReason}</p>
-              )}
-              <form.Field name="samples">
-                {(field) => (
-                  <ProblemSampleList
-                    value={field.state.value}
-                    allocateEditorId={allocateSampleEditorId}
-                    onAdd={addSample}
-                    idPrefix={samplesId}
-                    disabled={!editable}
-                    onChange={(update) => {
-                      field.handleChange(update);
-                      markChanged();
-                    }}
-                  />
+              <section
+                id={samplesId}
+                aria-label="样例"
+                tabIndex={-1}
+                className="mt-6 grid min-w-0 gap-3 border-t pt-5 outline-none"
+              >
+                <h2
+                  className={
+                    editable || draftIssues.hasSamples ? 'sr-only' : 'text-base font-semibold'
+                  }
+                >
+                  样例
+                </h2>
+                {sampleBlockReason && !draftIssues.hasSamples && (
+                  <p className="text-sm text-amber-800 dark:text-amber-400">{sampleBlockReason}</p>
                 )}
-              </form.Field>
-            </EditorSection>
-
-            <ProblemLanguagesEditor
-              sectionId={languagesId}
-              problem={problem}
-              blocked={blockLanguageSave}
-              onDirtyChange={setLanguagesDirty}
-              saveRef={languageEditor}
-              onSavingChange={setLanguageSaving}
-              onSaveSettled={onLanguageSaveSettled}
-              onCalibrate={openLanguageCalibration}
-              onDriverStatus={setDriverStatus}
-              onPrepareTestData={() => openPanel('test-data')}
-              validatedCalibrations={calibration.validated}
-            />
+                <form.Field name="samples">
+                  {(field) => (
+                    <ProblemSampleList
+                      value={field.state.value}
+                      allocateEditorId={allocateSampleEditorId}
+                      onAdd={addSample}
+                      idPrefix={samplesId}
+                      disabled={!editable}
+                      onChange={(update) => {
+                        field.handleChange(update);
+                        markChanged();
+                      }}
+                    />
+                  )}
+                </form.Field>
+              </section>
+            </div>
+            <div hidden={!configuring}>
+              <ProblemLanguagesEditor
+                active={configuring}
+                composing={composing}
+                sectionId={languagesId}
+                problem={problem}
+                blocked={blockLanguageSave}
+                onDirtyChange={setLanguagesDirty}
+                saveRef={languageEditor}
+                onSavingChange={setLanguageSaving}
+                onSaveSettled={onLanguageSaveSettled}
+                onCalibrate={openLanguageCalibration}
+                onDriverStatus={setDriverStatus}
+                onPrepareTestData={() => openPanel('test-data')}
+                validatedCalibrations={calibration.validated}
+              />
+            </div>
           </div>
         </form>
+
+        {split && (
+          <aside aria-label="学生视图" className="studio-preview">
+            <ProblemStatement data={deferredStatement} inDialog />
+          </aside>
+        )}
       </div>
 
       <TestDataDialog
@@ -1232,7 +1256,7 @@ function WorkbenchEditor({
           publicationFocus.current = null;
           if (target === null) return;
           // 先让对话框完成焦点归还，再把键盘焦点和视口移到编辑区。
-          window.requestAnimationFrame(() => focusSection(target));
+          window.requestAnimationFrame(() => locateField(target));
         }}
         problem={problem}
         check={check}
@@ -1303,78 +1327,34 @@ function WorkbenchEditor({
   );
 }
 
-function EditorSection({
-  id,
-  title,
-  children,
-  marker,
-}: {
-  id: string;
-  title: string;
-  children: ReactNode;
-  marker: string;
-}) {
-  const headingId = useId();
-  return (
-    <section
-      id={id}
-      tabIndex={-1}
-      aria-labelledby={headingId}
-      className="border-border mt-6 grid min-w-0 gap-3 border-t pt-5 outline-none"
-    >
-      <div className="flex items-center gap-2">
-        <h2 id={headingId} className="text-base font-semibold tracking-tight">
-          {title}
-        </h2>
-        <p className="text-muted-foreground min-w-0 text-xs">{marker}</p>
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function PropertyGroup({ title, children }: { title: string; children: ReactNode }) {
-  const headingId = useId();
-  return (
-    <section
-      aria-labelledby={headingId}
-      className="border-border grid justify-items-start gap-1 border-t pt-3"
-    >
-      <h2 id={headingId} className="text-muted-foreground text-xs font-medium">
-        {title}
-      </h2>
-      {children}
-    </section>
-  );
-}
-
-function PropertyRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="col-span-full grid min-h-8 min-w-0 grid-cols-subgrid items-center text-sm">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="text-secondary-foreground min-w-0 wrap-anywhere">{children}</dd>
-    </div>
-  );
-}
-
 function SaveStatus({
   autosave,
   isDirty,
   isSaving,
-  isError,
+  onErrorClick,
   titleMissing,
   lastSavedAt,
 }: {
   autosave: boolean;
   isDirty: boolean;
   isSaving: boolean;
-  isError: boolean;
+  onErrorClick: (() => void) | undefined;
   titleMissing: boolean;
   lastSavedAt: Date | undefined;
 }) {
-  let content = '';
+  let content: ReactNode = '';
   if (isSaving) content = '正在保存…';
-  else if (isError) content = '保存失败';
+  else if (onErrorClick)
+    content = (
+      <Button
+        type="button"
+        variant="link"
+        className="text-destructive h-auto p-0 text-xs underline"
+        onClick={onErrorClick}
+      >
+        保存失败
+      </Button>
+    );
   else if (isDirty && titleMissing) content = '标题为空，暂未保存';
   else if (isDirty) content = autosave ? '等待自动保存' : '有未保存修改';
   else if (lastSavedAt) {
@@ -1388,10 +1368,9 @@ function SaveStatus({
       role="status"
       aria-live="polite"
       className={cn(
-        'text-muted-foreground min-w-0 text-sm',
-        'max-sm:text-xs',
-        !autosave && !isError && 'max-sm:sr-only',
-        isError && 'text-destructive',
+        'text-muted-foreground min-w-0 text-xs tabular-nums',
+        'max-sm:max-w-20 sm:mr-2',
+        !autosave && !onErrorClick && 'max-sm:sr-only',
       )}
     >
       {content}

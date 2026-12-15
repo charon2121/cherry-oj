@@ -1,11 +1,12 @@
 import { useForm } from '@tanstack/react-form';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useId, useRef, useState } from 'react';
 
 import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogClose,
@@ -38,12 +39,13 @@ type CreateValues = {
 };
 
 // 初始语言由管理员明确选择：按编号取第一项会落到 C，写死 C++ 又回到前端维护语言名单的老路。
-const defaults: CreateValues = {
+const defaults: CreateValues & { start: 'statement' | 'test-data' } = {
   slug: '',
   title: '',
   difficulty: 'UNRATED',
   codeMode: 'ACM',
   languageId: '',
+  start: 'statement',
 };
 
 function createErrorMessage(error: unknown) {
@@ -65,7 +67,7 @@ export function AdminProblemCreateDialog({
   onCreate,
 }: {
   creating: boolean;
-  onCreate: (values: CreateValues) => Promise<void>;
+  onCreate: (values: CreateValues, start: 'statement' | 'test-data') => Promise<void>;
 }) {
   const prefix = useId();
   const [open, setOpen] = useState(false);
@@ -103,7 +105,7 @@ export function AdminProblemCreateDialog({
 
   const form = useForm({
     defaultValues: defaults,
-    onSubmit: async ({ value }) => {
+    onSubmit: async ({ value: { start, ...value } }) => {
       if (unavailable || languageError || creating) return;
       const nextErrors: typeof errors = {};
       const title = value.title.trim();
@@ -127,7 +129,7 @@ export function AdminProblemCreateDialog({
         return;
       }
       try {
-        await onCreate({ ...value, title, slug });
+        await onCreate({ ...value, title, slug }, start);
         form.reset();
         setErrors({});
         setOpen(false);
@@ -138,6 +140,25 @@ export function AdminProblemCreateDialog({
       }
     },
   });
+
+  function focusNext(slugError?: string) {
+    if (!form.getFieldValue('title').trim()) titleInputRef.current?.focus();
+    else if (
+      unavailable ||
+      languageError ||
+      slugError ||
+      !validProblemSlug(form.getFieldValue('slug').trim())
+    )
+      slugInputRef.current?.focus();
+    else languageRef.current?.focus();
+  }
+
+  function advanceOnEnter(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+      return;
+    event.preventDefault();
+    focusNext(errors.slug);
+  }
 
   return (
     <Dialog
@@ -158,9 +179,9 @@ export function AdminProblemCreateDialog({
         className="scroll-pb-20 gap-4 max-sm:p-4 sm:max-w-xl"
         initialFocus={titleInputRef}
       >
-        <DialogHeader>
+        <DialogHeader className="flex-row items-baseline">
           <DialogTitle>新建题目</DialogTitle>
-          <DialogDescription>先建私有草稿，再写题面和样例。</DialogDescription>
+          <DialogDescription className="text-xs">私有草稿</DialogDescription>
         </DialogHeader>
         <form
           noValidate
@@ -183,6 +204,8 @@ export function AdminProblemCreateDialog({
                   value={field.state.value}
                   maxLength={problemTitleLimit}
                   placeholder="例如 区间求和"
+                  enterKeyHint="next"
+                  onKeyDown={advanceOnEnter}
                   disabled={creating}
                   onChange={(event) => {
                     field.handleChange(event.target.value);
@@ -197,6 +220,8 @@ export function AdminProblemCreateDialog({
               <ProblemSlugField
                 label="题目标识"
                 inputRef={slugInputRef}
+                onKeyDown={advanceOnEnter}
+                onGenerated={focusNext}
                 getTitle={() => form.getFieldValue('title')}
                 disabled={creating}
                 value={field.state.value}
@@ -225,9 +250,7 @@ export function AdminProblemCreateDialog({
                       >
                         重新加载语言
                       </Button>
-                    ) : (
-                      '之后可添加语言。'
-                    )
+                    ) : null
                   }
                   placeholder={
                     loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
@@ -294,6 +317,24 @@ export function AdminProblemCreateDialog({
                   ))}
                 </RadioGroup>
               </fieldset>
+            )}
+          </form.Field>
+          <form.Field name="start">
+            {(field) => (
+              <label
+                htmlFor={prefix + '-test-data'}
+                className="flex w-fit items-center gap-2 py-1 text-sm"
+              >
+                <Checkbox
+                  id={prefix + '-test-data'}
+                  checked={field.state.value === 'test-data'}
+                  onCheckedChange={(checked) =>
+                    field.handleChange(checked ? 'test-data' : 'statement')
+                  }
+                  disabled={creating}
+                />
+                创建后直接准备测试数据
+              </label>
             )}
           </form.Field>
           {errors.form ? (

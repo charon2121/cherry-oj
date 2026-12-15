@@ -4,94 +4,62 @@
   .console {
     @apply bg-background text-foreground grid h-dvh min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
   }
-  .console-rail {
-    @apply flex min-h-14 min-w-0 items-center gap-1.5 border-b px-3;
+  .console-header {
+    @apply flex min-h-12 min-w-0 items-center gap-1 border-b px-3;
   }
   .console-tools {
     @apply flex min-w-0 items-center gap-1;
   }
   .console-label {
-    @apply text-secondary-foreground px-3 pb-1.5 text-xs;
+    @apply text-foreground/70 px-3 pb-1 text-xs;
   }
   .console-link {
-    @apply text-secondary-foreground hover:bg-muted hover:text-foreground focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-foreground relative flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold;
-  }
-  .console-link[aria-current='page']::before {
-    content: '';
-    @apply bg-foreground absolute left-0 h-4 w-0.5 rounded-full;
+    @apply text-secondary-foreground hover:bg-accent focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-foreground flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold;
   }
   .console-quick {
     @apply ml-auto;
   }
-  .studio-bar {
-    @apply bg-background sticky top-0 z-20 flex min-h-14 items-center justify-between gap-2 border-b px-3 sm:px-6;
-  }
-  .studio-bar a {
-    @apply hover:text-foreground;
+  .console-navigation {
+    @apply hidden;
   }
   @media (min-width: 48rem) {
     .console {
-      @apply grid-cols-[13rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)];
+      @apply grid-cols-[12rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)];
     }
-    .console-rail {
-      @apply bg-muted min-h-0 flex-col items-stretch gap-6 border-r border-b-0 p-3;
+    .console-header {
+      @apply bg-muted/40 min-h-0 flex-col items-stretch gap-0 border-r border-b-0 px-0;
     }
-    .console-brand {
-      @apply mx-2 mt-1;
+    .console-header .console-quick {
+      @apply bg-background border-border text-muted-foreground mx-3 min-h-8 justify-start border px-2.5;
     }
-    .console-brand img {
-      @apply size-6;
-    }
-    .console-rail .console-quick {
-      @apply bg-background border-border text-muted-foreground ml-0 min-h-9 justify-start px-2.5;
-    }
-    .console-rail .console-quick > span {
+    .console-header .console-quick > span,
+    .console-header .console-quick kbd {
       @apply inline!;
     }
-    .console-rail .console-quick kbd {
-      @apply ml-auto inline;
+    .console-header .console-quick kbd {
+      @apply ml-auto;
     }
-    .console-rail .console-tools {
-      @apply mt-auto justify-between border-t pt-3;
+    .console-navigation {
+      @apply mt-4 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overscroll-contain px-3 pb-4;
     }
-    .console-rail .console-tools button {
-      @apply max-w-full;
-    }
-    .console-rail .console-tools button > span {
-      @apply min-w-0;
+    .console-navigation .console-label {
+      @apply sr-only;
     }
     .console-link {
       @apply min-h-9;
     }
-    .console[data-writing] {
-      @apply grid-cols-[4.5rem_minmax(0,1fr)];
+    .console-header .console-tools {
+      @apply mx-3 justify-between border-t py-3;
     }
-    .console[data-writing] .console-rail {
-      @apply items-center gap-3 p-2;
+    .console-header .console-tools button > span {
+      @apply min-w-0;
     }
-    .console[data-writing] .console-brand span span,
-    .console[data-writing] .console-quick > span,
-    .console[data-writing] .console-quick kbd,
-    .console[data-writing] .console-tools button > span,
-    .console[data-writing] .console-tools button > svg:last-child:not(:only-child),
-    .console[data-writing] .console-label {
-      @apply hidden!;
-    }
-    .console[data-writing] .console-rail .console-quick {
-      @apply w-9 justify-center! px-0!;
-    }
-    .console[data-writing] .console-tools button {
-      @apply size-9 justify-center! px-0!;
-    }
-    .console[data-writing] .console-link {
-      @apply flex-col gap-1 py-2 text-xs;
-    }
-    .console[data-writing] .console-tools {
-      @apply flex-col;
-    }
-    .console[data-writing] .console-rail nav {
-      @apply gap-3;
-    }
+  }
+  .overview {
+    @apply grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-12;
+  }
+  .overview .service-line {
+    @apply w-full min-w-0 border-t pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8;
   }
   .list-toolbar {
     @apply flex min-w-0 flex-wrap items-center justify-between gap-3 border-b pb-4;
@@ -139,10 +107,7 @@
     @apply rounded-full border px-2 py-1 font-mono text-xs wrap-anywhere;
   }
   .service-line {
-    @apply bg-muted mt-10 rounded-xl p-5;
-  }
-  .service-line .activity-list {
-    @apply grid grid-cols-1 gap-x-6 lg:grid-cols-2;
+    @apply mx-auto max-w-3xl;
   }
   .language-list {
     @apply grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4 pt-5;

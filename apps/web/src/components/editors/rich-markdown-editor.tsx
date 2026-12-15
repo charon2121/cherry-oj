@@ -2,6 +2,7 @@ import { Toolbar } from '@base-ui/react/toolbar';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
+import { closeHistory } from '@tiptap/pm/history';
 import {
   type Editor,
   EditorContent,
@@ -11,7 +12,7 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Code, List, ListOrdered, SquareCode } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { markdownProseClasses } from '@/components/editors/markdown-prose';
 import { Button } from '@/components/ui/button';
@@ -32,7 +33,8 @@ type RichMarkdownEditorProps = Readonly<{
   disabled?: boolean;
   className?: string;
   id?: string;
-  formatting?: boolean;
+  renderToolbar?: (controls: ReactNode) => ReactNode;
+  initialFocus?: boolean;
   required?: boolean;
 }>;
 
@@ -44,7 +46,8 @@ function RichMarkdownEditor({
   disabled = false,
   className,
   id,
-  formatting = false,
+  renderToolbar,
+  initialFocus = false,
   required = false,
 }: RichMarkdownEditorProps) {
   const changeRef = useRef(onChange);
@@ -73,6 +76,7 @@ function RichMarkdownEditor({
     content: value,
     contentType: 'markdown',
     editable: !disabled,
+    autofocus: initialFocus && !disabled,
     immediatelyRender: false,
     editorProps: {
       attributes: {
@@ -85,6 +89,10 @@ function RichMarkdownEditor({
           '[&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
         ),
       },
+    },
+    onBlur: ({ editor: current }) => {
+      // 快速切换字段或阶段后继续写时，撤销只影响这次输入。
+      if (!current.isDestroyed) current.view.dispatch(closeHistory(current.state.tr));
     },
     onUpdate: ({ editor: current }) => {
       const next = current.getMarkdown();
@@ -128,7 +136,9 @@ function RichMarkdownEditor({
         className,
       )}
     >
-      {formatting && !disabled && editor && <FormatBar editor={editor} label={ariaLabel} />}
+      {renderToolbar?.(
+        !disabled && editor ? <FormatBar editor={editor} label={ariaLabel} /> : null,
+      )}
       <EditorContent editor={editor} className="min-w-0" />
     </div>
   );
@@ -175,7 +185,7 @@ function FormatBar({ editor, label }: { editor: Editor; label: string }) {
   return (
     <Toolbar.Root
       aria-label={label + '格式'}
-      className="border-border flex min-w-0 items-center gap-0.5 border-b px-1.5 py-1"
+      className="text-muted-foreground flex min-w-0 items-center gap-0.5"
     >
       {formats.map(({ name, label: action, icon: Icon, run }, index) => (
         <Toolbar.Button
@@ -186,7 +196,8 @@ function FormatBar({ editor, label }: { editor: Editor; label: string }) {
               title={action}
               aria-pressed={active[index] ?? false}
               variant="ghost"
-              size="icon"
+              size="icon-sm"
+              className="hover:bg-foreground/5 aria-pressed:bg-foreground/10 aria-pressed:text-foreground @md:size-8"
             >
               <Icon aria-hidden />
             </Button>
@@ -195,12 +206,6 @@ function FormatBar({ editor, label }: { editor: Editor; label: string }) {
           onClick={() => run(editor)}
         />
       ))}
-      <span
-        className="text-muted-foreground mr-2 ml-auto hidden font-mono text-xs sm:block"
-        aria-hidden
-      >
-        Markdown
-      </span>
     </Toolbar.Root>
   );
 }

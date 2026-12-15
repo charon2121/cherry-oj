@@ -1,5 +1,5 @@
 import { FileArchive } from 'lucide-react';
-import { type DragEvent, useRef, useState } from 'react';
+import { type DragEvent, type Ref, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DialogFooter } from '@/components/ui/dialog';
@@ -11,6 +11,7 @@ import { formatBytes } from './problem-workbench-dialogs';
 
 export function TestDataArchivePanel({
   testData,
+  chooseRef,
   imported,
   isPublic,
   blockedReason,
@@ -20,6 +21,7 @@ export function TestDataArchivePanel({
   onCancelUpload,
 }: {
   imported: boolean;
+  chooseRef: Ref<HTMLButtonElement>;
   testData: AdminProblem['testData'];
   isPublic: boolean;
   blockedReason: string | undefined;
@@ -71,11 +73,11 @@ export function TestDataArchivePanel({
         <p className="min-w-0 text-sm font-medium">
           {testData ? '拖入 ZIP 替换测试数据' : '拖入测试数据 ZIP'}
         </p>
-        <p className="text-muted-foreground min-w-0 text-xs">
-          每组须有同名输入和输出，例如 <code className="font-mono">01.in</code> 和{' '}
+        <p className="text-foreground/75 min-w-0 text-xs">
+          同名配对，如 <code className="font-mono">01.in</code> 和{' '}
           <code className="font-mono">01.out</code>
         </p>
-        <p className="text-muted-foreground min-w-0 text-xs">
+        <p className="text-foreground/75 min-w-0 text-xs">
           {isPublic
             ? '选择后需确认，确认将替换整份数据。'
             : testData
@@ -83,10 +85,11 @@ export function TestDataArchivePanel({
               : '选择或拖入文件后立即导入。'}
         </p>
         {testData ? (
-          <p className="text-muted-foreground min-w-0 text-sm">更换为不同内容后，旧标定将过期。</p>
+          <p className="text-foreground/75 min-w-0 text-sm">更换为不同内容后，旧标定将过期。</p>
         ) : null}
       </div>
       <Button
+        ref={chooseRef}
         variant="outline"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
@@ -110,9 +113,7 @@ export function TestDataArchivePanel({
             <span className="font-mono wrap-anywhere">{testData.digest}</span>
           </details>
         </div>
-      ) : (
-        <p className="text-muted-foreground min-w-0 text-sm">还没有测试数据。</p>
-      )}
+      ) : null}
 
       <Input
         ref={inputRef}
@@ -129,7 +130,7 @@ export function TestDataArchivePanel({
         }}
       />
       {blockedReason ? (
-        <p role="status" className="text-muted-foreground min-w-0 text-sm">
+        <p role="status" className="text-foreground/75 min-w-0 text-sm">
           {blockedReason}
         </p>
       ) : null}

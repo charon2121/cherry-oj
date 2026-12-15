@@ -120,7 +120,7 @@ export function AdminProblemTable({ items, busy, detailSearch }: AdminProblemTab
               最近更新
             </TableHead>
             <TableHead scope="col" className="w-20 pr-3 text-right sm:pr-5 @2xl:w-44">
-              操作
+              <span className="sr-only">操作</span>
             </TableHead>
           </TableRow>
         </TableHeader>
@@ -175,7 +175,7 @@ export function AdminProblemTable({ items, busy, detailSearch }: AdminProblemTab
             return (
               <TableRow
                 key={problem.id}
-                className="text-muted-foreground hover:text-foreground/75 relative text-xs"
+                className="group/row text-muted-foreground hover:text-foreground/75 relative text-xs"
               >
                 <TableCell className="py-3 pr-2 pl-3 sm:pl-5">
                   <div className="flex min-w-0 flex-col items-start gap-1">
@@ -217,7 +217,7 @@ export function AdminProblemTable({ items, busy, detailSearch }: AdminProblemTab
                   {updatedAt}
                 </TableCell>
                 <TableCell className="pr-1 pl-0 text-right sm:pr-3">
-                  <span className="relative z-10 inline-flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
+                  <span className="relative z-10 inline-flex flex-wrap items-center justify-end gap-1 whitespace-nowrap group-focus-within/row:opacity-100! group-hover/row:opacity-100! [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
                     <ProblemPackageExportLink
                       problemId={problem.id}
                       title={problem.title}

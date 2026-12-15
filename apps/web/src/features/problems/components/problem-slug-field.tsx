@@ -1,4 +1,4 @@
-import { type Ref, useRef, useState } from 'react';
+import { type KeyboardEventHandler, type Ref, useRef, useState } from 'react';
 
 import { FormField } from '@/components/form-field';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,8 @@ export function ProblemSlugField({
   label,
   value,
   onChange,
+  onGenerated,
+  onKeyDown,
   getTitle,
   inputRef,
   error,
@@ -18,6 +20,8 @@ export function ProblemSlugField({
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onGenerated?: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
   getTitle: () => string;
   inputRef?: Ref<HTMLInputElement>;
   error?: string | undefined;
@@ -36,6 +40,7 @@ export function ProblemSlugField({
     const result = suggestProblemSlug(getTitle(), original, suffix);
     generated.current = { original: original || result.replace('-' + suffix, ''), value: result };
     onChange(result);
+    onGenerated?.();
   }
   return (
     <div className="relative min-w-0">
@@ -46,12 +51,7 @@ export function ProblemSlugField({
         error={error || (invalid ? '请用小写字母或数字，单词间用一个连字符分隔。' : undefined)}
         description={
           !invalid &&
-          !error &&
-          (value ? (
-            <span className="font-mono">/problems/{value}</span>
-          ) : (
-            '用于题目网址。可手填小写字母、数字和连字符。'
-          ))
+          !error && <span className="block truncate font-mono">/problems/{value || '…'}</span>
         }
       >
         <Input
@@ -60,6 +60,8 @@ export function ProblemSlugField({
           disabled={disabled}
           className="font-mono"
           placeholder="例如 range-sum"
+          enterKeyHint={onKeyDown ? 'next' : undefined}
+          onKeyDown={onKeyDown}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}

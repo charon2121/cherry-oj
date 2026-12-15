@@ -11,7 +11,7 @@ type PropertyButtonProps = Omit<ComponentProps<'button'>, 'children'> &
     muted?: boolean;
   }>;
 
-// 右侧属性卡片内的紧凑动作按钮：圆角矩形轮廓、清晰悬停反馈与键盘焦点指示。
+// 题目属性的紧凑动作按钮：圆角矩形轮廓、清晰悬停反馈与键盘焦点指示。
 function PropertyButton({
   icon,
   children,

@@ -297,12 +297,15 @@ test('an admin can recover a package under another slug and review its rebuilt f
   expect(requests[1]?.key).toBeTruthy();
   expect(requests[0]?.key).not.toBe(requests[1]?.key);
 
-  await expect(page.getByRole('link', { name: '导出题包', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '更多操作' }).click();
+  await expect(page.getByRole('menuitem', { name: '导出题包', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   const title = page.getByRole('textbox', { name: '题目标题' });
   // 清空标题会暂停私有题的自动保存，便于核对草稿与已保存快照的边界。
   await title.fill('');
+  await page.getByRole('button', { name: '更多操作' }).click();
   await downloadPackage(
-    page.getByRole('link', { name: '导出已保存题包', exact: true }),
+    page.getByRole('menuitem', { name: '导出已保存题包', exact: true }),
     base + '/package',
     newSlug,
     restoredSource,
@@ -310,7 +313,9 @@ test('an admin can recover a package under another slug and review its rebuilt f
   );
   await expect(title).toHaveValue('');
   await title.fill(problem.title);
-  await expect(page.getByRole('link', { name: '导出题包', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '更多操作' }).click();
+  await expect(page.getByRole('menuitem', { name: '导出题包', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '自动出题', exact: true }).click();
   const workbench = page.getByRole('dialog', { name: '自动出题' });
   await workbench.getByRole('tab', { name: '出题材料' }).click();

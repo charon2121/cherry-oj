@@ -39,6 +39,8 @@ export type ProblemLanguagesHandle = {
 };
 
 export function ProblemLanguagesEditor({
+  active,
+  composing,
   sectionId,
   problem,
   blocked,
@@ -51,6 +53,8 @@ export function ProblemLanguagesEditor({
   onDriverStatus,
   validatedCalibrations,
 }: {
+  active: boolean;
+  composing: boolean;
   sectionId: string;
   problem: AdminProblem;
   blocked: boolean;
@@ -65,12 +69,17 @@ export function ProblemLanguagesEditor({
 }) {
   const client = useQueryClient();
   const desktop = useWorkbenchMedia('(min-width: 1024px)');
+  // 首次进入再创建代码编辑器。切换出题阶段只隐藏面板，保留选区与撤销历史。
+  const [visited, setVisited] = useState(active);
+  if (active && !visited) setVisited(true);
   const catalog = useQuery({
     queryKey: adminLanguageKeys.all,
     queryFn: ({ signal }) => listLanguageSettings(signal),
+    // CORE 的驱动状态在其他阶段也依赖平台前缀，尤其是从平台设置页切回时。
+    enabled: active || problem.codeMode === 'CORE',
     refetchOnWindowFocus: problem.codeMode === 'CORE' ? 'always' : true,
   });
-  const limits = useQuery(languageLimitsQuery(problem.id, problem.testData !== null));
+  const limits = useQuery(languageLimitsQuery(problem.id, active && problem.testData !== null));
   const [drafts, setDrafts] = useState(() => values(problem));
   const [saved, setSaved] = useState(() => values(problem));
   const [seen, setSeen] = useState(problem);
@@ -127,6 +136,7 @@ export function ProblemLanguagesEditor({
   useEffect(() => {
     if (
       !dirty ||
+      composing ||
       blocked ||
       !editable ||
       problem.visibility === 'PUBLIC' ||
@@ -139,7 +149,7 @@ export function ProblemLanguagesEditor({
       800,
     );
     return () => window.clearTimeout(timer);
-  }, [dirty, drafts, blocked, editable, problem.visibility, problem.rowVersion, save]);
+  }, [dirty, drafts, composing, blocked, editable, problem.visibility, problem.rowVersion, save]);
 
   function change(field: 'starterCode' | 'judgeTemplate', value: string) {
     if (!current) return;
@@ -181,38 +191,56 @@ export function ProblemLanguagesEditor({
               : undefined;
   const driverLabel = driverStatus && desktop ? `${displayName} ${driverStatus}` : driverStatus;
   useEffect(() => onDriverStatus(driverLabel), [driverLabel, onDriverStatus]);
-  const saveStatus = (
-    <span className="text-muted-foreground text-xs" role="status">
-      {save.isPending ? (
-        '正在保存语言…'
-      ) : (
-        <>
-          <span className="lg:sr-only">语言配置</span>
-          {dirty ? '未保存' : '已保存'}
-        </>
-      )}
-    </span>
-  );
+  const saveStatus =
+    editable && problem.visibility === 'PRIVATE' && dirty && !save.isError ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={blocked || composing}
+        loading={save.isPending}
+        onClick={() => save.mutate({ languages: drafts, rowVersion: problem.rowVersion })}
+      >
+        保存语言
+      </Button>
+    ) : (
+      <span className="text-muted-foreground inline-flex items-center gap-1 text-xs" role="status">
+        {save.isPending ? (
+          '正在保存语言…'
+        ) : (
+          <>
+            <span className="sr-only">语言配置</span>
+            {dirty ? '未保存' : '已保存'}
+          </>
+        )}
+      </span>
+    );
 
   return (
     <section
       id={sectionId}
       tabIndex={-1}
-      className="border-border mt-6 grid min-w-0 scroll-mt-44 grid-cols-1 gap-4 border-t pt-5 outline-none sm:mt-8 md:scroll-mt-32 lg:scroll-mt-20"
+      className="@container grid min-w-0 grid-cols-1 gap-5 outline-none"
       aria-label="题目语言配置"
     >
-      <div className="flex flex-wrap items-center gap-2 lg:justify-between lg:gap-x-5">
-        <div className="contents lg:flex lg:min-w-0 lg:flex-wrap lg:items-center lg:gap-2">
-          <h2 className="text-foreground text-base font-semibold">语言配置</h2>
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <div className="flex min-h-8 w-full items-center justify-between gap-2 lg:w-auto">
+          <h2 className="text-foreground text-sm font-medium">语言配置</h2>
           {!desktop && saveStatus}
-          {desktop && drafts.length === 1 ? (
-            <span className="border-border text-secondary-foreground min-w-0 border-l pl-2 text-sm break-all">
+        </div>
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-full @xl:flex-none">
+          {drafts.length === 1 ? (
+            <span
+              className="text-secondary-foreground min-w-0 truncate text-sm lg:max-w-48"
+              title={displayName}
+            >
               {displayName}
             </span>
           ) : (
             <SelectField
               label="编辑语言"
               labelPlacement="hidden"
+              className="w-36 flex-1 @xl:flex-none"
               value={current?.id ?? ''}
               items={drafts.map((language) => ({
                 value: language.id,
@@ -224,7 +252,7 @@ export function ProblemLanguagesEditor({
               onValueChange={setSelected}
             />
           )}
-          {desktop && editable && current && drafts.length > 1 ? (
+          {editable && current && drafts.length > 1 ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 disabled={save.isPending}
@@ -233,7 +261,7 @@ export function ProblemLanguagesEditor({
                     aria-label="当前语言操作"
                     title="当前语言操作"
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                   >
                     <MoreHorizontal aria-hidden="true" />
                   </Button>
@@ -241,7 +269,7 @@ export function ProblemLanguagesEditor({
               />
               <DropdownMenuContent
                 align="start"
-                className="w-auto max-w-(--available-width) min-w-36 min-w-44"
+                className="w-auto max-w-(--available-width) min-w-44"
               >
                 <DropdownMenuItem variant="destructive" onClick={() => setRemoving(current.id)}>
                   移除 {displayName}
@@ -253,6 +281,7 @@ export function ProblemLanguagesEditor({
             <SelectField
               label="添加语言"
               labelPlacement="hidden"
+              className="w-28 shrink-0"
               placeholder="添加语言"
               value=""
               disabled={
@@ -260,7 +289,7 @@ export function ProblemLanguagesEditor({
                 catalog.isError ||
                 save.isPending ||
                 drafts.length >= 32 ||
-                (desktop && available.length === 0)
+                available.length === 0
               }
               items={available.map((item) => ({ value: item.id, label: item.displayName }))}
               onValueChange={(id) => {
@@ -273,30 +302,7 @@ export function ProblemLanguagesEditor({
             />
           ) : null}
         </div>
-        <div className="contents lg:flex lg:items-center lg:gap-2">
-          {desktop && saveStatus}
-          {editable && (!desktop || dirty || save.isPending) ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={blocked || !dirty}
-              loading={save.isPending}
-              onClick={() => save.mutate({ languages: drafts, rowVersion: problem.rowVersion })}
-            >
-              {problem.visibility === 'PUBLIC' && dirty ? '保存语言并生效' : '保存语言'}
-            </Button>
-          ) : null}
-          {editable && !desktop ? (
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={drafts.length <= 1 || save.isPending}
-              onClick={() => setRemoving(current?.id)}
-            >
-              移除语言
-            </Button>
-          ) : null}
-        </div>
+        {desktop && <div className="ml-auto flex min-h-8 items-center">{saveStatus}</div>}
       </div>
       {added > 0 || removed > 0 ? (
         <p className="text-secondary-foreground text-xs" role="status">
@@ -311,9 +317,6 @@ export function ProblemLanguagesEditor({
             : '题面保存后将继续自动保存语言配置。'}
         </p>
       ) : null}
-      {editable && !desktop && drafts.length === 1 ? (
-        <p className="text-muted-foreground text-xs">至少保留一门语言。</p>
-      ) : null}
       {catalog.isError ? (
         <p className="text-destructive text-sm" role="alert">
           语言目录加载失败。
@@ -322,32 +325,32 @@ export function ProblemLanguagesEditor({
           </Button>
         </p>
       ) : null}
-      {save.isError ? (
-        <p className="text-destructive text-sm" role="alert">
-          {apiErrorMessage(save.error, '语言配置保存失败，修改仍保留在页面中。')}
-        </p>
-      ) : null}
-      {current ? (
-        <>
+      {visited && current ? (
+        <div className="grid min-w-0 grid-cols-1 items-start gap-5 @3xl:grid-cols-2">
           {problem.codeMode === 'CORE' ? (
-            <section aria-label="驱动代码" className="grid min-w-0 gap-2">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h3 className="text-foreground text-sm font-semibold">判题驱动</h3>
-                <span className="text-muted-foreground text-xs">必填</span>
-                {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
-                  <Button
-                    type="button"
-                    className="ml-auto"
-                    variant="outline"
-                    onClick={() => change('judgeTemplate', driverSkeleton(current.id) ?? '')}
-                  >
-                    填入骨架
-                  </Button>
-                ) : null}
-              </div>
+            <section aria-label="驱动代码" className="grid min-w-0 grid-cols-1 gap-2">
               <CodeBlockEditor
+                caption={
+                  <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
+                    <h3 className="text-foreground text-sm font-semibold">判题驱动</h3>
+                    <span className="text-muted-foreground text-xs">必填</span>
+                    {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
+                      <Button
+                        type="button"
+                        className="ml-auto"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => change('judgeTemplate', driverSkeleton(current.id) ?? '')}
+                      >
+                        填入骨架
+                      </Button>
+                    ) : null}
+                  </div>
+                }
                 key={current.id}
                 mode="code"
+                size="compact"
+                className="@3xl:[&_.cm-editor]:min-h-[clamp(12rem,38svh,24rem)]"
                 language={editorSyntax(current.id)}
                 value={current.judgeTemplate ?? ''}
                 readOnly={!editable}
@@ -389,16 +392,23 @@ export function ProblemLanguagesEditor({
               ) : null}
             </section>
           ) : null}
-          <section aria-label="起始代码" className="grid min-w-0 gap-2">
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <h3 className="text-foreground text-sm font-semibold">学生起始代码</h3>
-              <span className="text-muted-foreground text-xs">
-                {problem.codeMode === 'CORE' ? '函数或类模板' : '完整程序模板'} · 可选
-              </span>
-            </div>
+          <section
+            aria-label="起始代码"
+            className="grid min-w-0 grid-cols-1 gap-2 only:col-span-full"
+          >
             <CodeBlockEditor
+              caption={
+                <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
+                  <h3 className="text-foreground text-sm font-semibold">学生起始代码</h3>
+                  <span className="text-muted-foreground text-xs">
+                    {problem.codeMode === 'CORE' ? '函数或类模板' : '完整程序模板'} · 可选
+                  </span>
+                </div>
+              }
               key={current.id}
               mode="code"
+              size="compact"
+              className="@3xl:[&_.cm-editor]:min-h-[clamp(12rem,38svh,24rem)]"
               language={editorSyntax(current.id)}
               value={current.starterCode}
               readOnly={!editable}
@@ -407,7 +417,7 @@ export function ProblemLanguagesEditor({
             />
           </section>
           {problem.codeMode === 'CORE' ? (
-            <section aria-label="前缀代码">
+            <section aria-label="前缀代码" className="col-span-full min-w-0">
               {prefix != null ? (
                 <details className="text-muted-foreground min-w-0 text-xs">
                   <summary className="cursor-pointer">
@@ -447,7 +457,7 @@ export function ProblemLanguagesEditor({
               )}
             </section>
           ) : null}
-        </>
+        </div>
       ) : null}
       {problem.testData ? (
         <div className="grid min-w-0 gap-2" aria-label="各语言运行限制">

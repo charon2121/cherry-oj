@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
@@ -41,10 +41,11 @@ export function ProblemSampleList({
   value: EditableProblemSample[];
   onChange: (update: (value: EditableProblemSample[]) => EditableProblemSample[]) => void;
   allocateEditorId: () => number;
-  onAdd: () => void;
+  onAdd: () => number;
   idPrefix: string;
   disabled?: boolean;
 }) {
+  const [newSample, setNewSample] = useState<number>();
   const update = (editorId: number, next: Partial<ProblemSampleContent>) =>
     onChange((samples) =>
       samples.map((sample) => (sample.editorId === editorId ? { ...sample, ...next } : sample)),
@@ -81,6 +82,7 @@ export function ProblemSampleList({
           index={index}
           count={value.length}
           sample={sample}
+          onFirstLeave={newSample === sample.editorId ? () => setNewSample(undefined) : undefined}
           disabled={disabled}
           onChange={(next) => update(sample.editorId, next)}
           onMove={(offset) => move(sample.editorId, offset)}
@@ -102,9 +104,14 @@ export function ProblemSampleList({
         <Button
           id={`${idPrefix}-add`}
           variant="outline"
-          className="scroll-mt-44 justify-self-start md:scroll-mt-32 lg:scroll-mt-20"
+          className={
+            value.length
+              ? 'scroll-mt-32 justify-self-start'
+              : 'text-secondary-foreground hover:border-foreground/35 h-12 scroll-mt-32 border-dashed'
+          }
           disabled={value.length >= maxProblemSamples}
-          onClick={onAdd}
+          data-add-sample
+          onClick={() => setNewSample(onAdd())}
           size="lg"
         >
           <Plus aria-hidden="true" />
@@ -120,6 +127,7 @@ function SampleBlock({
   index,
   count,
   sample,
+  onFirstLeave,
   disabled,
   onChange,
   onMove,
@@ -130,6 +138,7 @@ function SampleBlock({
   index: number;
   count: number;
   sample: EditableProblemSample;
+  onFirstLeave: (() => void) | undefined;
   disabled: boolean;
   onChange: (next: Partial<ProblemSampleContent>) => void;
   onMove: (offset: -1 | 1) => void;
@@ -139,13 +148,20 @@ function SampleBlock({
   const headingId = useId();
   const label = `样例 ${index + 1}`;
   return (
-    <section id={id} aria-labelledby={headingId} className="grid min-w-0 gap-2">
+    <section
+      id={id}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onFirstLeave?.();
+      }}
+      aria-labelledby={headingId}
+      className="group/sample grid min-w-0 gap-2"
+    >
       <div className="flex min-h-7 items-center justify-between gap-2">
-        <h3 id={headingId} className="text-secondary-foreground text-sm font-medium">
+        <h3 id={headingId} className="text-foreground text-base font-semibold tracking-tight">
           {label}
         </h3>
         {disabled ? null : (
-          <div className="ml-auto flex gap-0.5">
+          <div className="ml-auto flex gap-0.5 group-focus-within/sample:opacity-100! group-hover/sample:opacity-100! [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
             {count > 1 && (
               <>
                 <Button
@@ -221,11 +237,11 @@ function SampleBlock({
           </div>
         )}
       </div>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-x-5 gap-y-3 @md:grid-cols-2">
         <CodeBlockEditor
+          className="hover:border-foreground/35 has-[.cm-editor:focus-within]:border-foreground/75 has-[.cm-editor:focus-within]:ring-0"
           mode="sample"
-          caption="输入"
-          className="lg:scroll-mt-20"
+          caption={<span className="text-[0.8125rem]">输入</span>}
           copyLabel="复制输入"
           aria-label={`${label}输入`}
           dialogTitle={`${label} · 输入`}
@@ -234,8 +250,9 @@ function SampleBlock({
           onChange={(input) => onChange({ input })}
         />
         <CodeBlockEditor
+          className="hover:border-foreground/35 has-[.cm-editor:focus-within]:border-foreground/75 has-[.cm-editor:focus-within]:ring-0"
           mode="sample"
-          caption="输出"
+          caption={<span className="text-[0.8125rem]">输出</span>}
           copyLabel="复制输出"
           aria-label={`${label}输出`}
           dialogTitle={`${label} · 输出`}
@@ -244,16 +261,17 @@ function SampleBlock({
           onChange={(output) => onChange({ output })}
         />
       </div>
-      {!disabled && sample.input === '' && sample.output === '' ? (
+      {!disabled && !onFirstLeave && sample.input === '' && sample.output === '' ? (
         <p role="status" className="text-xs text-amber-800 dark:text-amber-400">
           请填写输入或输出，或删除这组样例。
         </p>
       ) : null}
-      <span className="text-secondary-foreground mt-1 text-sm">
+      <span className="text-secondary-foreground mt-2 text-sm font-medium">
         样例解释 {disabled ? null : <span className="text-muted-foreground text-xs">选填</span>}
       </span>
       <RichMarkdownEditor
         aria-label={`${label}解释`}
+        className="bg-muted/20 hover:not-focus-within:border-foreground/35 focus-within:border-foreground/75 focus-within:bg-background transition-colors focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:min-h-14 [&_.tiptap]:px-3.5 [&_.tiptap]:py-3"
         placeholder="说明如何从输入得到这个结果"
         value={sample.explanationMarkdown}
         disabled={disabled}
