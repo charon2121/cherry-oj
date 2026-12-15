@@ -1,14 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  RotateCcw,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { ProblemResults, rowTarget } from '@/components/problem-results';
@@ -26,7 +18,8 @@ import {
   defaultProblemCatalogSearch,
   problemCatalogRowAnchor,
 } from '../lib/problem-catalog-search';
-import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
+import { CatalogPreview } from './catalog-preview';
+import { DifficultyBadge, difficultyLabel } from './difficulty-icon';
 import { ProblemResultKeyboardHint, problemResultKeyboardProps } from './problem-result-keyboard';
 
 type ProblemListPageProps = {
@@ -34,15 +27,9 @@ type ProblemListPageProps = {
   navigate: (search: ProblemSearch) => void;
 };
 
-const difficultyTone: Record<ProblemSummary['difficulty'], string> = {
-  EASY: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  MEDIUM: 'bg-amber-500/10 text-amber-800 dark:text-amber-400',
-  HARD: 'bg-destructive/10 text-destructive',
-  UNRATED: 'bg-background text-muted-foreground',
-};
 const difficulties = [undefined, 'EASY', 'MEDIUM', 'HARD', 'UNRATED'] as const;
 const catalogMetadataColumns =
-  'grid w-84 shrink-0 grid-cols-[4.5rem_5rem_minmax(0,1fr)_1rem] items-center gap-x-3';
+  'grid w-96 lg:w-[29rem] pr-20 shrink-0 grid-cols-[4.5rem_5rem_minmax(0,1fr)] items-center gap-x-3';
 
 function useFilterDraft(applied: string) {
   const [draft, setDraft] = useState<{ applied: string; value: string; keepFor?: string }>({
@@ -203,19 +190,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
     const extraTags = problem.tags.length - 3;
     const languages = problem.allowedLanguages.map((language) => language.displayName).join(' / ');
     const mode = codeModeLabels[problem.codeMode];
-    const difficulty = (
-      <span
-        className={cn(
-          'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs leading-none',
-          difficultyTone[problem.difficulty],
-        )}
-      >
-        <span aria-hidden="true" className="inline-flex">
-          <DifficultyIcon difficulty={problem.difficulty} />
-        </span>
-        {difficultyLabel(problem.difficulty)}
-      </span>
-    );
+    const difficulty = <DifficultyBadge difficulty={problem.difficulty} />;
     return {
       title: (
         <span className="block min-w-0 whitespace-normal">
@@ -234,10 +209,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             >
               {problem.title}
             </Link>
-            <ChevronRight
-              className="text-muted-foreground mt-0.5 size-4 shrink-0 md:hidden"
-              aria-hidden="true"
-            />
+            <CatalogPreview problem={problem} items={items} search={search} />
           </span>
           {visibleTags ? (
             <span
@@ -266,7 +238,6 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
           <span className="text-muted-foreground truncate font-mono text-xs" title={languages}>
             {languages || '—'}
           </span>
-          <ChevronRight className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
         </div>
       ),
     };
@@ -313,13 +284,13 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   const showNextBatch = Boolean(result.data?.pagination.hasMore && nextCursor);
 
   return (
-    <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] items-start gap-6 px-4 py-6 sm:px-8 sm:py-9 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-9">
-      <div className="grid min-w-0 gap-5 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:overscroll-contain lg:px-1 lg:pb-4">
+    <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] items-start gap-5 px-4 py-5 sm:px-8 sm:py-8">
+      <div className="grid min-w-0 gap-4">
         <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">题库</h1>
         <form
           role="search"
           aria-label="搜索公开题目"
-          className="min-w-0 space-y-3 lg:space-y-5"
+          className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6"
           onSubmit={(event) => {
             event.preventDefault();
             changeFilters({
@@ -350,7 +321,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             <div
               role="group"
               aria-label="难度筛选"
-              className="flex min-w-0 flex-wrap items-center gap-1.5 lg:grid lg:w-full lg:gap-1 lg:border-t lg:pt-3"
+              className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5"
             >
               {difficulties.map((difficulty) => (
                 <Button
@@ -360,7 +331,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                   }}
                   aria-pressed={search.difficulty === difficulty}
                   variant="ghost"
-                  className="aria-pressed:bg-muted px-2.5 focus-visible:outline-offset-[-1px] aria-pressed:font-semibold sm:px-3.5 lg:justify-start lg:gap-3 lg:text-sm forced-colors:aria-pressed:outline"
+                  className="aria-pressed:bg-muted px-2.5 focus-visible:outline-offset-[-1px] aria-pressed:font-semibold sm:px-3.5 forced-colors:aria-pressed:outline"
                 >
                   {difficulty ? difficultyLabel(difficulty) : '全部'}
                 </Button>
@@ -369,7 +340,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             <Button
               type="button"
               variant="outline"
-              className="max-w-full shrink-0 lg:mt-2 lg:w-full"
+              className="max-w-full shrink-0"
               aria-label="更多筛选"
               aria-expanded={moreFiltersOpen}
               aria-controls={moreFiltersId}
@@ -393,13 +364,13 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             {moreFiltersStatus}
           </span>
           {!moreFiltersOpen && hasTagDraft ? (
-            <p className="text-muted-foreground min-w-0 text-xs">
+            <p className="text-muted-foreground min-w-0 text-xs lg:col-span-2">
               有待应用的标签，搜索时一并生效。
             </p>
           ) : null}
-          <div id={moreFiltersId} hidden={!moreFiltersOpen}>
-            <div className="border-border bg-background space-y-4 rounded-xl border p-3 sm:p-4 lg:border-0 lg:p-1">
-              <div className="grid min-w-0 grid-cols-2 items-start gap-2.5 md:gap-3 md:max-lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)]">
+          <div className="lg:col-span-2" id={moreFiltersId} hidden={!moreFiltersOpen}>
+            <div className="border-border bg-background space-y-4 rounded-xl border p-3 sm:p-4">
+              <div className="grid min-w-0 grid-cols-2 items-start gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] md:gap-3">
                 <SelectField
                   label="语言"
                   value={search.language ?? ''}
@@ -422,7 +393,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                     { value: 'CORE', label: codeModeLabels.CORE },
                   ]}
                 />
-                <div className="col-span-2 min-w-0 md:max-lg:col-span-1">
+                <div className="col-span-2 min-w-0 md:col-span-1">
                   <label
                     htmlFor={`${moreFiltersId}-tags`}
                     className="mb-1.5 block text-sm font-semibold"
@@ -507,18 +478,22 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
               </p>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-3">
-              {items.length > 1 ? <ProblemResultKeyboardHint className="sm:mr-1" /> : null}
-              <SelectField
-                labelPlacement="hidden"
-                label="排序"
-                value={search.sort}
-                onValueChange={(value) => changeFilters({ sort: value as ProblemSearch['sort'] })}
-                items={[
-                  { value: 'UPDATED_DESC', label: '最近更新' },
-                  { value: 'UPDATED_ASC', label: '最早更新' },
-                  { value: 'TITLE_ASC', label: '标题' },
-                ]}
-              />
+              {items.length > 1 ? (
+                <ProblemResultKeyboardHint className="sm:mr-1 sm:shrink-0" />
+              ) : null}
+              <div className="w-28 shrink-0">
+                <SelectField
+                  labelPlacement="hidden"
+                  label="排序"
+                  value={search.sort}
+                  onValueChange={(value) => changeFilters({ sort: value as ProblemSearch['sort'] })}
+                  items={[
+                    { value: 'UPDATED_DESC', label: '最近更新' },
+                    { value: 'UPDATED_ASC', label: '最早更新' },
+                    { value: 'TITLE_ASC', label: '标题' },
+                  ]}
+                />
+              </div>
             </div>
           </div>
           {filtered ? (

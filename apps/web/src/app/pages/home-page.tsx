@@ -8,10 +8,14 @@ import { StatusAlert } from '@/components/status-alert';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import { listProblems, problemKeys } from '@/features/problems/api/problems-api';
-import { DifficultyBadge } from '@/features/problems/components/difficulty-icon';
+import {
+  DifficultyBadge,
+  DifficultyIcon,
+  difficultyLabel,
+} from '@/features/problems/components/difficulty-icon';
 import { defaultProblemCatalogSearch } from '@/features/problems/lib/problem-catalog-search';
 
-const recentSearch = { ...defaultProblemCatalogSearch, size: 3 };
+const recentSearch = { ...defaultProblemCatalogSearch, size: 6 };
 
 export function HomePage() {
   const session = useQuery(sessionQueryOptions());
@@ -21,34 +25,32 @@ export function HomePage() {
   const navigate = useNavigate();
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 pb-10 sm:px-8">
+    <div className="mx-auto grid w-full max-w-7xl items-start gap-7 px-4 py-7 sm:px-8 sm:py-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16 lg:py-16">
       {user?.passwordChangeRequired ? (
-        <StatusAlert variant="warning" title="首次登录需要修改密码">
-          <Link to="/account/password" className="text-primary underline underline-offset-4">
-            修改密码
-          </Link>
-        </StatusAlert>
+        <div className="lg:col-span-2">
+          <StatusAlert variant="warning" title="首次登录需要修改密码">
+            <Link to="/account/password" className="text-primary underline underline-offset-4">
+              修改密码
+            </Link>
+          </StatusAlert>
+        </div>
       ) : null}
 
-      <section
-        aria-labelledby="home-title"
-        className="mx-auto max-w-3xl py-10 text-center sm:py-16"
-      >
+      <section aria-labelledby="home-title" className="min-w-0 lg:sticky lg:top-24 lg:pt-2">
         <div className="min-w-0">
           <h1
             id="home-title"
-            className="text-3xl font-semibold tracking-tight text-pretty sm:text-4xl lg:text-4xl"
+            className="text-3xl font-semibold tracking-tight text-pretty sm:text-4xl"
           >
             <span>算法练习</span>
-            <span>与在线评测</span>
+            <span className="text-muted-foreground mt-2 block text-sm font-normal tracking-normal">
+              在线评测 · 选择一道题开始练习
+            </span>
           </h1>
-          <p className="text-secondary-foreground mx-auto mt-3 max-w-[30rem] min-w-0 text-sm leading-relaxed sm:mt-4">
-            读题、写代码、验证样例，在同一个工作台提交并查看判题结果。
-          </p>
           <form
             role="search"
             aria-label="搜索公开题目"
-            className="mx-auto mt-6 flex max-w-xl min-w-0 items-center gap-2"
+            className="mt-5 flex min-w-0 items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               const keyword = new FormData(event.currentTarget).get('keyword');
@@ -70,7 +72,22 @@ export function HomePage() {
               搜索
             </Button>
           </form>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <nav aria-label="按难度练习" className="mt-3 flex flex-wrap gap-2">
+            {(['EASY', 'MEDIUM', 'HARD'] as const).map((difficulty) => (
+              <Link
+                key={difficulty}
+                to="/problems"
+                search={{ ...defaultProblemCatalogSearch, difficulty }}
+                className={buttonVariants({ variant: 'outline', className: 'flex-1' })}
+              >
+                <span aria-hidden="true">
+                  <DifficultyIcon difficulty={difficulty} />
+                </span>
+                {difficultyLabel(difficulty)}
+              </Link>
+            ))}
+          </nav>
+          <div className="mt-5 flex flex-wrap items-center gap-2 border-t pt-4">
             <Link
               to="/problems"
               search={defaultProblemCatalogSearch}
@@ -150,20 +167,20 @@ function RecentProblems() {
           {null}
         </RequestState>
       ) : (
-        <ul className="grid min-w-0 divide-y border-y md:grid-cols-3 md:divide-x md:divide-y-0">
+        <ul className="grid min-w-0 divide-y border-y">
           {problems.map((problem) => (
             <li key={problem.problemId} className="min-w-0">
               <Link
                 to="/problems/$slug"
                 params={{ slug: problem.slug }}
-                className="group hover:bg-muted focus-visible:outline-ring flex min-h-19 items-center gap-3 px-3.5 py-3 text-left no-underline transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-1px] motion-reduce:transition-none sm:px-4"
+                className="group hover:bg-muted focus-visible:outline-ring flex min-h-18 items-center gap-3 px-2 py-3 text-left no-underline transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-1px] motion-reduce:transition-none sm:px-4"
               >
                 <span className="min-w-0 flex-1">
                   <span className="text-foreground block text-sm leading-snug font-semibold wrap-anywhere">
                     {problem.title}
                   </span>
-                  <span className="text-muted-foreground mt-1 block truncate font-mono text-xs">
-                    {problem.slug}
+                  <span className="text-muted-foreground mt-1 block truncate text-xs">
+                    {problem.tags.length ? problem.tags.join(' · ') : problem.slug}
                   </span>
                 </span>
                 <DifficultyBadge difficulty={problem.difficulty} className="shrink-0" />

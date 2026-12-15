@@ -88,7 +88,7 @@ export function PaneHeader({
 }) {
   return (
     <div className="border-border bg-muted flex min-h-12 shrink-0 items-center gap-1 border-b px-2.5 sm:gap-3 sm:px-4">
-      <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-2 text-xs">
+      <div className="text-foreground/75 flex min-w-0 flex-1 items-center gap-2 text-xs">
         {start}
       </div>
       {status}
@@ -124,6 +124,7 @@ export function Pane({
 }
 
 export type DraftEditorHandle = {
+  showTests: () => void;
   requestLoad: (value: HistoryLoad) => void;
   requestLanguageChange: (languageId: string) => void;
 };
@@ -189,6 +190,9 @@ export function DraftEditor({
   );
   const [pendingLanguageId, setPendingLanguageId] = useState<string>();
   useImperativeHandle(ref, () => ({
+    showTests() {
+      if (compact) setCompactTests(true);
+    },
     requestLoad(value) {
       if (
         readOnly ||
@@ -264,7 +268,7 @@ export function DraftEditor({
             start={toolbarStart}
             status={
               !draftNeedsAttention ? (
-                <span role="status" className="text-muted-foreground min-w-0 truncate text-xs">
+                <span role="status" className="text-foreground/75 min-w-0 truncate text-xs">
                   {draft.message}
                 </span>
               ) : null

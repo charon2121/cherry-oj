@@ -390,6 +390,10 @@ test('a catalog return link finds its row after the batch finishes loading', asy
   await page.keyboard.press('Home');
   await expect(page.getByRole('link', { name: '练习题 0' })).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('button', { name: '预览题面 · 练习题 0', exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: '练习题 1', exact: true })).toBeFocused();
   await page.keyboard.press('End');
   await expect(originalRow).toBeFocused();
@@ -1880,4 +1884,66 @@ test('at 320px preparation offers a next step and requires confirmation before a
     .click();
   await testData.getByRole('button', { name: 'ZIP 导入' }).click();
   await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
+});
+
+test('browse several previews without loading the editor and return to the selected row', async ({
+  page,
+}) => {
+  await anonymous(page);
+  const next = {
+    ...summary,
+    problemId: 'e27f407a-7d10-4615-b392-b13e249af918',
+    slug: 'array-sum',
+    title: '数组求和',
+  };
+  const items = [summary, next];
+  let languageRequests = 0;
+  await page.route('**/api/problems/*/languages', (route) => {
+    languageRequests++;
+    return success(route, { items: [] });
+  });
+  await page.route('**/api/problems?**', (route) =>
+    success(route, { items }, { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } }),
+  );
+  for (const item of items)
+    await page.route('**/api/problems/' + item.slug, (route) =>
+      success(route, {
+        ...item,
+        allowedLanguages: item.allowedLanguages.map((language) => ({
+          ...language,
+          starterCode: '',
+        })),
+        statementMarkdown: '练习' + item.title,
+        inputDescriptionMarkdown: '整数',
+        outputDescriptionMarkdown: '和',
+        constraintsMarkdown: null,
+        hintMarkdown: null,
+        samples: [{ ordinal: 1, input: '1 2', output: '3', explanationMarkdown: null }],
+      }),
+    );
+  await page.goto('/problems?q=和&difficulty=EASY');
+  const first = page.getByRole('button', { name: /^预览题面 · 两数之和/ });
+  await first.click();
+  const preview = page.getByRole('dialog', { name: '题面预览' });
+  await expect(preview.getByRole('heading', { name: summary.title })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(first).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await first.press('Enter');
+  await preview.getByRole('button', { name: '预览下一题' }).click();
+  await expect(preview.getByRole('heading', { name: next.title })).toBeVisible();
+  await expect(preview.getByRole('link', { name: '进入作答' })).toBeInViewport();
+  expect(languageRequests).toBe(0);
+  await preview.getByRole('link', { name: '进入作答' }).click();
+  await expect(page).toHaveURL(/array-sum\?catalog=/);
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题库' })
+    .click();
+  await expect(page.getByRole('link', { name: next.title, exact: true })).toBeFocused();
+  await expect(page.getByRole('searchbox', { name: '关键词' })).toHaveValue('和');
+  await expect(page.getByRole('button', { name: '简单', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 });

@@ -20,7 +20,9 @@ export function ProblemCatalogSwitcher({
   catalog,
   slug,
   title,
+  recent,
 }: {
+  recent: boolean;
   catalog: ProblemSearch;
   slug: string;
   title: string;
@@ -37,7 +39,7 @@ export function ProblemCatalogSwitcher({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         aria-label={`切换题目，当前题目 ${title}`}
-        title="切换这页题目"
+        title={recent ? '切换到最近更新的题目' : '切换这页题目'}
         render={
           <Button
             variant="ghost"
@@ -53,7 +55,7 @@ export function ProblemCatalogSwitcher({
         className="max-h-[min(22rem,58dvh)] w-80 w-auto max-w-(--available-width) max-w-[calc(100vw-1.5rem)] min-w-44"
       >
         <DropdownMenuGroup>
-          <DropdownMenuLabel>这页题目</DropdownMenuLabel>
+          <DropdownMenuLabel>{recent ? '最近更新' : '这页题目'}</DropdownMenuLabel>
           {page.isPending ? (
             <DropdownMenuItem disabled>正在读取题目…</DropdownMenuItem>
           ) : page.isError ? (

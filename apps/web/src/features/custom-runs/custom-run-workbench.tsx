@@ -12,7 +12,16 @@ import {
   Play,
   X,
 } from 'lucide-react';
-import { type ComponentRef, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 
 import { CopyButton } from '@/components/copy-button';
 import { TextEditor } from '@/components/editors/text-editor';
@@ -73,7 +82,10 @@ type SubmissionControls = {
   renderResults: (submission: ReactNode, actions: ReactNode) => ReactNode;
 };
 
+export type RunWorkbenchHandle = { selectSample: (ordinal: number) => void };
+
 export function CustomRunWorkbench({
+  ref,
   userId,
   problem,
   source,
@@ -83,6 +95,7 @@ export function CustomRunWorkbench({
   wide = false,
   dock,
 }: {
+  ref?: Ref<RunWorkbenchHandle>;
   userId: string;
   problem: ProblemDetail;
   source: string;
@@ -267,6 +280,19 @@ export function CustomRunWorkbench({
     setTab('input');
   }
 
+  // 题面入口只改变选中的样例。不复制到自定义输入，也不触发运行或正式提交。
+  useImperativeHandle(ref, () => ({
+    selectSample(ordinal) {
+      if (disabled || !problem.samples.some((item) => item.ordinal === ordinal)) return;
+      expandConsole();
+      showInput('sample-' + ordinal);
+      // 已选中同一组样例时，面板可能刚从隐藏状态恢复。
+      if (!focusInputAfterSwitch.current) {
+        window.requestAnimationFrame(() => selectedCase.current?.focus());
+      }
+    },
+  }));
+
   // 写过的自定义输入被覆盖或清空前要确认。
   function writeCustom(value: string) {
     if (disabled) return;
@@ -346,7 +372,7 @@ export function CustomRunWorkbench({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'text-muted-foreground hidden text-xs tabular-nums @lg/console:inline',
+                  'text-foreground/75 hidden text-xs tabular-nums @lg/console:inline',
                   busy && 'invisible',
                 )}
               >
@@ -455,7 +481,7 @@ export function CustomRunWorkbench({
                     <span className="text-secondary-foreground text-xs">标准输入</span>
                     <Button
                       variant="ghost"
-                      className="text-muted-foreground -mr-2"
+                      className="text-foreground/75 -mr-2"
                       disabled={disabled || !custom}
                       onClick={() => writeCustom('')}
                     >
@@ -612,7 +638,7 @@ function RunReport({
           />
           <span>{summary}</span>
           {busy ? (
-            <span className="text-muted-foreground text-xs tabular-nums">
+            <span className="text-foreground/75 text-xs tabular-nums">
               {Math.min(done + 1, attempt.cases.length)} / {attempt.cases.length}
             </span>
           ) : null}
@@ -620,7 +646,7 @@ function RunReport({
         {!busy && !error && checked.length > 0 && customVerdict && failed(customVerdict) ? (
           <span className="text-destructive text-xs">自定义 · {caseLabels[customVerdict]}</span>
         ) : null}
-        <span className="text-muted-foreground ml-auto min-w-0 text-xs tabular-nums">
+        <span className="text-foreground/75 ml-auto min-w-0 text-xs tabular-nums">
           {attempt.languageName} · {attempt.started}
         </span>
       </div>
@@ -733,7 +759,7 @@ function CaseResult({
               ? caseLabels[verdict]
               : `${verdict} · ${caseLabels[verdict]}`}
           </Badge>
-          <p className="text-muted-foreground text-xs tabular-nums">
+          <p className="text-foreground/75 text-xs tabular-nums">
             {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
               <span className="text-secondary-foreground">
                 CPU {value.cpuNs / 1000000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
@@ -792,7 +818,7 @@ function OutputView({
         <span className="text-secondary-foreground min-w-0 text-xs font-semibold wrap-anywhere">
           {label}
         </span>
-        {truncated ? <span className="text-muted-foreground text-xs">已截断</span> : null}
+        {truncated ? <span className="text-foreground/75 text-xs">已截断</span> : null}
         {text ? (
           <div className="ml-auto">
             <CopyButton compact value={text} label={`复制${editorLabel}`} />
@@ -810,7 +836,7 @@ function OutputView({
           aria-label={editorLabel}
         />
       ) : (
-        <p className="text-muted-foreground px-3 pb-3 text-xs">无{label}</p>
+        <p className="text-foreground/75 px-3 pb-3 text-xs">无{label}</p>
       )}
     </section>
   );

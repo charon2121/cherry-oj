@@ -64,8 +64,13 @@ function DifficultyIcon({ difficulty, className }: { difficulty: string; classNa
 function DifficultyBadge({ difficulty, className }: { difficulty: string; className?: string }) {
   const level = levels[difficulty] ?? { ...fallbackLevel, label: difficulty };
   return (
-    <Badge className={className} variant={level.badgeVariant}>
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
+    <Badge
+      className={cn(difficulty === 'HARD' && 'text-red-800 dark:text-red-300', className)}
+      variant={level.badgeVariant}
+    >
+      <span aria-hidden className="inline-flex">
+        <DifficultyIcon difficulty={difficulty} />
+      </span>
       {level.label}
     </Badge>
   );

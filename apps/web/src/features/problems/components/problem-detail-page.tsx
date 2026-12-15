@@ -10,7 +10,8 @@ import {
   History,
   Maximize2,
 } from 'lucide-react';
-import { type ReactNode, type Ref, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useContext, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { EditorSplit } from '@/components/editors/editor-split';
 import { RequestState } from '@/components/request-state';
@@ -24,12 +25,15 @@ import {
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
-import { CustomRunWorkbench } from '@/features/custom-runs/custom-run-workbench';
+import {
+  CustomRunWorkbench,
+  type RunWorkbenchHandle,
+} from '@/features/custom-runs/custom-run-workbench';
 import { sourceFileName } from '@/features/languages/language';
 import { SubmissionHistoryPanel } from '@/features/submissions/submission-history-panel';
 import { SubmissionPanel } from '@/features/submissions/submission-panel';
 import { loadRecovery, recoveryKey } from '@/features/submissions/submission-recovery';
-import type { ProblemDetail, PublicProblemLanguage } from '@/generated/api';
+import type { AuthSessionData, ProblemDetail, PublicProblemLanguage } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { cn } from '@/lib/utils';
 
@@ -40,6 +44,7 @@ import {
   problemCatalogRowAnchor,
 } from '../lib/problem-catalog-search';
 import { ProblemCatalogSwitcher } from './problem-catalog-switcher';
+import { ProblemHeaderTarget } from './problem-header-context';
 import {
   DraftEditor,
   type DraftEditorHandle,
@@ -50,7 +55,7 @@ import {
 import { ProblemStatement } from './problem-statement';
 
 const readingTabClass =
-  'h-full rounded-none border-b-2 border-transparent px-1.5 data-active:border-foreground data-active:bg-transparent data-active:shadow-none';
+  'h-full rounded-none px-1.5 data-active:bg-transparent data-active:shadow-none';
 
 export function ProblemDetailPage({ slug }: { slug: string }) {
   const problem = useQuery(problemQuery(slug));
@@ -112,6 +117,20 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const [selectedLanguageId, setSelectedLanguageId] = useState<string>();
   const wide = useWorkbenchMedia('(min-width: 1024px)');
   const draftEditor = useRef<DraftEditorHandle>(null);
+  const tests = useRef<RunWorkbenchHandle>(null);
+  const headerTarget = useContext(ProblemHeaderTarget);
+  const identity = useQuery({ ...sessionQueryOptions(), refetchInterval: 15_000 });
+  const canChooseSample =
+    !identity.isError &&
+    identity.data?.authenticated &&
+    identity.data.user.status === 'ACTIVE' &&
+    !identity.data.user.passwordChangeRequired;
+  function chooseSample(ordinal: number) {
+    if (!tests.current) return;
+    setPane('code');
+    draftEditor.current?.showTests();
+    tests.current.selectSample(ordinal);
+  }
   const historySearch = useSearch({ from: '/_site/problems/$slug' });
   const navigate = useNavigate({ from: '/problems/$slug' });
   const languages = useQuery(readyLanguagesQuery(data.slug));
@@ -139,17 +158,12 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         题库
       </Link>
       <ChevronRight className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-      {historySearch.catalog ? (
-        <ProblemCatalogSwitcher
-          catalog={historySearch.catalog}
-          slug={data.slug}
-          title={data.title}
-        />
-      ) : (
-        <span aria-current="page" className="text-foreground min-w-0 truncate font-semibold">
-          {data.title}
-        </span>
-      )}
+      <ProblemCatalogSwitcher
+        catalog={historySearch.catalog ?? defaultProblemCatalogSearch}
+        slug={data.slug}
+        title={data.title}
+        recent={!historySearch.catalog}
+      />
     </nav>
   );
   const statement = (
@@ -195,7 +209,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
             题目状态暂时无法确认，请刷新页面。历史代码仍可复制。
           </p>
         ) : (
-          <ProblemStatement data={data} />
+          <ProblemStatement
+            data={data}
+            onChooseSample={canChooseSample && language ? chooseSample : undefined}
+          />
         )}
       </TabsContent>
       <TabsContent
@@ -220,6 +237,8 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       key={data.problemId}
       data={data}
       draftRef={draftEditor}
+      testsRef={tests}
+      session={identity}
       unavailable={unavailable}
       wide={wide}
       language={language}
@@ -278,10 +297,14 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       onValueChange={(value) => setPane(value === 'code' ? 'code' : 'statement')}
       className="h-full min-h-0 min-w-0"
     >
-      <div className="bg-muted grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+      <div className="bg-muted flex min-h-0 flex-1 flex-col">
         <h1 className="sr-only">{data.title}</h1>
-        <div className="bg-background border-b px-3 py-1.5 sm:px-4">{header}</div>
-        <div className="min-h-0 sm:p-2">
+        {wide && headerTarget ? (
+          createPortal(header, headerTarget)
+        ) : (
+          <div className="bg-background shrink-0 border-b px-3 py-1.5 sm:px-4">{header}</div>
+        )}
+        <div className="min-h-0 flex-1">
           <div className="bg-background h-full min-h-0 min-w-0">
             <EditorSplit
               orientation="horizontal"
@@ -337,6 +360,8 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
 function ProblemCode({
   data,
   draftRef,
+  testsRef,
+  session,
   unavailable,
   wide,
   language,
@@ -347,6 +372,8 @@ function ProblemCode({
 }: {
   data: ProblemDetail;
   draftRef: Ref<DraftEditorHandle>;
+  testsRef: Ref<RunWorkbenchHandle>;
+  session: UseQueryResult<AuthSessionData>;
   unavailable: boolean;
   wide: boolean;
   language: PublicProblemLanguage | undefined;
@@ -358,7 +385,6 @@ function ProblemCode({
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const { submissionId } = useSearch({ from: '/_site/problems/$slug' });
   const returnTo = useLocation({ select: (location) => location.href });
-  const session = useQuery({ ...sessionQueryOptions(), refetchInterval: 15_000 });
   // ACM 与核心代码都可以作答：核心代码的前缀与驱动代码在服务端合并，编辑器里只有用户自己的代码。
   // 题目开放了语言就能作答；平台能不能判由服务端在提交时回答，前端不维护语言名单。
   const supported = language !== undefined;
@@ -405,7 +431,7 @@ function ProblemCode({
         </SelectContent>
       </Select>
       <span
-        className="text-muted-foreground hidden min-w-0 items-center gap-1.5 lg:flex"
+        className="text-foreground/75 hidden min-w-0 items-center gap-1.5 lg:flex"
         title={fileName}
       >
         <FileCode2 className="size-3.5 shrink-0" aria-hidden="true" />
@@ -482,6 +508,7 @@ function ProblemCode({
       toolbarStart={header}
       renderSubmission={(source) => (
         <CustomRunWorkbench
+          ref={testsRef}
           userId={user.id}
           problem={submissionProblem}
           source={source}

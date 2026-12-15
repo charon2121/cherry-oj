@@ -1,4 +1,4 @@
-import { ArrowDown, FlaskConical } from 'lucide-react';
+import { ArrowDown, ArrowRight, FlaskConical } from 'lucide-react';
 import { type ReactNode, type Ref, useRef } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
@@ -45,9 +45,11 @@ function focusStatementSection(heading: HTMLHeadingElement | null) {
 export function ProblemStatement({
   data,
   inDialog = false,
+  onChooseSample,
 }: {
   data: StatementContent;
   inDialog?: boolean;
+  onChooseSample?: ((ordinal: number) => void) | undefined;
 }) {
   const sectionLevel = inDialog ? 4 : 2;
   const inputHeading = useRef<HTMLHeadingElement>(null);
@@ -160,6 +162,17 @@ export function ProblemStatement({
                 <span className="text-foreground text-sm font-semibold tabular-nums">
                   样例 {sample.ordinal}
                 </span>
+                {onChooseSample && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto"
+                    aria-label={'在测试区查看样例 ' + sample.ordinal}
+                    onClick={() => onChooseSample(sample.ordinal)}
+                  >
+                    在测试区查看 <ArrowRight aria-hidden="true" />
+                  </Button>
+                )}
               </div>
               <div className="bg-muted divide-border grid min-w-0 divide-y @sm:grid-cols-2 @sm:divide-x @sm:divide-y-0">
                 <SampleBlock
@@ -232,11 +245,11 @@ function SampleBlock({
   return (
     <div className="min-w-0 px-3 pt-1.5 pb-3">
       <div className="flex h-8 items-center justify-between gap-2">
-        <span className="text-muted-foreground text-xs font-medium">{caption}</span>
+        <span className="text-foreground/75 text-xs font-medium">{caption}</span>
         <CopyButton compact value={value} label={copyLabel} />
       </div>
       {value === '' ? (
-        <p className="text-muted-foreground min-w-0 pt-0.5 text-xs">空{caption}</p>
+        <p className="text-foreground/75 min-w-0 pt-0.5 text-xs">空{caption}</p>
       ) : (
         <pre className="text-secondary-foreground overflow-x-auto pt-0.5 font-mono text-xs leading-relaxed">
           <code>{value}</code>

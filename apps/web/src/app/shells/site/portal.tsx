@@ -1,6 +1,7 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 
+import { ProblemHeaderTarget } from '@/features/problems/components/problem-header-context';
 import { cn } from '@/lib/utils';
 
 import { AccountMenu } from '../account-menu';
@@ -38,6 +39,7 @@ function Destinations({ close }: { close?: () => void }) {
   );
 }
 export function Portal({ children }: { children?: ReactNode }) {
+  const [problemHeader, setProblemHeader] = useState<HTMLDivElement | null>(null);
   const study = useRouterState({
     select: (s) => /^\/problems\/[^/]+\/?$/.test(s.location.pathname),
   });
@@ -66,7 +68,12 @@ export function Portal({ children }: { children?: ReactNode }) {
           </PhoneMenu>
           <AppBrand />
           <span aria-hidden className="bg-border hidden h-5 w-px rotate-12 sm:block" />
-          <Destinations />
+          {study ? (
+            <div ref={setProblemHeader} className="hidden min-w-0 flex-1 lg:block" />
+          ) : (
+            <Destinations />
+          )}
+
           <div className="ml-auto flex min-w-0 items-center gap-0.5 sm:gap-2">
             <QuickNavigation scope="site" />
             <ThemeSwitcher />
@@ -75,7 +82,7 @@ export function Portal({ children }: { children?: ReactNode }) {
         </div>
       </header>
       <main id="site-main" tabIndex={-1} className="min-h-0 min-w-0 flex-1 outline-none">
-        {children ?? <Outlet />}
+        <ProblemHeaderTarget value={problemHeader}>{children ?? <Outlet />}</ProblemHeaderTarget>
       </main>
     </div>
   );

@@ -272,7 +272,7 @@ test('focus mode and phone layout preserve the editor and current test input', a
   await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.goto('/problems/workspace-sum');
-  await page.getByRole('button', { name: '查看样例' }).click();
+  await page.getByRole('button', { name: '查看样例', exact: true }).click();
   await expect(page.getByRole('heading', { name: '样例', exact: true })).toBeFocused();
   await replaceCode(page, 'int stillEditing = 24;');
   const editorHost = page.locator('[data-slot="code-editor-host"]');
@@ -877,4 +877,44 @@ test('the phone statement opens sections in place and copies sample whitespace e
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
+});
+
+test('reading a sample brings its test into view without running code or losing custom input', async ({
+  page,
+}) => {
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') writes.push(request.url());
+  });
+  await mockProblem(page);
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.route('**/api/problems/workspace-sum', (route) =>
+    success(route, {
+      ...problem(),
+      samples: [
+        ...problem().samples,
+        { ordinal: 2, input: '3 4', output: '7', explanationMarkdown: null },
+      ],
+    }),
+  );
+  await page.goto('/problems/workspace-sum');
+  await expectCode(page, starterCode);
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '自定义输入数据' });
+  await input.fill('8 9');
+  await page.getByRole('button', { name: '收起测试区' }).click();
+  await page.getByRole('button', { name: '在测试区查看样例 2' }).press('Enter');
+  const second = page.getByRole('button', { name: '样例 2', exact: true });
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('tab', { name: '题目', exact: true }).click();
+  await page.getByRole('button', { name: '在测试区查看样例 1' }).click();
+  await expect(page.getByRole('button', { name: '样例 1', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '返回代码' })).toBeInViewport();
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  await expect(input).toHaveText('8 9');
+  await page.getByRole('button', { name: '返回代码' }).click();
+  await expectCode(page, starterCode);
+  expect(writes).toEqual([]);
 });
