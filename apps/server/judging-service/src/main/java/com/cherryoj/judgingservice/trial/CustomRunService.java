@@ -105,7 +105,14 @@ class CustomRunService {
             task = executor.submit(() -> {
                 if (!started.compareAndSet(0, 1)) return;
                 try {
-                    resultFuture.complete(execute(request, trace, deadline));
+                    Result result;
+                    try {
+                        result = execute(request, trace, deadline);
+                    } finally {
+                        // 完成通知会唤醒等待者，也可能同步执行下一次自测的回调。先归还槽位。
+                        release.run();
+                    }
+                    resultFuture.complete(result);
                 } catch (ExecutionProfileService.Rejected rejected) {
                     resultFuture.completeExceptionally(JudgingApiException.from(rejected));
                 } catch (JudgingApiException known) {
@@ -116,8 +123,6 @@ class CustomRunService {
                     org.slf4j.LoggerFactory.getLogger(getClass())
                             .warn("custom.run.failed stage=execution code=UNEXPECTED_FAILURE");
                     resultFuture.completeExceptionally(unavailable());
-                } finally {
-                    release.run();
                 }
             });
         } catch (RejectedExecutionException stopped) {

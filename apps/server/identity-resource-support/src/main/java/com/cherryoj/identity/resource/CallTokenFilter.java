@@ -19,6 +19,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 不是 Spring bean：作为 bean 时 Spring Boot 会把它挂到所有请求上，绕过安全链；由 CallSecurity 在链内创建。
  */
 public final class CallTokenFilter extends OncePerRequestFilter {
+    private static final String ASYNC_CALL = CallTokenFilter.class.getName() + ".asyncCall";
+
+    private record AsyncCall(String service, String method, String path, CallAuthentication authentication) {}
+
     private static final String BEARER = "Bearer ";
     private static final AntPathMatcher PATHS = new AntPathMatcher();
 
@@ -38,6 +42,11 @@ public final class CallTokenFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        return false;
+    }
+
+    @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = path(request);
         return publicPaths.stream().anyMatch(pattern -> PATHS.match(pattern, path));
@@ -46,6 +55,18 @@ public final class CallTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
+        // 自测可能比调用令牌的有效期更长。异步返回只恢复本次调用在原端点通过校验的身份。
+        if (isAsyncDispatch(request)) {
+            if (!(request.getAttribute(ASYNC_CALL) instanceof AsyncCall saved)
+                    || !self.equals(saved.service())
+                    || !request.getMethod().equals(saved.method())
+                    || !path(request).equals(saved.path())) {
+                CallRejection.CALL_UNAUTHENTICATED.write(request, response, null, "INVALID_ASYNC_DISPATCH");
+                return;
+            }
+            continueAs(saved.authentication(), request, response, chain);
+            return;
+        }
         String header = request.getHeader("Authorization");
         if (header == null || !header.startsWith(BEARER) || header.length() > 8192) {
             CallRejection.CALL_UNAUTHENTICATED.write(request, response, null, "MISSING_TOKEN");
@@ -76,8 +97,21 @@ public final class CallTokenFilter extends OncePerRequestFilter {
             CallRejection.FORBIDDEN.write(request, response, call.caller(), "ROLE");
             return;
         }
+        var authentication = new CallAuthentication(call.caller(), user);
+        continueAs(authentication, request, response, chain);
+        if (request.isAsyncStarted()) {
+            request.setAttribute(ASYNC_CALL, new AsyncCall(self, request.getMethod(), path(request), authentication));
+        }
+    }
+
+    private static void continueAs(
+            CallAuthentication authentication,
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain chain)
+            throws ServletException, IOException {
         var context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new CallAuthentication(call.caller(), user));
+        context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         try {
             chain.doFilter(request, response);

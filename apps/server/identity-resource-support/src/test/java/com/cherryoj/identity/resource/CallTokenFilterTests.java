@@ -6,6 +6,7 @@ import com.cherryoj.identity.token.CallToken;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.PublicKeyDirectory;
 import com.cherryoj.identity.token.ServiceNames;
+import jakarta.servlet.DispatcherType;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateKey;
@@ -62,6 +63,47 @@ class CallTokenFilterTests {
         assertThat(withoutUser.get().user())
                 .as("an endpoint without a user ignores user")
                 .isEmpty();
+    }
+
+    @Test
+    void asyncResultsKeepTheVerifiedIdentityOnlyOnTheOriginalRequestAndEndpoint() throws Exception {
+        String path = "/api/things/1";
+        var request = new MockHttpServletRequest("POST", path);
+        request.setAsyncSupported(true);
+        request.addHeader("Authorization", "Bearer " + token(GATEWAY, USER));
+        filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> req.startAsync());
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+
+        request.setDispatcherType(DispatcherType.ASYNC);
+        request.removeHeader("Authorization");
+        var seen = new AtomicReference<CallAuthentication>();
+        filter.doFilter(
+                request,
+                new MockHttpServletResponse(),
+                (req, res) -> seen.set(
+                        (CallAuthentication) SecurityContextHolder.getContext().getAuthentication()));
+        assertThat(seen.get().caller()).isEqualTo(ServiceNames.GATEWAY);
+        assertThat(seen.get().user()).contains(USER);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        assertThat(request.getSession(false)).isNull();
+
+        request.setMethod("GET");
+        rejectsAsyncDispatch(request);
+        request.setMethod("POST");
+        request.setRequestURI("/internal/admin/limits");
+        rejectsAsyncDispatch(request);
+        var unrelated = new MockHttpServletRequest("POST", path);
+        unrelated.setDispatcherType(DispatcherType.ASYNC);
+        rejectsAsyncDispatch(unrelated);
+    }
+
+    private void rejectsAsyncDispatch(MockHttpServletRequest request) throws Exception {
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString()).contains("CALL_UNAUTHENTICATED");
     }
 
     @Test

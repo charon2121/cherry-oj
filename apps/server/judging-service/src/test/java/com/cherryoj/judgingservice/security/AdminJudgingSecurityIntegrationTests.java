@@ -8,9 +8,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallUser;
@@ -80,9 +83,7 @@ class AdminJudgingSecurityIntegrationTests {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                                "$.languages[1].languageId")
-                        .value("c"));
+                .andExpect(jsonPath("$.languages[1].languageId").value("c"));
         mvc.perform(post("/internal/problems/readiness")
                         .header("Authorization", problemService(null))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -148,12 +149,8 @@ class AdminJudgingSecurityIntegrationTests {
         mvc.perform(get(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                                "$.items[0].endpoint")
-                        .doesNotExist())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                                "$.items[0].lastSeenAt")
-                        .value("2026-10-16T04:00:00Z"));
+                .andExpect(jsonPath("$.items[0].endpoint").doesNotExist())
+                .andExpect(jsonPath("$.items[0].lastSeenAt").value("2026-10-16T04:00:00Z"));
     }
 
     @Test
@@ -222,15 +219,17 @@ class AdminJudgingSecurityIntegrationTests {
         var rejected = mock(Rejected.class);
         when(rejected.reason()).thenReturn(Reason.TRIAL_BUDGET_EXCEEDED);
         when(executionProfiles.resolve(problemId, "cpp", Purpose.TRIAL, null)).thenThrow(rejected);
-        mvc.perform(post(path)
+        var trial = mvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body)
                         .header(
                                 "Authorization",
                                 TestCallTokens.authorization(ServiceNames.SUBMISSION, ServiceNames.JUDGING, null)))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mvc.perform(asyncDispatch(trial))
                 .andExpect(status().isUnprocessableEntity())
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
-                        .value("RUN_LIMIT_UNSUPPORTED"));
+                .andExpect(jsonPath("$.code").value("RUN_LIMIT_UNSUPPORTED"));
         verify(executionProfiles).resolve(problemId, "cpp", Purpose.TRIAL, null);
     }
 

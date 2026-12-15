@@ -18,6 +18,9 @@ import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -76,7 +79,8 @@ class CustomRunServiceTests {
             assertEquals("debug", result.stderr().text());
             assertEquals("", result.stdout().text());
             payload.set("{\"verdict\":\"RAN\"}");
-            assertThrows(JudgingApiException.class, () -> service.run(request, null));
+            var invalid = assertThrows(JudgingApiException.class, () -> service.run(request, null));
+            assertEquals("CUSTOM_RUN_UNAVAILABLE", invalid.code());
             payload.set("{\"verdict\":\"CE\",\"message\":\"/private/build/main.cpp: broken\"}");
             var ce = service.run(request, null);
             assertEquals("COMPILE_ERROR", ce.status());
@@ -159,7 +163,7 @@ class CustomRunServiceTests {
 
     @Test
     @SuppressWarnings("unchecked")
-    void nodeWaitUsesTheExecutionBudgetAndTimeoutCancelsWorkWithoutLeakingTheSlot() {
+    void nodeWaitUsesTheExecutionBudgetAndTimeoutCancelsWorkWithoutLeakingTheSlot() throws Exception {
         var profiles = mock(ExecutionProfileService.class);
         var nodes = mock(JudgeNodeRepository.class);
         var http = mock(HttpClient.class);
@@ -184,12 +188,10 @@ class CustomRunServiceTests {
         when(response.statusCode()).thenReturn(200);
         when(response.body()).thenReturn("{\"verdict\":\"CE\",\"message\":\"invalid user code\"}".getBytes());
         var captured = new AtomicReference<java.net.http.HttpRequest>();
-        var pending = new AtomicReference<java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<byte[]>>>();
+        var pending = new AtomicReference<CompletableFuture<java.net.http.HttpResponse<byte[]>>>();
         doAnswer(call -> {
                     captured.set(call.getArgument(0));
-                    return pending.get() != null
-                            ? pending.get()
-                            : java.util.concurrent.CompletableFuture.completedFuture(response);
+                    return pending.get() != null ? pending.get() : CompletableFuture.completedFuture(response);
                 })
                 .when(http)
                 .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
@@ -207,18 +209,25 @@ class CustomRunServiceTests {
             assertEquals("RUN_LIMIT_UNSUPPORTED", unsupported.code());
             verifyNoInteractions(nodes, http);
 
-            assertEquals("COMPILE_ERROR", service.run(request, null).status());
+            // 在首个响应返回前挂好同步回调，确保下一次自测与完成通知在同一线程上衔接。
+            var reply = new CompletableFuture<java.net.http.HttpResponse<byte[]>>();
+            pending.set(reply);
+            var first = service.runAsync(request, null);
+            var second = first.thenCompose(result -> service.runAsync(request, null));
+            reply.complete(response);
+            assertEquals("COMPILE_ERROR", first.get(5, TimeUnit.SECONDS).status());
+            assertEquals("COMPILE_ERROR", second.get(5, TimeUnit.SECONDS).status());
             assertEquals(
                     java.time.Duration.ofSeconds(51), captured.get().timeout().orElseThrow());
             var tooLate = new CustomRunDtos.Request(
                     problem, "c", "int main(void){}", null, null, "", System.currentTimeMillis() + 1000);
             var late = assertThrows(JudgingApiException.class, () -> service.run(tooLate, null));
             assertEquals(504, late.status().value()); // 期限不足不是题目预算超过上限。
-            verify(http, times(1))
+            verify(http, times(2))
                     .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
             when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
                     .thenReturn(new ExecutionProfileService.ExecutionProfile(accepted.limits(), 20_000_000L));
-            var future = new java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<byte[]>>();
+            var future = new CompletableFuture<java.net.http.HttpResponse<byte[]>>();
             pending.set(future);
             var expired = assertThrows(JudgingApiException.class, () -> service.run(request, null));
             assertEquals(504, expired.status().value());
@@ -309,7 +318,7 @@ class CustomRunServiceTests {
         when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
                 .thenAnswer(inv -> {
                     entered.countDown();
-                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    release.await(5, TimeUnit.SECONDS);
                     throw new RuntimeException("stop");
                 });
         var json = new ObjectMapper();
@@ -326,14 +335,23 @@ class CustomRunServiceTests {
         try {
             var first = service.runAsync(request, null);
             assertFalse(first.isDone(), "runAsync must return before execution completes");
-            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
 
             var busy = assertThrows(JudgingApiException.class, () -> service.runAsync(request, null));
             assertEquals(429, busy.status().value());
             assertEquals("RUN_BUSY", busy.code());
 
+            // 异常完成的回调也应能立即提交下一次自测，且每次都到达配置检查。
+            var followUp = first.handle((result, error) -> service.runAsync(request, null));
             release.countDown();
-            assertThrows(java.util.concurrent.CompletionException.class, first::join);
+            assertThrows(CompletionException.class, first::join);
+            var next = followUp.get(5, TimeUnit.SECONDS);
+            var failure = assertThrows(CompletionException.class, next::join);
+            assertEquals(
+                    "CUSTOM_RUN_UNAVAILABLE",
+                    assertInstanceOf(JudgingApiException.class, failure.getCause())
+                            .code());
+            verify(profiles, times(2)).resolve(problem.toString(), "cpp", Purpose.TRIAL, null);
         } finally {
             service.close();
         }
