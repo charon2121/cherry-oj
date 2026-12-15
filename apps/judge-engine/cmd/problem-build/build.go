@@ -42,6 +42,25 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 	for _, c := range input.cases {
 		recipes = append(recipes, contract.TestcaseSpec{Name: c.name, Input: c.recipe.text})
 	}
+	if input.answersOnly {
+		if err := report.mark("ANSWERS"); err != nil {
+			return err
+		}
+		result, err := run("生成答案", answer, answer.reference, recipes)
+		if err != nil {
+			return err
+		}
+		outputs, err := report.fullOutputs("生成答案", result, recipes)
+		if err != nil {
+			return err
+		}
+		for i := range recipes {
+			recipes[i].Expected = outputs[i]
+		}
+		report.specs = recipes
+		report.results = append(report.results, languageResult{LanguageID: answer.id, Status: "NOT_RUN", Verdict: contract.VerdictRAN, ToolchainDigest: answer.manifest.sha256, MaxCPUNs: result.CPUNs, MaxMemoryBytes: result.MemoryBytes})
+		return exportData(ctx, report, output)
+	}
 	if err := report.mark("GENERATOR"); err != nil {
 		return err
 	}
@@ -145,6 +164,11 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 	if err := errors.Join(languageErrors...); err != nil {
 		return err
 	}
+	return exportData(ctx, report, output)
+}
+
+func exportData(ctx context.Context, report *buildReport, output string) error {
+	specs := report.specs
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("导出 ZIP：%w", err)
 	}

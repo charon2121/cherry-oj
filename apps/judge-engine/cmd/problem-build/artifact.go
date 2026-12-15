@@ -34,26 +34,41 @@ type trialRecord struct {
 
 func writeReport(dir string, report buildReport) error {
 	var out strings.Builder
-	if report.failure == "" {
+	if report.input.answersOnly {
+		if report.failure == "" {
+			fmt.Fprintf(&out, "标程已生成候选答案，未独立验题\n数据指纹=%s\n", report.digest)
+		} else {
+			fmt.Fprintf(&out, "生成答案失败\n失败原因=%q\n%s", report.failure, report.evidence)
+		}
+	} else if report.failure == "" {
 		fmt.Fprintf(&out, "验题通过\n数据指纹=%s\n", report.digest)
 	} else {
 		fmt.Fprintf(&out, "验题失败\n失败原因=%q\n%s", report.failure, report.evidence)
 	}
-	limits := report.input.toolLimits
-	fmt.Fprintf(&out, "\nC++ 出题工具每点上限 cpuNs=%d clockNs=%d memoryBytes=%d\n", limits.CPUNs, limits.ClockNs, limits.MemoryBytes)
-	for _, file := range []struct {
-		label string
-		file  sourceFile
-	}{
-		{"题面", report.input.statement}, {"运行者提供的 C++ 工具链清单", report.input.manifest},
-		{"生成器", report.input.generator}, {"校验器", report.input.validator},
-		{"独立核对解", report.input.oracle},
-	} {
-		fmt.Fprintf(&out, "%s %q sha256=%s\n", file.label, file.file.path, file.file.sha256)
+	if !report.input.answersOnly {
+		limits := report.input.toolLimits
+		fmt.Fprintf(&out, "\nC++ 出题工具每点上限 cpuNs=%d clockNs=%d memoryBytes=%d\n", limits.CPUNs, limits.ClockNs, limits.MemoryBytes)
+		for _, file := range []struct {
+			label string
+			file  sourceFile
+		}{
+			{"题面", report.input.statement}, {"运行者提供的 C++ 工具链清单", report.input.manifest},
+			{"生成器", report.input.generator}, {"校验器", report.input.validator},
+			{"独立核对解", report.input.oracle},
+		} {
+			fmt.Fprintf(&out, "%s %q sha256=%s\n", file.label, file.file.path, file.file.sha256)
+		}
 	}
 	fmt.Fprintln(&out, "\n测试点（上传及判题顺序）")
 	for i, c := range report.input.cases {
-		fmt.Fprintf(&out, "%d. %s 生成参数 %q sha256=%s stdin=%q\n", i+1, c.name, c.recipe.path, c.recipe.sha256, c.recipe.text)
+		if report.input.answersOnly {
+			fmt.Fprintf(&out, "%d. %s 输入=%q\n", i+1, c.name, c.recipe.text)
+			if i < len(report.specs) {
+				fmt.Fprintf(&out, "   候选输出=%q\n", report.specs[i].Expected)
+			}
+		} else {
+			fmt.Fprintf(&out, "%d. %s 生成参数 %q sha256=%s stdin=%q\n", i+1, c.name, c.recipe.path, c.recipe.sha256, c.recipe.text)
+		}
 		if c.sample != nil {
 			fmt.Fprintf(&out, "   公开样例输入 %q sha256=%s\n", c.sample.path, c.sample.sha256)
 		}

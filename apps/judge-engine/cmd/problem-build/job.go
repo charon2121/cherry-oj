@@ -80,6 +80,7 @@ type runnerProgress struct {
 
 type runnerResult struct {
 	runnerProgress
+	Mode           string           `json:"mode,omitempty"`
 	Status         string           `json:"status"`
 	TestDataDigest string           `json:"testDataDigest,omitempty"`
 	TestcaseCount  int              `json:"testcaseCount,omitempty"`
@@ -114,17 +115,7 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	data, err := readText(*inputPath, jobInputMaxBytes, false)
 	if err == nil {
-		var wire runnerInput
-		decoder := json.NewDecoder(strings.NewReader(data.text))
-		decoder.DisallowUnknownFields()
-		err = decoder.Decode(&wire)
-		if err == nil {
-			if _, tail := decoder.Token(); tail != io.EOF {
-				err = errors.New("构建输入含额外内容")
-			} else {
-				report.input, err = wire.prepare(*toolchainRoot)
-			}
-		}
+		report.input, err = decodeJob(data.text, *toolchainRoot)
 	}
 	if err == nil {
 		ctx, cancel := context.WithTimeout(ctx, buildTimeout)
@@ -139,6 +130,9 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 		}
 	}
 	result := runnerResult{runnerProgress: runnerProgress{1, report.stage}, Status: "FAILED", Languages: report.results}
+	if report.input.answersOnly {
+		result.Mode = answersOnlyMode
+	}
 	if err == nil {
 		result.Status, result.TestDataDigest, result.TestcaseCount = "SUCCEEDED", report.digest, len(report.specs)
 	} else {
@@ -155,6 +149,29 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 		return errors.Join(err, writeErr, removeArchive(*output))
 	}
 	return err
+}
+
+func decodeJob(text, root string) (buildInput, error) {
+	var header struct {
+		Mode json.RawMessage `json:"mode"`
+	}
+	if err := json.Unmarshal([]byte(text), &header); err != nil {
+		return buildInput{}, err
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.DisallowUnknownFields()
+	if header.Mode != nil {
+		var answer runnerAnswerInput
+		if err := decoder.Decode(&answer); err != nil {
+			return buildInput{}, err
+		}
+		return answer.prepare(root)
+	}
+	var wire runnerInput
+	if err := decoder.Decode(&wire); err != nil {
+		return buildInput{}, err
+	}
+	return wire.prepare(root)
 }
 
 func (wire runnerInput) prepare(root string) (buildInput, error) {

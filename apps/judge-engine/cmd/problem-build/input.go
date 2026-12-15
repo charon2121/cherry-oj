@@ -219,6 +219,7 @@ type languageBuild struct {
 }
 
 type buildInput struct {
+	answersOnly                                       bool
 	toolLimits                                        contract.JudgeLimits
 	statement, manifest, generator, validator, oracle sourceFile
 	cases                                             []buildCase
