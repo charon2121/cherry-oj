@@ -6319,7 +6319,14 @@
             "minimum": 0
           },
           "input": {
-            "$ref": "problem-authoring.schema.json#/$defs/BuildPlan"
+            "oneOf": [
+              {
+                "$ref": "problem-authoring.schema.json#/$defs/BuildPlan"
+              },
+              {
+                "$ref": "problem-authoring.schema.json#/$defs/AnswerPlan"
+              }
+            ]
           }
         },
         "description": "仅 ACTIVE + PRIVATE 草稿。校验 rowVersion，并冻结题面、样例、测试数据地址和所选语言的前缀、驱动、模板。相同草稿快照与规范化输入复用原任务；失败或取消后由 retry 创建下一次尝试。"
@@ -6522,6 +6529,10 @@
                 "type": "null"
               }
             ]
+          },
+          "mode": {
+            "const": "ANSWERS_ONLY",
+            "description": "仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。"
           }
         }
       },

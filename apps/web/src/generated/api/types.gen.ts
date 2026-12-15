@@ -736,7 +736,7 @@ export type PublishLanguageCheck = {
 export type ProblemAuthoringBuildRequest = {
     kind: 'BUILD';
     rowVersion: number;
-    input: BuildPlan;
+    input: BuildPlan | AnswerPlan;
 };
 
 /**
@@ -779,6 +779,10 @@ export type ProblemAuthoringJobSummary = {
     createdAt: string;
     updatedAt: string;
     appliedAt: string | null;
+    /**
+     * 仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。
+     */
+    mode?: 'ANSWERS_ONLY';
 };
 
 /**
@@ -869,6 +873,28 @@ export type ProblemPackageComparisonSuccess = {
 };
 
 /**
+ * 每个测试点有唯一的文件主名和实际输入原文，允许空输入。每个输入至多 64 KiB UTF-8，按给定顺序生成和应用。
+ */
+export type AnswerCases = Array<{
+    name: string;
+    input: string;
+}>;
+
+/**
+ * 在用私有题。使用一门已配置语言的标程（至多 64 KiB UTF-8）批量生成候选答案，不能作为独立验题通过的依据。
+ */
+export type AnswerPlan = {
+    /**
+     * 仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。
+     */
+    mode: 'ANSWERS_ONLY';
+    languageId: ProblemAuthoringSchemaLanguageId;
+    limits: Limits;
+    cases: AnswerCases;
+    referenceSource: Source;
+};
+
+/**
  * 测试点名和语言 ID 各自唯一。答案语言属于 languages，每个错误解见证点必须存在。每点有独立核对解、明确期望输出或题目公开样例；至少一个核对解点，所有现有公开样例各对应一个测试点。显式期望输出与样例期望同时给出时须逐字节相同。
  */
 export type BuildPlan = {
@@ -932,6 +958,10 @@ export type RunnerResult = {
     testcaseCount?: number;
     languages: Array<LanguageResult>;
     detail?: string;
+    /**
+     * 仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。
+     */
+    mode?: 'ANSWERS_ONLY';
 };
 
 export type Source = string;

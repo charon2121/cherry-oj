@@ -264,55 +264,14 @@
       }
     },
     "RunnerInput": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schemaVersion",
-        "statementDigest",
-        "generatorSource",
-        "validatorSource",
-        "oracleSource",
-        "answerLanguageId",
-        "cases",
-        "languages"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RunnerBuildInput"
         },
-        "statementDigest": {
-          "$ref": "#/$defs/Digest"
-        },
-        "generatorSource": {
-          "$ref": "#/$defs/Source"
-        },
-        "validatorSource": {
-          "$ref": "#/$defs/Source"
-        },
-        "oracleSource": {
-          "$ref": "#/$defs/Source"
-        },
-        "answerLanguageId": {
-          "$ref": "#/$defs/LanguageId"
-        },
-        "cases": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RunnerCase"
-          },
-          "minItems": 1,
-          "maxItems": 64
-        },
-        "languages": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RunnerLanguage"
-          },
-          "minItems": 1,
-          "maxItems": 4
+        {
+          "$ref": "#/$defs/RunnerAnswerInput"
         }
-      },
-      "description": "UTF-8 input.json，上限 8 MiB。题目语言、题面摘要、原样样例、前缀拼接和驱动仅由 problem-service 冻结；不由模型或客户端指定节点或文件路径。生成器、校验器、独立核对解都是 C++ ACM。"
+      ]
     },
     "LanguageResult": {
       "type": "object",
@@ -413,6 +372,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2048
+        },
+        "mode": {
+          "const": "ANSWERS_ONLY",
+          "description": "仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。"
         }
       },
       "description": "UTF-8 result.json，上限 64 KiB。SUCCEEDED 时必有 testDataDigest、testcaseCount，全部指定语言通过。stderr 不作协议字段。详报 report.txt 上限 1 MiB；成功才有 testdata.zip，上限 9 MiB。"
@@ -439,6 +402,148 @@
             "LANGUAGES",
             "EXPORT"
           ]
+        }
+      }
+    },
+    "AnswerCases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "input"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 65536
+          }
+        }
+      },
+      "description": "每个测试点有唯一的文件主名和实际输入原文，允许空输入。每个输入至多 64 KiB UTF-8，按给定顺序生成和应用。"
+    },
+    "AnswerPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "languageId",
+        "limits",
+        "cases",
+        "referenceSource"
+      ],
+      "properties": {
+        "mode": {
+          "const": "ANSWERS_ONLY",
+          "description": "仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。"
+        },
+        "languageId": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "cases": {
+          "$ref": "#/$defs/AnswerCases"
+        },
+        "referenceSource": {
+          "$ref": "#/$defs/Source"
+        }
+      },
+      "description": "在用私有题。使用一门已配置语言的标程（至多 64 KiB UTF-8）批量生成候选答案，不能作为独立验题通过的依据。"
+    },
+    "RunnerBuildInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "statementDigest",
+        "generatorSource",
+        "validatorSource",
+        "oracleSource",
+        "answerLanguageId",
+        "cases",
+        "languages"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "statementDigest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "generatorSource": {
+          "$ref": "#/$defs/Source"
+        },
+        "validatorSource": {
+          "$ref": "#/$defs/Source"
+        },
+        "oracleSource": {
+          "$ref": "#/$defs/Source"
+        },
+        "answerLanguageId": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunnerCase"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunnerLanguage"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "description": "UTF-8 input.json，上限 8 MiB。题目语言、题面摘要、原样样例、前缀拼接和驱动仅由 problem-service 冻结；不由模型或客户端指定节点或文件路径。生成器、校验器、独立核对解都是 C++ ACM。"
+    },
+    "RunnerAnswerInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "statementDigest",
+        "mode",
+        "languageId",
+        "limits",
+        "cases",
+        "reference"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "statementDigest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "mode": {
+          "const": "ANSWERS_ONLY",
+          "description": "仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。"
+        },
+        "languageId": {
+          "$ref": "#/$defs/LanguageId"
+        },
+        "limits": {
+          "$ref": "#/$defs/Limits"
+        },
+        "cases": {
+          "$ref": "#/$defs/AnswerCases"
+        },
+        "reference": {
+          "$ref": "#/$defs/BuildProgram"
         }
       }
     }

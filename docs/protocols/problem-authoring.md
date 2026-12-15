@@ -12,6 +12,15 @@ curl -fsS "$CHERRY/api/admin/problems/$PROBLEM_ID/authoring/jobs" \
 
 HTTP 202 返回现有或新任务，`Location` 指向详情。详情显示当前尝试和阶段。报告为 UTF-8 纯文本，访问仍需管理员身份。
 
+## 只用标程生成答案
+
+在用私有题可以向同一接口发送 `kind=BUILD`、`rowVersion` 与 [AnswerPlan](../../contracts/problem-authoring.schema.json) 格式的 `input`。
+`mode=ANSWERS_ONLY` 时提交本题的一门语言、标程、单点限制和 1 至 64 组具名输入。名称遵循测试数据文件主名规则，按提交顺序执行并应用。
+每份输入和标程各至多 64 KiB UTF-8，允许空输入，保留空白。请求和冻结输入各自受 8 MiB 上限约束。
+题目服务冻结当前语言的驱动和前缀，执行器仅运行标程。逐点运行成功且取到完整输出才导出候选 ZIP，输出截断或程序失败时不能应用。
+任务摘要和执行结果回显 `mode`。成功时唯一语言的 `verdict=RAN` 表示标程已运行，`status=NOT_RUN` 表示未执行独立验题。
+管理员审核候选与原数据的差异后主动应用，再进行正式标定。未传模式的完整验题和题包重建保留全部校验条件。
+
 ## 参与方
 
 - 浏览器使用 [Web API](../../contracts/web-api.openapi.json)，Gateway 以现有调用令牌代表 ADMIN。
