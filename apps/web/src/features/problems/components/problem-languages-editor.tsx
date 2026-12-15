@@ -3,16 +3,15 @@ import { Link } from '@tanstack/react-router';
 import { MoreHorizontal } from 'lucide-react';
 import { type Ref, useEffect, useImperativeHandle, useState } from 'react';
 
+import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
-import { CodeBlockEditor } from '@/components/ui/code-block-editor';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { IconButton } from '@/components/ui/icon-button';
-import { SelectField } from '@/components/ui/select';
 import {
   adminLanguageKeys,
   listLanguageSettings,
@@ -183,7 +182,7 @@ export function ProblemLanguagesEditor({
   const driverLabel = driverStatus && desktop ? `${displayName} ${driverStatus}` : driverStatus;
   useEffect(() => onDriverStatus(driverLabel), [driverLabel, onDriverStatus]);
   const saveStatus = (
-    <span className="text-fg-meta text-xs" role="status">
+    <span className="text-muted-foreground text-xs" role="status">
       {save.isPending ? (
         '正在保存语言…'
       ) : (
@@ -199,15 +198,15 @@ export function ProblemLanguagesEditor({
     <section
       id={sectionId}
       tabIndex={-1}
-      className="border-border-soft mt-6 grid min-w-0 scroll-mt-44 grid-cols-1 gap-4 border-t pt-5 outline-none sm:mt-8 md:scroll-mt-32 lg:scroll-mt-20"
+      className="border-border mt-6 grid min-w-0 scroll-mt-44 grid-cols-1 gap-4 border-t pt-5 outline-none sm:mt-8 md:scroll-mt-32 lg:scroll-mt-20"
       aria-label="题目语言配置"
     >
       <div className="flex flex-wrap items-center gap-2 lg:justify-between lg:gap-x-5">
         <div className="contents lg:flex lg:min-w-0 lg:flex-wrap lg:items-center lg:gap-2">
-          <h2 className="text-foreground font-heading text-base">语言配置</h2>
+          <h2 className="text-foreground text-base font-semibold">语言配置</h2>
           {!desktop && saveStatus}
           {desktop && drafts.length === 1 ? (
-            <span className="border-border-soft text-fg-2 min-w-0 border-l pl-2 text-sm break-all">
+            <span className="border-border text-secondary-foreground min-w-0 border-l pl-2 text-sm break-all">
               {displayName}
             </span>
           ) : (
@@ -230,13 +229,21 @@ export function ProblemLanguagesEditor({
               <DropdownMenuTrigger
                 disabled={save.isPending}
                 render={
-                  <IconButton label="当前语言操作" size="sm">
+                  <Button
+                    aria-label="当前语言操作"
+                    title="当前语言操作"
+                    variant="ghost"
+                    size="icon"
+                  >
                     <MoreHorizontal aria-hidden="true" />
-                  </IconButton>
+                  </Button>
                 }
               />
-              <DropdownMenuContent align="start" className="min-w-36">
-                <DropdownMenuItem variant="danger" onClick={() => setRemoving(current.id)}>
+              <DropdownMenuContent
+                align="start"
+                className="w-auto max-w-(--available-width) min-w-36 min-w-44"
+              >
+                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(current.id)}>
                   移除 {displayName}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -271,8 +278,7 @@ export function ProblemLanguagesEditor({
           {editable && (!desktop || dirty || save.isPending) ? (
             <Button
               type="button"
-              size="sm"
-              variant="secondary"
+              variant="outline"
               disabled={blocked || !dirty}
               loading={save.isPending}
               onClick={() => save.mutate({ languages: drafts, rowVersion: problem.rowVersion })}
@@ -283,7 +289,6 @@ export function ProblemLanguagesEditor({
           {editable && !desktop ? (
             <Button
               type="button"
-              size="sm"
               variant="ghost"
               disabled={drafts.length <= 1 || save.isPending}
               onClick={() => setRemoving(current?.id)}
@@ -294,31 +299,31 @@ export function ProblemLanguagesEditor({
         </div>
       </div>
       {added > 0 || removed > 0 ? (
-        <p className="text-fg-2 text-xs" role="status">
+        <p className="text-secondary-foreground text-xs" role="status">
           已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
           {removed > 0 && ` · 待移除 ${removed} 门`}
         </p>
       ) : null}
       {blocked && dirty ? (
-        <p className="text-fg-2 text-xs" role="status">
+        <p className="text-secondary-foreground text-xs" role="status">
           {problem.visibility === 'PUBLIC'
             ? '请用顶栏「保存题面和语言并生效」，按顺序提交两项修改。'
             : '题面保存后将继续自动保存语言配置。'}
         </p>
       ) : null}
       {editable && !desktop && drafts.length === 1 ? (
-        <p className="text-fg-meta text-xs">至少保留一门语言。</p>
+        <p className="text-muted-foreground text-xs">至少保留一门语言。</p>
       ) : null}
       {catalog.isError ? (
-        <p className="text-danger text-sm" role="alert">
+        <p className="text-destructive text-sm" role="alert">
           语言目录加载失败。
-          <Button type="button" variant="ghost" size="sm" onClick={() => void catalog.refetch()}>
+          <Button type="button" variant="ghost" onClick={() => void catalog.refetch()}>
             重试
           </Button>
         </p>
       ) : null}
       {save.isError ? (
-        <p className="text-danger text-sm" role="alert">
+        <p className="text-destructive text-sm" role="alert">
           {apiErrorMessage(save.error, '语言配置保存失败，修改仍保留在页面中。')}
         </p>
       ) : null}
@@ -327,14 +332,13 @@ export function ProblemLanguagesEditor({
           {problem.codeMode === 'CORE' ? (
             <section aria-label="驱动代码" className="grid min-w-0 gap-2">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <h3 className="text-foreground font-heading text-sm">判题驱动</h3>
-                <span className="text-fg-meta text-xs">必填</span>
+                <h3 className="text-foreground text-sm font-semibold">判题驱动</h3>
+                <span className="text-muted-foreground text-xs">必填</span>
                 {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
                   <Button
                     type="button"
                     className="ml-auto"
-                    size="sm"
-                    variant="secondary"
+                    variant="outline"
                     onClick={() => change('judgeTemplate', driverSkeleton(current.id) ?? '')}
                   >
                     填入骨架
@@ -352,7 +356,7 @@ export function ProblemLanguagesEditor({
               />
               {editable && (driverStatus || !problem.testData || !calibrated) ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span role="status" className="text-warning text-xs">
+                  <span role="status" className="text-xs text-amber-800 dark:text-amber-400">
                     {!current.judgeTemplate?.trim()
                       ? `请填写 ${displayName} 驱动代码。`
                       : isSkeleton
@@ -373,11 +377,11 @@ export function ProblemLanguagesEditor({
                     prefix != null &&
                     !isSkeleton &&
                     (!problem.testData ? (
-                      <Button size="sm" variant="secondary" onClick={onPrepareTestData}>
+                      <Button variant="outline" onClick={onPrepareTestData}>
                         准备测试数据
                       </Button>
                     ) : known && !dirty && limits.isSuccess ? (
-                      <Button size="sm" variant="secondary" onClick={() => onCalibrate(current.id)}>
+                      <Button variant="outline" onClick={() => onCalibrate(current.id)}>
                         {calibrated ? '重新标定' : '开始标定'} {displayName}
                       </Button>
                     ) : null)}
@@ -387,8 +391,8 @@ export function ProblemLanguagesEditor({
           ) : null}
           <section aria-label="起始代码" className="grid min-w-0 gap-2">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <h3 className="text-foreground font-heading text-sm">学生起始代码</h3>
-              <span className="text-fg-meta text-xs">
+              <h3 className="text-foreground text-sm font-semibold">学生起始代码</h3>
+              <span className="text-muted-foreground text-xs">
                 {problem.codeMode === 'CORE' ? '函数或类模板' : '完整程序模板'} · 可选
               </span>
             </div>
@@ -405,7 +409,7 @@ export function ProblemLanguagesEditor({
           {problem.codeMode === 'CORE' ? (
             <section aria-label="前缀代码">
               {prefix != null ? (
-                <details className="text-fg-meta min-w-0 text-xs">
+                <details className="text-muted-foreground min-w-0 text-xs">
                   <summary className="cursor-pointer">
                     <span>前缀代码</span> · 平台共用，只读
                   </summary>
@@ -415,7 +419,7 @@ export function ProblemLanguagesEditor({
                     <p className="mt-1">平台已配置空白前缀。</p>
                   )}
                   <Link
-                    className="text-link mt-2 inline-flex underline underline-offset-4"
+                    className="text-primary mt-2 inline-flex underline underline-offset-4"
                     to="/admin/languages/$languageId"
                     params={{ languageId: current.id }}
                     target="_blank"
@@ -425,14 +429,14 @@ export function ProblemLanguagesEditor({
                   </Link>
                 </details>
               ) : catalog.isPending ? (
-                <p className="text-fg-meta text-xs">正在读取平台前缀…</p>
+                <p className="text-muted-foreground text-xs">正在读取平台前缀…</p>
               ) : catalog.isError ? (
-                <p className="text-fg-muted text-xs">重试语言目录后可查看平台前缀。</p>
+                <p className="text-muted-foreground text-xs">重试语言目录后可查看平台前缀。</p>
               ) : (
-                <p className="text-fg-muted text-xs leading-relaxed">
+                <p className="text-muted-foreground text-xs leading-relaxed">
                   {displayName} 缺少平台前缀，暂不可作答。{' '}
                   <Link
-                    className="text-link underline underline-offset-4"
+                    className="text-primary underline underline-offset-4"
                     to="/admin/languages"
                     target="_blank"
                     rel="noopener"
@@ -448,11 +452,11 @@ export function ProblemLanguagesEditor({
       {problem.testData ? (
         <div className="grid min-w-0 gap-2" aria-label="各语言运行限制">
           <h3 className="text-foreground text-sm">运行限制</h3>
-          {limits.isPending ? <p className="text-fg-meta text-xs">正在读取限制…</p> : null}
+          {limits.isPending ? <p className="text-muted-foreground text-xs">正在读取限制…</p> : null}
           {limits.isError ? (
-            <p className="text-danger text-xs" role="alert">
+            <p className="text-destructive text-xs" role="alert">
               {apiErrorMessage(limits.error, '限制读取失败。')}
-              <Button type="button" size="sm" variant="ghost" onClick={() => void limits.refetch()}>
+              <Button type="button" variant="ghost" onClick={() => void limits.refetch()}>
                 重试限制
               </Button>
             </p>
@@ -460,7 +464,7 @@ export function ProblemLanguagesEditor({
           {limits.data?.map((limit) => (
             <div
               key={limit.languageId}
-              className="text-fg-2 flex flex-wrap items-baseline gap-3 text-xs"
+              className="text-secondary-foreground flex flex-wrap items-baseline gap-3 text-xs"
             >
               <span className="w-20">
                 {problem.allowedLanguages.find((item) => item.id === limit.languageId)
@@ -473,7 +477,7 @@ export function ProblemLanguagesEditor({
                 </span>
               ) : null}
               {limit.cpuCapped || limit.memoryCapped ? (
-                <span className="text-warning">
+                <span className="text-amber-800 dark:text-amber-400">
                   {limit.cpuCapped ? '时间已截断 ' : ''}
                   {limit.memoryCapped ? '内存已截断' : ''}
                 </span>

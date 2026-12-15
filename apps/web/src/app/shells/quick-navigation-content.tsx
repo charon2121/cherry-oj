@@ -15,18 +15,24 @@ import {
 } from 'lucide-react';
 import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useState } from 'react';
 
+import { siteNavigationItems } from '@/app/shells/site/site-navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Kbd } from '@/components/ui/kbd';
+import {
+  adminNavigationEntries,
+  isAdminNavigationGroup,
+} from '@/features/admin-navigation/admin-navigation-model';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import { listAdminProblems, listProblems, problemKeys } from '@/features/problems/api/problems-api';
-import { defaultAdminProblemSearch } from '@/features/problems/lib/admin-problem-search';
+import {
+  adminProblemListLink,
+  defaultAdminProblemSearch,
+} from '@/features/problems/lib/admin-problem-search';
 import {
   defaultProblemCatalogSearch,
   problemCatalogRowAnchor,
 } from '@/features/problems/lib/problem-catalog-search';
-
-import { adminNavigationEntries, isAdminNavigationGroup } from './admin-navigation-model';
-import { siteNavigationItems } from './site-navigation';
 
 export type Scope = 'site' | 'admin';
 type Destination = {
@@ -130,13 +136,10 @@ export function QuickNavigationContent({
             id: `admin-${leaf.id}`,
             title: leaf.to === '/admin/problems' ? '题目管理' : leaf.label,
             icon: leaf.icon ?? LayoutDashboard,
-            link: {
-              to: leaf.to,
-              search:
-                leaf.to === '/admin/problems'
-                  ? (adminProblem?.search.list ?? defaultAdminProblemSearch)
-                  : {},
-            },
+            link:
+              leaf.to === '/admin/problems'
+                ? adminProblemListLink(adminProblem)
+                : { to: leaf.to, search: {} },
           });
         }
       }
@@ -254,11 +257,11 @@ export function QuickNavigationContent({
         if (!next && details.reason === 'escape-key') onEscape();
       }}
     >
-      <div className="border-border-soft shrink-0 border-b px-4 pb-3">
+      <div className="border-border shrink-0 border-b px-4 pb-3">
         <div className="relative">
           <Search
             aria-hidden="true"
-            className="text-fg-meta pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+            className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
           />
           <Autocomplete.Input
             ref={input}
@@ -276,7 +279,7 @@ export function QuickNavigationContent({
         <Autocomplete.List aria-label="可跳转项目">
           {(group: (typeof groups)[number]) => (
             <Autocomplete.Group key={group.label} items={group.items}>
-              <Autocomplete.GroupLabel className="text-fg-meta px-2 pt-1.5 pb-1 text-xs">
+              <Autocomplete.GroupLabel className="text-muted-foreground px-2 pt-1.5 pb-1 text-xs">
                 {group.label}
               </Autocomplete.GroupLabel>
               <Autocomplete.Collection>
@@ -285,19 +288,25 @@ export function QuickNavigationContent({
                     key={item.id}
                     value={item}
                     render={<Link {...item.link} preload={false} />}
-                    className="rounded-item text-fg-2 hover:bg-surface-hover data-highlighted:bg-surface-hover data-highlighted:text-foreground focus-visible:outline-ring flex min-h-9 min-w-0 items-center gap-2 px-2 py-1.5 text-sm transition-colors focus-visible:outline-1 motion-reduce:transition-none forced-colors:data-highlighted:outline-1"
+                    className="text-secondary-foreground hover:bg-accent data-highlighted:bg-accent data-highlighted:text-foreground focus-visible:outline-ring flex min-h-9 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors focus-visible:outline-2 motion-reduce:transition-none forced-colors:data-highlighted:outline-2"
                     onClick={follow}
                   >
-                    <item.icon className="text-fg-meta size-4 shrink-0" aria-hidden="true" />
+                    <item.icon
+                      className="text-muted-foreground size-4 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span className="min-w-0 flex-1 leading-snug wrap-anywhere">
                       {item.title}
                       {item.description ? (
-                        <span className="text-fg-meta block font-mono text-xs break-all">
+                        <span className="text-muted-foreground block font-mono text-xs break-all">
                           {item.description}
                         </span>
                       ) : null}
                     </span>
-                    <ArrowUpRight className="text-fg-meta size-3.5 shrink-0" aria-hidden="true" />
+                    <ArrowUpRight
+                      className="text-muted-foreground size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                   </Autocomplete.Item>
                 )}
               </Autocomplete.Collection>
@@ -305,40 +314,40 @@ export function QuickNavigationContent({
           )}
         </Autocomplete.List>
         {loading ? (
-          <p className="text-fg-meta px-2 py-3 text-sm" role="status">
+          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
             正在搜索题目…
           </p>
         ) : null}
         {failed ? (
           <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2">
-            <p className="text-fg-2 text-sm" role="alert">
+            <p className="text-secondary-foreground text-sm" role="alert">
               题目搜索暂时不可用。
             </p>
-            <Button variant="ghost" size="sm" onClick={() => void problemResults.refetch()}>
+            <Button variant="ghost" onClick={() => void problemResults.refetch()}>
               重试搜索
             </Button>
           </div>
         ) : null}
         {empty ? (
-          <p className="text-fg-meta px-2 py-3 text-sm" role="status">
+          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
             没有匹配的题目或页面。
           </p>
         ) : null}
         {noPermission ? (
-          <p className="text-fg-meta px-2 py-3 text-sm" role="status">
+          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
             管理权限暂时无法确认。
           </p>
         ) : null}
       </div>
-      <div className="border-border-soft text-fg-meta flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-xs">
+      <div className="border-border text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-xs">
         <span>
-          <kbd className="font-mono">↑ ↓</kbd> 选择
+          <Kbd className="font-mono">↑ ↓</Kbd> 选择
         </span>
         <span>
-          <kbd className="font-mono">Enter</kbd> 打开
+          <Kbd className="font-mono">Enter</Kbd> 打开
         </span>
         <span>
-          <kbd className="font-mono">Esc</kbd> 关闭
+          <Kbd className="font-mono">Esc</Kbd> 关闭
         </span>
       </div>
     </Autocomplete.Root>

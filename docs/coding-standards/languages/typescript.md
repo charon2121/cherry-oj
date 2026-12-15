@@ -70,13 +70,13 @@ Prettier 基线：`semi: true`、`singleQuote: true`、`trailingComma: 'all'`、
 - JS/TS 字符串用单引号，**JSX attribute 保持双引号**。
 - **禁止用空格手工对齐**赋值或参数，格式交给 Prettier。
 - 可以开编辑器 format-on-save，但 **Git hook 和 CI 只检查、不改写文件**。
-- shadcn/ui 生成的代码进仓后同样执行项目格式化和 Lint，**不设永久豁免区**。
+- 共享控件和页面布局同样执行项目格式化和 Lint，**不设永久豁免区**。
 - `routeTree.gen.ts` 等持续生成的文件不得手改；生成物入库时 CI 必须重新生成并检查工作树无漂移。
 
 ## 5. 命令与门禁
 
 统一脚本：`format(:check)`、`lint(:fix)`、`typecheck`、`test(:run)`、`test:e2e`、`build`、
-`check`，以及 `generate:api(:check)` 和设计系统的 `generate:/check:` 系列。
+`check`，以及 `generate:api(:check)`。
 **README、hook 和 CI 只调用这些脚本，不各写一套命令。**
 
 - 开发中主动跑 `format` / `lint:fix`，提交前跑 `npm run check`。

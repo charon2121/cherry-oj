@@ -7,8 +7,7 @@
 > **文档状态**：已确定，作为 `apps/web` 技术栈与工程边界的唯一真源；视觉和组件合同以
 > [`design-system.md`](./design-system.md) 为唯一入口。未在本文列出的库不因为出现在聊天、示例或
 > 脚手架推荐中就自动进入项目。初始化依赖时使用当时最新稳定版，锁定 `package-lock.json`；不在
-> 设计文档里维护容易过期的 patch 版本号。文档负责说明设计与工程边界；Web 的可执行设计系统真源在
-> `apps/web/design-system/`，不以 `docs/` 作为任何日常命令的输入。
+> 设计文档里维护容易过期的 patch 版本号。UI 配置位于 `apps/web/components.json`。
 
 ## 1. 目标与边界
 
@@ -30,9 +29,8 @@
 - **网络边界**：原生 `fetch` 薄封装、RFC 9457 Problem Details、`AbortSignal`、Request ID、
   Cookie/CSRF；不使用 Axios。
 - **本地持久化**：`localStorage` 保存按用户、题目、语言隔离的代码草稿和提交恢复记录。
-  主题偏好通过 `cherry-oj.theme` 保存经过 manifest 校验的 theme id，长期鉴权令牌不进入任何 Web Storage。
-- **UI 与样式**：Tailwind CSS、shadcn/ui、Base UI、Lucide React、
-  class-variance-authority、`clsx`、`tailwind-merge`。
+  主题偏好通过 `cherry-oj.theme` 保存 light 或 dark，长期鉴权令牌不进入任何 Web Storage。
+- **UI 与样式**：Tailwind CSS、shadcn/ui、Base UI、Geist、Lucide React、`cn`、`class-variance-authority`。
 - **编辑与内容**：Monaco Editor、CodeMirror、Tiptap、react-markdown、remark-gfm、rehype-sanitize。
 - **组件工作台**：Storybook 与 `@storybook/addon-a11y`。页面构图见 [设计系统规范](./design-system.md)。
 - **测试**：Vitest、React Testing Library、user-event、MSW、Playwright。
@@ -67,68 +65,23 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 ### 2.3 UI 与样式
 
 - **Tailwind CSS**：布局、设计 token 和组件样式。
-- **shadcn/ui**：可复制、可维护的无头组件实现，作为项目组件库的起点；生成后的代码
-  归项目维护，不把它当成不可修改的黑盒依赖。
-
-  **基础组件不自己造。** 新增基础组件前必须先查 registry：
-
-  ```bash
-  curl -s -o /dev/null -w '%{http_code}' https://ui.shadcn.com/r/styles/base-nova/<name>.json
-  ```
-
-  返回 `200` 就以官方实现为骨架，只把颜色与尺寸 class 换成本仓库语义 token，并按需追加 OJ 语义
-  变体——官方的 DOM 结构、属性接口和可访问性行为不重写。返回 `404` 才允许手写，并在提交说明或
-  组件清单中记下这个依据。判断标准是 registry 的响应码，不是「看起来像不像」：用了 `cva` 加语义
-  token 只说明写法相似，不等于拥有官方实现的能力（例如官方 `badge` 走 Base UI 的 `useRender`，
-  可渲染成任意元素；手写的 `<span>` 版本做不到）。
-
-  已知官方没有对应实现的是 `link`、`typography`、`layout`——shadcn 的定位是交互组件，排版与布局
-  原语它一向不提供。
+- **shadcn/ui** 使用 Base Nova 预设，组件源码在 `src/components/ui/`。官方 `geist` 包提供字体。
 - **Base UI**：作为当前唯一的无样式交互 primitive，承载 Dialog、Popover、Select、Tabs、Tooltip
   等复杂组件的焦点管理、键盘交互和 ARIA 行为；已有 primitive 时不从 `div` 手写一套交互，也不同时
   引入 Radix 形成双栈。
 - **Lucide React**：统一图标集。
-- **class-variance-authority**：定义 Button、Badge 等基础组件的有限 variant 和 size。
-- **`clsx` + `tailwind-merge`**：只通过项目级 `cn()` 合并条件 class 和处理 Tailwind 冲突。
+- **`cn`**：只通过项目级 `cn()` 合并条件 class 和处理 Tailwind 冲突。
 - **Monaco Editor**：代码编辑器，负责语言模式、行号、快捷键和编辑体验。
 - **react-markdown + remark-gfm + rehype-sanitize**：安全渲染题面 Markdown 和 GFM。
   Markdown 中的原始 HTML 默认不执行。
 
 ### 2.4 设计系统
 
-- Web 采用暗色优先的卡片布局。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
-  视觉规范与页面构图见 [`design-system.md`](./design-system.md) 和 [`design-system/`](./design-system/README.md)。
-- `apps/web/design-system/` 持有 Web 可执行的 Foundation、主题 CSS、theme contract、manifest、
-  Tailwind adapter、生成与校验工具。`theme-config.json` 统一配置默认主题、品牌主色、中性色调、圆角和字体，
-  `npm run theme:apply` 更新派生产物。两套主题共用同一套 65 个语义 token，业务组件只消费语义工具类。
-- [`design-system.md`](./design-system.md) 与 [`design-system/`](./design-system/README.md) 是供人阅读和评审的
-  设计说明，不参与 `npm ci`、dev、check、build、Storybook 或 E2E。删除该文档目录不影响 Web；普通
-  CI 不做跨树 drift、copy、prebuild 或 symlink。
-- 只有真正修改主题、token、adapter 或合同的 WORK/TASK 才同时更新代码侧与设计说明，并分别验证两侧；
-  不用日常构建强制两份内容逐字一致。
-- 代码侧 `themes.manifest.json` 通过 `apps/web/scripts/generate-design-system.mjs` 生成只含主题 metadata 的
-  `src/generated/design-system/themes.ts` 和首屏脚本 `public/generated/theme-init.js`。生成物禁止手改；
-  使用 `npm run generate:design-system` 更新，使用 `npm run generate:design-system:check` 检查漂移。
-- HTML 先声明默认 `cherry-black` / dark color scheme，`theme-init.js` 在 React 启动前读取
-  `cherry-oj.theme`。缺失、空值、未知值或存储读取失败均回退 `cherry-black`。`cherry-white` 在显式
-  设置后启用，主题选择独立于操作系统偏好。
-- `src/lib/theme` 是 resolver、DOM 属性、持久化、跨标签页同步和 React 消费 API 的唯一入口。
-  `data-theme` 是选择真源，`data-color-scheme` 只由 manifest metadata 派生；用户端顶栏与管理端侧栏/移动顶栏
-  统一挂载 `ThemeSwitcher`，在两个正式登记主题间无闪烁切换并同步多标签页状态。
-- `primary` 是 Cherry 品牌实心 surface；shadcn `accent` 是中性 hover；`destructive` 和 danger 独立。
-  品牌与危险不得共用同一个语义 token。
-- UI 分为 design tokens、基础组件、OJ 业务组件与页面模板四层。页面从题库列表、题目工作台、
-  提交详情和管理表格等稳定模板开始，不从空白画布重新设计。
-- Submission 生命周期和 verdict 分开表达；verdict 映射必须穷尽 `contracts/verdict.json`，
-  并同时使用 code、名称和稳定图标或形状，不能只靠颜色区分。
-- **Storybook + `@storybook/addon-a11y`**：共享组件在 `cherry-black` 和 `cherry-white` 中覆盖 focus、
-  pressed、disabled、loading、error、320px 与长中文等状态，并作为组件测试、可访问性检查和后续视觉
-  回归的入口。
-- 视觉参考见 Storybook（`cd apps/web && npm run storybook`），它渲染的是真实组件；前端架构与工程
-  规则以本文为准。Storybook 不反向定义 token。
-
-> **产品边界：** 主题切换严格限定在 `themes.manifest.json` 已登记的正式主题（`cherry-black` 与
-> `cherry-white`）之间循环切换，不提供“旧系统/新系统”开关或未登记的自定义配色。
+- 用户端、认证流程和后台共用默认暗色的中性主题、排版和控件。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
+  视觉规范与页面构图见 [`design-system.md`](./design-system.md)。
+- `src/styles/globals.css` 引入 shadcn/ui、Tailwind 与 Geist 字体。`public/theme-init.js` 在 React 启动前读取 `cherry-oj.theme`。`src/lib/theme/` 处理浅色与深色模式、跨标签页同步和存储失败。主题独立于操作系统偏好。
+- `src/components/ui/` 提供 shadcn/ui 组件，`src/components/editors/` 隔离编辑器适配。`Portal` 提供站点导航，`Console` 提供后台侧栏与移动导航。后台按路由加载 `workspace.css`、`authoring.css`。
+- 通过 Storybook 查看不同交互状态，使用浏览器检查明暗模式、键盘、窄屏和可访问性。
 
 ### 2.5 测试与工程质量
 
@@ -139,7 +92,7 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 - **React Testing Library + user-event**：从用户行为出发测试组件。
 - **MSW**：在组件测试和开发场景中模拟 `apps/server` 的 HTTP API。
 - **Playwright**：按需验证登录、选题、提交和轮询等浏览器路径，常规用例模拟接口。日常 Web CI 运行
-  `npm run check` 与 `npm run build`，浏览器用例另行运行，见 [Web 开发说明](../apps/web/README.md#组件审核与端到端验收)。
+  `npm run check`、`npm run build` 和 Chromium 设计系统用例，其余业务浏览器用例按需运行，见 [Web 开发说明](../apps/web/README.md#组件审核与端到端验收)。
 - **Storybook**：隔离开发共享组件和业务展示组件；story 与组件就近放置，避免另建一套
   与真实组件脱节的演示代码。
 
@@ -255,9 +208,9 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 ```text
 apps/web/
 ├── .storybook/             # Storybook 全局配置与主题装配
-├── design-system/          # Web 可执行设计系统真源、生成/校验工具与许可证
-├── public/generated/       # manifest 生成的首屏主题脚本；禁止手改
-├── scripts/                # 主题运行时与 OpenAPI 生成/漂移检查
+├── components.json        # shadcn/ui 配置
+├── public/theme-init.js    # 首屏偏好
+├── scripts/                # OpenAPI 漂移检查
 ├── src/
 │   ├── app/                 # Router、QueryClient、全局 Provider、入口
 │   ├── routes/              # TanStack Router 文件路由
@@ -268,10 +221,10 @@ apps/web/
 │   │   ├── custom-runs/
 │   │   └── admin-users/    # 管理端业务之一
 │   ├── components/
-│   │   └── ui/              # shadcn/ui 组件；story 与 test 就近放置
+│   │   ├── editors/         # 编辑器适配与正文排版
+│   │   └── ui/              # shadcn/ui 源码
 │   ├── generated/
-│   │   ├── api/             # OpenAPI 生成类型；禁止手改
-│   │   └── design-system/   # manifest 生成的主题 metadata；禁止手改
+│   │   └── api/             # OpenAPI 生成类型，禁止手改
 │   ├── lib/
 │   │   ├── api/             # fetch 薄封装、ApiSuccess/ApiProblem 运行时校验
 │   │   └── theme/           # resolver、DOM、持久化与 React 主题 API
@@ -291,7 +244,7 @@ apps/web/
 ### 阶段 1：应用骨架
 
 React、TypeScript、Vite、TanStack Router、TanStack Query、Tailwind CSS、基础
-shadcn/ui / Base UI、语义 token、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
+shadcn/ui、Base UI、Geist、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
 
 交付登录、题库、题目详情、代码编辑和提交结果闭环。
 
@@ -312,7 +265,7 @@ Gateway OpenAPI 类型生成和 Playwright 关键路径。
 - **TanStack DB**：MVP 的 REST 数据规模和实时需求由 Query 足以覆盖。
 - **TanStack Store / Zustand / Redux Toolkit**：当前没有独立的全局客户端状态问题。
 - **Axios**：原生 `fetch` 已满足需求。
-- **Radix、MUI、Ant Design、HeroUI 等第二套 primitive/组件库**：shadcn/ui + Base UI + 项目 token 已承担组件
+- **Radix、MUI、Ant Design、HeroUI 等第二套 primitive/组件库**：shadcn/ui 与 Base UI 已承担组件
   与视觉边界，再引入完整 UI 套件会形成两套设计语言。
 - **Dexie / `idb`**：当前单文件草稿使用 `localStorage`，有明确存储需求时再评估 IndexedDB。
 - **SSE / WebSocket 判题推送**：MVP 先用 Query 轮询，性能或实时性数据证明需要后再升级。

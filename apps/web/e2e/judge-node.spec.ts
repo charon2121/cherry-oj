@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 
-import { themeRegistry, themeStorageKey } from '../src/generated/design-system/themes.js';
+import { themeRegistry, themeStorageKey } from '../src/lib/theme/preferences.js';
 
 // Run against `scripts/e2e.py --keep`; all API responses come from the isolated real stack.
 test('real node offline and recovery are shown in the workbench', async ({ page }, testInfo) => {

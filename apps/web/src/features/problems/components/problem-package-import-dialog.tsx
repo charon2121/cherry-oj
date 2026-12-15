@@ -1,6 +1,8 @@
 import { FileUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { FormField } from '@/components/form-field';
+import { StatusAlert } from '@/components/status-alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,15 +14,15 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { FormField } from '@/components/ui/field';
-import { InlineNotice } from '@/components/ui/inline-notice';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { Text } from '@/components/ui/typography';
 import type { ProblemPackagePreview } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { newIdempotencyKey } from '@/lib/api/idempotency-key';
+
+import { validProblemSlug } from '../lib/problem-identity';
+import { ProblemSlugField } from './problem-slug-field';
 
 type ImportActions = {
   preview: (source: Blob, signal: AbortSignal) => Promise<ProblemPackagePreview>;
@@ -37,7 +39,7 @@ export function ProblemPackageImportDialog(actions: ImportActions) {
         if (!submitting) setOpen(next);
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant="secondary" />}>
+      <DialogTrigger render={<Button variant="outline" />}>
         <FileUp aria-hidden="true" />
         导入题包
       </DialogTrigger>
@@ -68,7 +70,7 @@ function ImportForm({
   const activePreview = useRef<AbortController | undefined>(undefined);
   const inputId = useId();
   useEffect(() => () => activePreview.current?.abort(), []);
-  const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) && slug.length <= 128;
+  const validSlug = validProblemSlug(slug);
 
   async function submit() {
     setError('');
@@ -117,42 +119,35 @@ function ImportForm({
       >
         {review ? (
           <>
-            <div className="bg-surface-subtle rounded-card grid gap-1 px-4 py-3">
-              <Text className="font-heading wrap-anywhere">{review.summary.title}</Text>
-              <Text size="sm" tone="muted">
+            <div className="bg-muted grid gap-1 rounded-xl px-4 py-3">
+              <p className="min-w-0 text-sm font-semibold wrap-anywhere">{review.summary.title}</p>
+              <p className="text-muted-foreground min-w-0 text-sm">
                 {review.summary.sampleCount} 组样例 · {review.summary.testcaseCount} 个测试点
-              </Text>
-              <Text size="sm" tone="muted" className="wrap-anywhere">
+              </p>
+              <p className="text-muted-foreground min-w-0 text-sm wrap-anywhere">
                 {review.summary.languageIds.join('、')}
-              </Text>
+              </p>
             </div>
             {review.summary.warnings.length > 0 && (
-              <InlineNotice variant="warning" title="材料提示">
+              <StatusAlert variant="warning" title="材料提示">
                 <ul className="list-inside list-disc">
                   {review.summary.warnings.map((warning) => (
                     <li key={warning}>{warning}</li>
                   ))}
                 </ul>
-              </InlineNotice>
+              </StatusAlert>
             )}
-            <FormField
+            <ProblemSlugField
               label="新题目标识"
-              description="使用小写字母、数字和连字符。同名时请另选标识。"
-              required
-            >
-              <Input
-                value={slug}
-                disabled={pending}
-                maxLength={128}
-                autoCapitalize="none"
-                spellCheck={false}
-                onChange={(event) => {
-                  setSlug(event.target.value);
-                  key.current = newIdempotencyKey();
-                  setError('');
-                }}
-              />
-            </FormField>
+              value={slug}
+              disabled={pending}
+              getTitle={() => review.summary.title}
+              onChange={(value) => {
+                setSlug(value);
+                key.current = newIdempotencyKey();
+                setError('');
+              }}
+            />
           </>
         ) : (
           <>
@@ -162,16 +157,21 @@ function ImportForm({
                 setTab(value as typeof tab);
                 setError('');
               }}
+              className="min-w-0"
             >
-              <TabsList aria-label="题包来源">
-                <TabsTrigger value="file" disabled={pending}>
+              <TabsList
+                aria-label="题包来源"
+                variant="line"
+                className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
+              >
+                <TabsTrigger value="file" disabled={pending} className="min-h-9 flex-none px-3">
                   本地文件
                 </TabsTrigger>
-                <TabsTrigger value="text" disabled={pending}>
+                <TabsTrigger value="text" disabled={pending} className="min-h-9 flex-none px-3">
                   粘贴 JSON
                 </TabsTrigger>
               </TabsList>
-              <TabsContent value="file" className="mt-3 grid gap-2">
+              <TabsContent value="file" className="mt-3 grid min-h-0 min-w-0 gap-2 text-sm">
                 <label htmlFor={inputId} className="text-sm">
                   题包文件
                 </label>
@@ -186,12 +186,10 @@ function ImportForm({
                   }}
                 />
                 {file && (
-                  <Text size="xs" tone="muted" className="wrap-anywhere">
-                    {file.name}
-                  </Text>
+                  <p className="text-muted-foreground min-w-0 text-xs wrap-anywhere">{file.name}</p>
                 )}
               </TabsContent>
-              <TabsContent value="text" className="mt-3">
+              <TabsContent value="text" className="mt-3 min-h-0 min-w-0 text-sm">
                 <FormField label="题包 JSON">
                   <Textarea
                     value={text}
@@ -210,35 +208,39 @@ function ImportForm({
           </>
         )}
         {error && (
-          <InlineNotice
+          <StatusAlert
             variant="danger"
             title={review ? '导入失败' : '题包检查失败'}
             live="assertive"
           >
             {error}
-          </InlineNotice>
+          </StatusAlert>
         )}
         <DialogFooter>
           {review ? (
             <Button
               type="button"
-              variant="secondary"
+              variant="outline"
               disabled={pending}
               onClick={() => {
                 setReview(undefined);
                 setError('');
               }}
+              size="lg"
             >
               重新选择
             </Button>
           ) : (
-            <DialogClose render={<Button type="button" variant="secondary" />}>取消</DialogClose>
+            <DialogClose render={<Button type="button" variant="outline" size="lg" />}>
+              取消
+            </DialogClose>
           )}
           <Button
             type="submit"
             loading={pending}
             loadingLabel={review ? '正在导入…' : '正在检查…'}
             disabled={review ? !validSlug : tab === 'file' ? !file?.size : !text.trim()}
+            size="lg"
           >
             {review ? '导入为私有题目' : '检查题包'}
           </Button>

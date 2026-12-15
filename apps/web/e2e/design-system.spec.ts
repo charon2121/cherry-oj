@@ -2,6 +2,7 @@
 
 import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
 
 import {
   defaultThemeId,
@@ -9,7 +10,7 @@ import {
   type ThemeId,
   themeRegistry,
   themeStorageKey,
-} from '../src/generated/design-system/themes.js';
+} from '../src/lib/theme/preferences.js';
 
 type FirstFrameSnapshot = Readonly<{
   backgroundColor: string;
@@ -134,6 +135,8 @@ const firstPaintCases: ReadonlyArray<
   ['empty preference', { value: '' }, defaultThemeId, true],
   ['explicit dark preference', { value: darkTheme.id }, darkTheme.id, false],
   ['explicit light preference', { value: lightTheme.id }, lightTheme.id, false],
+  ['legacy dark preference', { value: 'cherry-black' }, darkTheme.id, false],
+  ['legacy light preference', { value: 'cherry-white' }, lightTheme.id, false],
   ['unknown preference', { value: 'unknown-theme' }, fallbackThemeId, true],
   ['unavailable storage', { failStorageRead: true }, fallbackThemeId, false],
 ];
@@ -294,15 +297,7 @@ test('reduced motion collapses design-system durations without changing theme', 
   await page.goto('/');
 
   await expectTheme(page, lightTheme.id);
-  const durations = await page.evaluate(() => {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-      base: styles.getPropertyValue('--ds-motion-base').trim(),
-      fast: styles.getPropertyValue('--ds-motion-fast').trim(),
-    };
-  });
-  expect(durations).toEqual({ base: '0s', fast: '0s' });
-
+  await expect(page.getByRole('link', { name: '登录' })).toHaveCSS('transition-duration', '0s');
   await page.goto('/login');
   await expectTheme(page, lightTheme.id);
   await expect(page.getByRole('heading', { level: 1, name: '登录 Cherry OJ' })).toBeVisible();
@@ -359,60 +354,87 @@ test('the router keeps a semantic not-found recovery path', async ({ page }) => 
   await expect(page.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/');
 });
 
-test('disabled button colors win when a control is also pressed', async ({ page }) => {
-  await mockAnonymousShell(page);
-  await page.goto('/');
-
-  const disabledClasses =
-    'disabled:border-[var(--ds-border)]! disabled:bg-[var(--ds-surface-translucent)]! disabled:text-[var(--ds-fg-disabled)]!';
-  const variantClasses = [
-    {
-      variant: 'primary',
-      className:
-        'border border-transparent bg-primary text-primary-foreground aria-pressed:bg-[var(--ds-brand-surface-active)]',
-    },
-    {
-      variant: 'secondary',
-      className:
-        'border border-transparent bg-[var(--ds-surface-translucent-hover)] text-[var(--ds-fg-2)] aria-pressed:bg-[var(--ds-surface-translucent-selected)]',
-    },
-    {
-      variant: 'ghost',
-      className:
-        'border border-[var(--ds-border-solid)] bg-[var(--ds-surface-translucent)] text-[var(--ds-fg-ghost)] aria-pressed:bg-[var(--ds-surface-translucent-selected)] aria-pressed:text-foreground',
-    },
-    {
-      variant: 'danger',
-      className:
-        'border border-transparent bg-destructive text-destructive-foreground aria-pressed:outline-[var(--ds-danger-on-solid)]',
-    },
-  ].map(({ className, variant }) => ({ variant, className: `${className} ${disabledClasses}` }));
-  const snapshots = await page.evaluate((classesByVariant) => {
-    const snapshot = (className: string, pressed: boolean) => {
-      const button = document.createElement('button');
-      button.className = className;
-      button.disabled = true;
-      button.setAttribute('aria-pressed', String(pressed));
-      document.body.append(button);
+for (const theme of themeRegistry) {
+  test(`${theme.label} uses the same action, fields and typography on both sides`, async ({
+    page,
+  }) => {
+    await installPreferenceAndFirstFrameProbe(page, { value: theme.id });
+    await mockAnonymousShell(page);
+    await page.goto('/login');
+    const submit = page.locator('form button[type="submit"]');
+    await expect(submit).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const appearance = await submit.evaluate((button) => {
       const styles = getComputedStyle(button);
-      const result = {
-        backgroundColor: styles.backgroundColor,
-        borderColor: styles.borderColor,
+      const probe = document.createElement('span');
+      probe.style.cssText =
+        'background-color:var(--primary);color:var(--primary-foreground);border-color:var(--ring)';
+      document.body.append(probe);
+      const reference = getComputedStyle(probe);
+      const primary = reference.backgroundColor;
+      const primaryForeground = reference.color;
+      const ring = reference.borderTopColor;
+      probe.remove();
+      return {
+        background: styles.backgroundColor,
         color: styles.color,
+        radius: styles.borderRadius,
+        font: styles.fontFamily,
+        primary,
+        primaryForeground,
+        ring,
+        fontLoaded: Array.from(document.fonts).some(
+          (font) => font.family === 'Geist' && font.status === 'loaded',
+        ),
       };
-      button.remove();
-      return result;
-    };
+    });
+    expect(appearance.fontLoaded).toBe(true);
+    expect(appearance.font).toContain('Geist');
+    expect(appearance.background).toEqual(appearance.primary);
+    expect(appearance.color).toEqual(appearance.primaryForeground);
+    await expect(submit).toHaveCSS('height', '36px');
+    const field = page.getByLabel('用户名');
+    await expect(field).toHaveCSS('border-radius', appearance.radius);
+    await expect(field).toHaveCSS('height', '32px');
 
-    return classesByVariant.map(({ variant, className }) => ({
-      variant,
-      idle: snapshot(className, false),
-      pressed: snapshot(className, true),
-    }));
-  }, variantClasses);
+    const group = page.locator('[data-slot=field]').filter({ has: field });
+    await field.hover();
+    await expect(field).toHaveCSS('box-shadow', 'none');
+    await expect(group).toHaveCSS('box-shadow', 'none');
+    await field.focus();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveCSS('border-color', appearance.ring);
+    await expect(field).toHaveCSS('box-shadow', /0px 0px 0px 3px/);
+    await expect(group).toHaveCSS('box-shadow', 'none');
 
-  for (const { idle, pressed } of snapshots) expect(pressed).toEqual(idle);
-});
+    // Read the production button after each state change, including the actual transition.
+    await submit.evaluate((button) => button.setAttribute('disabled', ''));
+    await expect(submit).toHaveCSS('opacity', '0.5');
+    await submit.evaluate((button) =>
+      Promise.all(button.getAnimations().map((animation) => animation.finished)),
+    );
+    const disabledStyle = () =>
+      submit.evaluate((button) => {
+        const styles = getComputedStyle(button);
+        return [styles.backgroundColor, styles.borderColor, styles.color];
+      });
+    const disabled = await disabledStyle();
+    await submit.evaluate((button) => {
+      button.setAttribute('aria-pressed', 'true');
+      return Promise.all(button.getAnimations().map((animation) => animation.finished));
+    });
+    expect(await disabledStyle()).toEqual(disabled);
+
+    await mockAdminShell(page);
+    await page.goto('/admin');
+    const create = page.getByRole('button', { name: '新建题目' });
+    await expect(create).toHaveCSS('background-color', appearance.background);
+    await expect(create).toHaveCSS('color', appearance.color);
+    await expect(create).toHaveCSS('border-radius', appearance.radius);
+    await expect(create).toHaveCSS('height', '32px');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('font-size', '24px');
+  });
+}
 
 async function expectPublicHeader(page: Page) {
   const header = page.getByRole('banner');
@@ -420,7 +442,7 @@ async function expectPublicHeader(page: Page) {
   const colors = await header.evaluate((element) => {
     const reference = document.createElement('span');
     reference.style.cssText =
-      'position:absolute;background-color:var(--ds-panel);border-bottom-color:var(--ds-border)';
+      'position:absolute;background-color:var(--background);border-bottom-color:var(--border)';
     element.append(reference);
     try {
       const headerStyles = getComputedStyle(element);
@@ -480,7 +502,7 @@ async function expectCurrentCatalogLink(page: Page, mode: 'desktop' | 'mobile') 
   await page.keyboard.press('Tab');
   await expect(current).toBeFocused();
   await expect(current).toHaveCSS('outline-style', 'solid');
-  await expect(current).toHaveCSS('outline-width', '1px');
+  await expect(current).toHaveCSS('outline-width', '2px');
 }
 
 for (const theme of themeRegistry) {
@@ -521,7 +543,7 @@ for (const theme of themeRegistry) {
     await page.goto('/login');
     await expectTheme(page, theme.id);
     await expect(page.getByRole('heading', { level: 1, name: '登录 Cherry OJ' })).toBeInViewport();
-    await expect(page.locator('main img, main h2')).toHaveCount(0);
+    await expect(page.locator('main img:not([alt=""]), main h2')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '登录' })).toBeInViewport();
     const horizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
@@ -539,42 +561,6 @@ async function expectAdminNavigationGroups(navigation: Locator) {
   for (const name of ['语言', '账号']) {
     await expect(platform.getByRole('link', { name, exact: true })).toBeVisible();
   }
-}
-
-async function expectNeutralAdminCurrentLink(link: Locator) {
-  await expect(link).toHaveAttribute('aria-current', 'page');
-  const appearance = await link.evaluate((element) => {
-    const reference = document.createElement('span');
-    reference.style.cssText =
-      'position:absolute;background-color:var(--ds-surface);color:var(--ds-fg)';
-    element.append(reference);
-    try {
-      const linkStyles = getComputedStyle(element);
-      const marker = getComputedStyle(element, '::after');
-      const icon = element.querySelector('svg');
-      const expected = getComputedStyle(reference);
-      return {
-        background: linkStyles.backgroundColor,
-        surface: expected.backgroundColor,
-        foreground: expected.color,
-        text: linkStyles.color,
-        icon: icon ? getComputedStyle(icon).color : undefined,
-        markerColor: marker.borderLeftColor,
-        markerStyle: marker.borderLeftStyle,
-        markerWidth: marker.borderLeftWidth,
-        markerDisplay: marker.display,
-      };
-    } finally {
-      reference.remove();
-    }
-  });
-  expect(appearance.background).toBe(appearance.surface);
-  expect(appearance.text).toBe(appearance.foreground);
-  expect(appearance.icon).toBe(appearance.foreground);
-  expect(appearance.markerDisplay).not.toBe('none');
-  expect(appearance.markerColor).toBe(appearance.foreground);
-  expect(appearance.markerStyle).toBe('solid');
-  expect(appearance.markerWidth).toBe('2px');
 }
 
 async function expectAdminFooter(surface: Locator, navigation: Locator, nextTheme: string) {
@@ -600,7 +586,7 @@ async function expectAdminFooter(surface: Locator, navigation: Locator, nextThem
   );
 }
 
-test('the admin sidebar remembers its collapsed state and keeps actions usable', async ({
+test('admin navigation and tools remain available across themes, reload and mobile', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -614,48 +600,40 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
   );
   await page.goto('/admin');
 
-  const sidebar = page.getByRole('complementary', { name: '管理导航' });
-  const navigation = sidebar.getByRole('navigation', { name: '管理侧栏导航' });
+  const header = page.getByRole('banner');
+  const navigation = header.getByRole('navigation', { name: '管理主导航' });
   const overview = navigation.getByRole('link', { name: '总览' });
-  const collapse = page.getByRole('button', { name: '收起侧栏' });
-  const expand = page.getByRole('button', { name: '展开侧栏' });
-
-  await expect(sidebar).toHaveCSS('width', '240px');
-  await expect(overview.getByText('总览')).toBeVisible();
   await expectAdminNavigationGroups(navigation);
-  await expectNeutralAdminCurrentLink(overview);
-  await expectAdminFooter(sidebar, navigation, alternateTheme.label);
-  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
-  await collapse.press('Enter');
-
-  await expect(expand).toBeFocused();
-  await expect(expand).toHaveAttribute('aria-expanded', 'false');
-  await expect(sidebar).toHaveCSS('width', '64px');
-  await expect(overview.getByText('总览')).toHaveCount(0);
-  await expectNeutralAdminCurrentLink(overview);
-  await expectAdminFooter(sidebar, navigation, alternateTheme.label);
+  await expect(overview).toHaveAttribute('aria-current', 'page');
+  const before = await page
+    .getByRole('main')
+    .evaluate((element) => getComputedStyle(element.parentElement!).backgroundColor);
   await overview.focus();
   for (const name of ['题目', '语言', '账号']) {
     await page.keyboard.press('Tab');
     const link = navigation.getByRole('link', { name, exact: true });
     await expect(link).toBeVisible();
     await expect(link).toBeFocused();
-    await expect(link).toHaveCSS('outline-width', '1px');
+    await expect(link).toHaveCSS('outline-width', '2px');
   }
 
-  await sidebar.getByRole('button', { name: /账号菜单，root-admin/ }).click();
+  await header.getByRole('button', { name: /账号菜单，root-admin/ }).click();
   await expect(page.getByRole('menuitem', { name: '返回用户端' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await sidebar.getByRole('button', { name: `切换到 ${alternateTheme.label}` }).click();
+  await header.getByRole('button', { name: `切换到 ${alternateTheme.label}` }).click();
   await expectTheme(page, alternateTheme.id);
 
   await page.reload();
-  await expect(expand).toHaveAttribute('aria-expanded', 'false');
-  await expect(sidebar).toHaveCSS('width', '64px');
-  await expectNeutralAdminCurrentLink(overview);
-
+  await expect(overview).toHaveAttribute('aria-current', 'page');
+  await expect
+    .poll(() =>
+      page
+        .getByRole('main')
+        .evaluate((element) => getComputedStyle(element.parentElement!).backgroundColor),
+    )
+    .not.toEqual(before);
   await page.setViewportSize({ width: 320, height: 720 });
-  await expect(expand).toBeHidden();
+  await expect(navigation).toBeHidden();
   const mobileTrigger = page.getByRole('button', { name: '打开管理导航', exact: true });
   await page.mouse.move(319, 0);
   await mobileTrigger.press('Enter');
@@ -664,7 +642,7 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
   const mobileOverview = mobileNavigation.getByRole('link', { name: '总览' });
   await expect(mobileOverview.getByText('总览')).toBeVisible();
   await expectAdminNavigationGroups(mobileNavigation);
-  await expectNeutralAdminCurrentLink(mobileOverview);
+  await expect(mobileOverview).toHaveAttribute('aria-current', 'page');
   await expectAdminFooter(mobileDrawer, mobileNavigation, defaultTheme.label);
   await page.keyboard.press('Escape');
   await expect(mobileDrawer).toBeHidden();
@@ -689,9 +667,11 @@ test('the admin sidebar remembers its collapsed state and keeps actions usable',
   await expect(mobileNavigation).toBeHidden();
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expand.press('Space');
-  await expect(collapse).toHaveAttribute('aria-expanded', 'true');
-  await expect(sidebar).toHaveCSS('width', '240px');
+  await expect(navigation.getByRole('link', { name: '账号' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(navigation.locator('[aria-current=page]')).toHaveCount(1);
 });
 
 test('the 320px admin header keeps navigation, theme, and account actions usable', async ({
@@ -719,4 +699,65 @@ test('the 320px admin header keeps navigation, theme, and account actions usable
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(horizontalOverflow).toBeLessThanOrEqual(1);
+});
+
+test.describe('shared visual and accessibility checks', () => {
+  test.use({
+    viewport: { width: 1280, height: 720 },
+    timezoneId: 'Asia/Shanghai',
+    locale: 'zh-CN',
+  });
+
+  async function checkPage(page: Page, name: string) {
+    await page.evaluate(() => document.fonts.ready);
+    await page.addScriptTag({ content: axe.source });
+    const failures = await page.evaluate(async () => {
+      const { violations } = await (window as unknown as { axe: typeof axe }).axe.run(document, {
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      });
+      return violations.flatMap(({ id, nodes }) =>
+        nodes.map(({ target, failureSummary }) => ({ id, target, failureSummary })),
+      );
+    });
+    expect.soft(failures).toEqual([]);
+    // Allow platform differences in CJK glyphs. Geometry, theme and focus are also tested directly.
+    await expect(page).toHaveScreenshot(name + '.png', {
+      maxDiffPixelRatio: 0.008,
+      animations: 'disabled',
+    });
+  }
+
+  for (const theme of themeRegistry) {
+    test(theme.label + ' login and language list', async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await installPreferenceAndFirstFrameProbe(page, { value: theme.id });
+      await mockAnonymousShell(page);
+      await page.goto('/login');
+      await expect(page.getByLabel('用户名')).toBeVisible();
+      await checkPage(page, 'login-' + theme.colorScheme);
+
+      await mockAdminShell(page);
+      await page.route('**/api/admin/languages', (route) =>
+        apiSuccess(route, {
+          items: [
+            {
+              id: 'cpp',
+              displayName: 'C++',
+              solutionPrefix: '#include <iostream>\n',
+              updatedAt: '2026-10-18T01:22:51.534471',
+            },
+            {
+              id: 'python',
+              displayName: 'Python 3',
+              solutionPrefix: 'import sys\n',
+              updatedAt: '2026-10-19T01:22:51.534471',
+            },
+          ],
+        }),
+      );
+      await page.goto('/admin/languages');
+      await expect(page.getByRole('link', { name: 'C++' })).toBeVisible();
+      await checkPage(page, 'languages-' + theme.colorScheme);
+    });
+  }
 });

@@ -1,15 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { TextEditor } from '@/components/editors/text-editor';
+import { RequestState } from '@/components/request-state';
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
-import { CodeBlockEditor } from '@/components/ui/code-block-editor';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TextEditor } from '@/components/ui/text-editor';
-import { Text } from '@/components/ui/typography';
 import type { AdminProblem, ProblemDifficulty, PublishCheck } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -30,11 +29,14 @@ import {
 import { compareBuild } from '../api/problem-package-api';
 import { problemKeys } from '../api/problems-api';
 import { usePackageMaterials } from '../hooks/use-package-materials';
+import type { AnswerDraft } from '../lib/answer-plan';
 import { buildTemplate, planFromMaterials, readPlan, validateBuildPlan } from '../lib/build-plan';
+import { AnswerPlanEditor } from './answer-plan-editor';
 import { BuildPlanEditor } from './build-plan-editor';
 import { difficultyLabel } from './difficulty-icon';
 import { ProblemBuildComparison } from './problem-build-comparison';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
+import { ProblemStage } from './problem-stage';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
 
@@ -66,7 +68,7 @@ const errorMessages: Record<NonNullable<AuthoringJobDetail['errorCode']>, string
   AUTHORING_INTERRUPTED: '任务中断，可以重试。',
 };
 const difficulties: ProblemDifficulty[] = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
-type AuthoringView = 'jobs' | 'build' | 'proposal' | 'materials';
+export type AuthoringView = 'jobs' | 'answers' | 'build' | 'proposal' | 'materials';
 
 function isActive(status: AuthoringJob['status']) {
   return status === 'QUEUED' || status === 'RUNNING';
@@ -83,7 +85,21 @@ export function ProblemAuthoringDialog({
   onCalibrate,
   onMaterialsDirty,
   onPlanDirty,
+  view,
+  setView,
+  answerDraft,
+  setAnswerDraft,
+  editedPlan,
+  setPlan,
+  onReturn,
 }: {
+  view: AuthoringView;
+  setView: (view: AuthoringView) => void;
+  editedPlan: BuildPlan | string | undefined;
+  setPlan: (next: BuildPlan | string | undefined) => void;
+  answerDraft: AnswerDraft | undefined;
+  setAnswerDraft: (draft: AnswerDraft | undefined) => void;
+  onReturn: (() => void) | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   problem: AdminProblem;
@@ -91,16 +107,15 @@ export function ProblemAuthoringDialog({
   check: PublishCheck | undefined;
   refresh: () => Promise<void>;
   onAdopt: (proposal: AuthoringProposal) => void;
-  onCalibrate: () => void;
+  onCalibrate: (id?: string) => void;
   onPlanDirty: (value: boolean) => void;
   onMaterialsDirty: (value: boolean) => void;
 }) {
   const client = useQueryClient();
   const knowledgeId = useId();
-  const [view, setView] = useState<AuthoringView>('jobs');
+  const answersTab = useRef<HTMLButtonElement>(null);
   const buildTab = useRef<HTMLButtonElement>(null);
   const proposalTab = useRef<HTMLButtonElement>(null);
-  const [editedPlan, setPlan] = useState<BuildPlan | string>();
   const [loadedPlan, setLoadedPlan] = useState<BuildPlan | string>();
   const [savedPlan, setSavedPlan] = useState<BuildPlan | string>();
   const planDirty = editedPlan !== undefined && editedPlan !== savedPlan;
@@ -140,6 +155,10 @@ export function ProblemAuthoringDialog({
   const job = detail.data?.job;
   const proposal = detail.data?.proposal;
   const result = detail.data?.buildResult;
+  const answersOnly = job?.mode === 'ANSWERS_ONLY' || result?.mode === 'ANSWERS_ONLY';
+  const appliesToCurrentData = Boolean(
+    job?.appliedAt && result?.testDataDigest && result.testDataDigest === problem.testData?.digest,
+  );
   const isDraft = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const disabledReason = isDraft ? blockedReason : '只有在用的私有题目可以构建或生成提案。';
   const stale = job !== undefined && job.rowVersion !== problem.rowVersion;
@@ -185,6 +204,7 @@ export function ProblemAuthoringDialog({
     reviewed?.baseline === verifiedComparison?.expectedDigest &&
     reviewed?.version === problem.rowVersion;
   const create = useMutation({
+    gcTime: 0,
     mutationFn: (request: CreateAuthoringJob) => createAuthoringJob(problem.id, request),
     onSuccess: async (updated) => {
       if (updated.job.kind === 'PROPOSAL') setRevision(undefined);
@@ -242,7 +262,7 @@ export function ProblemAuthoringDialog({
     }
     const issue = validateBuildPlan(result.data, problem, 'materials')[0];
     if (issue) {
-      setFormError('请先在「生成数据」中修改。' + issue.message);
+      setFormError('请先在「高级生成与验题」中修改。' + issue.message);
       return;
     }
     materials.adopt(result.data);
@@ -285,8 +305,8 @@ export function ProblemAuthoringDialog({
   function switchView(next: AuthoringView) {
     setView(next);
     setFormError('');
-    create.reset();
-    change.reset();
+    if (!create.isPending) create.reset();
+    if (!change.isPending) change.reset();
   }
 
   return (
@@ -294,7 +314,7 @@ export function ProblemAuthoringDialog({
       open={open}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(isOpen) => {
-        if (!isOpen && !planDirty && !materials.draft) {
+        if (!isOpen && !planDirty && !answerDraft && !materials.draft) {
           setView('jobs');
           setPlan(undefined);
           setSavedPlan(undefined);
@@ -302,9 +322,10 @@ export function ProblemAuthoringDialog({
         }
       }}
     >
-      <DialogContent
-        size="lg"
-        className="flex max-w-5xl min-w-0 flex-col gap-3 overflow-hidden p-4 sm:p-5"
+      <ProblemStage
+        stage="authoring"
+        title={problem.title}
+        initialFocus={view === 'answers' ? answersTab : view === 'build' ? buildTab : undefined}
         onKeyDown={(event) => {
           if (
             event.defaultPrevented ||
@@ -325,53 +346,79 @@ export function ProblemAuthoringDialog({
           )
             return;
           if (view === 'materials') void saveMaterials();
+          if (view === 'answers')
+            setFormError('标程和输入仅在本页保留，点击生成候选答案提交任务。');
           if (view === 'build')
             setFormError('本次计划仅在工作台保留。如需长期保存，请转到出题材料。');
         }}
       >
         <DialogHeader>
-          <DialogTitle>自动出题</DialogTitle>
-          <p className="text-fg-meta min-w-0 truncate text-xs">
-            {problem.title} · {problem.slug}
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle>自动出题</DialogTitle>
+            {onReturn && (
+              <Button variant="ghost" onClick={onReturn}>
+                返回测试数据
+              </Button>
+            )}
+          </div>
+          <p className="text-muted-foreground min-w-0 text-xs">
+            {view === 'answers'
+              ? '提供输入和标程 → 生成候选答案 → 核对并应用 → 标定'
+              : view === 'build'
+                ? '生成输入和答案 → 独立验题 → 核对并应用 → 标定'
+                : problem.slug}
           </p>
         </DialogHeader>
         <Tabs
           value={view}
-          className="min-h-0 gap-3"
           onValueChange={(next: unknown) => {
-            if (next === 'jobs' || next === 'build' || next === 'proposal' || next === 'materials')
+            if (
+              next === 'answers' ||
+              next === 'jobs' ||
+              next === 'build' ||
+              next === 'proposal' ||
+              next === 'materials'
+            )
               switchView(next);
           }}
+          className="min-h-0 min-w-0 gap-3 [&_[role=tab]]:max-sm:px-2 [&_[role=tab]]:max-sm:text-xs"
         >
-          <TabsList aria-label="出题工作台">
-            <TabsTrigger value="jobs">任务记录</TabsTrigger>
-            <TabsTrigger value="materials">
+          <TabsList
+            aria-label="出题工作台"
+            variant="line"
+            className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
+          >
+            <TabsTrigger value="jobs" className="min-h-9 flex-none px-3">
+              任务记录
+            </TabsTrigger>
+            <TabsTrigger value="materials" className="min-h-9 flex-none px-3">
               出题材料{materials.draft ? ' · 未保存' : ''}
             </TabsTrigger>
-            <TabsTrigger ref={buildTab} value="build">
-              生成数据{planDirty ? ' · 临时' : ''}
+            <TabsTrigger ref={answersTab} value="answers" className="min-h-9 flex-none px-3">
+              标程生成答案{answerDraft ? ' · 临时' : ''}
             </TabsTrigger>
-            <TabsTrigger ref={proposalTab} value="proposal">
+            <TabsTrigger ref={buildTab} value="build" className="min-h-9 flex-none px-3">
+              高级生成与验题{planDirty ? ' · 临时' : ''}
+            </TabsTrigger>
+            <TabsTrigger ref={proposalTab} value="proposal" className="min-h-9 flex-none px-3">
               AI 提案
             </TabsTrigger>
           </TabsList>
           {disabledReason ? (
-            <Text size="sm" tone="muted">
-              {disabledReason}
-            </Text>
+            <p className="text-muted-foreground min-w-0 text-sm">{disabledReason}</p>
           ) : null}
           {actionError ? (
-            <Text role="alert" className="text-danger" size="sm">
+            <p role="alert" className="text-destructive min-w-0 text-sm">
               {apiErrorMessage(actionError, '任务请求未完成。')}
-            </Text>
+            </p>
           ) : null}
 
           <TabsContent
             value="materials"
-            className="grid min-w-0 grid-cols-1 gap-4 overflow-y-auto px-1"
+            className="grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto px-1 text-sm"
           >
             {planDirty && (
-              <p className="text-fg-2 text-sm">
+              <p className="text-secondary-foreground text-sm">
                 {loadedPlan !== undefined && loadedPlan === editedPlan
                   ? '已载入本次计划，请核对后保存材料。'
                   : materials.draft
@@ -380,18 +427,14 @@ export function ProblemAuthoringDialog({
               </p>
             )}
             {materials.query.isPending && !materialValue && (
-              <Text size="sm">正在读取已保存的材料…</Text>
+              <p className="min-w-0 text-sm">正在读取已保存的材料…</p>
             )}
             {materials.query.isError && (
               <div role="alert">
-                <Text size="sm">
+                <p className="min-w-0 text-sm">
                   {apiErrorMessage(materials.query.error, '无法读取出题材料。')}
-                </Text>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void materials.query.refetch()}
-                >
+                </p>
+                <Button variant="outline" onClick={() => void materials.query.refetch()}>
                   重新读取
                 </Button>
               </div>
@@ -404,12 +447,12 @@ export function ProblemAuthoringDialog({
                   (materialValue.authoring !== 'null' ||
                     materialValue.references.some((item) => item.referenceSource)) && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" variant="secondary" onClick={resumePlan}>
+                      <Button variant="outline" onClick={resumePlan}>
                         用已保存材料填写计划
                       </Button>
-                      <Text size="xs" tone="meta">
+                      <p className="text-muted-foreground min-w-0 text-xs">
                         仅复制到本次计划，使用当前题目的语言配置。
-                      </Text>
+                      </p>
                     </div>
                   )}
                 <ProblemMaterialsEditor
@@ -422,23 +465,28 @@ export function ProblemAuthoringDialog({
                   }}
                 />
                 {materials.save.isSuccess && !materials.draft && (
-                  <Text size="xs" tone="muted" role="status">
+                  <p role="status" className="text-muted-foreground min-w-0 text-xs">
                     出题材料已保存。
-                  </Text>
+                  </p>
                 )}
                 {materials.draft && materials.draft.rowVersion !== problem.rowVersion && (
-                  <Text size="sm" tone="muted">
+                  <p className="text-muted-foreground min-w-0 text-sm">
                     题目已更新。当前输入已保留，可复制草稿后重新载入。
-                  </Text>
+                  </p>
                 )}
                 {(materials.save.error || materials.rebuild.error) && (
-                  <Text size="sm" role="alert">
+                  <p role="alert" className="min-w-0 text-sm">
                     {apiErrorMessage(materials.save.error ?? materials.rebuild.error, '操作失败。')}
-                  </Text>
+                  </p>
                 )}
-                <div className="bg-surface-raised border-border-soft sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-2">
+                <div className="bg-popover border-border sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-2">
                   {planDirty && !materials.draft && (
-                    <Button variant="ghost" disabled={materialChangeBlocked} onClick={loadPlan}>
+                    <Button
+                      variant="ghost"
+                      disabled={materialChangeBlocked}
+                      onClick={loadPlan}
+                      size="lg"
+                    >
                       载入本次构建计划
                     </Button>
                   )}
@@ -447,12 +495,13 @@ export function ProblemAuthoringDialog({
                       variant="ghost"
                       disabled={materials.save.isPending}
                       onClick={() => setConfirmed('discard')}
+                      size="lg"
                     >
                       放弃材料修改
                     </Button>
                   )}
                   <Button
-                    variant="secondary"
+                    variant="outline"
                     disabled={
                       !!disabledReason ||
                       !!materials.draft ||
@@ -461,6 +510,7 @@ export function ProblemAuthoringDialog({
                     }
                     loading={materials.rebuild.isPending}
                     onClick={() => void materials.rebuild.mutate()}
+                    size="lg"
                   >
                     从头重建
                   </Button>
@@ -469,24 +519,45 @@ export function ProblemAuthoringDialog({
                     loading={materials.save.isPending}
                     aria-keyshortcuts="Control+S Meta+S"
                     onClick={() => void saveMaterials()}
+                    size="lg"
                   >
                     保存材料
                   </Button>
                 </div>
                 {formError && (
-                  <Text size="sm" role="alert">
+                  <p role="alert" className="min-w-0 text-sm">
                     {formError}
-                  </Text>
+                  </p>
                 )}
               </>
             )}
           </TabsContent>
 
-          <TabsContent value="build" className="overflow-y-auto px-1">
+          <TabsContent value="answers" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
             {formError && (
-              <Text role="status" size="sm" tone="muted">
+              <p role="status" className="min-w-0 text-sm">
                 {formError}
-              </Text>
+              </p>
+            )}
+            <AnswerPlanEditor
+              problem={problem}
+              draft={answerDraft}
+              onChange={(next) => {
+                setAnswerDraft(next);
+                setFormError('');
+              }}
+              onGenerate={(input) =>
+                create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
+              }
+              disabled={!!disabledReason}
+              loading={create.isPending}
+            />
+          </TabsContent>
+          <TabsContent value="build" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
+            {formError && (
+              <p role="status" className="text-muted-foreground min-w-0 text-sm">
+                {formError}
+              </p>
             )}
             <BuildPlanEditor
               problem={problem}
@@ -512,10 +583,10 @@ export function ProblemAuthoringDialog({
             />
           </TabsContent>
 
-          <TabsContent value="proposal" className="overflow-y-auto px-1">
+          <TabsContent value="proposal" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
             <div className="grid min-w-0 gap-3">
               <div className="grid gap-2">
-                <label htmlFor={knowledgeId} className="text-fg-2 text-sm">
+                <label htmlFor={knowledgeId} className="text-secondary-foreground text-sm">
                   知识点
                 </label>
                 <Input
@@ -553,12 +624,12 @@ export function ProblemAuthoringDialog({
                   onChange={(instructions) => setRevision({ id: revision.id, instructions })}
                 />
               ) : null}
-              <Text size="sm" tone="muted">
+              <p className="text-muted-foreground min-w-0 text-sm">
                 知识点、难度、出题目标及选中的 AI 提案会发送给 OpenAI。
-              </Text>
+              </p>
               <div className="flex flex-wrap justify-end gap-2">
                 {revision ? (
-                  <Button variant="ghost" onClick={() => setRevision(undefined)}>
+                  <Button variant="ghost" onClick={() => setRevision(undefined)} size="lg">
                     改为新提案
                   </Button>
                 ) : null}
@@ -571,6 +642,7 @@ export function ProblemAuthoringDialog({
                   }
                   loading={create.isPending}
                   onClick={queueProposal}
+                  size="lg"
                 >
                   {revision ? '生成修订提案' : '生成 AI 提案'}
                 </Button>
@@ -578,16 +650,16 @@ export function ProblemAuthoringDialog({
             </div>
           </TabsContent>
 
-          <TabsContent value="jobs" className="overflow-y-auto px-1">
+          <TabsContent value="jobs" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
             <div className="grid min-w-0 gap-4">
-              {jobs.isPending ? <Text size="sm">正在加载出题任务…</Text> : null}
+              {jobs.isPending ? <p className="min-w-0 text-sm">正在加载出题任务…</p> : null}
               {jobs.error ? (
-                <Text role="alert" size="sm">
+                <p role="alert" className="min-w-0 text-sm">
                   {apiErrorMessage(jobs.error, '无法加载出题任务。')}
-                </Text>
+                </p>
               ) : null}
               {jobs.isSuccess && jobs.data.length === 0 ? (
-                <AsyncState
+                <RequestState
                   size="inline"
                   variant="empty"
                   title="还没有出题任务。"
@@ -595,20 +667,32 @@ export function ProblemAuthoringDialog({
                     isDraft ? (
                       <div className="flex flex-wrap gap-2">
                         <Button
-                          variant="secondary"
+                          variant="outline"
+                          onClick={() => {
+                            switchView('answers');
+                            answersTab.current?.focus();
+                          }}
+                          size="lg"
+                        >
+                          用标程生成答案
+                        </Button>
+                        <Button
+                          variant="outline"
                           onClick={() => {
                             switchView('build');
                             buildTab.current?.focus();
                           }}
+                          size="lg"
                         >
-                          填写构建计划
+                          高级生成与验题
                         </Button>
                         <Button
-                          variant="secondary"
+                          variant="outline"
                           onClick={() => {
                             switchView('proposal');
                             proposalTab.current?.focus();
                           }}
+                          size="lg"
                         >
                           创建 AI 提案
                         </Button>
@@ -617,7 +701,7 @@ export function ProblemAuthoringDialog({
                   }
                 >
                   {null}
-                </AsyncState>
+                </RequestState>
               ) : null}
               {jobs.data && jobs.data.length > 0 ? (
                 <SelectField
@@ -629,88 +713,111 @@ export function ProblemAuthoringDialog({
                   }}
                   items={jobs.data.map((item) => ({
                     value: item.id,
-                    label: `${item.kind === 'BUILD' ? '验题构建' : 'AI 提案'} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
+                    label: `${item.mode === 'ANSWERS_ONLY' ? '标程生成答案' : item.kind === 'BUILD' ? '完整验题' : 'AI 提案'} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
                   }))}
                 />
               ) : null}
-              {id && detail.isPending ? <Text size="sm">正在加载任务结果…</Text> : null}
+              {id && detail.isPending ? <p className="min-w-0 text-sm">正在加载任务结果…</p> : null}
               {detail.error ? (
-                <Text role="alert" size="sm">
+                <p role="alert" className="min-w-0 text-sm">
                   {apiErrorMessage(detail.error, '无法读取任务。')}
-                </Text>
+                </p>
               ) : null}
               {job ? (
                 <>
-                  <Text role="status" size="sm">
+                  <p role="status" className="min-w-0 text-sm">
                     {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
                       ? job.appliedAt
-                        ? '测试数据已应用'
-                        : '验题完成 · 测试数据尚未应用'
+                        ? appliesToCurrentData
+                          ? '测试数据已应用'
+                          : '这份数据曾经应用，题目当前的数据已变化'
+                        : answersOnly
+                          ? '候选答案已生成 · 尚未应用'
+                          : '验题完成 · 测试数据尚未应用'
                       : statuses[job.status]}
                     {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
                       ? ` · ${stages[job.stage]}`
                       : null}{' '}
                     · 第 {job.attempt} 次尝试
-                  </Text>
+                  </p>
+                  {answersOnly && result?.status === 'SUCCEEDED' && (
+                    <p className="min-w-0 text-sm text-amber-800 dark:text-amber-400">
+                      仅运行了标准程序，未独立验题。请在报告中抽查输入和输出。
+                    </p>
+                  )}
                   {detail.data?.errorCode ? (
-                    <Text size="sm" className="text-danger">
-                      {errorMessages[detail.data.errorCode]}
-                    </Text>
+                    <p className="text-destructive min-w-0 text-sm">
+                      {answersOnly && detail.data.errorCode === 'AUTHORING_BUILD_FAILED'
+                        ? '生成答案失败，请检查标程、输入和运行报告。'
+                        : errorMessages[detail.data.errorCode]}
+                    </p>
                   ) : null}
                   {stale && job.appliedAt === null ? (
-                    <Text size="sm" tone="muted">
-                      题目已保存新修改，应用前请重新验题。
-                    </Text>
+                    <p className="text-muted-foreground min-w-0 text-sm">
+                      {answersOnly
+                        ? '题目已修改，请重新生成候选答案。'
+                        : '题目已保存新修改，应用前请重新验题。'}
+                    </p>
                   ) : null}
                   {result ? (
                     <div className="grid min-w-0 gap-2">
                       {result.testcaseCount == null ? null : (
-                        <Text size="sm">{result.testcaseCount} 个测试点</Text>
+                        <p className="min-w-0 text-sm">{result.testcaseCount} 个测试点</p>
                       )}
                       {result.testDataDigest ? (
-                        <details className="text-fg-meta min-w-0 text-xs">
+                        <details className="text-muted-foreground min-w-0 text-xs">
                           <summary className="cursor-pointer">测试数据摘要</summary>
                           <span className="font-mono wrap-anywhere">{result.testDataDigest}</span>
                         </details>
                       ) : null}
                       {result.detail ? (
-                        <Text size="sm" className="text-danger">
-                          {result.detail}
-                        </Text>
+                        <p className="text-destructive min-w-0 text-sm">{result.detail}</p>
                       ) : null}
                       <ul className="grid gap-2">
-                        {problem.allowedLanguages.map((language) => {
-                          const measured = result.languages.find(
-                            (item) => item.languageId === language.id,
-                          );
-                          const readiness = check?.languages?.find(
-                            (item) => item.languageId === language.id,
-                          );
-                          const missing = readiness?.checks.filter((item) => !item.passed);
-                          return (
-                            <li key={language.id} className="grid gap-1">
-                              <Text size="sm">
-                                {language.displayName} ·{' '}
-                                {measured?.status === 'PASSED'
-                                  ? '验题通过'
-                                  : measured?.status === 'FAILED'
-                                    ? '验题失败'
-                                    : '未验题'}
-                                {measured?.maxCpuNs !== undefined
-                                  ? ` · ${(measured.maxCpuNs / 1_000_000).toFixed(2)} ms`
-                                  : ''}
-                                {measured?.maxMemoryBytes !== undefined
-                                  ? ` · ${formatBytes(measured.maxMemoryBytes)}`
-                                  : ''}
-                              </Text>
-                              {missing?.map((item) => (
-                                <Text key={item.code} size="sm" tone="muted">
-                                  {item.message}
-                                </Text>
-                              ))}
-                            </li>
-                          );
-                        })}
+                        {problem.allowedLanguages
+                          .filter(
+                            (l) =>
+                              !answersOnly || result.languages.some((r) => r.languageId === l.id),
+                          )
+                          .map((language) => {
+                            const measured = result.languages.find(
+                              (item) => item.languageId === language.id,
+                            );
+                            const readiness = appliesToCurrentData
+                              ? check?.languages?.find((item) => item.languageId === language.id)
+                              : undefined;
+                            const missing = readiness?.checks.filter((item) => !item.passed);
+                            return (
+                              <li key={language.id} className="grid gap-1">
+                                <p className="min-w-0 text-sm">
+                                  {language.displayName} ·{' '}
+                                  {answersOnly
+                                    ? measured?.verdict === 'RAN'
+                                      ? '标程运行完成'
+                                      : '未完成生成'
+                                    : measured?.status === 'PASSED'
+                                      ? '验题通过'
+                                      : measured?.status === 'FAILED'
+                                        ? '验题失败'
+                                        : '未验题'}
+                                  {measured?.maxCpuNs !== undefined
+                                    ? ` · ${(measured.maxCpuNs / 1_000_000).toFixed(2)} ms`
+                                    : ''}
+                                  {measured?.maxMemoryBytes !== undefined
+                                    ? ` · ${formatBytes(measured.maxMemoryBytes)}`
+                                    : ''}
+                                </p>
+                                {missing?.map((item) => (
+                                  <p
+                                    key={item.code}
+                                    className="text-muted-foreground min-w-0 text-sm"
+                                  >
+                                    {item.message}
+                                  </p>
+                                ))}
+                              </li>
+                            );
+                          })}
                       </ul>
                     </div>
                   ) : null}
@@ -719,25 +826,36 @@ export function ProblemAuthoringDialog({
                     !job.appliedAt &&
                     (compare.isError ? (
                       <div role="alert">
-                        <Text size="sm">
+                        <p className="min-w-0 text-sm">
                           {apiErrorMessage(compare.error, '无法比对测试数据。')}
-                        </Text>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void compare.refetch()}
-                        >
+                        </p>
+                        <Button variant="outline" onClick={() => void compare.refetch()}>
                           重新比对
                         </Button>
                       </div>
                     ) : verifiedComparison ? (
-                      <ProblemBuildComparison value={verifiedComparison} />
+                      <div className="grid min-w-0 gap-2">
+                        <p className="min-w-0 text-sm">
+                          {verifiedComparison.status === 'STALE'
+                            ? '当前数据或出题条件已变化。请重新生成后再比对。'
+                            : problem.testData
+                              ? '当前数据 ' +
+                                problem.testData.testcaseCount +
+                                ' 组，本次候选 ' +
+                                result?.testcaseCount +
+                                ' 组。确认应用后将整份替换。'
+                              : '当前题目尚无测试数据。应用这 ' +
+                                result?.testcaseCount +
+                                ' 组后即可标定。'}
+                        </p>
+                        <ProblemBuildComparison value={verifiedComparison} />
+                      </div>
                     ) : (
-                      <Text size="sm">正在核对测试数据…</Text>
+                      <p className="min-w-0 text-sm">正在核对测试数据…</p>
                     ))}
                   {proposal ? (
                     <div className="grid min-w-0 gap-3">
-                      <Text>{proposal.title}</Text>
+                      <p className="min-w-0 text-sm">{proposal.title}</p>
                       <SafeMarkdown value={proposal.statementMarkdown} />
                       <SafeMarkdown value={proposal.inputDescriptionMarkdown} />
                       <SafeMarkdown value={proposal.outputDescriptionMarkdown} />
@@ -768,16 +886,16 @@ export function ProblemAuthoringDialog({
                         size="compact"
                       />
                       {expectedMode !== problem.codeMode ? (
-                        <Text size="sm" tone="muted">
+                        <p className="text-muted-foreground min-w-0 text-sm">
                           此提案的代码模式与当前题目不同。
-                        </Text>
+                        </p>
                       ) : null}
                     </div>
                   ) : null}
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     {detail.data?.reportAvailable ? (
                       <a
-                        className="text-fg-2 hover:text-foreground text-sm underline"
+                        className="text-secondary-foreground hover:text-foreground text-sm underline"
                         href={authoringReportPath(problem.id, job.id)}
                         target="_blank"
                         rel="noreferrer"
@@ -787,9 +905,10 @@ export function ProblemAuthoringDialog({
                     ) : null}
                     {isActive(job.status) ? (
                       <Button
-                        variant="secondary"
+                        variant="outline"
                         loading={change.isPending}
                         onClick={() => change.mutate({ id: job.id, action: 'cancel' })}
+                        size="lg"
                       >
                         取消任务
                       </Button>
@@ -798,10 +917,11 @@ export function ProblemAuthoringDialog({
                     job.attempt < 5 &&
                     !stale ? (
                       <Button
-                        variant="secondary"
+                        variant="outline"
                         disabled={Boolean(disabledReason)}
                         loading={change.isPending}
                         onClick={() => change.mutate({ id: job.id, action: 'retry' })}
+                        size="lg"
                       >
                         重试
                       </Button>
@@ -819,28 +939,40 @@ export function ProblemAuthoringDialog({
                           });
                           setConfirmed('apply');
                         }}
+                        size="lg"
                       >
                         应用到草稿
                       </Button>
                     ) : null}
-                    {job.appliedAt ? (
-                      <Button variant="secondary" onClick={onCalibrate}>
+                    {appliesToCurrentData ? (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          onCalibrate(answersOnly ? result?.languages[0]?.languageId : undefined)
+                        }
+                        size="lg"
+                      >
                         进入标定
                       </Button>
                     ) : null}
                     {proposal ? (
                       <>
                         <Button
-                          variant="secondary"
+                          variant="outline"
                           disabled={Boolean(disabledReason)}
                           onClick={() => {
                             setRevision({ id: job.id, instructions: '' });
                             setView('proposal');
                           }}
+                          size="lg"
                         >
                           修订提案
                         </Button>
-                        <Button disabled={!canAdopt} onClick={() => setConfirmed('adopt')}>
+                        <Button
+                          disabled={!canAdopt}
+                          onClick={() => setConfirmed('adopt')}
+                          size="lg"
+                        >
                           采用提案
                         </Button>
                       </>
@@ -851,7 +983,7 @@ export function ProblemAuthoringDialog({
             </div>
           </TabsContent>
         </Tabs>
-      </DialogContent>
+      </ProblemStage>
       <ConfirmationDialog
         open={open && confirmed !== undefined}
         onOpenChange={(next) => {
@@ -861,16 +993,20 @@ export function ProblemAuthoringDialog({
           confirmed === 'discard'
             ? '放弃材料修改'
             : confirmed === 'apply'
-              ? '应用验题产物'
+              ? answersOnly
+                ? '应用标程生成的答案'
+                : '应用验题产物'
               : '采用 AI 提案'
         }
         description={
           confirmed === 'discard'
             ? '将重新载入当前题目已保存的标程、生成方案和限额建议。'
             : confirmed === 'apply'
-              ? problem.testData
-                ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
-                : '将把验题产物用作草稿的测试数据。'
+              ? answersOnly
+                ? '候选答案未经独立验题。确认后将整份应用到私有题目，替换原有数据。内容变化时旧标定将过期。'
+                : problem.testData
+                  ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
+                  : '将把验题产物用作草稿的测试数据。'
               : '将替换当前草稿的题面、样例、语言配置和本次构建计划。'
         }
         confirmLabel={

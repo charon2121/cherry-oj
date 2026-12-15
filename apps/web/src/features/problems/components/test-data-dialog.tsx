@@ -1,8 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
-import { ArrowLeft, FileArchive, Plus, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileArchive, FileCode2, FlaskConical, Plus } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { RequestState } from '@/components/request-state';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,10 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Text } from '@/components/ui/typography';
 import type { AdminProblem, EditTestDataRequest } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -35,6 +33,7 @@ import {
   type TestDataText,
   utf8Size,
 } from '../lib/test-data-draft';
+import { ProblemStage } from './problem-stage';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { TestDataArchivePanel } from './test-data-archive-panel';
 import { TestDataCasePicker } from './test-data-case-picker';
@@ -52,6 +51,9 @@ type TestDataDialogProps = {
   uploadMessage: string | undefined;
   onUpload: (file: File, baseDigest: string | null) => void;
   onCancelUpload: () => void;
+  uploadedDigest: string | undefined;
+  onGenerate: (view: 'answers' | 'build') => void;
+  onCalibrate: () => void;
 };
 
 const emptyCases: DraftTestcase[] = [];
@@ -71,8 +73,11 @@ export function TestDataDialog({
   uploadMessage,
   onUpload,
   onCancelUpload,
+  uploadedDigest,
+  onGenerate,
+  onCalibrate,
 }: TestDataDialogProps) {
-  const [view, setView] = useState<'files' | 'zip'>('files');
+  const [view, setView] = useState<'methods' | 'files' | 'zip'>('files');
   const [selectedKey, setSelectedKey] = useState<string>();
   const [side, setSide] = useState<TestDataSide>('input');
   const [filter, setFilter] = useState('');
@@ -83,6 +88,7 @@ export function TestDataDialog({
   const [validationError, setValidationError] = useState<string>();
   const [draft, setDraft] = useState<TestDataDraft>();
   const nextKey = useRef(0);
+  const firstMethod = useRef<HTMLButtonElement>(null);
   const baseline = useMemo(() => createTestDataDraft(problem.testData), [problem.testData]);
   const current = draft ?? baseline;
   const testcases = current?.testcases ?? emptyCases;
@@ -120,6 +126,45 @@ export function TestDataDialog({
   const canImport = archiveBlockedReason === undefined && !isUploading && !save.isPending;
   const savedDigest = problem.testData?.digest ?? null;
   const archiveIsStale = archive !== undefined && archive.baseDigest !== savedDigest;
+
+  const choosing = view === 'methods' || (view === 'files' && !problem.testData && !dirty);
+  const emptyOutputs = testcases.filter((item) => !item.source && !item.output?.text).length;
+  const imported = !!problem.testData && uploadedDigest === savedDigest && !isUploading;
+  const allowGeneration = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
+  const methods = [
+    {
+      title: 'ZIP 导入',
+      source: '已有完整输入和答案',
+      detail: '上传包含同名 .in 和 .out 文件的 ZIP。',
+      icon: FileArchive,
+      action: () => setView('zip'),
+      enabled: canImport,
+    },
+    {
+      title: '用标程生成答案',
+      source: '已有输入和标准程序',
+      detail: '上传 .in 或手填输入，生成 .out 后核对并应用。',
+      icon: FileCode2,
+      action: () => onGenerate('answers'),
+      enabled: allowGeneration && canImport,
+    },
+    {
+      title: '新增测试点',
+      source: '只有少量测试点',
+      detail: '在线填写一组输入和预期输出。',
+      icon: Plus,
+      action: () => setNameAction('add'),
+      enabled: canEdit,
+    },
+    {
+      title: '高级生成与验题',
+      source: '需要生成输入并验证',
+      detail: '运行生成器和标程，再用独立解与错误解法验证。',
+      icon: FlaskConical,
+      action: () => onGenerate('build'),
+      enabled: allowGeneration && canImport,
+    },
+  ];
 
   function updateCases(update: (cases: DraftTestcase[]) => DraftTestcase[]) {
     setDraft((previous) => {
@@ -213,6 +258,7 @@ export function TestDataDialog({
       setSide('input');
       setFilter('');
     }
+    setView('files');
     setNameAction(undefined);
   }
 
@@ -223,13 +269,15 @@ export function TestDataDialog({
         if (!next) requestClose();
       }}
     >
-      <DialogContent
-        showCloseButton={false}
-        className="bg-panel flex h-[calc(100svh-1.5rem)] max-w-[88rem] flex-col gap-0 overflow-hidden p-0 sm:h-[min(92svh,58rem,calc(100svh-3rem))] sm:p-0"
+      <ProblemStage
+        stage="data"
+        title={problem.title}
+        initialFocus={choosing && canImport ? firstMethod : undefined}
         onKeyDown={(event) => {
           if (
             event.defaultPrevented ||
             event.shiftKey ||
+            choosing ||
             view !== 'files' ||
             event.nativeEvent.isComposing ||
             event.altKey ||
@@ -242,40 +290,38 @@ export function TestDataDialog({
           if (!event.repeat && !confirmation && !nameAction) requestSave();
         }}
       >
-        <DialogHeader className="border-border-soft flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-5 sm:py-3">
-          <DialogTitle className="text-xl">测试数据</DialogTitle>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setView(view === 'files' ? 'zip' : 'files')}
-            >
-              {view === 'files' ? (
-                <>
-                  <FileArchive aria-hidden="true" />
-                  ZIP 导入
-                </>
-              ) : (
-                <>
-                  <ArrowLeft aria-hidden="true" />
-                  返回文件编辑
-                </>
-              )}
-            </Button>
-            <DialogClose
-              render={
-                <IconButton label="关闭对话框" shape="square">
-                  <X aria-hidden="true" />
-                </IconButton>
-              }
-            />
+        <DialogHeader className="border-border flex shrink-0 flex-row flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-5 sm:py-3">
+          <DialogTitle className="shrink-0 text-xl">测试数据</DialogTitle>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {!choosing && view === 'files' && allowGeneration && (
+              <Button variant="ghost" disabled={!canImport} onClick={() => setView('methods')}>
+                生成数据
+              </Button>
+            )}
+            {(!choosing || !!problem.testData) && (
+              <Button
+                variant="outline"
+                onClick={() => setView(!choosing && view === 'files' ? 'zip' : 'files')}
+              >
+                {!choosing && view === 'files' ? (
+                  <>
+                    <FileArchive aria-hidden="true" />
+                    ZIP 导入
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeft aria-hidden="true" />
+                    {problem.testData || dirty ? '返回文件编辑' : '返回选择'}
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </DialogHeader>
         {returnAction ? (
-          <div className="border-border-soft shrink-0 border-b px-3 py-1 sm:px-5">
+          <div className="border-border shrink-0 border-b px-3 py-1 sm:px-5">
             <Button
               variant="ghost"
-              size="sm"
               disabled={save.isPending || isUploading}
               onClick={() => requestClose('return')}
             >
@@ -284,7 +330,60 @@ export function TestDataDialog({
             </Button>
           </div>
         ) : null}
-        {view === 'files' ? (
+        {choosing ? (
+          <section
+            aria-label="选择测试数据来源"
+            className="min-h-0 grow overflow-y-auto px-4 py-6 sm:px-8 sm:py-10"
+          >
+            <div className="mx-auto grid max-w-5xl gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)] lg:gap-14">
+              <div>
+                <h3 className="text-foreground text-xl font-semibold tracking-tight">
+                  你准备好了哪些数据？
+                </h3>
+                <p className="text-muted-foreground mt-2 text-sm">
+                  {problem.testData
+                    ? '当前已有 ' +
+                      problem.testData.testcaseCount +
+                      ' 组。应用生成结果时将整份替换。'
+                    : '隐藏测试点用于判题，学生只能看到题面中的样例。'}
+                </p>
+              </div>
+              <div className="grid min-w-0 border-t">
+                {methods.map(({ title, source, detail, icon: Icon, action, enabled }, index) => (
+                  <Button
+                    key={title}
+                    ref={index === 0 ? firstMethod : undefined}
+                    aria-label={title}
+                    aria-describedby={'method-' + index}
+                    variant="outline"
+                    disabled={!enabled}
+                    onClick={action}
+                    className="group/method border-border focus-visible:inset-ring-ring h-auto w-full min-w-0 justify-start gap-4 rounded-none border-0 border-b bg-transparent px-2 py-4 text-left whitespace-normal focus-visible:inset-ring-2 sm:px-4"
+                    size="lg"
+                  >
+                    <Icon aria-hidden="true" className="size-5" />
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                      <strong className="text-sm font-semibold sm:text-base">{title}</strong>
+                      <small className="text-foreground/75 text-xs">{source}</small>
+                      <span
+                        className="text-muted-foreground group-hover/method:text-foreground/75 w-full text-xs font-normal sm:text-sm"
+                        id={'method-' + index}
+                      >
+                        {detail}
+                      </span>
+                    </span>
+                    <ChevronRight aria-hidden="true" />
+                  </Button>
+                ))}
+              </div>
+              {(blockedReason || !allowGeneration) && (
+                <p role="status" className="text-muted-foreground text-sm">
+                  {blockedReason ?? '生成答案和高级验题仅适用于在用的私有题目。'}
+                </p>
+              )}
+            </div>
+          </section>
+        ) : view === 'files' ? (
           <>
             <div className="flex min-h-0 grow flex-col sm:grid sm:grid-cols-[13rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]">
               <TestDataCasePicker
@@ -306,7 +405,7 @@ export function TestDataDialog({
                   onValueChange={(value: unknown) => {
                     if (value === 'input' || value === 'output') setSide(value);
                   }}
-                  className="min-h-0 grow"
+                  className="min-h-0 min-w-0 grow"
                 >
                   <TestDataFilePane
                     problemId={problem.id}
@@ -317,7 +416,8 @@ export function TestDataDialog({
                       <TabsList
                         aria-label="选择文件"
                         activateOnFocus
-                        className="w-full min-w-0 shrink flex-nowrap gap-0 rounded-none border-0 bg-transparent p-0"
+                        variant="line"
+                        className="min-w-0 shrink flex-nowrap justify-start gap-0 p-0"
                       >
                         {(['input', 'output'] as const).map((fileSide) => {
                           const extension = fileExtensions[fileSide];
@@ -328,7 +428,7 @@ export function TestDataDialog({
                               value={fileSide}
                               aria-label={name}
                               title={name}
-                              className="data-active:border-foreground h-10 min-w-0 shrink justify-start rounded-none border-b-2 border-transparent px-2.5 font-mono text-xs focus-visible:outline-offset-[-2px] data-active:bg-transparent data-active:shadow-none sm:px-3 sm:text-sm"
+                              className="data-active:border-foreground h-10 min-h-9 min-w-0 flex-none shrink justify-start rounded-none border-b-2 border-transparent px-2.5 px-3 font-mono text-xs focus-visible:outline-offset-[-2px] data-active:bg-transparent data-active:shadow-none sm:px-3 sm:text-sm"
                             >
                               <span className="flex min-w-0">
                                 <span className="truncate">{selected.name}</span>
@@ -348,55 +448,55 @@ export function TestDataDialog({
                   />
                 </Tabs>
               ) : (
-                <div className="bg-surface-subtle min-h-0 grow overflow-y-auto p-4">
-                  <AsyncState
+                <div className="bg-muted min-h-0 grow overflow-y-auto p-4">
+                  <RequestState
                     variant={current ? 'empty' : 'error'}
                     title={current ? '还没有测试点' : '无法读取测试点清单'}
-                    action={
-                      current && canEdit ? (
-                        <Button size="sm" onClick={() => setNameAction('add')}>
-                          <Plus aria-hidden="true" />
-                          新增测试点
-                        </Button>
-                      ) : null
-                    }
                   >
-                    {current
-                      ? '新增一组 .in / .out 文件，或用 ZIP 批量导入。'
-                      : '请关闭后重新打开测试数据。'}
-                  </AsyncState>
+                    {current ? '可新增一组输入和输出，或放弃修改。' : '请关闭后重新打开测试数据。'}
+                  </RequestState>
                 </div>
               )}
             </div>
-            <div className="border-border-soft flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-3 py-2.5 sm:px-5 sm:py-3">
+            <div className="border-border flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-3 py-2.5 sm:px-5 sm:py-3">
               <div className="min-w-0 grow basis-36">
                 {conflict ? (
-                  <Text size="xs" className="text-danger" role="alert">
+                  <p role="alert" className="text-destructive min-w-0 text-xs">
                     服务器上的测试数据已更新。当前草稿仍保留，可以复制内容，或放弃草稿后加载最新数据。
-                  </Text>
+                  </p>
                 ) : validationError || save.isError ? (
-                  <Text size="xs" className="text-danger" role="alert">
+                  <p role="alert" className="text-destructive min-w-0 text-xs">
                     {validationError ?? apiErrorMessage(save.error, '测试数据保存失败。')}
-                  </Text>
+                  </p>
                 ) : (
-                  <Text size="sm" tone="muted" role="status" className="flex items-center gap-2">
+                  <p
+                    role="status"
+                    className="text-muted-foreground flex min-w-0 items-center gap-2 text-sm"
+                  >
                     {dirty && !blockedReason ? (
                       <span
                         aria-hidden="true"
-                        className="bg-warning rounded-circle size-2 shrink-0"
+                        className="size-2 shrink-0 rounded-full bg-amber-500"
                       />
                     ) : null}
                     {blockedReason ??
                       status ??
                       (dirty ? (testcases.length ? scope : '至少保留一组测试点才能保存') : '')}
-                  </Text>
+                  </p>
                 )}
               </div>
+              {emptyOutputs > 0 && (
+                <p className="min-w-0 text-xs text-amber-800 dark:text-amber-400">
+                  有 {emptyOutputs} 组新测试点未填输出。留空会保存为空文件，不会自动生成答案。
+                </p>
+              )}
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {!dirty && !blockedReason && problem.testData && !isUploading && (
+                  <Button onClick={() => close(onCalibrate)}>开始标定</Button>
+                )}
                 {dirty ? (
                   <Button
                     variant="ghost"
-                    size="sm"
                     disabled={save.isPending}
                     onClick={() => setConfirmation('discard')}
                   >
@@ -404,7 +504,6 @@ export function TestDataDialog({
                   </Button>
                 ) : null}
                 <Button
-                  size="sm"
                   className="text-sm"
                   disabled={!canSave}
                   loading={save.isPending}
@@ -421,17 +520,31 @@ export function TestDataDialog({
           </>
         ) : (
           <div className="min-h-0 grow overflow-y-auto p-4 sm:p-5">
+            {imported && (
+              <div className="mb-5 flex flex-wrap items-center gap-2">
+                <Button variant="outline" onClick={() => setView('files')}>
+                  查看测试点
+                </Button>
+                {!blockedReason && <Button onClick={() => close(onCalibrate)}>开始标定</Button>}
+              </div>
+            )}
             <TestDataArchivePanel
+              imported={imported}
+              isPublic={problem.visibility === 'PUBLIC'}
               testData={problem.testData}
               blockedReason={archiveBlockedReason}
               isUploading={isUploading}
-              uploadMessage={uploadMessage}
+              uploadMessage={
+                uploadedDigest && !imported
+                  ? (uploadMessage ?? '') + ' 当前显示的数据与本次导入结果不一致，请先刷新核对。'
+                  : uploadMessage
+              }
               onUpload={selectArchive}
               onCancelUpload={onCancelUpload}
             />
           </div>
         )}
-      </DialogContent>
+      </ProblemStage>
       {nameAction ? (
         <TestcaseNameDialog
           initialName={nameAction === 'rename' ? (selected?.name ?? '') : ''}
@@ -516,7 +629,7 @@ function TestcaseNameDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent size="sm">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -528,7 +641,7 @@ function TestcaseNameDialog({
             if (!error) onConfirm(name);
           }}
         >
-          <label htmlFor={id} className="text-fg-2 text-sm">
+          <label htmlFor={id} className="text-secondary-foreground text-sm">
             测试点名称
           </label>
           <Input
@@ -540,13 +653,15 @@ function TestcaseNameDialog({
             aria-invalid={attempted && Boolean(error)}
           />
           {attempted && error ? (
-            <Text size="xs" className="text-danger" role="alert">
+            <p role="alert" className="text-destructive min-w-0 text-xs">
               {error}
-            </Text>
+            </p>
           ) : null}
           <DialogFooter>
-            <DialogClose render={<Button variant="secondary" />}>取消</DialogClose>
-            <Button type="submit">确定</Button>
+            <DialogClose render={<Button variant="outline" size="lg" />}>取消</DialogClose>
+            <Button type="submit" size="lg">
+              确定
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

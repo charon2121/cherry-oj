@@ -1,42 +1,17 @@
-import { type ComponentProps } from 'react';
-
-import { cn } from '@/lib/utils';
+import { cn } from 'cn';
+import * as React from 'react';
 
 function Card({
   className,
-  bordered = true,
-  elevated = false,
-  interactive = false,
-  padding,
-  radius = 'card',
   size = 'default',
   ...props
-}: ComponentProps<'div'> & {
-  bordered?: boolean;
-  elevated?: boolean;
-  interactive?: boolean;
-  padding?: 'sm' | 'md' | 'lg';
-  radius?: 'card' | 'md' | 'lg' | 'xl' | '2xl';
-  size?: 'default' | 'sm';
-}) {
-  const resolvedPadding = padding ?? (size === 'sm' ? 'sm' : 'md');
+}: React.ComponentProps<'div'> & { size?: 'default' | 'sm' }) {
   return (
     <div
       data-slot="card"
       data-size={size}
       className={cn(
-        'group/card text-card-foreground duration-base ease-standard flex min-w-0 flex-col overflow-hidden transition-[background-color,border-color,box-shadow] motion-reduce:transition-none',
-        bordered && 'border-border-soft bg-panel shadow-subtle border',
-        resolvedPadding === 'sm' && 'gap-3.5 p-4',
-        resolvedPadding === 'md' && 'gap-5 p-6',
-        resolvedPadding === 'lg' && 'gap-6 p-8',
-        radius === 'card' && 'rounded-card',
-        radius === 'md' && 'rounded-md',
-        radius === 'lg' && 'rounded-lg',
-        radius === 'xl' && 'rounded-xl',
-        radius === '2xl' && 'rounded-2xl',
-        interactive && 'hover:bg-surface-hover hover:shadow-raised',
-        elevated && 'shadow-raised',
+        'group/card bg-card text-card-foreground ring-foreground/10 flex flex-col gap-(--card-spacing) overflow-hidden rounded-xl py-(--card-spacing) text-sm ring-1 [--card-spacing:--spacing(4)] has-data-[slot=card-footer]:pb-0 has-[>img:first-child]:pt-0 data-[size=sm]:[--card-spacing:--spacing(3)] data-[size=sm]:has-data-[slot=card-footer]:pb-0 *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl',
         className,
       )}
       {...props}
@@ -44,12 +19,12 @@ function Card({
   );
 }
 
-function CardHeader({ className, ...props }: ComponentProps<'div'>) {
+function CardHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-header"
       className={cn(
-        'group/card-header grid min-w-0 auto-rows-min items-start gap-1.5 has-data-[slot=card-action]:grid-cols-[minmax(0,1fr)_auto] has-data-[slot=card-description]:grid-rows-[auto_auto]',
+        'group/card-header @container/card-header grid auto-rows-min items-start gap-1 rounded-t-xl px-(--card-spacing) has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto] [.border-b]:pb-(--card-spacing)',
         className,
       )}
       {...props}
@@ -57,12 +32,12 @@ function CardHeader({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-function CardTitle({ className, ...props }: ComponentProps<'div'>) {
+function CardTitle({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-title"
       className={cn(
-        'font-display leading-h2 font-heading tracking-heading text-base group-data-[size=sm]/card:text-sm',
+        'text-base leading-snug font-medium group-data-[size=sm]/card:text-sm',
         className,
       )}
       {...props}
@@ -70,7 +45,7 @@ function CardTitle({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-function CardDescription({ className, ...props }: ComponentProps<'div'>) {
+function CardDescription({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-description"
@@ -80,7 +55,7 @@ function CardDescription({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-function CardAction({ className, ...props }: ComponentProps<'div'>) {
+function CardAction({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-action"
@@ -90,16 +65,18 @@ function CardAction({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-function CardContent({ className, ...props }: ComponentProps<'div'>) {
-  return <div data-slot="card-content" className={cn('min-w-0', className)} {...props} />;
+function CardContent({ className, ...props }: React.ComponentProps<'div'>) {
+  return (
+    <div data-slot="card-content" className={cn('px-(--card-spacing)', className)} {...props} />
+  );
 }
 
-function CardFooter({ className, ...props }: ComponentProps<'div'>) {
+function CardFooter({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card-footer"
       className={cn(
-        'border-border-soft flex min-w-0 flex-wrap items-center gap-2 border-t pt-4',
+        'bg-muted/50 flex items-center rounded-b-xl border-t p-(--card-spacing)',
         className,
       )}
       {...props}
@@ -107,22 +84,4 @@ function CardFooter({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-function Panel({
-  bordered = true,
-  className,
-  ...props
-}: ComponentProps<'section'> & { bordered?: boolean }) {
-  return (
-    <section
-      data-slot="panel"
-      className={cn(
-        'min-w-0 py-5',
-        bordered && 'border-border bg-panel shadow-subtle rounded-card border p-5',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
-export { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Panel };
+export { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle };

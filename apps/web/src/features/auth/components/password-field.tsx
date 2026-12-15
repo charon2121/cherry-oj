@@ -1,8 +1,8 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { type Ref, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { FieldDescription } from '@/components/ui/field';
-import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
@@ -58,20 +58,25 @@ export function PasswordField({
           onBlur={() => setCapsLock(false)}
           className="pr-12"
         />
-        <IconButton
+        <Button
           aria-pressed={visible}
           className="absolute top-1 right-1"
-          label={visible ? '隐藏密码' : '显示密码'}
-          size="sm"
           type="button"
           variant="ghost"
           onClick={() => setVisible((current) => !current)}
+          aria-label={visible ? '隐藏密码' : '显示密码'}
+          title={visible ? '隐藏密码' : '显示密码'}
+          size="icon"
         >
           {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-        </IconButton>
+        </Button>
       </div>
       {capsLock ? (
-        <FieldDescription id={capsLockId} role="status" className="text-warning">
+        <FieldDescription
+          id={capsLockId}
+          role="status"
+          className="text-amber-800 dark:text-amber-400"
+        >
           大写锁定已开启
         </FieldDescription>
       ) : null}

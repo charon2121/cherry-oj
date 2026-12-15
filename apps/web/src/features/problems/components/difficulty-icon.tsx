@@ -10,33 +10,33 @@ const levels: Record<
   EASY: {
     bars: 1,
     label: '简单',
-    activeBarClass: 'bg-success',
+    activeBarClass: 'bg-emerald-600',
     badgeVariant: 'success',
   },
   MEDIUM: {
     bars: 2,
     label: '中等',
-    activeBarClass: 'bg-warning',
+    activeBarClass: 'bg-amber-500',
     badgeVariant: 'warning',
   },
   HARD: {
     bars: 3,
     label: '困难',
-    activeBarClass: 'bg-danger',
-    badgeVariant: 'danger',
+    activeBarClass: 'bg-destructive',
+    badgeVariant: 'destructive',
   },
   UNRATED: {
     bars: 0,
     label: '未评级',
-    activeBarClass: 'bg-fg-meta',
-    badgeVariant: 'neutral',
+    activeBarClass: 'bg-muted-foreground',
+    badgeVariant: 'secondary',
   },
 };
 
 const fallbackLevel = {
   bars: 0,
-  activeBarClass: 'bg-fg-meta',
-  badgeVariant: 'neutral' as const,
+  activeBarClass: 'bg-muted-foreground',
+  badgeVariant: 'secondary' as const,
 };
 
 function DifficultyIcon({ difficulty, className }: { difficulty: string; className?: string }) {
@@ -52,7 +52,7 @@ function DifficultyIcon({ difficulty, className }: { difficulty: string; classNa
             index === 0 && 'h-[5px]',
             index === 1 && 'h-[8px]',
             index === 2 && 'h-[11px]',
-            index < level.bars ? level.activeBarClass : 'bg-border-solid',
+            index < level.bars ? level.activeBarClass : 'bg-border',
           )}
         />
       ))}
@@ -64,7 +64,8 @@ function DifficultyIcon({ difficulty, className }: { difficulty: string; classNa
 function DifficultyBadge({ difficulty, className }: { difficulty: string; className?: string }) {
   const level = levels[difficulty] ?? { ...fallbackLevel, label: difficulty };
   return (
-    <Badge dot variant={level.badgeVariant} className={className}>
+    <Badge className={className} variant={level.badgeVariant}>
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
       {level.label}
     </Badge>
   );

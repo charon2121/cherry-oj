@@ -5,7 +5,7 @@ import '../src/styles/globals.css';
 import type { Preview } from '@storybook/tanstack-react';
 import { createElement } from 'react';
 
-import { defaultThemeId, themeRegistry } from '../src/generated/design-system/themes.js';
+import { defaultThemeId, themeRegistry } from '../src/lib/theme/preferences.js';
 import { applyTheme, resolveTheme } from '../src/lib/theme/theme-runtime.js';
 
 const preview: Preview = {
@@ -21,7 +21,7 @@ const preview: Preview = {
 
       return createElement(
         'div',
-        { className: 'text-foreground min-h-screen bg-[var(--ds-canvas)]' },
+        { className: 'text-foreground min-h-screen bg-background' },
         createElement(Story),
       );
     },

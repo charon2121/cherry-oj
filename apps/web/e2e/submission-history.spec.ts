@@ -174,7 +174,7 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   await expect(page.getByRole('navigation', { name: '提交记录分页' })).toContainText('2 / 2');
   await expect.poll(() => code(page)).toBe(historicalSource);
   const measurements = await page
-    .locator('[data-slot="data-list-row"]')
+    .locator('[data-record-row]')
     .first()
     .evaluate((el) => {
       const style = getComputedStyle(el);

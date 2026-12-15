@@ -1,25 +1,33 @@
 import { useForm } from '@tanstack/react-form';
+import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
+import { FormField } from '@/components/form-field';
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { FormField } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
-import { Text } from '@/components/ui/typography';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import {
+  adminLanguageKeys,
+  listLanguageSettings,
+} from '@/features/admin-languages/api/admin-languages-api';
 import type { ProblemCodeMode, ProblemDifficulty } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
 import { codeModeLabels } from '../lib/code-mode';
+import { problemTitleLimit, validProblemSlug } from '../lib/problem-identity';
+import { ProblemSlugField } from './problem-slug-field';
 
 type CreateValues = {
   slug: string;
@@ -29,8 +37,6 @@ type CreateValues = {
   languageId: string;
 };
 
-type LanguageOption = { id: string; displayName: string };
-
 // 初始语言由管理员明确选择：按编号取第一项会落到 C，写死 C++ 又回到前端维护语言名单的老路。
 const defaults: CreateValues = {
   slug: '',
@@ -39,7 +45,6 @@ const defaults: CreateValues = {
   codeMode: 'ACM',
   languageId: '',
 };
-const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function createErrorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return '创建失败，请稍后重试。';
@@ -57,21 +62,23 @@ function slugErrorMessage(error: unknown) {
 
 export function AdminProblemCreateDialog({
   creating,
-  languages,
-  languageError,
-  loadingLanguages,
-  onRetryLanguages,
   onCreate,
 }: {
   creating: boolean;
-  /** 平台语言表（管理端语言接口）；还在加载或加载失败时为 undefined。 */
-  languages: readonly LanguageOption[] | undefined;
-  languageError: boolean;
-  loadingLanguages: boolean;
-  onRetryLanguages: () => void;
   onCreate: (values: CreateValues) => Promise<void>;
 }) {
+  const prefix = useId();
   const [open, setOpen] = useState(false);
+  const {
+    data: languages,
+    isError: languageError,
+    isFetching: loadingLanguages,
+    refetch,
+  } = useQuery({
+    queryKey: adminLanguageKeys.all,
+    queryFn: ({ signal }) => listLanguageSettings(signal),
+    enabled: open,
+  });
   const titleInputRef = useRef<HTMLInputElement>(null);
   const slugInputRef = useRef<HTMLInputElement>(null);
   const languageRef = useRef<HTMLButtonElement>(null);
@@ -85,9 +92,14 @@ export function AdminProblemCreateDialog({
     Partial<Record<'slug' | 'title' | 'language' | 'form', string>>
   >({});
 
-  useEffect(() => {
-    if (open) titleInputRef.current?.focus();
-  }, [open]);
+  const clearError = (name: 'title' | 'slug' | 'language') => {
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[name];
+      delete next.form;
+      return next;
+    });
+  };
 
   const form = useForm({
     defaultValues: defaults,
@@ -97,10 +109,10 @@ export function AdminProblemCreateDialog({
       const title = value.title.trim();
       const slug = value.slug.trim();
       if (!title) nextErrors.title = '请输入题目标题。';
-      else if (title.length > 160) nextErrors.title = '标题不能超过 160 个字符。';
+      else if (title.length > problemTitleLimit) nextErrors.title = '标题不能超过 512 个字符。';
       if (!slug) nextErrors.slug = '请输入题目标识。';
-      else if (slug.length < 3 || slug.length > 80 || !slugPattern.test(slug)) {
-        nextErrors.slug = '请使用 3～80 位小写字母、数字和连字符。';
+      else if (!validProblemSlug(slug)) {
+        nextErrors.slug = '请用小写字母或数字，单词间用一个连字符分隔。';
       }
       if (!languages?.some(({ id }) => id === value.languageId))
         nextErrors.language = '请选择题目语言。';
@@ -121,7 +133,7 @@ export function AdminProblemCreateDialog({
         setOpen(false);
       } catch (error) {
         const slugError = slugErrorMessage(error);
-        if (slugError) slugInputRef.current?.focus();
+        if (slugError) window.requestAnimationFrame(() => slugInputRef.current?.focus());
         setErrors(slugError ? { slug: slugError } : { form: createErrorMessage(error) });
       }
     },
@@ -133,22 +145,26 @@ export function AdminProblemCreateDialog({
       onOpenChange={(nextOpen) => {
         if (!nextOpen && creating) return;
         setOpen(nextOpen);
-        if (!nextOpen && !creating) {
-          form.reset();
-          setErrors({});
-        }
+        if (!nextOpen) setErrors({});
       }}
     >
-      <DialogTrigger render={<Button size="sm" />}>
+      <DialogTrigger render={<Button />}>
         <Plus aria-hidden="true" />
-        新建题目
+        <form.Subscribe selector={(state) => state.isDefaultValue}>
+          {(pristine) => (pristine ? '新建题目' : '继续新建题目')}
+        </form.Subscribe>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        className="scroll-pb-20 gap-4 max-sm:p-4 sm:max-w-xl"
+        initialFocus={titleInputRef}
+      >
         <DialogHeader>
           <DialogTitle>新建题目</DialogTitle>
+          <DialogDescription>先建私有草稿，再写题面和样例。</DialogDescription>
         </DialogHeader>
         <form
-          className="grid gap-5"
+          noValidate
+          className="grid min-w-0 gap-3 sm:gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
@@ -165,16 +181,12 @@ export function AdminProblemCreateDialog({
                 <Input
                   ref={titleInputRef}
                   value={field.state.value}
-                  maxLength={160}
+                  maxLength={problemTitleLimit}
+                  placeholder="例如 区间求和"
+                  disabled={creating}
                   onChange={(event) => {
                     field.handleChange(event.target.value);
-                    setErrors((current) =>
-                      Object.fromEntries(
-                        Object.entries(current).filter(
-                          ([key]) => key !== 'title' && key !== 'form',
-                        ),
-                      ),
-                    );
+                    clearError('title');
                   }}
                 />
               </FormField>
@@ -182,115 +194,144 @@ export function AdminProblemCreateDialog({
           </form.Field>
           <form.Field name="slug">
             {(field) => (
-              <FormField
+              <ProblemSlugField
                 label="题目标识"
-                required
-                invalid={Boolean(errors.slug)}
+                inputRef={slugInputRef}
+                getTitle={() => form.getFieldValue('title')}
+                disabled={creating}
+                value={field.state.value}
                 error={errors.slug}
-              >
-                <Input
-                  value={field.state.value}
-                  ref={slugInputRef}
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  minLength={3}
-                  maxLength={80}
-                  onChange={(event) => {
-                    field.handleChange(event.target.value.toLowerCase());
-                    setErrors((current) =>
-                      Object.fromEntries(
-                        Object.entries(current).filter(([key]) => key !== 'slug' && key !== 'form'),
-                      ),
-                    );
-                  }}
-                />
-              </FormField>
-            )}
-          </form.Field>
-          <form.Field name="difficulty">
-            {(field) => (
-              <SelectField
-                label="初始难度"
-                value={field.state.value}
-                onValueChange={(value) => field.handleChange(value as ProblemDifficulty)}
-                items={[
-                  { value: 'UNRATED', label: '暂不评级' },
-                  { value: 'EASY', label: '简单' },
-                  { value: 'MEDIUM', label: '中等' },
-                  { value: 'HARD', label: '困难' },
-                ]}
-              />
-            )}
-          </form.Field>
-          <form.Field name="languageId">
-            {(field) => (
-              <SelectField
-                label="初始语言"
-                required
-                triggerRef={languageRef}
-                error={loadError ?? errors.language}
-                description={
-                  loadError ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      loading={loadingLanguages}
-                      onClick={onRetryLanguages}
-                    >
-                      重新加载语言
-                    </Button>
-                  ) : (
-                    '选择初始作答语言，创建后还可以添加。'
-                  )
-                }
-                placeholder={loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'}
-                disabled={unavailable || languageError}
-                value={field.state.value}
-                onValueChange={(value) => {
+                onChange={(value) => {
                   field.handleChange(value);
-                  setErrors((current) =>
-                    Object.fromEntries(
-                      Object.entries(current).filter(
-                        ([key]) => key !== 'form' && key !== 'language',
-                      ),
-                    ),
-                  );
+                  clearError('slug');
                 }}
-                items={(languages ?? []).map((language) => ({
-                  value: language.id,
-                  label: language.displayName,
-                }))}
               />
             )}
           </form.Field>
+          <div className="grid min-w-0 grid-cols-2 items-start gap-3 sm:gap-4">
+            <form.Field name="languageId">
+              {(field) => (
+                <SelectField
+                  label="初始语言"
+                  required
+                  triggerRef={languageRef}
+                  error={loadError ?? errors.language}
+                  description={
+                    loadError ? (
+                      <Button
+                        variant="ghost"
+                        loading={loadingLanguages}
+                        onClick={() => void refetch()}
+                      >
+                        重新加载语言
+                      </Button>
+                    ) : (
+                      '之后可添加语言。'
+                    )
+                  }
+                  placeholder={
+                    loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
+                  }
+                  disabled={creating || unavailable || languageError}
+                  value={field.state.value}
+                  onValueChange={(value) => {
+                    field.handleChange(value);
+                    clearError('language');
+                  }}
+                  items={(languages ?? []).map((language) => ({
+                    value: language.id,
+                    label: language.displayName,
+                  }))}
+                />
+              )}
+            </form.Field>
+            <form.Field name="difficulty">
+              {(field) => (
+                <SelectField
+                  label="初始难度"
+                  disabled={creating}
+                  value={field.state.value}
+                  onValueChange={(value) => field.handleChange(value as ProblemDifficulty)}
+                  items={[
+                    { value: 'UNRATED', label: '暂不评级' },
+                    { value: 'EASY', label: '简单' },
+                    { value: 'MEDIUM', label: '中等' },
+                    { value: 'HARD', label: '困难' },
+                  ]}
+                />
+              )}
+            </form.Field>
+          </div>
           <form.Field name="codeMode">
             {(field) => (
-              <SelectField
-                label="代码模式"
-                description="创建后不可更改。"
-                value={field.state.value}
-                onValueChange={(value) => field.handleChange(value as ProblemCodeMode)}
-                items={[
-                  { value: 'ACM', label: `${codeModeLabels.ACM} · 完整程序` },
-                  { value: 'CORE', label: `${codeModeLabels.CORE} · 函数或类` },
-                ]}
-              />
+              <fieldset className="min-w-0" disabled={creating}>
+                <legend className="text-sm font-semibold">
+                  代码模式{' '}
+                  <span className="text-muted-foreground text-xs font-normal">创建后不可更改</span>
+                </legend>
+                <RadioGroup
+                  name="codeMode"
+                  aria-label="代码模式"
+                  value={field.state.value}
+                  disabled={creating}
+                  onValueChange={(value: unknown) => {
+                    if (value === 'ACM' || value === 'CORE') field.handleChange(value);
+                  }}
+                  className="mt-2 min-w-0 sm:grid-cols-2"
+                >
+                  {(['ACM', 'CORE'] as const).map((mode) => (
+                    <label
+                      htmlFor={prefix + mode}
+                      key={mode}
+                      className="border-input has-[[data-checked]]:border-foreground has-[[data-checked]]:bg-muted hover:border-foreground grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-lg border p-2 text-sm font-semibold sm:p-3"
+                    >
+                      <RadioGroupItem id={prefix + mode} value={mode} className="row-span-2 mt-1" />
+                      {codeModeLabels[mode]}
+                      <span className="text-secondary-foreground text-xs font-normal">
+                        {mode === 'ACM' ? '学生提交完整程序' : '学生写函数或类，你提供判题驱动'}
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
+              </fieldset>
             )}
           </form.Field>
           {errors.form ? (
-            <Text className="text-danger" size="sm" role="alert">
+            <p role="alert" className="text-destructive min-w-0 text-sm">
               {errors.form}
-            </Text>
+            </p>
           ) : null}
-          <DialogFooter>
-            <DialogClose render={<Button variant="secondary" />} disabled={creating}>
-              取消
-            </DialogClose>
+          <DialogFooter className="bg-popover sticky -bottom-4 z-10 -mb-4 pt-3 pb-4 sm:-bottom-6 sm:-mb-6 sm:pt-4 sm:pb-6 max-sm:[&_button]:px-2">
+            <form.Subscribe selector={(state) => state.isDefaultValue}>
+              {(pristine) => (
+                <>
+                  {!pristine && (
+                    <Button
+                      variant="ghost"
+                      className="mr-auto"
+                      disabled={creating}
+                      onClick={() => {
+                        form.reset();
+                        setErrors({});
+                        titleInputRef.current?.focus();
+                      }}
+                      size="lg"
+                    >
+                      清空
+                    </Button>
+                  )}
+                  <DialogClose render={<Button variant="outline" size="lg" />} disabled={creating}>
+                    {pristine ? '取消' : '暂时关闭'}
+                  </DialogClose>
+                </>
+              )}
+            </form.Subscribe>
             <Button
               type="submit"
               disabled={unavailable || languageError}
               loading={creating}
               loadingLabel="正在创建题目…"
+              size="lg"
             >
               创建题目
             </Button>

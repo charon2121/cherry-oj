@@ -41,10 +41,8 @@ test('the guest home offers real recent problems and sends a typed query to the 
   );
   await expect(page.locator('main').getByRole('link', { name: '管理中心' })).toHaveCount(0);
 
-  const art = page.locator('main img[src="/art/algorithm-study.webp"]');
-  await expect
-    .poll(() => art.evaluate((image: HTMLImageElement) => image.naturalWidth))
-    .toBeGreaterThan(0);
+  await expect(recent.getByRole('link', { name: /区间求和/ })).toBeInViewport();
+  await expect(page.getByRole('searchbox', { name: '题目标题或标识' })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const search = page.getByRole('searchbox', { name: '题目标题或标识' });

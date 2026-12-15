@@ -31,7 +31,7 @@
 - [`backend.md`](./backend.md)：Java 服务工程与实现边界；
 - [`logging.md`](./logging.md)：Java/Go 统一日志字段、Trace 传播与文件滚动规范；
 - [`frontend.md`](./frontend.md)：Web 架构、状态、组件和工程规则；
-- [`design-system.md`](./design-system.md)：Web 视觉、主题合同、组件规则、可访问性与例外流程；
+- [`design-system.md`](./design-system.md)：shadcn/ui、Geist 字体、主题切换与交付自检；
 - [`prd-background.md`](./prd-background.md)：产品缘起与长期背景；
 - [`coding-standards/`](./coding-standards/README.md)：编码规范，分通用 / 语言 / 框架三层；
 - [`git-workflow.md`](./git-workflow.md)：提交拆分、hooks 与 CI 门禁；
@@ -39,7 +39,6 @@
 
 根目录 `AGENTS.md` 只留每次都必须遵守的部分，展开的规范在这里按需读。
 
-[`design-system/`](./design-system/README.md) 保存面向开发者与智能体的设计系统说明与组件契约（`PROMPT.md` 与 `components.manifest.json`）；Web 可执行设计系统真源位于 `apps/web/design-system/`。
 
 ## 协议
 

@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { Kbd } from '@/components/ui/kbd';
 import { modKey } from '@/lib/use-mod-enter';
 import { cn } from '@/lib/utils';
 
@@ -89,7 +90,6 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
         ref={trigger}
         render={
           <Button
-            size="sm"
             variant="ghost"
             aria-label="快速跳转"
             aria-keyshortcuts="Meta+K Control+K"
@@ -102,25 +102,23 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
         <span className={cn('hidden', scope === 'admin' ? 'lg:inline' : 'sm:inline')}>
           快速跳转
         </span>
-        <kbd
+        <Kbd
           aria-hidden="true"
           className={cn(
-            'rounded-micro border-border-soft bg-surface-subtle text-fg-meta hidden border px-1.5 py-0.5 font-mono text-xs',
+            'hidden border px-1.5 font-mono',
             scope === 'admin' ? 'xl:inline' : 'lg:inline',
           )}
         >
           {modKey} K
-        </kbd>
+        </Kbd>
       </DialogTrigger>
       <DialogContent
-        size="md"
-        placement="top"
         initialFocus={input}
         finalFocus={() => {
           if (!shouldReturnFocus.current) return false;
           return previousFocus.current?.isConnected ? previousFocus.current : trigger.current;
         }}
-        className="flex max-h-[75dvh] flex-col gap-0 overflow-hidden p-0 sm:p-0"
+        className="top-[min(12dvh,6rem)] flex max-h-[75dvh] max-h-[85dvh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:p-0"
       >
         <DialogHeader className="px-4 pt-4 pr-14 pb-2.5">
           <DialogTitle>快速跳转</DialogTitle>
@@ -140,15 +138,15 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
           />
         ) : loadFailed ? (
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-            <p className="text-fg-2 text-sm" role="alert">
+            <p className="text-secondary-foreground text-sm" role="alert">
               快速跳转暂时无法加载。
             </p>
-            <Button variant="secondary" size="sm" onClick={() => setLoadFailed(false)}>
+            <Button variant="outline" onClick={() => setLoadFailed(false)}>
               重试
             </Button>
           </div>
         ) : (
-          <p className="text-fg-meta px-4 py-3 text-sm" role="status">
+          <p className="text-muted-foreground px-4 py-3 text-sm" role="status">
             正在打开快速跳转…
           </p>
         )}

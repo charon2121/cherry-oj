@@ -15,7 +15,7 @@ const baseProps = {
 };
 
 describe('LoginPageView', () => {
-  it('renders the centered card login hierarchy without decorative images or extra links', () => {
+  it('connects the sign-in fields with one authentication form', () => {
     const { container } = render(<LoginPageView {...baseProps} />);
 
     expect(screen.getByRole('heading', { level: 1, name: '登录 Cherry OJ' })).toBeVisible();
@@ -29,8 +29,10 @@ describe('LoginPageView', () => {
     );
     expect(screen.getByRole('button', { name: '登录' })).toBeEnabled();
     expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
-    expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(container.querySelector('img')).toHaveAttribute('alt', '');
+    expect(container.querySelector('form')).toContainElement(
+      screen.getByLabelText('密码', { exact: true }),
+    );
     expect(screen.queryByRole('link')).toBeNull();
   });
 

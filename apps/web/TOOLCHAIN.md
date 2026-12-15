@@ -8,7 +8,7 @@
 
 本项目最终部署的是 `npm run build` 生成的 `dist/` 静态文件，并不会在生产服务器上运行 Vite、ESLint、Vitest 或 Storybook。也就是说，`devDependency` 不是“不重要”，只是它负责保证交付质量，而不是承担线上功能。
 
-当前 `@tailwindcss/vite`、`tailwindcss` 和 `shadcn` 记录在 `dependencies` 中，但职责更接近构建插件或开发期 CLI。这是已知的分类边界，不影响现有构建；调整分类需要单独任务验证锁文件和 CI，本次只如实说明。
+当前 `@tailwindcss/vite` 和 `tailwindcss` 记录在 `dependencies` 中，但主要用于构建。这是已知的分类边界，不影响现有构建；调整分类需要单独任务验证锁文件和 CI，本次只如实说明。
 
 ## 一个页面从源码到交付
 
@@ -50,12 +50,12 @@ Vite 整合 Router、React、Tailwind 并生成 dist/
 ### `@tanstack/react-table`
 
 负责 ADMIN 题目管理表的列定义、行模型和语义表格渲染。它是 headless table，分页与筛选仍归 Router 和
-服务端 API，视觉样式继续使用本地设计系统。
+服务端 API，视觉样式使用 shadcn/ui。
 
 ### `codemirror`、`@codemirror/*` 与 `@lezer/highlight`
 
 为后台的起始代码、参考程序、样例和用户端的自测输入提供可访问的编辑区域。代码编辑支持行号、撤销和语法高亮。
-项目直接使用 CodeMirror 6 官方模块，并维护一层很薄的 React 受控适配和语义 token 主题；不 fork
+项目直接使用 CodeMirror 6 官方模块，并维护一层很薄的 React 受控适配和shadcn/ui 主题适配；不 fork
 编辑器内核，也不依赖第三方 React wrapper 或运行时 CDN。参考源码不得写入 Query、URL 或 storage。
 
 `@codemirror/state` 管编辑状态与可重配置扩展，`@codemirror/view` 管浏览器视图，`@codemirror/autocomplete`
@@ -68,8 +68,8 @@ Python 与 Java 语法使用官方 CodeMirror 模块，为管理端与触控编�
 ### `monaco-editor`
 
 做题页编码区在用户明确要求后引入精确锁定的 0.56.0，为用户端题目工作台提供 C++、Python、Java 高亮、行号、查找、
-缩进和撤销。`components/ui/code-editor*` 薄适配使用本地 ESM 子入口、C++/Python/Java grammar 与 Vite worker，
-运行时异步加载，不使用 CDN、全语言入口或语言服务器；主题数值由语义 token 解析。
+缩进和撤销。`components/editors/code-editor*` 薄适配使用本地 ESM 子入口、C++/Python/Java grammar 与 Vite worker，
+运行时异步加载，不使用 CDN、全语言入口或语言服务器；从 shadcn/ui 主题和 Tailwind 调色板读取颜色并转换成 sRGB。
 业务组件持有代码与草稿身份，适配负责释放 editor/model/观察器。Tab 默认移出，手机改用 CodeMirror。
 源码下载文件名在构建时直接读取仓库 `contracts/languages.json`：ACM 使用程序文件名，CORE 使用用户文件名，
 前端不再复制文件名表；未知语言仍可编辑和导出纯文本。这是与 API 类型生成一样的契约依赖，不读取设计说明目录。
@@ -77,14 +77,14 @@ Python 与 Java 语法使用官方 CodeMirror 模块，为管理端与触控编�
 
 ### `@tiptap/*`（`react`、`pm`、`core`、`starter-kit`、`markdown`、`extensions`、`extension-table`）
 
-管理端题面、输入输出说明、提示和样例解释的所见即所得编辑器（`components/ui/rich-markdown-editor.tsx`）：
+管理端题面、输入输出说明、提示和样例解释的所见即所得编辑器（`components/editors/rich-markdown-editor.tsx`）：
 输入 `## `、`- `、` ``` ` 直接成块，无需编辑/预览模式切换。底层是
 ProseMirror；`@tiptap/markdown` 负责 Markdown 与文档之间的双向转换，因此**存储格式仍是 GFM Markdown**，
 用户端照旧用 `react-markdown` 渲染。往返只规范化写法（表格补齐空格、列表符号统一），不支持的语法按原文
 保留为文字；下划线扩展被关闭，因为 Markdown 无法表达它。
 
 全部 3.31.4 精确锁定（发布超过两周的版本）。只在管理端题目工作台的路由 chunk 中加载，用户端不会下载；
-正文排版放在独立的 `components/ui/markdown-prose.ts`，用户端共用它而不引入编辑器。
+正文排版放在独立的 `components/editors/markdown-prose.ts`，用户端共用它而不引入编辑器。
 
 ### `react-markdown`、`remark-gfm` 与 `rehype-sanitize`
 
@@ -99,20 +99,15 @@ ProseMirror；`@tiptap/markdown` 负责 Markdown 与文档之间的双向转换�
 
 ### `@base-ui/react`
 
-提供无样式、可访问的交互基础能力，适合构建对话框、菜单等复杂组件。它解决键盘操作、焦点和 ARIA 行为，视觉样式仍由项目自己决定。
-
-Base UI 是当前唯一的交互 primitive 基线。设计系统不要求 Radix，项目也不同时维护 Base UI 与 Radix
-两套焦点、键盘和浮层实现；共享组件在 Base UI 之上应用 Cherry OJ 的语义 token 和有限 variant。
+shadcn/ui 的 Base Nova 预设使用 Base UI 处理键盘、焦点、ARIA 和浮层。编辑器工具栏与快速跳转还直接使用 Base UI 的 Toolbar 和 Autocomplete。
 
 ### `lucide-react`
 
 提供 React 图标组件。它用于表达搜索、关闭、状态提示等辅助语义；重要结论不能只靠图标或颜色传达。
 
-### `@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono`
+### Geist Sans 和 Geist Mono
 
-把设计系统规定的 Inter Variable 作为 npm 资源随静态站构建，避免运行时依赖外部字体 CDN。中文和
-等宽编辑内容使用同样随构建分发的 JetBrains Mono Variable；Berkeley Mono 仍只是用户设备已合法安装时
-优先命中的可选字体。仓库不复制未获授权的字体文件，也不从 Google Fonts 或其它 CDN 加载字体。
+Vercel 官方 `geist` 包通过 `geist/css/sans.css` 和 `geist/css/mono.css` 注册可变字体。Vite 生成带指纹的本地 WOFF2，中文使用系统字体回退。许可证在 `public/legal/`。
 
 ## 样式与组件拼装
 
@@ -126,33 +121,15 @@ Base UI 是当前唯一的交互 primitive 基线。设计系统不要求 Radix�
 
 ### `shadcn`
 
-用于把 shadcn 组件源码和约定加入项目。它更像开发期脚手架，而不是运行时组件库；生成进仓库的组件由项目自己维护。
-
-### Web 本地设计系统代码包
-
-`design-system/` 是 Web 的可执行设计系统真源，持有原生维护的 Foundation、双主题源码、主题合同、manifest、
-`tokens.css`、Tailwind/shadcn adapter、本地 build/check 与说明文档。`src/styles/globals.css`
-只导入这个 Web 根目录内的 `tokens.css` 与 `tailwind-v4.css`。
-
-安装、开发服务器、检查、生产构建、Storybook 与 E2E 都不读取仓库的设计说明目录；移除设计说明不会
-影响 Web。普通 CI 也不在代码包和设计说明之间做 drift、copy、prebuild 或 symlink。需要改变 token、
-theme contract、默认主题或 adapter 时，必须在同一 WORK/TASK 中同时更新代码与设计说明，并分别验证。
+开发依赖提供 CLI 和 `shadcn/tailwind.css`。在 Web 目录运行 `npx shadcn add <组件名>`，CLI 按 `components.json` 的 Base Nova 预设写入 `src/components/ui/`。升级时核对上游变化，保留中文可访问名称、加载状态、长文本和小屏适配。全局样式在 `src/styles/globals.css`。
 
 ### `tw-animate-css`
 
 提供与 Tailwind 配合的动画类，供弹窗、折叠等交互使用。它由全局样式导入，若移除需要先确认没有组件依赖这些类。
 
-### `class-variance-authority`
+### `cn` 和 `class-variance-authority`
 
-把按钮尺寸、颜色、状态等 class 组合声明成可检查的 variant。它让“同一组件有多种产品状态”变得集中且可复用。
-
-### `clsx`
-
-根据条件拼接 class，例如只在错误状态加入红色边框。它解决条件表达，不处理 Tailwind 类冲突。
-
-### `tailwind-merge`
-
-合并 Tailwind class 并消除冲突，例如同时出现两个 padding 时保留最终有效值。项目的 `cn()` 通常把它和 `clsx` 组合使用。
+组件用 `class-variance-authority` 定义变体，用 `cn` 合并有条件的 Tailwind 类。业务代码通过 `@/lib/utils` 使用同一个 `cn`。
 
 ## 开发服务器与生产构建
 
@@ -168,37 +145,9 @@ theme contract、默认主题或 adapter 时，必须在同一 WORK/TASK 中同�
 
 扫描 `src/routes/`，生成类型安全的路由树，并在构建时启用自动代码拆分。它生成的 `routeTree.gen.ts` 应提交，但不应手改。
 
-### 设计系统 manifest 生成器
+### 首屏主题
 
-`scripts/generate-design-system.mjs` 读取 `design-system/themes.manifest.json`，校验默认/回退主题、
-theme id、color scheme 和主题文件，再生成：
-
-- `src/generated/design-system/themes.ts`：TypeScript 主题 metadata、`ThemeId`、默认/回退值和
-  `cherry-oj.theme` storage key；
-- `public/generated/theme-init.js`：在 React 之前执行的无依赖首屏初始化脚本。
-
-生成物只携带 manifest metadata，不复制 token 数值，禁止手改。`npm run generate:design-system` 更新
-文件，`npm run generate:design-system:check` 在临时目录重建并拒绝漂移。本地包本身由
-`node design-system/tools/build.mjs --check`、`node design-system/tools/check.mjs` 和
-`node design-system/tools/check.mjs --self-test` 校验。
-
-HTML 先声明 `cherry-black` / dark 的安全默认值。`theme-init.js` 从 `cherry-oj.theme` 读取显式偏好，
-缺失、空值、未知值或 storage 异常均回退暗色 `cherry-black`。`data-color-scheme` 只由 manifest metadata 派生。
-`src/lib/theme` 在 React 中复用同一生成 registry，负责 resolver、DOM、持久化与跨标签页同步，供双端导航栏的
-`ThemeSwitcher` 与 Storybook 共用。
-
-### 设计系统源码门禁
-
-`scripts/check-design-system.mjs` 扫描 `src/`、`.storybook/`、`e2e/`、`public/`、`scripts/` 和 Web
-根配置，拒绝 raw hex/OKLCH、`.dark`/`dark:`、literal theme id、`--ds-raw-*`、`color-mix()`，以及
-disabled/placeholder 的 opacity 或 Tailwind alpha modifier。它不替代本地包的合同/对比检查或真实浏览器
-验收，而是阻止消费侧重新建立颜色、主题和禁用态合同。对比与主题完整性检查同样只读取本地代码包。
-
-allowlist 只接受精确文件与单条规则：检查器本身因包含负向样例而按精确路径排除；HTML 的安全默认值和
-两份 manifest 生成物只放行 theme id 规则。SVG 与测试没有目录级或扩展名级豁免，确有合法 fixture 时
-必须单独审核路径。`npm run check:design-system:self-test` 在系统临时目录分别注入 raw hex、OKLCH、
-旧暗色分支、theme id、raw token、`color-mix()` 和两类 state opacity，确认每项会失败且删除后恢复，
-并复制最小生成环境验证 stale generated 会失败、重建后恢复；整个过程不会改动真实源码或真实生成物。
+`index.html` 默认携带 `dark` 类。`public/theme-init.js` 在首屏绘制前读取 `cherry-oj.theme` 并迁移旧偏好。`src/lib/theme/` 同步 DOM、React 与其他标签页的明暗状态。存储不可用时仍允许切换。前后端接口不参与主题选择。
 
 ## TypeScript 与类型声明
 
@@ -215,9 +164,6 @@ allowlist 只接受精确文件与单条规则：检查器本身因包含负向�
 读取 `contracts/web-api.openapi.json`，只生成 `src/generated/api` 的 TypeScript 类型，不生成或接管
 项目的 fetch client。版本被精确固定以避免 0.x 生成行为漂移；`openapi-ts.config.mjs` 是配置入口，
 `generate:api:check` 在临时目录重建并与已提交生成物逐文件比较。
-
-该生成链继续读取仓库 `contracts/web-api.openapi.json`。这是 Web 明确保留的 monorepo API 契约依赖，
-与设计说明解耦无关；“设计系统自包含”不承诺单独复制 Web 目录即可完成 OpenAPI 检查。
 
 ## 代码正确性与格式
 
@@ -293,6 +239,10 @@ allowlist 只接受精确文件与单条规则：检查器本身因包含负向�
 
 ## 浏览器端到端测试
 
+### `axe-core`
+
+设计系统浏览器用例在生产构建中检查登录与语言管理页面。扫描脚本由 Playwright 注入，覆盖 WCAG 2.0、2.1、2.2 的 A 和 AA 规则。依赖仅用于测试，生产站点无需加载检查器。
+
 ### `@playwright/test`
 
 启动真实 Chromium，从地址栏、点击和页面结果验证关键用户链路。配置入口是 `playwright.config.ts`，默认测试生产预览地址 4173。它运行较慢，因此主要覆盖高价值流程，不替代组件测试。
@@ -320,19 +270,13 @@ allowlist 只接受精确文件与单条规则：检查器本身因包含负向�
 - `npm run dev` → Vite，同时加载 React、Router 和 Tailwind 插件。
 - `npm run build` → TypeScript 项目构建，再由 Vite 生成 `dist/`。
 - `npm run generate:api` / `generate:api:check` → 更新 OpenAPI 类型 / 校验生成物无漂移。
-- `npm run generate:design-system` / `generate:design-system:check` → 从主题 manifest 更新 Web 主题
-  metadata 与首屏脚本 / 校验生成物无漂移。
-- `npm run check:design-system:source` / `check:design-system:self-test` → 扫描真实 Web 消费代码 /
-  在临时目录验证每条负向规则确实生效并可恢复。
-- `npm run check:design-system` → 串行执行本地设计系统 build/check、Web 主题生成检查、源码扫描与扫描器
-  自测试。
 - `npm run format:check` / `format` → Prettier 和 Tailwind 格式插件。
 - `npm run lint` / `lint:fix` → ESLint 及其 TypeScript、Hook、可访问性、导入插件。
 - `npm run typecheck` → TypeScript。
 - `npm run test:run` → Vitest、jsdom、Testing Library，测试需要接口时由 MSW 接管。
 - `npm run test:e2e` → Playwright。
 - `npm run storybook` / `storybook:build` → Storybook 框架和 addons。
-- `npm run check` → Web 本地设计系统、生成/源码门禁、OpenAPI 漂移、格式、ESLint、TypeScript、
+- `npm run check` → OpenAPI 漂移、格式、ESLint、TypeScript、
   组件测试的串行总入口。
 
 ## 产品经理应该怎样审核工具链变更

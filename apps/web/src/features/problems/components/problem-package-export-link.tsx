@@ -26,7 +26,7 @@ export function ProblemPackageExportLink({
       title={`下载「${title}」已保存的 JSON 题包`}
       aria-label={compact ? `导出「${title}」的题包` : undefined}
       className={cn(
-        buttonVariants({ size: 'sm', variant: compact ? 'ghost' : 'secondary' }),
+        buttonVariants({ size: 'default', variant: compact ? 'ghost' : 'outline' }),
         compact && 'px-2',
         className,
       )}

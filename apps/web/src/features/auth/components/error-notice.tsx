@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { InlineNotice } from '@/components/ui/inline-notice';
+import { StatusAlert } from '@/components/status-alert';
 
 type ErrorNoticeProps = { message: string | undefined };
 
@@ -16,13 +16,13 @@ export function ErrorNotice({ message }: ErrorNoticeProps) {
   if (message === undefined) return null;
 
   return (
-    <InlineNotice
+    <StatusAlert
       live="assertive"
       tabIndex={-1}
       title={<span ref={contentRef}>{message}</span>}
       variant="danger"
     >
       {null}
-    </InlineNotice>
+    </StatusAlert>
   );
 }

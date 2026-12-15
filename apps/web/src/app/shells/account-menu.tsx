@@ -3,7 +3,6 @@ import { Link, useLocation } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ChevronDown,
-  ChevronsUpDown,
   KeyRound,
   LayoutDashboard,
   LoaderCircle,
@@ -40,14 +39,13 @@ type AccountMenuProps = Readonly<{
   compact?: boolean;
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
-  /** `account`（默认）展示当前用户名；`workspace` 展示品牌入口；`sidebar-footer` 放在侧栏底部。 */
-  trigger?: 'account' | 'workspace' | 'sidebar-footer';
+  /** `account`（默认）展示当前用户名；`workspace` 展示品牌入口。 */
+  trigger?: 'account' | 'workspace';
 }>;
 
 type AccountMenuViewProps = Readonly<{
   adminLink: ReactElement;
   className?: string;
-  compact?: boolean;
   defaultOpen?: boolean;
   logoutError: string | null;
   logoutState: 'error' | 'idle' | 'pending';
@@ -58,14 +56,13 @@ type AccountMenuViewProps = Readonly<{
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
   siteLink: ReactElement;
-  trigger?: 'account' | 'workspace' | 'sidebar-footer';
+  trigger?: 'account' | 'workspace';
   username: string;
 }>;
 
 function AccountMenuView({
   adminLink,
   className,
-  compact = false,
   defaultOpen = false,
   logoutError,
   logoutState,
@@ -100,48 +97,12 @@ function AccountMenuView({
   return (
     <div className={cn(trigger === 'account' && 'ml-auto shrink-0', 'min-w-0', className)}>
       <DropdownMenu defaultOpen={defaultOpen}>
-        {trigger === 'sidebar-footer' ? (
+        {trigger === 'workspace' ? (
           <DropdownMenuTrigger
             render={
               <Button
                 variant="ghost"
-                size="sm"
-                className={cn(
-                  'text-foreground rounded-field',
-                  compact ? 'size-9 px-0' : 'h-9 w-full justify-start px-2.5 text-left',
-                )}
-                aria-label={triggerLabel}
-                title={compact ? triggerLabel : undefined}
-              />
-            }
-          >
-            <UserRound aria-hidden="true" className="text-fg-2" />
-            {compact ? null : (
-              <>
-                <span className="text-foreground min-w-0 truncate text-sm" title={username}>
-                  {username}
-                </span>
-                {triggerStatus ? (
-                  <span
-                    className={cn(
-                      'text-fg-meta text-tiny shrink-0',
-                      hasLogoutError && 'text-destructive',
-                    )}
-                  >
-                    {triggerStatus}
-                  </span>
-                ) : null}
-                <ChevronsUpDown aria-hidden="true" className="text-fg-meta size-3.5 shrink-0" />
-              </>
-            )}
-          </DropdownMenuTrigger>
-        ) : trigger === 'workspace' ? (
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-foreground font-heading rounded-field max-w-full justify-start gap-2 px-2 text-sm"
+                className="text-foreground max-w-full justify-start gap-2 rounded-lg px-2 text-sm font-semibold"
                 aria-label={triggerLabel}
               />
             }
@@ -149,22 +110,20 @@ function AccountMenuView({
             <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
             <span className="truncate">Cherry OJ</span>
             {triggerStatus ? (
-              <span className={cn('text-fg-meta text-xs', hasLogoutError && 'text-destructive')}>
+              <span
+                className={cn(
+                  'text-muted-foreground text-xs',
+                  hasLogoutError && 'text-destructive',
+                )}
+              >
                 {triggerStatus}
               </span>
             ) : null}
-            <ChevronDown aria-hidden="true" className="text-fg-meta size-[14px]" />
+            <ChevronDown aria-hidden="true" className="text-muted-foreground size-[14px]" />
           </DropdownMenuTrigger>
         ) : (
           <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="sm"
-                className="max-w-48 px-2"
-                aria-label={triggerLabel}
-              />
-            }
+            render={<Button variant="ghost" className="max-w-48 px-2" aria-label={triggerLabel} />}
           >
             <UserRound aria-hidden="true" />
             {triggerStatus ? (
@@ -178,13 +137,14 @@ function AccountMenuView({
           </DropdownMenuTrigger>
         )}
         <DropdownMenuContent
-          side={trigger === 'sidebar-footer' ? 'top' : 'bottom'}
-          align={trigger === 'sidebar-footer' ? 'start' : 'end'}
+          side="bottom"
+          align="end"
+          className="w-auto max-w-(--available-width) min-w-44"
         >
           <DropdownMenuGroup>
             <DropdownMenuLabel>
               <span
-                className="text-foreground font-heading max-w-48 truncate text-sm"
+                className="text-foreground max-w-48 truncate text-sm font-semibold"
                 title={username}
               >
                 {username}
@@ -192,7 +152,7 @@ function AccountMenuView({
             </DropdownMenuLabel>
           </DropdownMenuGroup>
           {logoutError ? (
-            <div role="alert" className="text-destructive py-1x px-2 text-xs">
+            <div role="alert" className="text-destructive px-2 py-1.5 text-xs">
               {logoutError}
             </div>
           ) : null}
@@ -215,7 +175,7 @@ function AccountMenuView({
             ) : null}
           </DropdownMenuGroup>
           <DropdownMenuItem
-            variant="danger"
+            variant="destructive"
             disabled={logoutState === 'pending'}
             onClick={onLogout}
           >
@@ -257,7 +217,7 @@ function AccountMenu({
       <span
         role="status"
         className={cn(
-          'text-fg-meta ml-auto inline-flex size-8 shrink-0 items-center justify-center',
+          'text-muted-foreground ml-auto inline-flex size-8 shrink-0 items-center justify-center',
           className,
         )}
       >
@@ -274,8 +234,7 @@ function AccountMenu({
     return (
       <Button
         className={cn('ml-auto shrink-0', compact && 'size-9 px-0', className)}
-        variant="secondary"
-        size="sm"
+        variant="outline"
         aria-label="登录状态加载失败，重试"
         onClick={() => void session.refetch()}
       >
@@ -296,8 +255,8 @@ function AccountMenu({
           ),
         }}
         className={buttonVariants({
-          variant: 'secondary',
-          size: 'sm',
+          variant: 'outline',
+          size: 'default',
           className: cn('ml-auto no-underline', compact ? 'size-9 px-0' : 'px-3.5', className),
         })}
       >
@@ -312,7 +271,6 @@ function AccountMenu({
     <AccountMenuView
       {...(className === undefined ? {} : { className })}
       adminLink={<Link to="/admin" />}
-      compact={compact}
       logoutError={mutation.isError ? authErrorMessage(mutation.error) : null}
       logoutState={mutation.isPending ? 'pending' : mutation.isError ? 'error' : 'idle'}
       onLogout={() => mutation.mutate()}

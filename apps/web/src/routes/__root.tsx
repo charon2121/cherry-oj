@@ -1,9 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router';
 
-import { SiteAppShell } from '@/app/shells/site-app-shell';
-import { linkVariants } from '@/components/ui/link';
-import { DetailPageTemplate } from '@/components/ui/page-templates';
+import { Portal } from '@/app/shells/site/portal';
 
 type RouterContext = {
   queryClient: QueryClient;
@@ -20,12 +18,13 @@ function RootLayout() {
 
 function NotFoundPage() {
   return (
-    <SiteAppShell>
-      <DetailPageTemplate title="页面不存在" width="narrow">
-        <Link to="/" className={linkVariants({ size: 'standalone' })}>
+    <Portal>
+      <div className="mx-auto grid max-w-lg gap-4 px-5 pt-16">
+        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">页面不存在</h1>
+        <Link to="/" className="text-primary underline underline-offset-4">
           返回首页
         </Link>
-      </DetailPageTemplate>
-    </SiteAppShell>
+      </div>
+    </Portal>
   );
 }

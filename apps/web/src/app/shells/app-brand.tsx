@@ -8,18 +8,11 @@ type AppBrandProps = Readonly<{
   iconOnly?: boolean;
 }>;
 
-function BrandName({
-  iconOnly,
-  plainMark = false,
-}: Readonly<{ iconOnly: boolean; plainMark?: boolean }>) {
+function BrandName({ iconOnly }: Readonly<{ iconOnly: boolean }>) {
   return (
     <span className="inline-flex min-w-0 items-center gap-2">
       {/* 标志：通过的勾上挂一颗樱桃。与 favicon 是同一个文件（public/brand-mark.svg）。 */}
-      <img
-        src={plainMark ? '/brand-mark.svg#plain' : '/brand-mark.svg'}
-        alt=""
-        className="size-5 shrink-0"
-      />
+      <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
       {iconOnly ? null : <span className="truncate">Cherry OJ</span>}
     </span>
   );
@@ -27,8 +20,8 @@ function BrandName({
 
 function AppBrand({ className, destination = 'site', iconOnly = false }: AppBrandProps) {
   const classes = cn(
-    'text-foreground visited:text-foreground focus-visible:outline-ring inline-flex min-h-8 min-w-0 shrink-0 items-center gap-2 rounded-xs font-display font-heading tracking-heading no-underline transition-colors duration-fast focus-visible:outline-1 focus-visible:outline-offset-0 motion-reduce:transition-none',
-    destination === 'admin' ? 'px-1 text-sm' : 'text-base',
+    'text-foreground visited:text-foreground focus-visible:outline-ring inline-flex min-h-8 min-w-0 shrink-0 items-center gap-2 rounded-xs font-sans font-semibold tracking-tight no-underline transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-0 motion-reduce:transition-none',
+    'text-base',
     className,
   );
 
@@ -40,7 +33,7 @@ function AppBrand({ className, destination = 'site', iconOnly = false }: AppBran
         className={classes}
         aria-label="Cherry OJ 管理中心"
       >
-        <BrandName iconOnly={iconOnly} plainMark />
+        <BrandName iconOnly={iconOnly} />
       </Link>
     );
   }

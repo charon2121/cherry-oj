@@ -3,10 +3,12 @@ import { useNavigate } from '@tanstack/react-router';
 import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { FilterButtons } from '@/components/filter-buttons';
+import { FormField } from '@/components/form-field';
+import { RequestState } from '@/components/request-state';
+import { SearchInput } from '@/components/search-input';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogClose,
@@ -23,12 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { FormField } from '@/components/ui/field';
-import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
-import { Cluster } from '@/components/ui/layout';
-import { ListPageTemplate } from '@/components/ui/page-templates';
-import { CodeText, Text } from '@/components/ui/typography';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
@@ -46,7 +43,7 @@ import {
 const PAGE_SIZE = 20;
 
 const columns =
-  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_7.5rem_9rem_2.25rem]';
+  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_7.5rem_9rem_11rem]';
 
 function roleLabel(role: UserAccountData['role']) {
   return role === 'ADMIN' ? '管理员' : '用户';
@@ -55,7 +52,9 @@ function roleLabel(role: UserAccountData['role']) {
 function TemporaryPasswordDialog({
   onClose,
   password,
+  username,
 }: {
+  username: string | undefined;
   onClose: () => void;
   password: string | undefined;
 }) {
@@ -73,12 +72,17 @@ function TemporaryPasswordDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>一次性临时密码</DialogTitle>
-          <DialogDescription>请通过安全渠道交给用户。关闭后无法再次查看。</DialogDescription>
+          <DialogDescription>
+            账号 <strong className="wrap-anywhere">{username}</strong>{' '}
+            的临时密码仅显示一次。请通过安全渠道交给用户。关闭后无法再次查看。
+          </DialogDescription>
         </DialogHeader>
-        <CodeText className="text-foreground block wrap-anywhere select-all">{password}</CodeText>
+        <code className="text-foreground block font-mono text-xs wrap-anywhere select-all">
+          {password}
+        </code>
         <DialogFooter>
           <Button
-            variant="secondary"
+            variant="outline"
             onClick={() => {
               if (password === undefined) return;
               void navigator.clipboard
@@ -86,11 +90,12 @@ function TemporaryPasswordDialog({
                 .then(() => setCopied(true))
                 .catch(() => setCopied(false));
             }}
+            size="lg"
           >
             {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
             {copied ? '已复制' : '复制'}
           </Button>
-          <DialogClose render={<Button />}>我已保存，关闭</DialogClose>
+          <DialogClose render={<Button size="lg" />}>我已保存，关闭</DialogClose>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -134,7 +139,7 @@ function CreateUserDialog({
         if (!next) setError(undefined);
       }}
     >
-      <DialogTrigger render={<Button size="sm" />}>
+      <DialogTrigger render={<Button />}>
         <Plus aria-hidden="true" />
         新建账号
       </DialogTrigger>
@@ -166,10 +171,10 @@ function CreateUserDialog({
             message={error !== undefined && !usernameExists ? authErrorMessage(error) : undefined}
           />
           <DialogFooter>
-            <DialogClose render={<Button variant="secondary" />} disabled={creating}>
+            <DialogClose render={<Button variant="outline" size="lg" />} disabled={creating}>
               取消
             </DialogClose>
-            <Button type="submit" loading={creating} loadingLabel="正在创建…">
+            <Button type="submit" loading={creating} loadingLabel="正在创建…" size="lg">
               创建账号
             </Button>
           </DialogFooter>
@@ -191,32 +196,59 @@ function UserRowActions({
   user: UserAccountData;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <IconButton label={`${user.username} 的更多操作`} size="md" disabled={busy}>
-            <Ellipsis aria-hidden="true" />
-          </IconButton>
-        }
-      />
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={onReset}>
-          <KeyRound aria-hidden="true" />
+    <>
+      <div className="hidden items-center gap-2 lg:flex">
+        <Button
+          variant="outline"
+          aria-label={`重置 ${user.username} 的密码`}
+          disabled={busy}
+          onClick={onReset}
+        >
           重置密码
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          variant={user.status === 'ACTIVE' ? 'danger' : 'default'}
+        </Button>
+        <Button
+          variant="ghost"
+          aria-label={`${user.status === 'ACTIVE' ? '停用' : '恢复'}账号 ${user.username}`}
+          disabled={busy}
           onClick={onToggleStatus}
         >
-          {user.status === 'ACTIVE' ? (
-            <UserX aria-hidden="true" />
-          ) : (
-            <UserCheck aria-hidden="true" />
-          )}
           {user.status === 'ACTIVE' ? '停用' : '恢复'}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </Button>
+      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              className="lg:hidden"
+              disabled={busy}
+              aria-label={`${user.username} 的更多操作`}
+              title={`${user.username} 的更多操作`}
+              variant="ghost"
+              size="icon-lg"
+            >
+              <Ellipsis aria-hidden="true" />
+            </Button>
+          }
+        />
+        <DropdownMenuContent align="end" className="w-auto max-w-(--available-width) min-w-44">
+          <DropdownMenuItem onClick={onReset}>
+            <KeyRound aria-hidden="true" />
+            重置密码
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            variant={user.status === 'ACTIVE' ? 'destructive' : 'default'}
+            onClick={onToggleStatus}
+          >
+            {user.status === 'ACTIVE' ? (
+              <UserX aria-hidden="true" />
+            ) : (
+              <UserCheck aria-hidden="true" />
+            )}
+            {user.status === 'ACTIVE' ? '停用' : '恢复'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }
 
@@ -253,7 +285,7 @@ function UserActionConfirmDialog({
         ? '将生成新的一次性临时密码，并立即结束该账号的全部已登录会话。'
         : isDisable
           ? '停用后该账号将无法登录，并立即结束其全部已登录会话。'
-          : '恢复后该账号可重新登录；此前已失效的会话不会自动恢复。';
+          : '恢复后该账号可重新登录。此前已失效的会话不会自动恢复。';
   const confirmLabel =
     action === undefined
       ? '确认'
@@ -265,19 +297,20 @@ function UserActionConfirmDialog({
 
   return (
     <Dialog open={action !== undefined} onOpenChange={(open) => !open && !loading && onClose()}>
-      <DialogContent size="sm">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <DialogClose render={<Button variant="secondary" />} disabled={loading}>
+          <DialogClose render={<Button variant="outline" size="lg" />} disabled={loading}>
             取消
           </DialogClose>
           <Button
-            variant={destructive ? 'danger' : 'primary'}
+            variant={destructive ? 'destructive' : 'default'}
             loading={loading}
             onClick={onConfirm}
+            size="lg"
           >
             {confirmLabel}
           </Button>
@@ -290,7 +323,9 @@ function UserActionConfirmDialog({
 export function AdminUsersPage({ page }: { page: number }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [temporaryPassword, setTemporaryPassword] = useState<string>();
+  const [credential, setCredential] = useState<{ username: string; password: string }>();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'active' | 'disabled' | 'pending'>('all');
   const [pendingAction, setPendingAction] = useState<PendingUserAction>();
   const users = useQuery({
     queryKey: adminUserKeys.list(page, PAGE_SIZE),
@@ -301,7 +336,7 @@ export function AdminUsersPage({ page }: { page: number }) {
   const create = useMutation({
     mutationFn: createUser,
     onSuccess: async (result) => {
-      setTemporaryPassword(result.temporaryPassword);
+      setCredential({ username: result.user.username, password: result.temporaryPassword });
       await refresh();
     },
   });
@@ -322,9 +357,9 @@ export function AdminUsersPage({ page }: { page: number }) {
   const reset = useMutation({
     mutationFn: (user: UserAccountData) =>
       resetUserPassword(user.id, { rowVersion: user.rowVersion }),
-    onSuccess: async (result) => {
+    onSuccess: async (result, user) => {
       setPendingAction(undefined);
-      setTemporaryPassword(result.temporaryPassword);
+      setCredential({ username: user.username, password: result.temporaryPassword });
       await refresh();
     },
     onError: () => setPendingAction(undefined),
@@ -339,7 +374,15 @@ export function AdminUsersPage({ page }: { page: number }) {
     void navigate({ to: '/login', search: { returnTo: `/admin/users?page=${page}` } });
   }, [navigate, page, queryClient, unauthenticated]);
 
-  const items = users.data?.items ?? [];
+  const all = users.data?.items ?? [];
+  const items = all.filter(
+    (user) =>
+      user.username.toLowerCase().includes(query.trim().toLowerCase()) &&
+      (filter === 'all' ||
+        (filter === 'pending'
+          ? user.passwordChangeRequired
+          : user.status.toLowerCase() === filter)),
+  );
   const groups = [
     { key: 'active', label: '正常', rows: items.filter((user) => user.status === 'ACTIVE') },
     { key: 'disabled', label: '已停用', rows: items.filter((user) => user.status === 'DISABLED') },
@@ -364,172 +407,240 @@ export function AdminUsersPage({ page }: { page: number }) {
     status.mutate({ user: pendingAction.user, nextStatus: pendingAction.nextStatus });
   };
 
-  const state = users.isPending ? (
-    <AsyncState variant="loading" size="page" title="正在加载账号…" progressLabel="正在加载账号…">
-      {null}
-    </AsyncState>
-  ) : users.isError ? (
-    <AsyncState
-      variant="error"
-      size="page"
-      title="账号列表加载失败"
-      action={
-        <Button variant="secondary" onClick={() => void users.refetch()}>
-          重试
-        </Button>
-      }
-    >
-      {authErrorMessage(users.error)}
-    </AsyncState>
-  ) : items.length === 0 ? (
-    <AsyncState variant="empty" size="page" title="还没有账号">
-      {null}
-    </AsyncState>
-  ) : undefined;
+  const state =
+    users.isPending || users.isPlaceholderData ? (
+      <RequestState
+        variant="loading"
+        size="page"
+        title="正在加载账号…"
+        progressLabel="正在加载账号…"
+      >
+        {null}
+      </RequestState>
+    ) : users.isError ? (
+      <RequestState
+        variant="error"
+        size="page"
+        title="账号列表加载失败"
+        action={
+          <Button variant="outline" onClick={() => void users.refetch()} size="lg">
+            重试
+          </Button>
+        }
+      >
+        {authErrorMessage(users.error)}
+      </RequestState>
+    ) : all.length === 0 ? (
+      <RequestState variant="empty" size="page" title="还没有账号">
+        {null}
+      </RequestState>
+    ) : undefined;
 
   return (
-    <ListPageTemplate
-      title="账号"
-      titleVisible
-      width="column"
-      className="sm:py-8"
-      titleAction={
-        <CreateUserDialog
-          creating={create.isPending}
-          onCreate={async (username) => {
-            await create.mutateAsync({ username });
-          }}
-        />
-      }
-    >
-      {actionError ? (
-        <div className="mb-4">
-          <ErrorNotice message={authErrorMessage(actionError)} />
-        </div>
-      ) : null}
-
-      <TemporaryPasswordDialog
-        password={temporaryPassword}
-        onClose={() => setTemporaryPassword(undefined)}
-      />
-      <UserActionConfirmDialog
-        action={pendingAction}
-        loading={status.isPending || reset.isPending}
-        onClose={() => setPendingAction(undefined)}
-        onConfirm={confirmPendingAction}
-      />
-
-      {state ?? (
-        <Card role="table" aria-label="账号" className="gap-0 p-0">
-          <div
-            role="row"
-            className={`${columns} text-fg-muted text-cap min-h-11 font-medium max-lg:hidden`}
-          >
-            <span role="columnheader">用户名</span>
-            <span role="columnheader">角色</span>
-            <span role="columnheader">首次改密</span>
-            <span role="columnheader" className="sr-only">
-              操作
-            </span>
+    <div className="mx-auto grid w-full max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-8 sm:py-8">
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">账号</h1>
+          <div className="text-muted-foreground mt-1 text-sm">
+            {users.isSuccess && !users.isPlaceholderData
+              ? `共 ${users.data.pagination.totalElements} 个账号 · 第 ${page} 页`
+              : undefined}
           </div>
-          {groups.map((group) => (
-            <div role="rowgroup" key={group.key} className="min-w-0">
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <CreateUserDialog
+            creating={create.isPending}
+            onCreate={async (username) => {
+              await create.mutateAsync({ username });
+            }}
+          />
+        </div>
+      </header>
+      <div className="min-w-0">
+        <div className="min-w-0">
+          <div className="list-toolbar">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span>筛选本页</span>
+              <FilterButtons
+                label="本页账号筛选"
+                value={filter}
+                onChange={(value) => setFilter(value)}
+                options={[
+                  { value: 'all', label: '全部' },
+                  { value: 'active', label: '正常' },
+                  { value: 'disabled', label: '已停用' },
+                  { value: 'pending', label: '待改密' },
+                ]}
+              />
+            </div>
+            <SearchInput
+              aria-label="查找本页用户名"
+              placeholder="查找本页用户名"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          {actionError ? (
+            <div className="mb-4">
+              <ErrorNotice message={authErrorMessage(actionError)} />
+            </div>
+          ) : null}
+
+          <TemporaryPasswordDialog
+            password={credential?.password}
+            username={credential?.username}
+            onClose={() => setCredential(undefined)}
+          />
+          <UserActionConfirmDialog
+            action={pendingAction}
+            loading={status.isPending || reset.isPending}
+            onClose={() => setPendingAction(undefined)}
+            onConfirm={confirmPendingAction}
+          />
+
+          {state ??
+            (items.length === 0 ? (
               <div
-                role="row"
-                className="bg-surface-subtle border-border-soft flex min-h-10 min-w-0 items-center gap-2 border-y px-4 sm:px-5"
+                className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
+                role="status"
               >
-                <span role="cell" className="text-foreground font-heading text-sm">
-                  {group.label}
-                </span>
-                <span aria-hidden="true" className="text-fg-muted text-cap tabular-nums">
-                  {group.rows.length}
-                </span>
+                本页没有符合条件的账号
+                <Button
+                  variant="link"
+                  type="button"
+                  className="h-auto gap-1 p-0 text-xs"
+                  onClick={() => {
+                    setQuery('');
+                    setFilter('all');
+                  }}
+                >
+                  清除筛选
+                </Button>
               </div>
-              <div className="divide-border-soft divide-y">
-                {group.rows.map((user) => {
-                  const isAdmin = user.role === 'ADMIN';
-                  return (
+            ) : (
+              <div role="table" aria-label="账号">
+                <div
+                  role="row"
+                  className={`${columns} text-muted-foreground min-h-11 text-xs font-medium max-lg:hidden`}
+                >
+                  <span role="columnheader">用户名</span>
+                  <span role="columnheader">角色</span>
+                  <span role="columnheader">首次改密</span>
+                  <span role="columnheader" className="text-right">
+                    操作
+                  </span>
+                </div>
+                {groups.map((group) => (
+                  <div role="rowgroup" key={group.key} className="min-w-0">
                     <div
                       role="row"
-                      key={user.id}
-                      className={`${columns} hover:bg-surface-hover duration-fast min-h-14 py-2.5 transition-colors motion-reduce:transition-none`}
+                      className="bg-muted border-border flex min-h-10 min-w-0 items-center gap-2 border-y px-4 sm:px-5"
                     >
-                      <span role="cell" className="flex min-w-0 items-center gap-3">
-                        <span
-                          className="bg-surface-subtle text-fg-muted rounded-item grid size-8 shrink-0 place-items-center"
-                          aria-hidden="true"
-                        >
-                          <UserRound className="size-4" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="text-foreground font-heading block text-sm wrap-anywhere">
-                            {user.username}
-                          </span>
-                          <span className="text-fg-muted text-cap mt-0.5 flex flex-wrap items-center gap-1.5 lg:hidden">
-                            <span>{roleLabel(user.role)}</span>
-                            {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
-                          </span>
-                          <span className="sr-only">{group.label}</span>
-                        </span>
+                      <span role="cell" className="text-foreground text-sm font-semibold">
+                        {group.label}
                       </span>
-                      <span role="cell" className="max-lg:hidden">
-                        <Badge dot variant={isAdmin ? 'brand' : 'neutral'}>
-                          {roleLabel(user.role)}
-                        </Badge>
-                      </span>
-                      <span role="cell" className="max-lg:hidden">
-                        {user.passwordChangeRequired ? (
-                          <Badge dot variant="warning">
-                            待首次改密
-                          </Badge>
-                        ) : null}
-                      </span>
-                      <span role="cell" className="flex justify-end">
-                        {isAdmin ? null : (
-                          <UserRowActions
-                            user={user}
-                            busy={status.isPending || reset.isPending}
-                            onReset={() => resetPassword(user)}
-                            onToggleStatus={() => toggleStatus(user)}
-                          />
-                        )}
+                      <span
+                        aria-hidden="true"
+                        className="text-muted-foreground text-xs tabular-nums"
+                      >
+                        {group.rows.length}
                       </span>
                     </div>
-                  );
-                })}
+                    <div className="divide-border divide-y">
+                      {group.rows.map((user) => {
+                        const isAdmin = user.role === 'ADMIN';
+                        return (
+                          <div
+                            role="row"
+                            key={user.id}
+                            className={`${columns} hover:bg-accent min-h-14 py-2.5 transition-colors duration-150 motion-reduce:transition-none`}
+                          >
+                            <span role="cell" className="flex min-w-0 items-center gap-3">
+                              <span
+                                className="bg-muted text-muted-foreground grid size-8 shrink-0 place-items-center rounded-md"
+                                aria-hidden="true"
+                              >
+                                <UserRound className="size-4" />
+                              </span>
+                              <span className="min-w-0">
+                                <span className="text-foreground block text-sm font-semibold wrap-anywhere">
+                                  {user.username}
+                                </span>
+                                <span className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1.5 text-xs lg:hidden">
+                                  <span>{roleLabel(user.role)}</span>
+                                  {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
+                                </span>
+                                <span className="sr-only">{group.label}</span>
+                              </span>
+                            </span>
+                            <span role="cell" className="max-lg:hidden">
+                              <Badge variant={isAdmin ? 'default' : 'secondary'}>
+                                <span
+                                  aria-hidden
+                                  className="size-1.5 shrink-0 rounded-full bg-current"
+                                />
+                                {roleLabel(user.role)}
+                              </Badge>
+                            </span>
+                            <span role="cell" className="max-lg:hidden">
+                              {user.passwordChangeRequired ? (
+                                <Badge variant="warning">
+                                  <span
+                                    aria-hidden
+                                    className="size-1.5 shrink-0 rounded-full bg-current"
+                                  />
+                                  待首次改密
+                                </Badge>
+                              ) : (
+                                <span className="text-muted-foreground text-xs">无需改密</span>
+                              )}
+                            </span>
+                            <span role="cell" className="flex items-center justify-end gap-1">
+                              {isAdmin ? null : (
+                                <UserRowActions
+                                  user={user}
+                                  busy={status.isPending || reset.isPending}
+                                  onReset={() => resetPassword(user)}
+                                  onToggleStatus={() => toggleStatus(user)}
+                                />
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+        </div>
+
+        {users.data && users.data.pagination.totalPages > 1 ? (
+          <nav aria-label="账号分页" className="pt-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground min-w-0 text-sm">
+                第 {users.data.pagination.page} / {users.data.pagination.totalPages} 页
+              </span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  disabled={page <= 1}
+                  onClick={() => void navigate({ to: '/admin/users', search: { page: page - 1 } })}
+                >
+                  上一页
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={page >= users.data.pagination.totalPages}
+                  onClick={() => void navigate({ to: '/admin/users', search: { page: page + 1 } })}
+                >
+                  下一页
+                </Button>
               </div>
             </div>
-          ))}
-        </Card>
-      )}
-
-      {users.data && users.data.pagination.totalPages > 1 ? (
-        <nav aria-label="账号分页" className="pt-4">
-          <Cluster gap={3} justify="between">
-            <Text as="span" size="sm" tone="meta">
-              第 {users.data.pagination.page} / {users.data.pagination.totalPages} 页
-            </Text>
-            <Cluster gap={2}>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={page <= 1}
-                onClick={() => void navigate({ to: '/admin/users', search: { page: page - 1 } })}
-              >
-                上一页
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={page >= users.data.pagination.totalPages}
-                onClick={() => void navigate({ to: '/admin/users', search: { page: page + 1 } })}
-              >
-                下一页
-              </Button>
-            </Cluster>
-          </Cluster>
-        </nav>
-      ) : null}
-    </ListPageTemplate>
+          </nav>
+        ) : null}
+      </div>
+    </div>
   );
 }

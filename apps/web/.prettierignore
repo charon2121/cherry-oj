@@ -1,6 +1,5 @@
 dist
 coverage
-design-system
 node_modules
 playwright-report
 public/legal

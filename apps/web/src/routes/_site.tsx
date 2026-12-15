@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 
-import { SiteAppShell } from '@/app/shells/site-app-shell';
+import { Portal } from '@/app/shells/site/portal';
 
 export const Route = createFileRoute('/_site')({
-  component: SiteAppShell,
+  component: Portal,
 });

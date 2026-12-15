@@ -208,7 +208,7 @@ export function SubmissionPanel({
     <>
       <div
         id="submission-notice"
-        className="text-fg-2 space-y-2 text-xs"
+        className="text-secondary-foreground space-y-2 text-xs"
         role="status"
         aria-live="polite"
       >
@@ -224,12 +224,13 @@ export function SubmissionPanel({
           />
         ) : null}
       </div>
-      {idle && !invalidSource ? <p className="text-fg-muted text-sm">暂无提交结果</p> : null}
+      {idle && !invalidSource ? (
+        <p className="text-muted-foreground text-sm">暂无提交结果</p>
+      ) : null}
       {(unknown || result.isError) && !disabled && !submit.isPending ? (
         <div className="flex flex-wrap gap-2">
           <Button
-            size="sm"
-            variant="secondary"
+            variant="outline"
             disabled={result.isFetching || submit.isPending}
             onClick={() => void result.refetch()}
           >
@@ -239,12 +240,7 @@ export function SubmissionPanel({
           result.error instanceof ApiError &&
           result.error.status === 404 &&
           recovery ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={submit.isPending}
-              onClick={() => send(recovery)}
-            >
+            <Button variant="outline" disabled={submit.isPending} onClick={() => send(recovery)}>
               用原代码重试同一次提交
             </Button>
           ) : null}
@@ -261,14 +257,13 @@ export function SubmissionPanel({
   const actions = (
     <>
       {runControl ?? (
-        <Button size="sm" variant="secondary" disabled aria-describedby="run-unavailable">
+        <Button variant="outline" disabled aria-describedby="run-unavailable">
           <Play aria-hidden="true" />
           运行
         </Button>
       )}
       <Button
-        size="sm"
-        className="h-7 px-1.5 @md/console:px-2.5 [&_svg]:size-3.5 [&>span]:gap-1"
+        className="gap-1 px-1.5 @md/console:px-2.5 [&_svg]:hidden [&_svg]:size-3.5 @sm/console:[&_svg]:block"
         disabled={submitDisabled}
         onClick={() => send()}
         aria-label={submit.isPending ? '正在提交…' : undefined}
@@ -297,7 +292,7 @@ export function SubmissionPanel({
     <div className="max-h-1/2 shrink-0 space-y-3 overflow-y-auto px-4 py-3">
       <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
       {!runControl ? (
-        <p id="run-unavailable" className="text-fg-muted text-xs">
+        <p id="run-unavailable" className="text-muted-foreground text-xs">
           自定义运行暂未开放。
         </p>
       ) : null}
@@ -312,11 +307,15 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
   return (
     <section aria-label="本次提交结果" className="space-y-2">
       {/* 判定同时展示缩写与中文名称，并配形状点与有序生命周期阶段，不只靠颜色传达。 */}
-      <div className="bg-surface-subtle rounded-item flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+      <div className="bg-muted flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
         <p
           className={cn(
-            'font-heading flex min-w-0 items-center gap-2 text-sm',
-            !finished ? 'text-fg-2' : accepted ? 'text-success' : 'text-danger',
+            'flex min-w-0 items-center gap-2 text-sm font-semibold',
+            !finished
+              ? 'text-secondary-foreground'
+              : accepted
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-destructive',
           )}
         >
           <span
@@ -324,10 +323,10 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
             className={cn(
               'size-2 shrink-0',
               !finished
-                ? 'rounded-circle border-warning border bg-transparent'
+                ? 'rounded-full border border-amber-500 bg-transparent'
                 : accepted
-                  ? 'rounded-circle bg-success'
-                  : 'bg-danger rounded-[2px]',
+                  ? 'rounded-full bg-emerald-600'
+                  : 'bg-destructive rounded-[2px]',
             )}
           />
           {finished && value.verdict
@@ -338,7 +337,7 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
                 : '正在判题'
               : '等待判题'}
         </p>
-        <div className="text-fg-meta ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
+        <div className="text-muted-foreground ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
           <span className="wrap-anywhere">{language}</span>
           <span>
             提交于{' '}
@@ -348,7 +347,7 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
           </span>
         </div>
       </div>
-      <div className="text-fg-meta flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
+      <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
         <span title={value.id}>#{value.id.slice(-8)}</span>
         {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
           <span>
@@ -359,7 +358,7 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
         {value.memoryBytes !== undefined ? <span>内存 {value.memoryBytes / 1024} KiB</span> : null}
       </div>
       {value.message && (value.verdict === 'CE' || value.verdict === 'SE') ? (
-        <pre className="border-border bg-surface-subtle rounded-item max-h-40 overflow-auto border p-3 font-mono text-xs break-words whitespace-pre-wrap">
+        <pre className="border-border bg-muted max-h-40 overflow-auto rounded-md border p-3 font-mono text-xs break-words whitespace-pre-wrap">
           {value.message}
         </pre>
       ) : null}

@@ -40,18 +40,17 @@ export function ProblemCatalogSwitcher({
         title="切换这页题目"
         render={
           <Button
-            size="sm"
             variant="ghost"
-            className="font-heading min-w-0 shrink justify-start gap-1 px-1.5"
+            className="min-w-0 shrink justify-start gap-1 px-1.5 font-semibold"
           />
         }
       >
         <span className="min-w-0 truncate">{title}</span>
-        <ChevronDown className="text-fg-meta" aria-hidden="true" />
+        <ChevronDown className="text-muted-foreground" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="max-h-[min(22rem,58dvh)] w-80 max-w-[calc(100vw-1.5rem)]"
+        className="max-h-[min(22rem,58dvh)] w-80 w-auto max-w-(--available-width) max-w-[calc(100vw-1.5rem)] min-w-44"
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel>这页题目</DropdownMenuLabel>
@@ -71,7 +70,7 @@ export function ProblemCatalogSwitcher({
               item.slug === slug ? (
                 <DropdownMenuItem key={item.problemId} aria-current="page" disabled>
                   <span className="line-clamp-2 min-w-0 grow wrap-anywhere">{item.title}</span>
-                  <span className="text-fg-meta flex shrink-0 items-center gap-1 text-xs">
+                  <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-xs">
                     当前
                     <Check aria-hidden="true" />
                   </span>

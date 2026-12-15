@@ -17,4 +17,19 @@ export const adminProblemSearchSchema = z.object({
     .default(defaultAdminProblemSearch.status),
 });
 
+export function adminProblemRowAnchor(id: string) {
+  return `admin-problem-${id}`;
+}
+
+export function adminProblemListLink(detail?: {
+  search: { list?: AdminProblemSearch | undefined };
+  params: { problemId: string };
+}) {
+  return {
+    to: '/admin/problems' as const,
+    search: detail?.search.list ?? defaultAdminProblemSearch,
+    hash: detail ? adminProblemRowAnchor(detail.params.problemId) : '',
+  };
+}
+
 export type AdminProblemSearch = z.output<typeof adminProblemSearchSchema>;

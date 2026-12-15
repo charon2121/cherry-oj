@@ -54,7 +54,7 @@ test('an administrator opens a language from the list, edits its prefix and conf
 
   await page.goto('/admin');
   await page
-    .getByRole('navigation', { name: '管理侧栏导航' })
+    .getByRole('navigation', { name: '管理主导航' })
     .getByRole('link', { name: '语言' })
     .click();
   await expect(page).toHaveURL(/\/admin\/languages$/);
@@ -78,9 +78,13 @@ test('an administrator opens a language from the list, edits its prefix and conf
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type('using ll = long long;');
   await expect(page.getByRole('status').filter({ hasText: '未保存' })).toHaveText('未保存');
+  await page.getByRole('button', { name: '对照已保存版本' }).click();
+  const savedVersion = page.getByRole('textbox', { name: '已保存版本', exact: true });
+  await expect(savedVersion).toHaveAttribute('aria-readonly', 'true');
+  await expect(savedVersion.locator('.cm-line')).toHaveText(prefix.split('\n'));
+  await expect(savedVersion).toHaveCSS('line-height', '24px');
+  await expect(page.getByRole('textbox', { name: 'C++ 前缀代码' })).toContainText('using ll');
   await page.keyboard.press('ControlOrMeta+s');
-
-  // 保存前确认：影响写在确认框里，页面上不常驻说明。
   const dialog = page.getByRole('dialog', { name: '保存 C++ 前缀代码' });
   await expect(dialog).toContainText('已标定的题目会在公开检查里提示重新标定');
   expect(saved).toBeUndefined();
@@ -96,6 +100,35 @@ test('an administrator opens a language from the list, edits its prefix and conf
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: '未保存' })).toHaveCount(0);
   await expect(save).toBeDisabled();
+});
+
+test('a refreshed language version preserves the current edit and blocks stale saves', async ({
+  page,
+}) => {
+  await mockAdmin(page);
+  let current = { id: 'cpp', displayName: 'C++', solutionPrefix: prefix, updatedAt: timestamp };
+  await page.route('**/api/admin/languages', (route) => success(route, { items: [current] }));
+  await page.clock.install();
+  await page.goto('/admin/languages/cpp');
+  const editor = page.getByRole('textbox', { name: 'C++ 前缀代码' });
+  await editor.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('using ll = long long;');
+  await page.getByRole('button', { name: '对照已保存版本' }).click();
+  current = {
+    ...current,
+    solutionPrefix: '#include <map>\n',
+    updatedAt: '2026-10-18T02:00:00.000001',
+  };
+  await page.clock.fastForward(35_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  const savedVersion = page.getByRole('textbox', { name: '已保存版本', exact: true });
+  await expect(savedVersion).toHaveAttribute('aria-readonly', 'true');
+  await expect(savedVersion.locator('.cm-line')).toHaveText(current.solutionPrefix.split('\n'));
+  await expect(savedVersion).toHaveCSS('line-height', '24px');
+  await expect(editor).toContainText('using ll');
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('当前输入仍保留');
 });
 
 test('leaving with an unsaved prefix asks first, and a stale window is told to reload', async ({
@@ -130,7 +163,7 @@ test('leaving with an unsaved prefix asks first, and a stale window is told to r
   await page.keyboard.type('#include <ranges>');
 
   await page
-    .getByRole('navigation', { name: '管理侧栏导航' })
+    .getByRole('navigation', { name: '管理主导航' })
     .getByRole('link', { name: '题目' })
     .click();
   const leave = page.getByRole('dialog', { name: '离开前确认未保存内容' });

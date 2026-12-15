@@ -18,11 +18,11 @@ import { ProblemStatement, type StatementContent } from './problem-statement';
 export function ProblemStatementPreview({
   problem,
   draft,
-  variant = 'secondary',
+  variant = 'outline',
 }: {
   problem: AdminProblem;
   draft: StatementContent | undefined;
-  variant?: 'secondary' | 'ghost';
+  variant?: 'outline' | 'ghost';
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -34,16 +34,15 @@ export function ProblemStatementPreview({
         if (open) setSaved(false);
       }}
     >
-      <DialogTrigger render={<Button size="sm" variant={variant} className="w-fit" />}>
+      <DialogTrigger render={<Button variant={variant} className="w-fit" />}>
         <Eye aria-hidden="true" />
         {draft ? '预览本次修改' : '预览题面'}
       </DialogTrigger>
       <DialogContent
-        size="lg"
         initialFocus={heading}
-        className="flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:p-0"
+        className="flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl sm:p-0"
       >
-        <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-4 pr-14 sm:px-7 sm:pr-14">
+        <DialogHeader className="border-border shrink-0 border-b px-4 py-4 pr-14 sm:px-7 sm:pr-14">
           <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
             学生视角预览
           </DialogTitle>
@@ -54,10 +53,17 @@ export function ProblemStatementPreview({
             <Tabs
               value={saved ? 'saved' : 'draft'}
               onValueChange={(value) => setSaved(value === 'saved')}
+              className="min-w-0"
             >
-              <TabsList aria-label="预览内容">
-                <TabsTrigger value="draft">当前编辑</TabsTrigger>
-                <TabsTrigger value="saved">
+              <TabsList
+                aria-label="预览内容"
+                variant="line"
+                className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
+              >
+                <TabsTrigger value="draft" className="min-h-9 flex-none px-3">
+                  当前编辑
+                </TabsTrigger>
+                <TabsTrigger value="saved" className="min-h-9 flex-none px-3">
                   {problem.visibility === 'PUBLIC' ? '线上已保存' : '最近保存'}
                 </TabsTrigger>
               </TabsList>

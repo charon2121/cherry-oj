@@ -29,7 +29,7 @@
 | 写 Java（`apps/server`）                   | [`coding-standards/languages/java.md`](./docs/coding-standards/languages/java.md) + [`coding-standards/frameworks/spring.md`](./docs/coding-standards/frameworks/spring.md) + [`apps/server/TOOLCHAIN.md`](./apps/server/TOOLCHAIN.md) |
 | 写 TypeScript                              | [`coding-standards/languages/typescript.md`](./docs/coding-standards/languages/typescript.md) + [`apps/web/TOOLCHAIN.md`](./apps/web/TOOLCHAIN.md) |
 | 写 Python（`scripts/`、`deploy/`）         | [`coding-standards/languages/python.md`](./docs/coding-standards/languages/python.md)                                               |
-| 动任何 Web UI、组件、样式或主题            | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md) 和 [Web UI 开发速查](./docs/design-system/PROMPT.md)。先按页面职责选定标准模板与语义原语，交付前核对自检八问。规则全文见 [设计系统](./docs/design-system.md)，设计值只在 `apps/web/design-system/` 手写一次 |
+| 动任何 Web UI、组件、样式或主题 | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md) 和 [Web UI 开发约定](./docs/design-system.md)。直接组合 shadcn/ui 组件，交付前核对自检八问。 |
 | 写任何代码前                               | [`coding-standards/general.md`](./docs/coding-standards/general.md)：通用编码指令与优先级规则                              |
 | 本项目自己踩出来的跨语言约定               | [`coding-standards/project-conventions.md`](./docs/coding-standards/project-conventions.md)：命名、单位与契约、零值陷阱、错误边界、资源、依赖方向、待办锚点、测试 |
 | 提交、hooks、CI 细节                       | [`docs/git-workflow.md`](./docs/git-workflow.md)                                                  |

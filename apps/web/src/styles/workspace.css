@@ -1,0 +1,207 @@
+@reference './globals.css';
+
+@layer components {
+  .console {
+    @apply bg-background text-foreground grid h-dvh min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
+  }
+  .console-rail {
+    @apply flex min-h-14 min-w-0 items-center gap-1.5 border-b px-3;
+  }
+  .console-tools {
+    @apply flex min-w-0 items-center gap-1;
+  }
+  .console-label {
+    @apply text-secondary-foreground px-3 pb-1.5 text-xs;
+  }
+  .console-link {
+    @apply text-secondary-foreground hover:bg-muted hover:text-foreground focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-foreground relative flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold;
+  }
+  .console-link[aria-current='page']::before {
+    content: '';
+    @apply bg-foreground absolute left-0 h-4 w-0.5 rounded-full;
+  }
+  .console-quick {
+    @apply ml-auto;
+  }
+  .studio-bar {
+    @apply bg-background sticky top-0 z-20 flex min-h-14 items-center justify-between gap-2 border-b px-3 sm:px-6;
+  }
+  .studio-bar a {
+    @apply hover:text-foreground;
+  }
+  @media (min-width: 48rem) {
+    .console {
+      @apply grid-cols-[13rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)];
+    }
+    .console-rail {
+      @apply bg-muted min-h-0 flex-col items-stretch gap-6 border-r border-b-0 p-3;
+    }
+    .console-brand {
+      @apply mx-2 mt-1;
+    }
+    .console-brand img {
+      @apply size-6;
+    }
+    .console-rail .console-quick {
+      @apply bg-background border-border text-muted-foreground ml-0 min-h-9 justify-start px-2.5;
+    }
+    .console-rail .console-quick > span {
+      @apply inline!;
+    }
+    .console-rail .console-quick kbd {
+      @apply ml-auto inline;
+    }
+    .console-rail .console-tools {
+      @apply mt-auto justify-between border-t pt-3;
+    }
+    .console-rail .console-tools button {
+      @apply max-w-full;
+    }
+    .console-rail .console-tools button > span {
+      @apply min-w-0;
+    }
+    .console-link {
+      @apply min-h-9;
+    }
+    .console[data-writing] {
+      @apply grid-cols-[4.5rem_minmax(0,1fr)];
+    }
+    .console[data-writing] .console-rail {
+      @apply items-center gap-3 p-2;
+    }
+    .console[data-writing] .console-brand span span,
+    .console[data-writing] .console-quick > span,
+    .console[data-writing] .console-quick kbd,
+    .console[data-writing] .console-tools button > span,
+    .console[data-writing] .console-tools button > svg:last-child:not(:only-child),
+    .console[data-writing] .console-label {
+      @apply hidden!;
+    }
+    .console[data-writing] .console-rail .console-quick {
+      @apply w-9 justify-center! px-0!;
+    }
+    .console[data-writing] .console-tools button {
+      @apply size-9 justify-center! px-0!;
+    }
+    .console[data-writing] .console-link {
+      @apply flex-col gap-1 py-2 text-xs;
+    }
+    .console[data-writing] .console-tools {
+      @apply flex-col;
+    }
+    .console[data-writing] .console-rail nav {
+      @apply gap-3;
+    }
+  }
+  .list-toolbar {
+    @apply flex min-w-0 flex-wrap items-center justify-between gap-3 border-b pb-4;
+  }
+  .list-toolbar h2 {
+    @apply font-semibold;
+  }
+  .list-toolbar > div:has(> input) {
+    @apply w-full sm:w-72;
+  }
+  .list-search {
+    @apply flex w-full min-w-0 items-center gap-2 sm:w-80;
+  }
+  .list-search > div {
+    @apply flex-1;
+  }
+  .activity-list li {
+    @apply flex min-w-0 items-center justify-between gap-3 border-b py-4;
+  }
+  .activity-item {
+    @apply flex min-w-0 items-start gap-3 wrap-anywhere;
+  }
+  .activity-item > svg {
+    @apply text-muted-foreground mt-1 size-4 shrink-0;
+  }
+  .activity-item strong {
+    @apply text-sm font-semibold;
+  }
+  .activity-item small {
+    @apply text-muted-foreground mt-1 block text-xs;
+  }
+  .activity-item time {
+    @apply ml-2 whitespace-nowrap;
+  }
+  a.activity-item:hover strong {
+    @apply text-primary;
+  }
+  .node-summary {
+    @apply py-4 text-sm;
+  }
+  .node-summary ul {
+    @apply mt-3 flex flex-wrap gap-2;
+  }
+  .node-summary li {
+    @apply rounded-full border px-2 py-1 font-mono text-xs wrap-anywhere;
+  }
+  .service-line {
+    @apply bg-muted mt-10 rounded-xl p-5;
+  }
+  .service-line .activity-list {
+    @apply grid grid-cols-1 gap-x-6 lg:grid-cols-2;
+  }
+  .language-list {
+    @apply grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4 pt-5;
+  }
+  .language-list a {
+    @apply text-muted-foreground hover:text-foreground/75 hover:bg-muted hover:border-border grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border p-5 text-xs;
+  }
+  .language-list a > svg {
+    @apply text-secondary-foreground size-5;
+  }
+  .language-list strong {
+    @apply text-foreground block text-base font-semibold wrap-anywhere;
+  }
+  .language-list code {
+    @apply block font-mono wrap-anywhere;
+  }
+  .language-list time {
+    @apply col-span-3 border-t pt-3;
+  }
+  .language-list a > span:last-child {
+    @apply text-foreground col-span-3 flex items-center gap-1;
+  }
+  .language-list a > span:last-child svg {
+    @apply size-3.5;
+  }
+  .language-settings {
+    @apply grid grid-cols-[minmax(0,1fr)] gap-6;
+  }
+  .language-picker {
+    @apply flex gap-4 overflow-auto border-b;
+  }
+  .language-picker a {
+    @apply text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-2 border-b-2 border-transparent px-2 pb-3 text-sm focus-visible:outline-offset-[-2px];
+  }
+  .language-picker a[aria-current] {
+    @apply border-foreground text-foreground font-semibold;
+  }
+  .language-picker code {
+    @apply text-muted-foreground hidden font-mono text-xs sm:inline;
+  }
+  .prefix-editor {
+    @apply grid grid-cols-[minmax(0,1fr)] gap-4;
+  }
+  .code-comparison {
+    @apply grid grid-cols-[minmax(0,1fr)] gap-4;
+  }
+  .code-comparison[data-compare='true'] {
+    @apply lg:grid-cols-2;
+  }
+  .code-comparison h3 {
+    @apply text-muted-foreground mb-2 text-sm;
+  }
+  @media (max-width: 30rem) {
+    .activity-item time {
+      @apply ml-0 block;
+    }
+    .activity-item > svg,
+    .activity-list li > a:last-child svg {
+      @apply hidden;
+    }
+  }
+}

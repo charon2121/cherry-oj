@@ -355,11 +355,12 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await expect(calibration).toBeVisible();
   await expect(expandReference).toBeFocused();
   await expect(referenceEditor).toHaveText(c.starterCode);
+  state.ready = ['c'];
   await page.getByRole('button', { name: '运行参考程序标定', exact: true }).click();
   await expect.poll(() => state.calibration).toMatchObject({ languageId: 'c', kind: 'OVERRIDE' });
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
-  state.ready = ['c'];
-  await page.goto(`/admin/problems/${problemId}?panel=publish`);
+  await calibration.getByRole('button', { name: '检查与公开' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('panel') === 'publish');
   await expect(
     page.getByRole('list', { name: '各语言检查' }).getByText('C · 可作答', { exact: true }),
   ).toBeVisible();
@@ -690,14 +691,7 @@ test('PyPy has Python syntax, independent drafts and selected-language run and s
   await expect(keyword).toBeVisible();
   await page.screenshot({ path: '/tmp/cherry-pypy-student-dark.png' });
   await page.getByRole('button', { name: /^切换到/ }).click();
-  const expectedKeywordColor = await page.evaluate(() => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--ds-brand-foreground)';
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
+  const expectedKeywordColor = await editorKeywordColor(page);
   await expect(keyword).toHaveCSS('color', expectedKeywordColor);
   await page.screenshot({ path: '/tmp/cherry-pypy-student-light.png' });
   await page.setViewportSize({ width: 320, height: 720 });
@@ -788,14 +782,7 @@ test('Java syntax, drafts, file names and selected-language requests survive lay
   await expect.poll(() => state.submissions[0]).toMatchObject({ languageId: 'java', source });
   await page.screenshot({ path: '/tmp/cherry-java-student-dark.png' });
   await page.getByRole('button', { name: /^切换到/ }).click();
-  const expectedKeywordColor = await page.evaluate(() => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--ds-brand-foreground)';
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
+  const expectedKeywordColor = await editorKeywordColor(page);
   await expect(keyword).toHaveCSS('color', expectedKeywordColor);
   await page.screenshot({ path: '/tmp/cherry-java-student-light.png' });
   await page.setViewportSize({ width: 640, height: 450 });
@@ -858,3 +845,19 @@ test('Java uses the official grammar and four-space indentation on touch screens
     await context.close();
   }
 });
+
+// Chromium serializes CSS as OKLCH, whereas Monaco renders sRGB hex values.
+async function editorKeywordColor(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'light-dark(var(--color-violet-700),var(--color-violet-400))';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) throw new Error('No color conversion context');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    return 'rgb(' + Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(', ') + ')';
+  });
+}

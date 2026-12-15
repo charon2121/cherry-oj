@@ -1,7 +1,7 @@
 import { Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 
-import { IconButton } from '@/components/ui/icon-button';
+import { Button } from '@/components/ui/button';
 import {
   getThemeDefinition,
   type ThemeId,
@@ -50,15 +50,17 @@ function ThemeSwitcherView({ className, setTheme, themeId }: ThemeSwitcherViewPr
 
   return (
     <>
-      <IconButton
+      <Button
         className={className}
-        label={label}
-        size="sm"
         disabled={nextTheme === null}
         onClick={switchTheme}
+        aria-label={label}
+        title={label}
+        variant="ghost"
+        size="icon"
       >
         <TargetIcon aria-hidden="true" />
-      </IconButton>
+      </Button>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </span>

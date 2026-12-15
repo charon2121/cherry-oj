@@ -1,9 +1,9 @@
 import { ArrowLeft, CheckCircle2, ChevronRight, RotateCcw, XCircle } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { RequestState } from '@/components/request-state';
 import { Button } from '@/components/ui/button';
-import { CodeBlockEditor } from '@/components/ui/code-block-editor';
 import {
   Dialog,
   DialogClose,
@@ -14,7 +14,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Text } from '@/components/ui/typography';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -31,8 +30,7 @@ import {
   type PublishDraftIssues,
   type WorkbenchPublishCheck,
 } from '../lib/publish-check-status';
-
-// 工作台中独立于题面撰写的运维动作（替换测试数据、标定、检查与公开）通过对话框承载，保持正文卡片专注编辑。
+import { ProblemStage } from './problem-stage';
 
 export function formatBytes(value: number | null): string {
   if (value === null) return '大小未知';
@@ -43,9 +41,9 @@ export function formatBytes(value: number | null): string {
 
 function BlockedReason({ children }: { children: ReactNode }) {
   return (
-    <Text size="sm" tone="meta" role="status">
+    <p role="status" className="text-muted-foreground min-w-0 text-sm">
       {children}
-    </Text>
+    </p>
   );
 }
 
@@ -66,8 +64,8 @@ function LimitInput({
 }) {
   return (
     <label className="grid min-w-0 gap-1.5">
-      <span className="text-fg-2 text-sm">
-        {label} <span className="text-fg-meta">({unit})</span>
+      <span className="text-secondary-foreground text-sm">
+        {label} <span className="text-muted-foreground">({unit})</span>
       </span>
       <Input
         inputMode="decimal"
@@ -81,7 +79,7 @@ function LimitInput({
 }
 
 // 按需读取并立即提取当前语言的标程。切换题目、语言、输入源码或关闭时取消读取。
-function LoadReference({
+export function LoadReference({
   problem,
   languageId,
   onLoad,
@@ -91,6 +89,10 @@ function LoadReference({
   onLoad: (source: string) => void;
 }) {
   const request = useRef<AbortController | null>(null);
+  const handleSource = useRef(onLoad);
+  useEffect(() => {
+    handleSource.current = onLoad;
+  }, [onLoad]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => () => request.current?.abort(), []);
@@ -106,7 +108,7 @@ function LoadReference({
         (item) => item.languageId === languageId,
       )?.referenceSource;
       if (material.rowVersion !== problem.rowVersion) setError('题目已更新，请刷新后再载入。');
-      else if (source?.trim()) onLoad(source);
+      else if (source?.trim()) handleSource.current(source);
       else setError('出题材料中没有这门语言的标程，可直接填写。');
     } catch (error) {
       if (!controller.signal.aborted) setError(apiErrorMessage(error, '标程读取失败，请重试。'));
@@ -116,11 +118,11 @@ function LoadReference({
   }
   return (
     <>
-      <Button variant="secondary" size="sm" loading={loading} onClick={() => void load()}>
+      <Button variant="outline" loading={loading} onClick={() => void load()}>
         载入已保存标程
       </Button>
       {error && (
-        <span className="text-danger text-xs" role="alert">
+        <span className="text-destructive text-xs" role="alert">
           {error}
         </span>
       )}
@@ -130,6 +132,8 @@ function LoadReference({
 
 export function CalibrationDialog({
   problem,
+  answerSource,
+  planSource,
   open,
   onOpenChange,
   limits,
@@ -147,6 +151,7 @@ export function CalibrationDialog({
   hasTestData,
   onOpenTestData,
   onReturnToCheck,
+  onReview,
   running,
   resultMessage,
   errorMessage,
@@ -164,6 +169,8 @@ export function CalibrationDialog({
   languageId: string;
   languageName: string;
   referenceSource: string;
+  answerSource: string | undefined;
+  planSource: string | undefined;
   hasReferenceSource: boolean;
   onReferenceSourceChange: (value: string) => void;
   editable: boolean;
@@ -171,6 +178,7 @@ export function CalibrationDialog({
   hasTestData: boolean;
   onOpenTestData: () => void;
   onReturnToCheck?: (() => void) | undefined;
+  onReview: () => void;
   running: boolean;
   resultMessage: string | undefined;
   errorMessage: string | undefined;
@@ -181,22 +189,16 @@ export function CalibrationDialog({
   const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        size={showForm ? 'lg' : 'md'}
-        className={cn(
-          'flex min-w-0 flex-col gap-0 overflow-hidden p-0 sm:p-0',
-          showForm && 'max-w-5xl',
-        )}
-      >
-        <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-3 pr-14 sm:px-6 sm:pr-14">
+      <ProblemStage stage="calibration" title={problem.title}>
+        <DialogHeader className="border-border shrink-0 border-b px-4 py-3 pr-14 sm:px-6 sm:pr-14">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
             <DialogTitle>标定</DialogTitle>
-            <span className="text-fg-muted min-w-0 truncate text-sm">
-              {problem.title} · {languageName}
+            <span className="text-muted-foreground min-w-0 truncate text-sm">
+              {languageName} · 用标准程序测定运行限制
             </span>
           </div>
           {onReturnToCheck ? (
-            <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onReturnToCheck}>
+            <Button variant="ghost" className="-ml-2 w-fit" onClick={onReturnToCheck}>
               <ArrowLeft aria-hidden="true" />
               返回公开检查
             </Button>
@@ -206,8 +208,8 @@ export function CalibrationDialog({
           {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
           {!hasTestData ? (
             <div className="grid justify-items-start gap-2">
-              <Text size="sm">先准备测试数据。</Text>
-              <Button variant={showForm ? 'secondary' : 'primary'} onClick={onOpenTestData}>
+              <p className="min-w-0 text-sm">先准备测试数据。</p>
+              <Button variant={showForm ? 'outline' : 'default'} onClick={onOpenTestData} size="lg">
                 去准备测试数据
               </Button>
             </div>
@@ -218,10 +220,31 @@ export function CalibrationDialog({
               <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 <section aria-label="标定用正确解法" className="grid min-w-0 gap-2">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <h3 className="text-foreground font-heading text-sm">标定用正确解法</h3>
-                    <span className="text-fg-meta text-xs">
+                    <h3 className="text-foreground text-sm font-semibold">标定用正确解法</h3>
+                    <span className="text-muted-foreground text-xs">
                       {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
                     </span>
+                    {open && editable && !running && !referenceSource && answerSource?.trim() && (
+                      <Button
+                        variant="outline"
+                        onClick={() => onReferenceSourceChange(answerSource)}
+                      >
+                        使用生成答案的标程
+                      </Button>
+                    )}
+                    {open &&
+                      editable &&
+                      !running &&
+                      !referenceSource &&
+                      planSource?.trim() &&
+                      planSource !== answerSource && (
+                        <Button
+                          variant="outline"
+                          onClick={() => onReferenceSourceChange(planSource)}
+                        >
+                          使用本次计划标程
+                        </Button>
+                      )}
                     {open && editable && !running && !referenceSource && (
                       <LoadReference
                         key={languageId + ':' + problem.rowVersion}
@@ -244,23 +267,21 @@ export function CalibrationDialog({
                 </section>
                 <section
                   aria-label="运行限制"
-                  className="border-border-soft grid min-w-0 gap-2 border-t pt-3"
+                  className="border-border grid min-w-0 gap-2 border-t pt-3"
                 >
-                  <h3 className="text-foreground font-heading text-sm">运行限制</h3>
+                  <h3 className="text-foreground text-sm font-semibold">运行限制</h3>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Text size="sm" role="status">
+                    <p role="status" className="min-w-0 text-sm">
                       {limitsContext.current}
-                    </Text>
+                    </p>
                     {limitsContext.retry ? (
-                      <Button type="button" size="sm" variant="ghost" onClick={limitsContext.retry}>
+                      <Button type="button" variant="ghost" onClick={limitsContext.retry}>
                         重试读取当前限制
                       </Button>
                     ) : null}
                   </div>
                   {!limitsContext.loading ? (
-                    <Text size="sm" tone="meta">
-                      {limitsContext.origin}
-                    </Text>
+                    <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.origin}</p>
                   ) : null}
                   <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
                     <LimitInput
@@ -287,43 +308,52 @@ export function CalibrationDialog({
                     />
                   </div>
                   {hasTestData && editable ? (
-                    <Text size="sm" tone="muted">
-                      {limitsContext.impact}
-                    </Text>
+                    <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.impact}</p>
                   ) : null}
                 </section>
               </div>
             </>
           ) : null}
         </div>
-        <div className="border-border-soft grid max-h-[40dvh] shrink-0 gap-2 overflow-y-auto border-t px-4 py-3 empty:hidden sm:px-6">
+        <div className="border-border grid max-h-[40dvh] shrink-0 gap-2 overflow-y-auto border-t px-4 py-3 empty:hidden sm:px-6">
           {resultMessage ? (
-            <Text size="sm" role="status">
+            <p role="status" className="min-w-0 text-sm">
               {resultMessage}
-            </Text>
+            </p>
           ) : null}
           {errorMessage ? (
-            <Text className="text-danger" size="sm" role="alert">
+            <p role="alert" className="text-destructive min-w-0 text-sm">
               {errorMessage}
-            </Text>
+            </p>
           ) : null}
           {showForm ? (
             <DialogFooter className="items-center justify-between pt-0 sm:justify-between">
-              <Text size="xs" tone="meta">
+              <p className="text-muted-foreground min-w-0 text-xs">
                 {languageName} · {problem.testData?.testcaseCount ?? 0} 组测试数据 ·
                 标定源码仅供本次运行，不写入出题材料
-              </Text>
-              <Button
-                loading={running}
-                disabled={blockedReason !== undefined || !canEditLimits || !referenceSource.trim()}
-                onClick={onRun}
-              >
-                运行{referenceLabel}标定
-              </Button>
+              </p>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {!running && resultMessage && (
+                  <Button variant="default" onClick={onReturnToCheck ?? onReview} size="lg">
+                    检查与公开
+                  </Button>
+                )}
+                <Button
+                  variant={resultMessage ? 'outline' : 'default'}
+                  loading={running}
+                  disabled={
+                    blockedReason !== undefined || !canEditLimits || !referenceSource.trim()
+                  }
+                  onClick={onRun}
+                  size="lg"
+                >
+                  运行{referenceLabel}标定
+                </Button>
+              </div>
             </DialogFooter>
           ) : null}
         </div>
-      </DialogContent>
+      </ProblemStage>
     </Dialog>
   );
 }
@@ -378,9 +408,11 @@ function PublishCheckGroup({
   if (checks.length === 0) return null;
 
   return (
-    <section className="border-border-soft rounded-item grid min-w-0 overflow-hidden border">
-      <h3 className="bg-surface-subtle text-fg-2 font-heading px-3 py-2 text-sm">{title}</h3>
-      <ul className="divide-border-soft grid min-w-0 divide-y px-3">
+    <section className="border-border grid min-w-0 overflow-hidden rounded-md border">
+      <h3 className="bg-muted text-secondary-foreground px-3 py-2 text-sm font-semibold">
+        {title}
+      </h3>
+      <ul className="divide-border grid min-w-0 divide-y px-3">
         {checks.map((item) => {
           const details = detailedPublishActions(item, draftIssues);
           const action =
@@ -391,16 +423,24 @@ function PublishCheckGroup({
             <li key={item.code} className="grid min-w-0 py-1.5">
               <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 text-sm">
                 {item.passed ? (
-                  <CheckCircle2 className="text-success size-4 shrink-0" aria-hidden="true" />
+                  <CheckCircle2
+                    className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <XCircle className="text-danger size-4 shrink-0" aria-hidden="true" />
+                  <XCircle className="text-destructive size-4 shrink-0" aria-hidden="true" />
                 )}
-                <span className={cn('min-w-0 flex-1', item.passed ? 'text-fg-meta' : 'text-fg-2')}>
+                <span
+                  className={cn(
+                    'min-w-0 flex-1',
+                    item.passed ? 'text-muted-foreground' : 'text-secondary-foreground',
+                  )}
+                >
                   <span className="sr-only">{item.passed ? '已通过。' : '未通过。'}</span>
                   {item.message}
                 </span>
                 {action ? (
-                  <Button size="sm" variant="ghost" onClick={() => onResolve(item.code)}>
+                  <Button variant="ghost" onClick={() => onResolve(item.code)}>
                     {action}
                     <ChevronRight aria-hidden="true" />
                   </Button>
@@ -410,11 +450,7 @@ function PublishCheckGroup({
                 <ul className="grid justify-items-start gap-0.5 pl-4">
                   {details.map(({ label, target }) => (
                     <li key={target}>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onResolve(item.code, target)}
-                      >
+                      <Button variant="ghost" onClick={() => onResolve(item.code, target)}>
                         {label}
                         <ChevronRight aria-hidden="true" />
                       </Button>
@@ -529,15 +565,15 @@ export function PublishDialog({
         if (!isOpen) onCloseComplete();
       }}
     >
-      <DialogContent size="md" className="flex flex-col gap-0 overflow-hidden p-0 sm:p-0">
-        <DialogHeader className="border-border-soft shrink-0 border-b px-4 py-4 pr-14 sm:px-6 sm:pr-14">
+      <ProblemStage stage="review" title={problem.title}>
+        <DialogHeader className="border-border shrink-0 border-b px-4 py-4 pr-14 sm:px-6 sm:pr-14">
           <DialogTitle>{isPublic ? '公开设置' : '检查与公开'}</DialogTitle>
-          <div className="text-fg-2 min-w-0 text-sm">
+          <div className="text-secondary-foreground min-w-0 text-sm">
             <p className="line-clamp-2 wrap-anywhere" title={problem.title}>
               {problem.title}
             </p>
-            <p className="text-fg-meta font-mono text-xs wrap-anywhere">{problem.slug}</p>
-            <p className="text-fg-muted mt-1 text-xs wrap-anywhere">
+            <p className="text-muted-foreground font-mono text-xs wrap-anywhere">{problem.slug}</p>
+            <p className="text-muted-foreground mt-1 text-xs wrap-anywhere">
               {problem.testData?.testcaseCount ?? 0} 组测试数据
               {readyNames.length > 0 && ` · 可作答语言 ${readyNames.join('、')}`}
             </p>
@@ -551,14 +587,14 @@ export function PublishDialog({
 
         <div className="grid min-h-0 min-w-0 gap-4 overflow-y-auto px-4 py-4 sm:px-6">
           {checkPending ? (
-            <AsyncState
+            <RequestState
               variant="loading"
               size="inline"
               title="正在运行公开检查…"
               progressLabel="正在运行公开检查…"
             >
               {null}
-            </AsyncState>
+            </RequestState>
           ) : null}
           <PublishCheckGroup
             title="待处理"
@@ -569,24 +605,23 @@ export function PublishDialog({
           {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
             <section
               aria-label="待检查"
-              className="bg-surface-subtle rounded-item grid min-w-0 gap-1 px-3 py-2.5"
+              className="bg-muted grid min-w-0 gap-1 rounded-md px-3 py-2.5"
             >
-              <h3 className="text-fg-2 font-heading text-xs">待检查</h3>
+              <h3 className="text-secondary-foreground text-xs font-semibold">待检查</h3>
               {waitingLanguages.length > 0 ? (
-                <ul aria-label="待检查语言" className="text-fg-2 grid gap-1 text-sm">
+                <ul
+                  aria-label="待检查语言"
+                  className="text-secondary-foreground grid gap-1 text-sm"
+                >
                   {waitingLanguages.map(({ id, label }) => (
                     <li key={id}>{label}</li>
                   ))}
                 </ul>
               ) : null}
               {waitingLabels.length > 0 ? (
-                <Text size="sm" tone="muted">
-                  {waitingLabels.join('、')}
-                </Text>
+                <p className="text-muted-foreground min-w-0 text-sm">{waitingLabels.join('、')}</p>
               ) : null}
-              <Text size="xs" tone="meta">
-                测试数据就绪后继续检查。
-              </Text>
+              <p className="text-muted-foreground min-w-0 text-xs">测试数据就绪后继续检查。</p>
             </section>
           ) : null}
           <PublishCheckGroup
@@ -598,15 +633,15 @@ export function PublishDialog({
           {checkedLanguages.length > 0 ? (
             <ul aria-label="各语言检查" className="grid gap-1">
               {checkedLanguages.map(({ id, label, failures }) => (
-                <li key={id} className="text-fg-2 text-xs">
+                <li key={id} className="text-secondary-foreground text-xs">
                   {failures.length === 0 ? (
                     <span className="block px-2.5 py-1.5">{label}</span>
                   ) : (
                     <details>
-                      <summary className="hover:bg-surface-hover focus-visible:outline-ring rounded-field min-h-8 cursor-pointer px-2.5 py-2 focus-visible:outline-1">
+                      <summary className="hover:bg-accent focus-visible:outline-ring min-h-8 cursor-pointer rounded-lg px-2.5 py-2 focus-visible:outline-2">
                         {label}
                       </summary>
-                      <ul className="text-fg-meta grid gap-1 px-3 pt-1 pb-2">
+                      <ul className="text-muted-foreground grid gap-1 px-3 pt-1 pb-2">
                         {failures.map((item) => (
                           <li key={item.code}>{item.message}</li>
                         ))}
@@ -618,21 +653,21 @@ export function PublishDialog({
             </ul>
           ) : null}
           {checkError ? (
-            <Text className="text-danger" size="sm" role="alert">
+            <p role="alert" className="text-destructive min-w-0 text-sm">
               {checkError}
-            </Text>
+            </p>
           ) : null}
           {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
           {actionError ? (
-            <Text className="text-danger" size="sm" role="alert">
+            <p role="alert" className="text-destructive min-w-0 text-sm">
               {actionError}
-            </Text>
+            </p>
           ) : null}
         </div>
 
-        <DialogFooter className="border-border-soft shrink-0 border-t px-4 py-3 sm:justify-between sm:px-6">
+        <DialogFooter className="border-border shrink-0 border-t px-4 py-3 sm:justify-between sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" size="sm" loading={checkFetching} onClick={onRecheck}>
+            <Button variant="ghost" loading={checkFetching} onClick={onRecheck}>
               <RotateCcw aria-hidden="true" />
               重新检查
             </Button>
@@ -640,10 +675,11 @@ export function PublishDialog({
           </div>
           {isPublic ? (
             <Button
-              variant="secondary"
+              variant="outline"
               loading={acting}
               disabled={blockedReason !== undefined}
               onClick={onUnpublish}
+              size="lg"
             >
               取消公开
             </Button>
@@ -654,12 +690,13 @@ export function PublishDialog({
                 blockedReason !== undefined || !!checkError || checkFetching || !check?.ready
               }
               onClick={onPublish}
+              size="lg"
             >
               公开题目
             </Button>
           )}
         </DialogFooter>
-      </DialogContent>
+      </ProblemStage>
     </Dialog>
   );
 }
@@ -693,20 +730,22 @@ export function ConfirmationDialog({
         if (!nextOpen) setError(undefined);
       }}
     >
-      <DialogContent size="sm">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {error ? (
-          <Text className="text-danger" size="sm" role="alert">
+          <p role="alert" className="text-destructive min-w-0 text-sm">
             {error}
-          </Text>
+          </p>
         ) : null}
         <DialogFooter>
-          <DialogClose render={<Button variant="secondary" disabled={loading} />}>取消</DialogClose>
+          <DialogClose render={<Button variant="outline" disabled={loading} size="lg" />}>
+            取消
+          </DialogClose>
           <Button
-            variant="danger"
+            variant="destructive"
             disabled={confirmDisabled}
             loading={loading}
             onClick={() => {
@@ -720,6 +759,7 @@ export function ConfirmationDialog({
                 }
               })();
             }}
+            size="lg"
           >
             {confirmLabel}
           </Button>

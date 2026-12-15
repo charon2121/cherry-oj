@@ -140,18 +140,19 @@ test('keeps login title, form and feedback in one responsive column', async ({ p
 
   const heading = page.getByRole('heading', { level: 1, name: '登录 Cherry OJ' });
   await expect(heading).toBeVisible();
-  await expect(page.locator('main img, main h2')).toHaveCount(0);
-  await expect(page.locator('[data-slot="card"]')).toHaveCount(1);
+  await expect(page.locator('main img:not([alt=""]), main h2')).toHaveCount(0);
+  await expect(page.locator('main form')).toHaveCount(1);
   await expect(page.locator('main').getByRole('link')).toHaveCount(0);
   const desktopGeometry = await page.evaluate(() => {
     const title = document.querySelector('h1');
     const form = document.querySelector('form');
-    const card = document.querySelector('[data-slot="card"]');
-    if (title === null || form === null || card === null) {
+
+    if (title === null || form === null) {
       throw new Error('Login page regions are missing.');
     }
     return {
-      cardBorder: getComputedStyle(card).borderTopWidth,
+      titleBottom: title.getBoundingClientRect().bottom,
+      formTop: form.getBoundingClientRect().top,
       formLeft: form.getBoundingClientRect().left,
       formWidth: form.getBoundingClientRect().width,
       pageHeight: document.documentElement.scrollHeight,
@@ -159,9 +160,10 @@ test('keeps login title, form and feedback in one responsive column', async ({ p
       viewportHeight: window.innerHeight,
     };
   });
-  expect(desktopGeometry.titleLeft).toBe(desktopGeometry.formLeft);
+  expect(desktopGeometry.titleBottom).toBeLessThan(desktopGeometry.formTop);
+  expect(Math.abs(desktopGeometry.titleLeft - desktopGeometry.formLeft)).toBeLessThan(1);
   expect(desktopGeometry.formWidth).toBeLessThanOrEqual(512);
-  expect(desktopGeometry.cardBorder).toBe('1px');
+  expect(desktopGeometry.formWidth).toBeGreaterThan(280);
   expect(desktopGeometry.pageHeight).toBeLessThanOrEqual(desktopGeometry.viewportHeight);
 
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -236,11 +238,23 @@ test('renders judge-node status inside the admin shell at both routes', async ({
   await mockSession(page, () => ({ authenticated: true, user: admin }));
   await page.route('**/api/admin/judging/judge-nodes', (route) => apiSuccess(route, { items: [] }));
 
+  await page.route('**/api/admin/problems?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('visibility')).toBe('PRIVATE');
+    expect(params.get('status')).toBe('ACTIVE');
+    return apiSuccess(
+      route,
+      { items: [] },
+      {
+        meta: { pagination: { kind: 'page', page: 1, size: 20, totalElements: 0, totalPages: 0 } },
+      },
+    );
+  });
   for (const path of ['/admin', '/admin/dashborad']) {
     await page.goto(path);
     await expect(page).toHaveURL(path);
     await expect(page.getByRole('link', { name: '总览' })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('navigation', { name: '管理侧栏导航' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: '管理主导航' })).toBeVisible();
     const main = page.locator('#admin-main');
     await expect(main.getByRole('heading', { name: '判题节点' })).toBeVisible();
     await expect(main.getByText('还没有登记的判题节点')).toBeVisible();
@@ -250,50 +264,17 @@ test('renders judge-node status inside the admin shell at both routes', async ({
       .evaluateAll((links) => links.map((link) => getComputedStyle(link).textDecorationLine));
     expect(headerLinkDecorations).not.toContain('underline');
 
-    const adminShellGeometry = await page.evaluate(() => {
-      const main = document.querySelector('#admin-main');
-      const header = document.querySelector('header');
-      const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
-      if (main === null || header === null || sidebar === null) {
-        throw new Error('Admin shell landmarks are missing.');
-      }
-      const contentRegion = main.parentElement;
-      if (contentRegion === null) throw new Error('Admin shell content region is missing.');
-      const shell = contentRegion.parentElement;
-      if (shell === null) throw new Error('Admin shell root is missing.');
-      const contentBounds = contentRegion.getBoundingClientRect();
-      const sidebarBounds = sidebar.getBoundingClientRect();
-      return {
-        contentBottom: contentBounds.bottom,
-        contentRight: contentBounds.right,
-        contentTop: contentBounds.top,
-        headerBorder: getComputedStyle(header).borderBottomWidth,
-        headerHeight: header.getBoundingClientRect().height,
-        sidebarBorder: getComputedStyle(sidebar).borderRightWidth,
-        sidebarLeft: sidebarBounds.left,
-        sidebarWidth: sidebarBounds.width,
-        shellBottom: shell.getBoundingClientRect().bottom,
-        templateRows: getComputedStyle(shell).gridTemplateRows.split(' ').length,
-        viewportHeight: window.innerHeight,
-        viewportWidth: window.innerWidth,
-      };
-    });
-    expect(adminShellGeometry.templateRows).toBe(1);
-    expect(adminShellGeometry.headerHeight).toBe(56);
-    expect(adminShellGeometry.sidebarWidth).toBe(240);
-    expect(adminShellGeometry.headerBorder).toBe('1px');
-    expect(adminShellGeometry.sidebarBorder).toBe('1px');
-    expect(Math.abs(adminShellGeometry.sidebarLeft)).toBeLessThanOrEqual(1);
-    expect(Math.abs(adminShellGeometry.contentTop)).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(adminShellGeometry.contentRight - adminShellGeometry.viewportWidth),
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(adminShellGeometry.contentBottom - adminShellGeometry.viewportHeight),
-    ).toBeLessThanOrEqual(1);
-    expect(
-      Math.abs(adminShellGeometry.shellBottom - adminShellGeometry.viewportHeight),
-    ).toBeLessThanOrEqual(1);
+    await expect(main.getByText('还没有在用的私有题')).toBeVisible();
+    await expect(main.getByRole('button', { name: '新建题目' })).toBeInViewport();
+    await expect(main.getByRole('button', { name: '导入题包' })).toBeInViewport();
+    const header = await page.getByRole('banner').boundingBox();
+    const bounds = await main.boundingBox();
+    if (!header || !bounds) throw new Error('Admin landmarks missing');
+    const rail = (page.viewportSize()?.width ?? 0) >= 768;
+    expect(bounds.y).toBe(rail ? 0 : header.height);
+    expect(bounds.x).toBe(rail ? header.width : 0);
+    expect(bounds.x + bounds.width).toBe(page.viewportSize()?.width);
+    expect(bounds.height + bounds.y).toBe(page.viewportSize()?.height);
   }
 
   await expect(page.locator('header').getByRole('link', { name: /用户端/ })).toHaveCount(0);
@@ -302,7 +283,7 @@ test('renders judge-node status inside the admin shell at both routes', async ({
   await page.keyboard.press('Escape');
 
   expect(new Set(requestedApiPaths)).toEqual(
-    new Set(['/api/auth/session', '/api/admin/judging/judge-nodes']),
+    new Set(['/api/auth/session', '/api/admin/judging/judge-nodes', '/api/admin/problems']),
   );
 });
 
@@ -325,18 +306,13 @@ test('the admin workspace reaches the visible bottom when browser controls retra
         element.contains(document.elementFromPoint(window.innerWidth - 8, window.innerHeight - 1)),
       ),
     ).toBe(true);
-    if (width >= 768) {
-      const sidebar = page.getByRole('complementary', { name: '管理导航' });
-      expect(
-        await sidebar.evaluate((element) =>
-          element.contains(document.elementFromPoint(8, window.innerHeight - 1)),
-        ),
-      ).toBe(true);
-    }
+    expect(
+      await main.evaluate((element) => element.scrollWidth - element.clientWidth),
+    ).toBeLessThanOrEqual(1);
   }
 });
 
-test('keeps the desktop admin sidebar fixed and scrolls only the main content', async ({
+test('keeps the desktop admin navigation fixed and scrolls only the main content', async ({
   page,
 }) => {
   const admin = account({ username: 'root-admin', role: 'ADMIN' });
@@ -363,21 +339,40 @@ test('keeps the desktop admin sidebar fixed and scrolls only the main content', 
   await page.goto('/admin/users?page=1');
   await expect(page.getByRole('button', { name: '新建账号' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'user-00' })).toBeVisible();
-  await expect(page.locator('[data-slot="sidebar"]')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '管理主导航' })).toBeVisible();
+  await page.getByRole('button', { name: '停用账号 user-04' }).click();
+  await page
+    .getByRole('dialog', { name: '停用账号 user-04' })
+    .getByRole('button', { name: '取消' })
+    .click();
+  await page.getByRole('button', { name: '重置 user-04 的密码' }).click();
+  await page
+    .getByRole('dialog', { name: '重置 user-04 的密码' })
+    .getByRole('button', { name: '取消' })
+    .click();
+  await page.getByRole('searchbox', { name: '查找本页用户名' }).fill('user-04');
+  await expect(page.getByRole('row').filter({ hasText: 'user-' })).toHaveCount(1);
+  await page
+    .getByRole('group', { name: '本页账号筛选' })
+    .getByRole('button', { name: '已停用' })
+    .click();
+  await expect(page.getByText('本页没有符合条件的账号')).toBeVisible();
+  await page.getByRole('button', { name: '清除筛选' }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'user-' })).toHaveCount(20);
   const geometry = await page.evaluate(() => {
     const header = document.querySelector('header');
     const main = document.querySelector<HTMLElement>('#admin-main');
     const firstPanel = main?.querySelector('h1')?.parentElement;
-    const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar"]');
+    const navigation = document.querySelector('header nav');
     if (
       header === null ||
       main === null ||
       firstPanel === null ||
       firstPanel === undefined ||
-      sidebar === null
+      navigation === null
     )
       throw new Error('Admin layout regions are missing.');
-    const sidebarTop = sidebar.getBoundingClientRect().top;
+    const navigationTop = navigation.getBoundingClientRect().top;
     main.scrollTop = 240;
     return {
       firstContentInset:
@@ -385,7 +380,7 @@ test('keeps the desktop admin sidebar fixed and scrolls only the main content', 
       mainClientHeight: main.clientHeight,
       mainScrollHeight: main.scrollHeight,
       mainScrollTop: main.scrollTop,
-      sidebarMovement: sidebar.getBoundingClientRect().top - sidebarTop,
+      navigationMovement: navigation.getBoundingClientRect().top - navigationTop,
       windowScrollY: window.scrollY,
     };
   });
@@ -393,7 +388,7 @@ test('keeps the desktop admin sidebar fixed and scrolls only the main content', 
   expect(geometry.firstContentInset).toBe(32);
   expect(geometry.mainScrollHeight).toBeGreaterThan(geometry.mainClientHeight);
   expect(geometry.mainScrollTop).toBeGreaterThan(0);
-  expect(Math.abs(geometry.sidebarMovement)).toBeLessThanOrEqual(1);
+  expect(Math.abs(geometry.navigationMovement)).toBeLessThanOrEqual(1);
   expect(geometry.windowScrollY).toBe(0);
 });
 

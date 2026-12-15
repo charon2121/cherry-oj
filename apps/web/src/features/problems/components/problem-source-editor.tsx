@@ -10,9 +10,10 @@ import {
   useState,
 } from 'react';
 
+import { CopyButton } from '@/components/copy-button';
+import { CodeEditor } from '@/components/editors/code-editor';
+import { TextEditor } from '@/components/editors/text-editor';
 import { Button } from '@/components/ui/button';
-import { CodeEditor } from '@/components/ui/code-editor';
-import { CopyIconButton, SourceCopyButton } from '@/components/ui/copy-button';
 import {
   Dialog,
   DialogContent,
@@ -21,8 +22,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { IconButton } from '@/components/ui/icon-button';
-import { TextEditor } from '@/components/ui/text-editor';
 import { editorSyntax, sourceFileName } from '@/features/languages/language';
 import type { HistoryLoad } from '@/features/submissions/submission-history-panel';
 import { cn } from '@/lib/utils';
@@ -88,11 +87,13 @@ export function PaneHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="border-border-soft bg-surface-subtle flex min-h-12 shrink-0 items-center gap-1 border-b px-2.5 sm:gap-3 sm:px-4">
-      <div className="text-fg-meta flex min-w-0 flex-1 items-center gap-2 text-xs">{start}</div>
+    <div className="border-border bg-muted flex min-h-12 shrink-0 items-center gap-1 border-b px-2.5 sm:gap-3 sm:px-4">
+      <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-2 text-xs">
+        {start}
+      </div>
       {status}
       {children ? (
-        <div className="sm:border-border-soft flex shrink-0 items-center gap-0.5 sm:gap-1 sm:border-l sm:pl-2">
+        <div className="sm:border-border flex shrink-0 items-center gap-0.5 sm:gap-1 sm:border-l sm:pl-2">
           {children}
         </div>
       ) : null}
@@ -112,7 +113,10 @@ export function Pane({
   return (
     <section
       aria-label={label}
-      className={cn('bg-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', className)}
+      className={cn(
+        'bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+        className,
+      )}
     >
       {children}
     </section>
@@ -260,29 +264,36 @@ export function DraftEditor({
             start={toolbarStart}
             status={
               !draftNeedsAttention ? (
-                <span role="status" className="text-fg-meta min-w-0 truncate text-xs">
+                <span role="status" className="text-muted-foreground min-w-0 truncate text-xs">
                   {draft.message}
                 </span>
               ) : null
             }
           >
-            <CopyIconButton value={draft.value} label="复制代码" />
-            <IconButton size="sm" label="下载代码" onClick={exportSource}>
+            <CopyButton compact value={draft.value} label="复制代码" />
+            <Button
+              onClick={exportSource}
+              aria-label="下载代码"
+              title="下载代码"
+              variant="ghost"
+              size="icon"
+            >
               <Download className="size-3.5" aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              label="恢复起始代码"
+            </Button>
+            <Button
               disabled={readOnly}
               onClick={() => setResetOpen(true)}
+              aria-label="恢复起始代码"
+              title="恢复起始代码"
+              variant="ghost"
+              size="icon"
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />
-            </IconButton>
+            </Button>
             {compact && renderSubmission ? (
               <Button
                 aria-label="转到测试区"
-                size="sm"
-                variant="secondary"
+                variant="outline"
                 className="gap-1 px-1.5"
                 onClick={() => changeCompactView(true)}
               >
@@ -292,16 +303,16 @@ export function DraftEditor({
             ) : null}
           </PaneHeader>
           {draftNeedsAttention ? (
-            <div className="border-border-soft bg-surface-subtle flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3.5 py-1.5">
-              <span role="status" className="text-danger text-xs">
+            <div className="border-border bg-muted flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3.5 py-1.5">
+              <span role="status" className="text-destructive text-xs">
                 {draft.message}
               </span>
               {draft.status === 'error' ? (
-                <Button size="sm" variant="secondary" onClick={draft.retrySave}>
+                <Button variant="outline" onClick={draft.retrySave}>
                   重试保存
                 </Button>
               ) : (
-                <Button size="sm" variant="secondary" onClick={() => setConflictOpen(true)}>
+                <Button variant="outline" onClick={() => setConflictOpen(true)}>
                   查看恢复副本
                 </Button>
               )}
@@ -319,14 +330,9 @@ export function DraftEditor({
         renderSubmission ? (
           <div ref={testArea} className="flex min-h-0 flex-1 flex-col">
             {compact ? (
-              <div className="border-border-soft bg-panel sticky top-0 z-10 flex min-h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
-                <span className="text-fg-2 font-heading text-sm">测试与提交</span>
-                <Button
-                  ref={backToCode}
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => changeCompactView(false)}
-                >
+              <div className="border-border bg-background sticky top-0 z-10 flex min-h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
+                <span className="text-secondary-foreground text-sm font-semibold">测试与提交</span>
+                <Button ref={backToCode} variant="ghost" onClick={() => changeCompactView(false)}>
                   <ChevronUp aria-hidden="true" />
                   返回代码
                 </Button>
@@ -352,12 +358,12 @@ export function DraftEditor({
             </DialogDescription>
           </DialogHeader>
           {loadChanged ? (
-            <p role="alert" className="text-fg-2 text-sm">
+            <p role="alert" className="text-secondary-foreground text-sm">
               草稿已变化或存在多标签冲突，请取消、处理后重新载入。
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setPendingLoad(null)}>
+            <Button variant="outline" onClick={() => setPendingLoad(null)} size="lg">
               取消
             </Button>
             <Button
@@ -374,6 +380,7 @@ export function DraftEditor({
                 showCode();
                 setPendingLoad(null);
               }}
+              size="lg"
             >
               确认载入
             </Button>
@@ -389,7 +396,7 @@ export function DraftEditor({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setResetOpen(false)}>
+            <Button variant="outline" onClick={() => setResetOpen(false)} size="lg">
               取消
             </Button>
             <Button
@@ -398,6 +405,7 @@ export function DraftEditor({
                 draft.resetToStarter();
                 setResetOpen(false);
               }}
+              size="lg"
             >
               确认恢复
             </Button>
@@ -415,37 +423,39 @@ export function DraftEditor({
           <div className="space-y-4">
             <div className="space-y-2">
               <p className="text-sm">当前编辑内容</p>
-              <pre className="bg-surface-subtle max-h-40 overflow-auto p-3 font-mono text-xs">
+              <pre className="bg-muted max-h-40 overflow-auto p-3 font-mono text-xs">
                 <code>{draft.value || '（空代码）'}</code>
               </pre>
               <Button
-                variant="secondary"
+                variant="outline"
                 disabled={readOnly}
                 onClick={() => {
                   draft.resolveConflict('current');
                   setConflictOpen(false);
                 }}
+                size="lg"
               >
                 保留当前内容
               </Button>
             </div>
             {draft.conflicts.map((copy, index) => (
               <div key={copy.revision} className="space-y-2">
-                <p className="text-fg-muted text-xs">
+                <p className="text-muted-foreground text-xs">
                   恢复副本 {index + 1} · {new Date(copy.updatedAt).toLocaleString()}
                 </p>
-                <pre className="bg-surface-subtle max-h-40 overflow-auto p-3 font-mono text-xs">
+                <pre className="bg-muted max-h-40 overflow-auto p-3 font-mono text-xs">
                   <code>{copy.source || '（空代码）'}</code>
                 </pre>
                 <div className="flex flex-wrap gap-2">
-                  <SourceCopyButton value={copy.source} label={`复制恢复副本 ${index + 1}`} />
+                  <CopyButton value={copy.source} label={`复制恢复副本 ${index + 1}`} />
                   <Button
-                    variant="secondary"
+                    variant="outline"
                     disabled={readOnly}
                     onClick={() => {
                       draft.resolveConflict(copy.revision);
                       setConflictOpen(false);
                     }}
+                    size="lg"
                   >
                     使用恢复副本 {index + 1}
                   </Button>
@@ -475,24 +485,26 @@ export function DraftEditor({
           </DialogHeader>
           <DialogFooter>
             <Button
-              variant="secondary"
+              variant="outline"
               onClick={() => {
                 if (pendingLanguageId) {
                   showCode();
                   setPendingLanguageId(undefined);
                 } else blocker.reset?.();
               }}
+              size="lg"
             >
               返回编辑
             </Button>
             <Button
-              variant="danger"
+              variant="destructive"
               onClick={() => {
                 if (pendingLanguageId) {
                   setPendingLanguageId(undefined);
                   onSelectLanguage?.(pendingLanguageId);
                 } else blocker.proceed?.();
               }}
+              size="lg"
             >
               {pendingLanguageId ? '仍然切换' : '仍然离开'}
             </Button>

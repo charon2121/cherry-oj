@@ -1,6 +1,5 @@
 import type { KeyboardEvent } from 'react';
 
-import { Text } from '@/components/ui/typography';
 import { cn } from '@/lib/utils';
 
 function moveResultFocus(event: KeyboardEvent<HTMLAnchorElement>) {
@@ -16,7 +15,7 @@ function moveResultFocus(event: KeyboardEvent<HTMLAnchorElement>) {
     return;
 
   const current = event.currentTarget;
-  const list = current.closest('[data-slot="data-list"], table');
+  const list = current.closest('[data-records], table');
   if (!list) return;
   const links = [...list.querySelectorAll<HTMLAnchorElement>('a[data-problem-result]')];
   if (links.length < 2) return;
@@ -40,17 +39,18 @@ export const problemResultKeyboardProps = {
 
 export function ProblemResultKeyboardHint({ className }: { className?: string }) {
   return (
-    <Text
-      as="span"
-      size="xs"
-      tone="meta"
-      className={cn('hidden items-center gap-1.5 whitespace-nowrap sm:inline-flex', className)}
+    <span
+      className={cn(
+        'text-muted-foreground min-w-0 text-xs',
+        'hidden items-center gap-1.5 whitespace-nowrap sm:inline-flex',
+        className,
+      )}
     >
       <span aria-hidden="true" className="font-mono">
         ↑ ↓
       </span>
       <span className="sr-only">上下方向键</span>
       浏览 · 回车打开
-    </Text>
+    </span>
   );
 }

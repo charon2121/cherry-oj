@@ -8,12 +8,12 @@ import {
   themeRegistry,
   themeSelectorAttribute,
   themeStorageKey,
-} from '@/generated/design-system/themes';
+} from '@/lib/theme/preferences';
 
 import { ThemeProvider, useTheme } from './theme-provider';
 
 const lightTheme = themeRegistry.find((theme) => theme.colorScheme === 'light');
-if (lightTheme === undefined) throw new Error('The test manifest must contain a light theme.');
+if (lightTheme === undefined) throw new Error('The theme choices must contain a light theme.');
 const lightThemeId = lightTheme.id;
 const lightColorScheme = lightTheme.colorScheme;
 

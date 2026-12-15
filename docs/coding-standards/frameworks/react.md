@@ -3,9 +3,7 @@
 > 框架层规范。语言层约定见 [`languages/typescript.md`](../languages/typescript.md)，本项目跨语言约定见
 > [`project-conventions.md`](../project-conventions.md)。
 >
-> **动任何 UI、组件、样式或主题之前**，必须先读 [`design-system/PROMPT.md`](../../design-system/PROMPT.md)
-> 与 [`design-system.md`](../../design-system.md)。设计值只在 `apps/web/design-system/` 手写一次，
-> 本文不复制任何 token 值。
+> 修改 Web UI 前阅读 [Web UI 开发约定](../../design-system.md)。
 
 ## 1. 状态归属
 
@@ -18,12 +16,11 @@
 | 表单值、校验错误、dirty / submitting | **TanStack Form** |
 | 表格列、排序、行选择 | **TanStack Table**（需分享或恢复的筛选分页同步到 Router） |
 | 代码草稿、提交恢复记录 | **localStorage**，由对应 feature 按用户、题目和语言读写 |
-| 侧栏折叠等小型非敏感偏好 | `localStorage` |
+| 分栏比例等小型非敏感偏好 | `localStorage` |
 | 只影响一个组件树的临时交互 | `useState` / `useReducer` |
 
 - 组件里的编辑器值是当前会话副本，**不把整段源码塞进 Query cache 或全局 store**。
-- 主题只存 key 为 `cherry-oj.theme` 的 theme id，由生成 registry 校验，首屏脚本与 `src/lib/theme`
-  统一解析；无效值和存储异常回退默认暗色主题 `cherry-black`。
+- 主题偏好存储在 `cherry-oj.theme`。首屏脚本与 `src/lib/theme` 统一处理 `light` 和 `dark`，无效值和读取异常回退深色。
 - **鉴权令牌不进入 Web Storage。** 浏览器对源码的本地持久化限于草稿和提交恢复，详见
   [前端方案](../../frontend.md#44-代码草稿)。
 - 能从其它状态算出来的值不单独存储，在使用处派生。
@@ -50,7 +47,7 @@
 ## 4. 路由与页面边界
 
 - `routes/` 只负责路由装配、search params 校验和页面边界，**具体业务留在 `features/`**。
-- 站点导航由站点外壳提供，管理区使用侧栏和顶栏。内容宽度和边距交给[页面模板](../../design-system/PROMPT.md#1-动手前先定骨架)。
+- 站点导航由站点外壳提供，管理区宽屏使用左侧导航，窄屏使用导航抽屉。业务页面根据内容安排宽度和边距。
 - **公开区** `/`、`/problems`、`/problems/$slug`：公开题库与题面可匿名阅读。
 - **登录后可用**：作答、提交及个人提交历史都位于 `/problems/$slug` 工作台，访问时按登录状态展示，
   登录入口保留安全回跳地址。提交详情和源码由后端按账号授权。修改密码使用 `/account/password`。
@@ -59,21 +56,17 @@
   刷新、分享、前进、后退保持一致。
 - 每个路由明确实现 pending、empty、error、unauthorized、not-found、success；**页面错误不能只在
   控制台出现**。
-- 页面从设计系统的稳定模板组合，本地参考 Storybook（`cd apps/web && npm run storybook`）。
+- 页面按任务组合 shadcn/ui 组件，本地参考 Storybook（`cd apps/web && npm run storybook`）。
 
 ## 5. 样式、组件与可访问性
 
 - 条件 class 统一走项目 `cn()`，class 顺序交给 `prettier-plugin-tailwindcss`。
-- **颜色只用 semantic token，间距和圆角只用 Foundation token**，或各自的 Tailwind alias；禁止任意
-  颜色值、raw hex / OKLCH、primitive palette、主题 selector 和 theme-id 分支。
-- `bg-primary` 必须配 `text-primary-foreground`，`bg-destructive` 必须配 `text-destructive-foreground`；
-  普通品牌 / 危险文字分别用 `text-brand` / `text-danger`，shadcn `accent` 只承担中性 hover。
-- 变体多于简单布尔条件时用 shadcn/ui 的 variant 模式，**不在调用处复制长 class 串**。
+- 直接使用 shadcn/ui 组件和主题变量，使用 Tailwind 处理布局。优先匹配前景和背景，错误文字使用 `text-destructive`。共享编辑器见 `src/components/editors/`。
+- 将操作层级、尺寸和状态映射集中定义在共享组件中，**不在调用处复制长 class 串**。
 - `style` 只用于必须运行时计算的连续值，静态视觉规则放 Tailwind / CSS。
 - 优先语义化 HTML：可点击元素用 `button` / `a`，**不拿 `div` 模拟**。
 - 所有交互必须能用键盘完成，并有可访问名称、正确 label、焦点态和错误提示关联。
-- **不通过颜色单独表达 verdict**：颜色之外还要有 code、名称和图标或形状，并检查所有 manifest
-  主题的允许 surface 对比度。
+- **不通过颜色单独表达 verdict**：颜色之外还要有 code、名称和图标或形状，并检查明暗主题下的对比度。
 - 展示 verdict 时注意 `OLE`、`RAN`、`SE` 都是合法状态，别只处理 AC / WA。
 
 ## 6. 测试

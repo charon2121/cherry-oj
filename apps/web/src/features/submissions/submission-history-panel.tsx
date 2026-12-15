@@ -3,15 +3,13 @@ import { Link, useLocation, useNavigate, useSearch } from '@tanstack/react-route
 import { ArrowLeft, ArrowRightToLine, ChevronRight, FileCode2, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { CopyButton } from '@/components/copy-button';
+import { TextEditor } from '@/components/editors/text-editor';
+import { ProblemResults, rowTarget } from '@/components/problem-results';
+import { RequestState } from '@/components/request-state';
+import { SelectField } from '@/components/select-field';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { SourceCopyButton } from '@/components/ui/copy-button';
-import { DataList, dataListRowLinkClasses } from '@/components/ui/data-list';
-import { IconButton } from '@/components/ui/icon-button';
-import { SelectField } from '@/components/ui/select';
-import { TextEditor } from '@/components/ui/text-editor';
-import { Heading, Text } from '@/components/ui/typography';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import { editorSyntax, languageName } from '@/features/languages/language';
 import type { ProblemDetail, PublicProblemLanguage, SubmissionSourceData } from '@/generated/api';
@@ -57,67 +55,67 @@ export function SubmissionHistoryPanel(props: Props) {
   const returnTo = useLocation({ select: (location) => location.href });
   if (session.isPending)
     return (
-      <AsyncState variant="loading" title="正在确认登录状态…" progressLabel="正在确认登录状态">
+      <RequestState variant="loading" title="正在确认登录状态…" progressLabel="正在确认登录状态">
         {null}
-      </AsyncState>
+      </RequestState>
     );
   if (session.isError)
     return (
-      <AsyncState
+      <RequestState
         variant="error"
         title="登录状态暂时无法确认。"
         live="polite"
         action={
-          <Button size="sm" variant="secondary" onClick={() => void session.refetch()}>
+          <Button variant="outline" onClick={() => void session.refetch()}>
             重试
           </Button>
         }
       >
         {null}
-      </AsyncState>
+      </RequestState>
     );
   const user = session.data?.authenticated ? session.data.user : undefined;
   if (!user)
     return (
-      <AsyncState
+      <RequestState
         variant="unauthorized"
         title="提交记录仅本人可见"
         action={
           <Link
             to="/login"
             search={{ returnTo }}
-            className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+            className={buttonVariants({ variant: 'outline', size: 'default' })}
           >
             登录后查看提交记录
           </Link>
         }
       >
         {null}
-      </AsyncState>
+      </RequestState>
     );
   if (user.status !== 'ACTIVE')
     return (
-      <AsyncState variant="unauthorized" title="当前账号不可用，请重新登录。">
+      <RequestState variant="unauthorized" title="当前账号不可用，请重新登录。">
         {null}
-      </AsyncState>
+      </RequestState>
     );
   if (user.passwordChangeRequired)
     return (
-      <AsyncState
+      <RequestState
         variant="unauthorized"
         title="当前账号需要修改密码"
         action={
           <Link
             to="/account/password"
             search={{ returnTo }}
-            className={buttonVariants({ variant: 'secondary', size: 'sm' })}
+            className={buttonVariants({ variant: 'outline', size: 'default' })}
           >
             修改密码后查看提交记录
           </Link>
         }
       >
         {null}
-      </AsyncState>
+      </RequestState>
     );
   return <OwnedHistory key={`${user.id}:${props.problem.problemId}`} {...props} userId={user.id} />;
 }
@@ -186,7 +184,7 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
     );
   return (
     <div ref={listRegion} className="min-w-0">
-      <div className="border-border-soft bg-panel sticky top-0 z-10 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-2">
+      <div className="border-border bg-background sticky top-0 z-10 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-2">
         <SelectField
           label="判定"
           labelPlacement="hidden"
@@ -208,37 +206,38 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
         />
         <div className="flex min-w-0 items-center gap-1.5">
           {shown ? (
-            <Text as="span" size="xs" tone="meta" className="tabular-nums">
+            <span className="text-muted-foreground min-w-0 text-xs tabular-nums">
               {shown.pagination.totalElements} 条
-            </Text>
+            </span>
           ) : null}
-          <IconButton
+          <Button
             ref={refreshButton}
-            size="md"
-            shape="square"
-            label="刷新"
             disabled={list.isFetching}
             onClick={() => void list.refetch()}
+            aria-label="刷新"
+            title="刷新"
+            variant="ghost"
+            size="icon-lg"
           >
             <RefreshCw
               aria-hidden="true"
               className={list.isFetching ? 'motion-safe:animate-spin' : undefined}
             />
-          </IconButton>
+          </Button>
         </div>
       </div>
       {list.isPending ? (
-        <AsyncState variant="loading" title="正在加载提交记录…" progressLabel="正在加载提交记录">
+        <RequestState variant="loading" title="正在加载提交记录…" progressLabel="正在加载提交记录">
           {null}
-        </AsyncState>
+        </RequestState>
       ) : null}
       {list.isError ? (
-        <p className="text-fg-2 p-4" role="alert">
+        <p className="text-secondary-foreground p-4" role="alert">
           {list.error.message} 可点击刷新重试。
         </p>
       ) : null}
       {shown?.items.length === 0 ? (
-        <AsyncState
+        <RequestState
           variant="empty"
           title={
             shown.pagination.totalElements > 0
@@ -251,14 +250,13 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
             shown.pagination.page > 1 || search.historyVerdict ? (
               <div className="flex min-w-0 flex-wrap justify-center gap-2">
                 {shown.pagination.page > 1 ? (
-                  <Button size="sm" variant="secondary" onClick={() => change({ historyPage: 1 })}>
+                  <Button variant="outline" onClick={() => change({ historyPage: 1 })}>
                     返回第一页
                   </Button>
                 ) : null}
                 {search.historyVerdict ? (
                   <Button
-                    size="sm"
-                    variant="secondary"
+                    variant="outline"
                     onClick={() => change({ historyVerdict: undefined, historyPage: 1 })}
                   >
                     清除筛选
@@ -269,16 +267,15 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
           }
         >
           {null}
-        </AsyncState>
+        </RequestState>
       ) : null}
       {shown ? (
         <div className="pb-3">
           {shown.items.length > 0 ? (
-            <DataList
+            <ProblemResults
               caption="本题提交记录"
-              align="spread"
               rowInteractive
-              className="[&_ul]:divide-border-soft [&_li]:rounded-none [&_li]:px-4 [&_ul]:space-y-0 [&_ul]:divide-y [&>div]:rounded-none [&>div]:border-0 [&>div]:bg-transparent [&>div]:p-0 [&>div]:shadow-none"
+              className="[&_ul]:divide-border [&_li]:px-4"
               rows={shown.items}
               rowKey={(row) => row.id}
               renderRow={(row) => {
@@ -297,23 +294,25 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
                       className={cn(
                         'block size-2 shrink-0',
                         row.status !== 'DONE'
-                          ? 'rounded-circle border-warning border bg-transparent'
+                          ? 'rounded-full border border-amber-500 bg-transparent'
                           : row.verdict === 'AC'
-                            ? 'rounded-circle bg-success'
-                            : 'bg-danger rounded-[2px]',
+                            ? 'rounded-full bg-emerald-600'
+                            : 'bg-destructive rounded-[2px]',
                       )}
                     />
                   ),
                   title: (
                     <span className="flex min-w-0 items-center justify-between gap-2 py-0.5 whitespace-normal">
                       <span className="grid min-w-0 gap-0.5">
-                        <button
+                        <Button
+                          variant="link"
                           id={entryId}
                           type="button"
                           aria-describedby={`${entryId}-metadata`}
                           className={cn(
-                            dataListRowLinkClasses,
-                            'font-body w-fit min-w-0 cursor-pointer bg-transparent p-0 text-left',
+                            rowTarget,
+                            'h-auto p-0 text-left whitespace-normal',
+                            'w-fit min-w-0 cursor-pointer bg-transparent p-0 text-left font-medium',
                           )}
                           onClick={() => {
                             setOpenedFromRow(row.id);
@@ -321,10 +320,10 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
                           }}
                         >
                           <span>{label}</span>
-                        </button>
+                        </Button>
                         <span
                           id={`${entryId}-metadata`}
-                          className="text-fg-meta flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums"
+                          className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums"
                         >
                           <span className="min-w-0 wrap-anywhere">{lang}</span>
                           <time dateTime={row.createdAt} title={fullHistoryTime.format(created)}>
@@ -333,7 +332,10 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
                           <span className="font-mono">#{row.id.slice(-8)}</span>
                         </span>
                       </span>
-                      <ChevronRight aria-hidden="true" className="text-fg-meta size-3.5 shrink-0" />
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="text-muted-foreground size-3.5 shrink-0"
+                      />
                     </span>
                   ),
                 };
@@ -343,11 +345,10 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
           {shown.pagination.totalPages > 1 ? (
             <nav
               aria-label="提交记录分页"
-              className="border-border-soft text-fg-meta flex flex-wrap items-center justify-between gap-3 border-t px-4 pt-3 text-xs"
+              className="border-border text-muted-foreground flex flex-wrap items-center justify-between gap-3 border-t px-4 pt-3 text-xs"
             >
               <Button
-                size="sm"
-                variant="secondary"
+                variant="outline"
                 disabled={shown.pagination.page <= 1}
                 onClick={() => change({ historyPage: shown.pagination.page - 1 })}
               >
@@ -360,8 +361,7 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
                 第 {shown.pagination.page} 页，共 {shown.pagination.totalPages} 页
               </span>
               <Button
-                size="sm"
-                variant="secondary"
+                variant="outline"
                 disabled={shown.pagination.page >= shown.pagination.totalPages}
                 onClick={() => change({ historyPage: shown.pagination.page + 1 })}
               >
@@ -436,15 +436,15 @@ function HistoryDetail({
   }
   return (
     <section aria-label="历史提交详情" className="min-w-0">
-      <div className="border-border-soft bg-panel sticky top-0 z-10 min-w-0 border-b px-3 py-2">
-        <Button ref={backButton} size="sm" variant="ghost" onClick={onBack}>
+      <div className="border-border bg-background sticky top-0 z-10 min-w-0 border-b px-3 py-2">
+        <Button ref={backButton} variant="ghost" onClick={onBack}>
           <ArrowLeft aria-hidden="true" />
           返回提交记录
         </Button>
       </div>
       <div className="grid min-w-0 gap-4 px-4 py-4 sm:gap-5 sm:py-5">
         {result.isPending ? (
-          <p className="text-fg-muted" role="status">
+          <p className="text-muted-foreground" role="status">
             正在读取结果…
           </p>
         ) : null}
@@ -457,7 +457,7 @@ function HistoryDetail({
         {result.isError ? (
           <div className="space-y-2">
             <p role="alert">{result.error.message}</p>
-            <Button size="sm" variant="secondary" onClick={() => void result.refetch()}>
+            <Button variant="outline" onClick={() => void result.refetch()}>
               重试结果
             </Button>
           </div>
@@ -465,24 +465,23 @@ function HistoryDetail({
         {code || source.isPending || source.isError ? (
           <section
             aria-labelledby={sourceHeadingId}
-            className="border-border-soft bg-surface-subtle rounded-item min-w-0 overflow-hidden border"
+            className="border-border bg-muted min-w-0 overflow-hidden rounded-md border"
           >
-            <header className="border-border-soft bg-panel flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-2">
+            <header className="border-border bg-background flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-2">
               <div className="flex min-w-0 items-center gap-2">
-                <FileCode2 className="text-fg-meta size-4 shrink-0" aria-hidden="true" />
-                <Heading id={sourceHeadingId} size="sm">
+                <FileCode2 className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+                <h2 id={sourceHeadingId} className="text-sm font-semibold tracking-tight">
                   历史代码
-                </Heading>
-                <Badge variant="ghost" className="text-fg-meta px-1">
+                </h2>
+                <Badge className="text-muted-foreground px-1" variant="ghost">
                   只读
                 </Badge>
               </div>
               {code ? (
                 <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
-                  <SourceCopyButton value={code.source} label="复制历史代码" />
+                  <CopyButton value={code.source} label="复制历史代码" />
                   <Button
-                    size="sm"
-                    variant="secondary"
+                    variant="outline"
                     disabled={!canUseSource}
                     onClick={() => {
                       if (switchTo) onSelectLanguage(switchTo.id);
@@ -496,16 +495,16 @@ function HistoryDetail({
               ) : null}
             </header>
             {source.isPending ? (
-              <Text size="sm" tone="meta" className="px-3 py-4" role="status">
+              <p role="status" className="text-muted-foreground min-w-0 px-3 py-4 text-sm">
                 正在读取历史代码…
-              </Text>
+              </p>
             ) : null}
             {source.isError ? (
               <div className="grid justify-items-start gap-2 p-3">
-                <p role="alert" className="text-danger text-sm">
+                <p role="alert" className="text-destructive text-sm">
                   {source.error.message}
                 </p>
-                <Button size="sm" variant="secondary" onClick={() => void source.refetch()}>
+                <Button variant="outline" onClick={() => void source.refetch()}>
                   重试代码
                 </Button>
               </div>
@@ -513,9 +512,9 @@ function HistoryDetail({
             {code ? (
               <>
                 {loadHint ? (
-                  <Text size="xs" tone="meta" className="border-border-soft border-b px-3 py-2">
+                  <p className="text-muted-foreground border-border min-w-0 border-b px-3 py-2 text-xs">
                     {loadHint}
-                  </Text>
+                  </p>
                 ) : null}
                 <TextEditor
                   value={code.source}

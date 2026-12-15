@@ -1,11 +1,10 @@
 # Cherry OJ Web Third-Party Asset Notice
 
-Cherry OJ Web (`apps/web`) owns its design tokens, semantic theme contract, and React UI implementation natively.
+This site uses components from [shadcn/ui](https://ui.shadcn.com/) with local adaptations. The [MIT license](./LICENSE.shadcn) applies to the component source.
 
 ## Bundled Fonts
 
-- **Inter Variable** — Copyright 2016 The Inter Project Authors, licensed under the SIL Open Font License, Version 1.1 (`@fontsource-variable/inter`).
-- **JetBrains Mono Variable** — Copyright 2020 The JetBrains Mono Project Authors, licensed under the SIL Open Font License, Version 1.1 (`@fontsource-variable/jetbrains-mono`).
+- **Geist Sans and Geist Mono** (geist 1.10.0) — Copyright (c) 2023 Vercel, in collaboration with basement.studio, licensed under the SIL Open Font License, Version 1.1.
 
 Full license text is distributed in [`LICENSE.fonts`](./LICENSE.fonts).
 

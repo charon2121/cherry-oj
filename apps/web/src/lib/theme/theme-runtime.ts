@@ -2,15 +2,16 @@ import {
   colorSchemeAttribute,
   defaultThemeId,
   fallbackThemeId,
+  migratePreference,
   type ThemeColorScheme,
   type ThemeDefinition,
   type ThemeId,
   themeRegistry,
   themeSelectorAttribute,
   themeStorageKey,
-} from '../../generated/design-system/themes.js';
+} from './preferences.js';
 
-export type ThemeRoot = Pick<Element, 'getAttribute' | 'setAttribute'>;
+export type ThemeRoot = Pick<Element, 'classList' | 'getAttribute' | 'setAttribute'>;
 export type ThemeStorage = Pick<Storage, 'getItem' | 'removeItem' | 'setItem'>;
 export type ThemeStorageProvider = () => ThemeStorage | null;
 export type ThemeStorageEvent = Pick<StorageEvent, 'key' | 'newValue'> &
@@ -52,19 +53,21 @@ export function isThemeId(value: unknown): value is ThemeId {
 export function resolveTheme(value: unknown): ThemeId {
   if (value === null || value === undefined) return defaultThemeId;
   if (typeof value === 'string' && value.trim().length === 0) return defaultThemeId;
-  return isThemeId(value) ? value : fallbackThemeId;
+  const preference = migratePreference(value);
+  return isThemeId(preference) ? preference : fallbackThemeId;
 }
 
 export function getThemeDefinition(themeId: ThemeId): ThemeDefinition {
   const definition = themeRegistry.find((theme) => theme.id === themeId);
   if (definition === undefined) {
-    throw new Error('Theme is missing from the generated registry: ' + themeId);
+    throw new Error('Theme is missing from the preferences: ' + themeId);
   }
   return definition;
 }
 
 export function applyTheme(root: ThemeRoot, themeId: ThemeId): ThemeSnapshot {
   const definition = getThemeDefinition(themeId);
+  root.classList.toggle('dark', definition.colorScheme === 'dark');
   root.setAttribute(themeSelectorAttribute, definition.id);
   root.setAttribute(colorSchemeAttribute, definition.colorScheme);
   return Object.freeze({ themeId: definition.id, colorScheme: definition.colorScheme });
@@ -103,8 +106,9 @@ export function readStoredTheme(provider: ThemeStorageProvider): StoredThemeRead
   if (storedTheme === null) {
     return Object.freeze({ themeId: defaultThemeId, status: 'missing' });
   }
-  if (isThemeId(storedTheme)) {
-    return Object.freeze({ themeId: storedTheme, status: 'valid' });
+  const preference = migratePreference(storedTheme);
+  if (isThemeId(preference)) {
+    return Object.freeze({ themeId: preference, status: 'valid' });
   }
 
   removeStoredTheme(storage);
@@ -147,7 +151,11 @@ export function createThemeController(options: ThemeControllerOptions): ThemeCon
     const storage = getStorage(options.getStorage);
     if (event.storageArea !== undefined && event.storageArea !== storage) return;
     const nextTheme = event.key === null ? defaultThemeId : resolveTheme(event.newValue);
-    if (event.key === themeStorageKey && event.newValue !== null && !isThemeId(event.newValue)) {
+    if (
+      event.key === themeStorageKey &&
+      event.newValue !== null &&
+      !isThemeId(migratePreference(event.newValue))
+    ) {
       removeStoredTheme(storage);
     }
     commit(nextTheme);

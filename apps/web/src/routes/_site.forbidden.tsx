@@ -1,16 +1,14 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 
-import { linkVariants } from '@/components/ui/link';
-import { DetailPageTemplate } from '@/components/ui/page-templates';
-
 export const Route = createFileRoute('/_site/forbidden')({ component: ForbiddenPage });
 
 function ForbiddenPage() {
   return (
-    <DetailPageTemplate title="无权访问" width="narrow">
-      <Link to="/" className={linkVariants({ size: 'standalone' })}>
+    <div className="mx-auto grid max-w-lg gap-4 px-5 pt-16">
+      <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">无权访问</h1>
+      <Link to="/" className="text-primary underline underline-offset-4">
         返回首页
       </Link>
-    </DetailPageTemplate>
+    </div>
   );
 }

@@ -7,7 +7,7 @@ import {
   themeRegistry,
   themeSelectorAttribute,
   themeStorageKey,
-} from '@/generated/design-system/themes';
+} from '@/lib/theme/preferences';
 
 import {
   applyTheme,
@@ -21,7 +21,7 @@ import {
 
 const alternateTheme = themeRegistry.find((theme) => theme.id !== defaultThemeId);
 if (alternateTheme === undefined) {
-  throw new Error('The test manifest must contain an alternate theme.');
+  throw new Error('The theme choices must contain an alternate theme.');
 }
 const alternateThemeId = alternateTheme.id;
 const alternateColorScheme = alternateTheme.colorScheme;

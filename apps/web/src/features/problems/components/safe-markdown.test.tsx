@@ -18,3 +18,13 @@ test('renders GFM and code while refusing raw HTML and unsafe URLs', () => {
   expect(screen.getByText('危险').closest('a')).not.toHaveAttribute('href');
   expect(container.innerHTML).not.toContain('onerror');
 });
+
+test('preserves semantic heading levels in the statement', () => {
+  render(<SafeMarkdown value="### 提交详情" />);
+  expect(screen.getByRole('heading', { name: '提交详情', level: 3 })).toBeVisible();
+});
+
+test('retains inline code semantics for resource constraints', () => {
+  render(<SafeMarkdown value="内存字段为 `memoryBytes`。" />);
+  expect(screen.getByText('memoryBytes')).toHaveProperty('tagName', 'CODE');
+});

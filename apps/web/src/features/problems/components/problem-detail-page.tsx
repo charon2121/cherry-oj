@@ -12,10 +12,9 @@ import {
 } from 'lucide-react';
 import { type ReactNode, type Ref, useRef, useState } from 'react';
 
-import { AsyncState } from '@/components/ui/async-state';
+import { EditorSplit } from '@/components/editors/editor-split';
+import { RequestState } from '@/components/request-state';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { Container, Section } from '@/components/ui/layout';
-import { WorkbenchPageTemplate } from '@/components/ui/page-templates';
 import {
   Select,
   SelectContent,
@@ -23,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { SplitPane } from '@/components/ui/split-pane';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import { CustomRunWorkbench } from '@/features/custom-runs/custom-run-workbench';
@@ -62,9 +60,9 @@ export function ProblemDetailPage({ slug }: { slug: string }) {
     const notFound =
       problem.error instanceof ApiError && problem.error.code === 'PROBLEM_NOT_FOUND';
     return (
-      <Container className="h-full overflow-y-auto">
-        <Section>
-          <AsyncState
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto max-w-2xl py-8">
+          <RequestState
             {...(problem.isPending
               ? { variant: 'loading' as const, progressLabel: '正在加载题目…' }
               : { variant: notFound ? ('empty' as const) : ('error' as const) })}
@@ -81,7 +79,7 @@ export function ProblemDetailPage({ slug }: { slug: string }) {
                 <Link
                   to="/problems"
                   search={returnSearch}
-                  className={buttonVariants({ variant: 'secondary' })}
+                  className={buttonVariants({ variant: 'outline' })}
                 >
                   返回题库
                 </Link>
@@ -89,13 +87,13 @@ export function ProblemDetailPage({ slug }: { slug: string }) {
             }
           >
             {problem.isPending || notFound ? null : (
-              <Button variant="secondary" onClick={() => void problem.refetch()}>
+              <Button variant="outline" onClick={() => void problem.refetch()} size="lg">
                 重试
               </Button>
             )}
-          </AsyncState>
-        </Section>
-      </Container>
+          </RequestState>
+        </div>
+      </div>
     );
   }
   return (
@@ -135,12 +133,12 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         to="/problems"
         search={historySearch.catalog ?? defaultProblemCatalogSearch}
         hash={problemCatalogRowAnchor(data.slug)}
-        className="text-fg-meta hover:bg-surface-hover hover:text-foreground focus-visible:outline-ring rounded-field inline-flex min-h-8 shrink-0 items-center gap-1.5 px-2 outline-none focus-visible:outline-1"
+        className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-ring inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 outline-none focus-visible:outline-2"
       >
         <ArrowLeft className="size-3.5" aria-hidden="true" />
         题库
       </Link>
-      <ChevronRight className="text-fg-disabled size-3.5 shrink-0" aria-hidden="true" />
+      <ChevronRight className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
       {historySearch.catalog ? (
         <ProblemCatalogSwitcher
           catalog={historySearch.catalog}
@@ -148,7 +146,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           title={data.title}
         />
       ) : (
-        <span aria-current="page" className="text-foreground font-heading min-w-0 truncate">
+        <span aria-current="page" className="text-foreground min-w-0 truncate font-semibold">
           {data.title}
         </span>
       )}
@@ -166,18 +164,22 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           replace: true,
         });
       }}
-      className="min-h-0 flex-1"
+      className="min-h-0 min-w-0 flex-1"
     >
-      <div className="border-border-soft bg-surface-subtle flex h-12 shrink-0 items-center border-b px-3 sm:px-4">
+      <div className="border-border bg-muted flex h-12 shrink-0 items-center border-b px-3 sm:px-4">
         <TabsList
           aria-label="题目内容"
-          className="h-full flex-nowrap gap-4 rounded-none border-0 bg-transparent p-0"
+          variant="line"
+          className="h-full w-full min-w-0 flex-nowrap justify-start gap-4 p-0"
         >
-          <TabsTrigger value="statement" className={readingTabClass}>
+          <TabsTrigger value="statement" className={cn('min-h-9 flex-none px-3', readingTabClass)}>
             <BookOpen aria-hidden="true" />
             题目描述
           </TabsTrigger>
-          <TabsTrigger value="submissions" className={readingTabClass}>
+          <TabsTrigger
+            value="submissions"
+            className={cn('min-h-9 flex-none px-3', readingTabClass)}
+          >
             <History aria-hidden="true" />
             提交记录
           </TabsTrigger>
@@ -186,10 +188,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       <TabsContent
         keepMounted
         value="statement"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain text-sm"
       >
         {unavailable ? (
-          <p role="alert" className="text-fg-muted p-4">
+          <p role="alert" className="text-muted-foreground p-4">
             题目状态暂时无法确认，请刷新页面。历史代码仍可复制。
           </p>
         ) : (
@@ -198,7 +200,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       </TabsContent>
       <TabsContent
         value="submissions"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain text-sm"
       >
         <SubmissionHistoryPanel
           problem={data}
@@ -243,8 +245,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       {wide ? (
         <Button
           type="button"
-          variant="toolbar"
-          size="sm"
+          variant="outline"
           className="shrink-0"
           onClick={() => setFocusEditing((focused) => !focused)}
         >
@@ -252,12 +253,16 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           {focusEditing ? '显示题面' : '专注编辑'}
         </Button>
       ) : (
-        <TabsList aria-label="答题区域" className="flex-nowrap">
-          <TabsTrigger value="statement" className="gap-1 px-2.5">
+        <TabsList
+          aria-label="答题区域"
+          variant="line"
+          className="w-fit shrink-0 flex-nowrap gap-0 p-0"
+        >
+          <TabsTrigger value="statement" className="min-h-9 flex-none gap-1 px-2.5">
             <BookOpen className="hidden min-[380px]:block" aria-hidden="true" />
             题目
           </TabsTrigger>
-          <TabsTrigger value="code" className="gap-1 px-2.5">
+          <TabsTrigger value="code" className="min-h-9 flex-none gap-1 px-2.5">
             <Code2 className="hidden min-[380px]:block" aria-hidden="true" />
             代码
           </TabsTrigger>
@@ -271,61 +276,60 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     <Tabs
       value={pane}
       onValueChange={(value) => setPane(value === 'code' ? 'code' : 'statement')}
-      className="h-full min-h-0"
+      className="h-full min-h-0 min-w-0"
     >
-      <WorkbenchPageTemplate
-        variant="coding"
-        title={data.title}
-        titleVisible={false}
-        statusBar={header}
-      >
-        <div className="bg-panel h-full min-h-0 min-w-0">
-          <SplitPane
-            orientation="horizontal"
-            variant="line"
-            layout={layout}
-            label="调整题目与代码的宽度"
-            storageKey="cherry-oj.problem-split.columns"
-            defaultRatio={0.39}
-            className="h-full"
-            first={
-              <TabsContent
-                keepMounted
-                value="statement"
-                hidden={!showStatement}
-                inert={!showStatement}
-                role={wide ? 'presentation' : 'tabpanel'}
-                tabIndex={wide ? -1 : 0}
-                onFocusCapture={() => {
-                  if (wide) setPane('statement');
-                }}
-                className="flex flex-1 flex-col"
-              >
-                <Pane label="题目">{statement}</Pane>
-              </TabsContent>
-            }
-            second={
-              <TabsContent
-                keepMounted
-                value="code"
-                hidden={!showCode}
-                inert={!showCode}
-                role={wide ? 'presentation' : 'tabpanel'}
-                tabIndex={wide ? -1 : 0}
-                onFocusCapture={() => {
-                  if (wide) setPane('code');
-                }}
-                className={cn(
-                  'flex flex-1 flex-col',
-                  !wide && 'bg-panel overflow-y-auto overscroll-contain',
-                )}
-              >
-                {code}
-              </TabsContent>
-            }
-          />
+      <div className="bg-muted grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+        <h1 className="sr-only">{data.title}</h1>
+        <div className="bg-background border-b px-3 py-1.5 sm:px-4">{header}</div>
+        <div className="min-h-0 sm:p-2">
+          <div className="bg-background h-full min-h-0 min-w-0">
+            <EditorSplit
+              orientation="horizontal"
+              layout={layout}
+              label="调整题目与代码的宽度"
+              storageKey="cherry-oj.problem-split.columns"
+              defaultRatio={0.39}
+              className="h-full"
+              first={
+                <TabsContent
+                  keepMounted
+                  value="statement"
+                  hidden={!showStatement}
+                  inert={!showStatement}
+                  role={wide ? 'presentation' : 'tabpanel'}
+                  tabIndex={wide ? -1 : 0}
+                  onFocusCapture={() => {
+                    if (wide) setPane('statement');
+                  }}
+                  className="flex min-h-0 min-w-0 flex-1 flex-col text-sm"
+                >
+                  <Pane label="题目">{statement}</Pane>
+                </TabsContent>
+              }
+              second={
+                <TabsContent
+                  keepMounted
+                  value="code"
+                  hidden={!showCode}
+                  inert={!showCode}
+                  role={wide ? 'presentation' : 'tabpanel'}
+                  tabIndex={wide ? -1 : 0}
+                  onFocusCapture={() => {
+                    if (wide) setPane('code');
+                  }}
+                  className={cn(
+                    'min-h-0 min-w-0 text-sm',
+                    'flex flex-1 flex-col',
+                    !wide && 'bg-background overflow-y-auto overscroll-contain',
+                  )}
+                >
+                  {code}
+                </TabsContent>
+              }
+            />
+          </div>
         </div>
-      </WorkbenchPageTemplate>
+      </div>
     </Tabs>
   );
 }
@@ -392,7 +396,7 @@ function ProblemCode({
             {language.displayName}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent alignItemWithTrigger={false}>
           {languages.data?.map((item) => (
             <SelectItem key={item.id} value={item.id}>
               {item.displayName}
@@ -400,7 +404,10 @@ function ProblemCode({
           ))}
         </SelectContent>
       </Select>
-      <span className="text-fg-meta hidden min-w-0 items-center gap-1.5 lg:flex" title={fileName}>
+      <span
+        className="text-muted-foreground hidden min-w-0 items-center gap-1.5 lg:flex"
+        title={fileName}
+      >
         <FileCode2 className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate font-mono">{fileName}</span>
       </span>
@@ -410,29 +417,29 @@ function ProblemCode({
   const noticeBar =
     notice || showLogin ? (
       <div
-        className="text-fg-2 flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 text-xs"
+        className="text-secondary-foreground flex shrink-0 flex-wrap items-center gap-2 px-4 py-2 text-xs"
         role="status"
       >
         {notice ? <span>{notice}</span> : null}
         {languages.isError ? (
-          <Button size="sm" variant="secondary" onClick={() => void languages.refetch()}>
+          <Button variant="outline" onClick={() => void languages.refetch()}>
             重试可用语言
           </Button>
         ) : null}
         {session.isError ? (
-          <Button size="sm" variant="secondary" onClick={() => void session.refetch()}>
+          <Button variant="outline" onClick={() => void session.refetch()}>
             重试登录状态
           </Button>
         ) : user?.passwordChangeRequired ? (
           <Link
             to="/account/password"
             search={{ returnTo }}
-            className={buttonVariants({ size: 'sm' })}
+            className={buttonVariants({ size: 'default' })}
           >
             修改密码后继续
           </Link>
         ) : showLogin ? (
-          <Link to="/login" search={{ returnTo }} className={buttonVariants({ size: 'sm' })}>
+          <Link to="/login" search={{ returnTo }} className={buttonVariants({ size: 'default' })}>
             登录后编写代码
           </Link>
         ) : null}
@@ -505,9 +512,8 @@ function ProblemCode({
         />
       )}
       layout={(editor: ReactNode, submission: ReactNode, compactTests) => (
-        <SplitPane
+        <EditorSplit
           orientation="vertical"
-          variant="line"
           layout={wide ? (consoleCollapsed ? 'dock' : 'split') : compactTests ? 'second' : 'stack'}
           label="调整代码与测试区的高度"
           storageKey="cherry-oj.problem-split.rows"
@@ -525,7 +531,7 @@ function ProblemCode({
             <Pane
               label="测试"
               className={cn(
-                (!wide || consoleCollapsed) && 'border-border-soft border-t',
+                (!wide || consoleCollapsed) && 'border-border border-t',
                 !wide && 'overflow-visible',
               )}
             >

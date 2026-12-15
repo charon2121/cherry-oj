@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { ThemeId } from '@/generated/design-system/themes';
+import type { ThemeId } from '@/lib/theme/preferences';
 
 import {
   createBrowserThemeController,

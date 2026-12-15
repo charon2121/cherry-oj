@@ -1,5 +1,6 @@
 import { Files, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 
+import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -7,10 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
-import { SelectField } from '@/components/ui/select';
-import { Text } from '@/components/ui/typography';
 
 import { type DraftTestcase, maxTestcases } from '../lib/test-data-draft';
 
@@ -41,30 +39,38 @@ export function TestDataCasePicker({
     item.name.toLowerCase().includes(filter.toLowerCase()),
   );
   const add = (
-    <IconButton
-      label="新增测试点"
-      shape="square"
+    <Button
       disabled={!canEdit || testcases.length >= maxTestcases}
       onClick={onAdd}
+      aria-label="新增测试点"
+      title="新增测试点"
+      variant="ghost"
+      size="icon-lg"
     >
       <Plus aria-hidden="true" />
-    </IconButton>
+    </Button>
   );
   const actions = (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <IconButton label="测试点操作" size="sm" shape="square" disabled={!canEdit}>
+          <Button
+            disabled={!canEdit}
+            aria-label="测试点操作"
+            title="测试点操作"
+            variant="ghost"
+            size="icon"
+          >
             <MoreHorizontal aria-hidden="true" />
-          </IconButton>
+          </Button>
         }
       />
-      <DropdownMenuContent>
+      <DropdownMenuContent align="end" className="w-auto max-w-(--available-width) min-w-44">
         <DropdownMenuItem onClick={onRename}>
           <Pencil aria-hidden="true" />
           重命名测试点
         </DropdownMenuItem>
-        <DropdownMenuItem variant="danger" onClick={onRemove}>
+        <DropdownMenuItem variant="destructive" onClick={onRemove}>
           <Trash2 aria-hidden="true" />
           移除测试点
         </DropdownMenuItem>
@@ -76,22 +82,20 @@ export function TestDataCasePicker({
     <>
       <aside
         aria-label="测试点列表"
-        className="border-border-soft hidden min-h-0 min-w-0 flex-col border-r sm:flex"
+        className="border-border hidden min-h-0 min-w-0 flex-col border-r sm:flex"
       >
         <div className="grid shrink-0 gap-2 px-3 pt-2.5 pb-2">
           <div className="flex items-center gap-2 px-1">
-            <Text as="span" size="sm" tone="strong" weight="semibold">
-              测试点
-            </Text>
-            <Text as="span" size="xs" tone="meta" className="tabular-nums">
+            <span className="text-foreground min-w-0 text-sm font-semibold">测试点</span>
+            <span className="text-muted-foreground min-w-0 text-xs tabular-nums">
               {testcases.length} 组
-            </Text>
+            </span>
             <div className="ml-auto">{add}</div>
           </div>
           <div className="relative">
             <Search
               aria-hidden="true"
-              className="text-fg-meta pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
             />
             <Input
               aria-label="筛选测试点"
@@ -111,21 +115,24 @@ export function TestDataCasePicker({
               <li
                 key={item.key}
                 data-selected={isSelected || undefined}
-                className="data-selected:bg-surface-hover rounded-item flex min-w-0 items-center gap-0.5"
+                className="data-selected:bg-accent flex min-w-0 items-center gap-0.5 rounded-md"
               >
                 <Button
                   variant="ghost"
                   aria-pressed={isSelected}
                   aria-label={isModified ? `${item.name}，已修改` : item.name}
-                  className="rounded-item min-h-9 min-w-0 flex-1 justify-start px-2.5 [&>span]:w-full [&>span]:justify-start"
+                  className="min-h-9 min-w-0 flex-1 justify-start rounded-md px-2.5"
                   onClick={() => onChoose(item.key)}
+                  size="lg"
                 >
                   <Files className="size-4" aria-hidden="true" />
                   <span className="min-w-0 truncate font-mono" title={item.name}>
                     {item.name}
                   </span>
                   {isModified ? (
-                    <span className="text-warning ml-auto shrink-0 text-xs">已修改</span>
+                    <span className="ml-auto shrink-0 text-xs text-amber-800 dark:text-amber-400">
+                      已修改
+                    </span>
                   ) : null}
                 </Button>
                 {isSelected && canEdit ? <div className="mr-1 shrink-0">{actions}</div> : null}
@@ -134,15 +141,15 @@ export function TestDataCasePicker({
           })}
           {testcases.length > 0 && visibleCases.length === 0 ? (
             <li className="px-2 py-2">
-              <Text size="xs" tone="meta" role="status">
+              <p role="status" className="text-muted-foreground min-w-0 text-xs">
                 未找到匹配的测试点
-              </Text>
+              </p>
             </li>
           ) : null}
         </ul>
       </aside>
       {selectedKey ? (
-        <div className="border-border-soft flex shrink-0 items-center gap-1 border-b px-3 py-2 sm:hidden">
+        <div className="border-border flex shrink-0 items-center gap-1 border-b px-3 py-2 sm:hidden">
           <div className="min-w-0 grow">
             <SelectField
               label="测试点"

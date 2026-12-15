@@ -30,4 +30,4 @@ export {
   themeRegistry,
   themeSelectorAttribute,
   themeStorageKey,
-} from '@/generated/design-system/themes';
+} from '@/lib/theme/preferences';

@@ -1,35 +1,47 @@
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { useId } from 'react';
 
+import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
 import { Button } from '@/components/ui/button';
-import { CodeBlockEditor } from '@/components/ui/code-block-editor';
-import { IconButton } from '@/components/ui/icon-button';
-import { RichMarkdownEditor } from '@/components/ui/rich-markdown-editor';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 
-type ProblemSampleContent = {
-  input: string;
-  output: string;
-  explanationMarkdown: string;
-};
+import {
+  maxProblemSamples,
+  type SampleContent as ProblemSampleContent,
+} from '../lib/statement-sections';
 
 export type EditableProblemSample = ProblemSampleContent & { editorId: number };
 
-const emptySample: ProblemSampleContent = {
-  input: '',
-  output: '',
-  explanationMarkdown: '',
-};
+export function focusSampleInput(idPrefix: string, editorId: number) {
+  window.requestAnimationFrame(() => {
+    const block = document.getElementById(idPrefix + '-' + editorId);
+    block?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true });
+    block?.scrollIntoView({ block: 'center' });
+  });
+}
 
 export function ProblemSampleList({
   value,
   onChange,
   allocateEditorId,
+  onAdd,
   idPrefix,
   disabled = false,
 }: {
   value: EditableProblemSample[];
   onChange: (update: (value: EditableProblemSample[]) => EditableProblemSample[]) => void;
   allocateEditorId: () => number;
+  onAdd: () => void;
   idPrefix: string;
   disabled?: boolean;
 }) {
@@ -49,13 +61,6 @@ export function ProblemSampleList({
       next[target] = current;
       return next;
     });
-  function focusInput(editorId: number) {
-    window.requestAnimationFrame(() => {
-      const block = document.getElementById(`${idPrefix}-${editorId}`);
-      block?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true });
-      block?.scrollIntoView({ block: 'center' });
-    });
-  }
   const duplicate = (sourceId: number) => {
     const editorId = allocateEditorId();
     onChange((samples) => {
@@ -64,7 +69,7 @@ export function ProblemSampleList({
       if (!source) return samples;
       return [...samples.slice(0, index + 1), { ...source, editorId }, ...samples.slice(index + 1)];
     });
-    focusInput(editorId);
+    focusSampleInput(idPrefix, editorId);
   };
 
   return (
@@ -80,25 +85,30 @@ export function ProblemSampleList({
           onChange={(next) => update(sample.editorId, next)}
           onMove={(offset) => move(sample.editorId, offset)}
           onDuplicate={() => duplicate(sample.editorId)}
-          onRemove={() =>
-            onChange((samples) => samples.filter((current) => current.editorId !== sample.editorId))
-          }
+          onRemove={() => {
+            onChange((samples) =>
+              samples.filter((current) => current.editorId !== sample.editorId),
+            );
+            const adjacent = value[index + 1] ?? value[index - 1];
+            if (adjacent) focusSampleInput(idPrefix, adjacent.editorId);
+            else
+              window.requestAnimationFrame(() =>
+                document.getElementById(idPrefix + '-add')?.focus(),
+              );
+          }}
         />
       ))}
       {disabled ? null : (
         <Button
           id={`${idPrefix}-add`}
-          variant="ghost"
-          size="sm"
-          className="text-fg-meta scroll-mt-20 justify-self-start md:scroll-mt-6 lg:scroll-mt-20"
-          onClick={() => {
-            const sample = { ...emptySample, editorId: allocateEditorId() };
-            onChange((samples) => [...samples, sample]);
-            focusInput(sample.editorId);
-          }}
+          variant="outline"
+          className="scroll-mt-44 justify-self-start md:scroll-mt-32 lg:scroll-mt-20"
+          disabled={value.length >= maxProblemSamples}
+          onClick={onAdd}
+          size="lg"
         >
           <Plus aria-hidden="true" />
-          添加样例
+          {value.length >= maxProblemSamples ? '已达 ' + maxProblemSamples + ' 组上限' : '添加样例'}
         </Button>
       )}
     </div>
@@ -129,39 +139,85 @@ function SampleBlock({
   const headingId = useId();
   const label = `样例 ${index + 1}`;
   return (
-    <section
-      id={id}
-      aria-labelledby={headingId}
-      className="group/sample grid min-w-0 scroll-mt-[calc(var(--layout-header)+var(--space-6))] gap-2 md:scroll-mt-6"
-    >
+    <section id={id} aria-labelledby={headingId} className="grid min-w-0 gap-2">
       <div className="flex min-h-7 items-center justify-between gap-2">
-        <h3 id={headingId} className="text-fg-2 font-body text-sm">
+        <h3 id={headingId} className="text-secondary-foreground text-sm font-medium">
           {label}
         </h3>
         {disabled ? null : (
-          <div className="ml-auto flex gap-0.5 opacity-0 transition-opacity group-focus-within/sample:opacity-100 group-hover/sample:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100">
-            <IconButton
-              size="sm"
-              label={`上移${label}`}
-              disabled={index === 0}
-              onClick={() => onMove(-1)}
+          <div className="ml-auto flex gap-0.5">
+            {count > 1 && (
+              <>
+                <Button
+                  disabled={index === 0}
+                  onClick={() => onMove(-1)}
+                  aria-label={`上移${label}`}
+                  title={`上移${label}`}
+                  variant="ghost"
+                  size="icon"
+                >
+                  <ArrowUp className="size-3.5" aria-hidden="true" />
+                </Button>
+                <Button
+                  disabled={index === count - 1}
+                  onClick={() => onMove(1)}
+                  aria-label={`下移${label}`}
+                  title={`下移${label}`}
+                  variant="ghost"
+                  size="icon"
+                >
+                  <ArrowDown className="size-3.5" aria-hidden="true" />
+                </Button>
+              </>
+            )}
+            <Button
+              onClick={onDuplicate}
+              disabled={count >= maxProblemSamples}
+              aria-label={`将${label}复制为新样例`}
+              title={`将${label}复制为新样例`}
+              variant="ghost"
+              size="icon"
             >
-              <ArrowUp className="size-3.5" aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              label={`下移${label}`}
-              disabled={index === count - 1}
-              onClick={() => onMove(1)}
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-            </IconButton>
-            <IconButton size="sm" label={`将${label}复制为新样例`} onClick={onDuplicate}>
               <Copy className="size-3.5" aria-hidden="true" />
-            </IconButton>
-            <IconButton size="sm" label={`删除${label}`} onClick={onRemove}>
-              <Trash2 className="size-3.5" aria-hidden="true" />
-            </IconButton>
+            </Button>
+            {sample.input || sample.output || sample.explanationMarkdown ? (
+              <Dialog>
+                <DialogTrigger
+                  render={
+                    <Button
+                      aria-label={'删除' + label}
+                      title={'删除' + label}
+                      variant="ghost"
+                      size="icon"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                    </Button>
+                  }
+                />
+                <DialogContent className="sm:max-w-sm">
+                  <DialogHeader>
+                    <DialogTitle>删除{label}？</DialogTitle>
+                    <DialogDescription>这组样例的输入、输出和解释将一起删除。</DialogDescription>
+                  </DialogHeader>
+                  <DialogFooter>
+                    <DialogClose render={<Button variant="outline" size="lg" />}>取消</DialogClose>
+                    <Button variant="destructive" onClick={onRemove} size="lg">
+                      确认删除
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            ) : (
+              <Button
+                onClick={onRemove}
+                aria-label={'删除' + label}
+                title={'删除' + label}
+                variant="ghost"
+                size="icon"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -189,13 +245,16 @@ function SampleBlock({
         />
       </div>
       {!disabled && sample.input === '' && sample.output === '' ? (
-        <p role="status" className="text-warning text-xs">
+        <p role="status" className="text-xs text-amber-800 dark:text-amber-400">
           请填写输入或输出，或删除这组样例。
         </p>
       ) : null}
+      <span className="text-secondary-foreground mt-1 text-sm">
+        样例解释 {disabled ? null : <span className="text-muted-foreground text-xs">选填</span>}
+      </span>
       <RichMarkdownEditor
         aria-label={`${label}解释`}
-        placeholder="样例解释"
+        placeholder="说明如何从输入得到这个结果"
         value={sample.explanationMarkdown}
         disabled={disabled}
         onChange={(explanationMarkdown) => onChange({ explanationMarkdown })}

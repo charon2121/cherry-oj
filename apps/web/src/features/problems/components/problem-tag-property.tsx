@@ -1,8 +1,9 @@
 import { Plus, Tag, X } from 'lucide-react';
 import { type KeyboardEvent, useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Text } from '@/components/ui/typography';
 
 import { PropertyButton } from './property-button';
 
@@ -53,26 +54,26 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
       {value.map((tag) => (
         <span
           key={tag}
-          className="border-border bg-surface-subtle text-fg-2 inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+          className="border-border bg-muted text-secondary-foreground inline-flex min-h-6 max-w-full min-w-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
         >
           <span className="min-w-0 wrap-anywhere">{tag}</span>
           {disabled ? null : (
-            <button
+            <Button
+              variant="ghost"
+              size="icon-xs"
               type="button"
               aria-label={`删除标签 ${tag}`}
-              className="text-fg-meta hover:text-foreground focus-visible:outline-ring inline-flex size-4 shrink-0 items-center justify-center rounded-sm focus-visible:outline-1"
+              className="text-muted-foreground size-4"
               onClick={() => onChange(value.filter((item) => item !== tag))}
             >
               <X className="size-3" aria-hidden="true" />
-            </button>
+            </Button>
           )}
         </span>
       ))}
       {disabled ? (
         value.length === 0 ? (
-          <Text as="span" size="sm" tone="meta" className="px-1.5">
-            没有标签
-          </Text>
+          <span className="text-muted-foreground min-w-0 px-1.5 text-sm">没有标签</span>
         ) : null
       ) : (
         <Popover
@@ -94,7 +95,7 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
             {value.length === 0 ? '添加标签' : <span className="sr-only">添加标签</span>}
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 gap-0 p-0" initialFocus={inputRef}>
-            <input
+            <Input
               ref={inputRef}
               aria-label="标签名"
               value={draft}
@@ -104,12 +105,12 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
                 setMessage('');
               }}
               onKeyDown={onKeyDown}
-              className="text-foreground placeholder:text-fg-meta h-9 w-full bg-transparent px-3.5 text-sm outline-none"
+              className="text-foreground placeholder:text-muted-foreground h-9 w-full bg-transparent px-3.5 text-sm outline-none"
             />
             {message ? (
-              <Text className="text-danger px-3.5 py-2" size="sm" role="status">
+              <p role="status" className="text-destructive min-w-0 px-3.5 py-2 text-sm">
                 {message}
-              </Text>
+              </p>
             ) : null}
           </PopoverContent>
         </Popover>

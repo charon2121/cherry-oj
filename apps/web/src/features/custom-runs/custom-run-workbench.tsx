@@ -14,9 +14,10 @@ import {
 } from 'lucide-react';
 import { type ComponentRef, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
+import { CopyButton } from '@/components/copy-button';
+import { TextEditor } from '@/components/editors/text-editor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { CopyIconButton } from '@/components/ui/copy-button';
 import {
   Dialog,
   DialogContent,
@@ -25,10 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { IconButton } from '@/components/ui/icon-button';
-import { Pill } from '@/components/ui/pill';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { TextEditor } from '@/components/ui/text-editor';
 import { authKeys } from '@/features/auth/api/session-query';
 import { problemLanguage } from '@/features/languages/language';
 import type { AuthSessionData, CustomRunData, ProblemDetail } from '@/generated/api';
@@ -58,11 +56,11 @@ type Attempt = {
 };
 const CUSTOM = 'custom';
 const consoleTabClass =
-  'relative h-8 shrink-0 rounded-none px-1.5 @md/console:px-3 data-active:bg-transparent data-active:shadow-none data-active:font-heading data-active:after:absolute data-active:after:inset-x-1.5 data-active:after:bottom-0 data-active:after:h-0.5 data-active:after:bg-foreground focus-visible:outline-offset-[-2px]';
+  'min-h-8 shrink-0 px-1 text-xs @md/console:px-3 @md/console:text-sm data-active:font-semibold focus-visible:outline-offset-[-2px]';
 const casePillClass =
-  'min-h-7 border-transparent bg-transparent px-2 shadow-none aria-pressed:border-border-soft aria-pressed:bg-surface-hover';
+  'min-h-7 border-transparent bg-transparent px-2 shadow-none aria-pressed:border-border aria-pressed:bg-accent';
 const comparisonClass =
-  'border-border-soft divide-border-soft bg-surface-subtle rounded-item grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
+  'border-border divide-border bg-muted rounded-md grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
 
 function failed(verdict: CaseVerdict) {
   return verdict !== 'AC' && verdict !== 'RAN' && verdict !== 'UNCHECKED';
@@ -148,8 +146,7 @@ export function CustomRunWorkbench({
   useEffect(() => {
     if (tab !== 'input' || !focusInputAfterSwitch.current) return;
     focusInputAfterSwitch.current = false;
-    const target =
-      selectedCaseKey === CUSTOM ? customEditor.current?.getContentElement() : selectedCase.current;
+    const target = selectedCaseKey === CUSTOM ? customEditor.current : selectedCase.current;
     target?.focus();
   }, [tab, selectedCaseKey]);
   const includesCustom = custom !== '' || samples.length === 0;
@@ -286,9 +283,8 @@ export function CustomRunWorkbench({
     },
     runControl: (
       <Button
-        size="sm"
-        variant="toolbar"
-        className="h-7 px-1.5 @md/console:px-2.5 [&_svg]:size-3.5 [&>span]:gap-1"
+        variant="outline"
+        className="gap-1 px-1.5 @md/console:px-2.5 [&_svg]:hidden [&_svg]:size-3.5 @sm/console:[&_svg]:block"
         disabled={runDisabled}
         onClick={() => void run()}
         aria-label={busy && !disabled ? '正在运行…' : undefined}
@@ -316,31 +312,32 @@ export function CustomRunWorkbench({
             setTab(String(value));
             expandConsole();
           }}
-          className={cn('@container/console', wide && 'min-h-0 flex-1')}
+          className={cn('min-w-0', '@container/console', wide && 'min-h-0 flex-1')}
         >
-          <div className="border-border-soft bg-surface-subtle flex min-h-9 shrink-0 flex-wrap items-center gap-x-1 border-b px-2 py-0.5 @md/console:gap-x-2 @md/console:px-3">
+          <div className="border-border bg-muted flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b px-2 py-0.5 @md/console:gap-x-2 @md/console:px-3">
             <TabsList
               aria-label="测试与提交"
-              className="flex-nowrap gap-0 rounded-none border-0 bg-transparent p-0"
+              variant="line"
+              className="w-auto min-w-0 flex-nowrap justify-start gap-0 p-0"
             >
               <TabsTrigger
                 value="input"
-                className={consoleTabClass}
                 onClick={tab === 'input' ? expandConsole : undefined}
+                className={cn('flex-none', consoleTabClass)}
               >
                 测试用例
               </TabsTrigger>
               <TabsTrigger
                 value="run"
-                className={consoleTabClass}
                 onClick={tab === 'run' ? expandConsole : undefined}
+                className={cn('flex-none', consoleTabClass)}
               >
                 运行结果
               </TabsTrigger>
               <TabsTrigger
                 value="submission"
-                className={consoleTabClass}
                 onClick={tab === 'submission' ? expandConsole : undefined}
+                className={cn('flex-none', consoleTabClass)}
               >
                 提交结果
               </TabsTrigger>
@@ -349,7 +346,7 @@ export function CustomRunWorkbench({
               <span
                 aria-hidden="true"
                 className={cn(
-                  'text-fg-meta hidden text-xs tabular-nums @lg/console:inline',
+                  'text-muted-foreground hidden text-xs tabular-nums @lg/console:inline',
                   busy && 'invisible',
                 )}
               >
@@ -357,20 +354,21 @@ export function CustomRunWorkbench({
               </span>
               {actions}
               {dock ? (
-                <IconButton
-                  size="sm"
-                  shape="square"
-                  label={collapsed ? '展开测试区' : '收起测试区'}
+                <Button
                   aria-expanded={!collapsed}
                   aria-controls={consoleBody}
                   onClick={() => dock.onCollapsedChange(!collapsed)}
+                  aria-label={collapsed ? '展开测试区' : '收起测试区'}
+                  title={collapsed ? '展开测试区' : '收起测试区'}
+                  variant="ghost"
+                  size="icon"
                 >
                   {collapsed ? (
                     <ChevronUp aria-hidden="true" />
                   ) : (
                     <ChevronDown aria-hidden="true" />
                   )}
-                </IconButton>
+                </Button>
               ) : null}
             </div>
           </div>
@@ -384,7 +382,7 @@ export function CustomRunWorkbench({
               id={runHelp}
               className={cn(
                 'px-3 pt-2 text-xs @md/console:px-4',
-                blocked ? 'text-fg-2' : 'text-fg-meta',
+                blocked ? 'text-secondary-foreground' : 'text-muted-foreground',
                 !blocked && (tab !== 'input' || !excludesEmptyCustom) && 'sr-only',
               )}
             >
@@ -392,13 +390,16 @@ export function CustomRunWorkbench({
             </p>
             {!busy && !blocked && !(tab === 'input' && excludesEmptyCustom) ? (
               <p
-                className="text-fg-meta px-3 pt-2 text-xs tabular-nums @lg/console:hidden"
+                className="text-muted-foreground px-3 pt-2 text-xs tabular-nums @lg/console:hidden"
                 aria-hidden="true"
               >
                 {scopeLabel}
               </p>
             ) : null}
-            <TabsContent value="input" className={cn('space-y-2.5 pt-3', body)}>
+            <TabsContent
+              value="input"
+              className={cn('min-h-0 min-w-0 text-sm', 'space-y-2.5 pt-3', body)}
+            >
               <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
                 <div
                   role="group"
@@ -406,29 +407,36 @@ export function CustomRunWorkbench({
                   className="flex flex-wrap items-center gap-1.5"
                 >
                   {samples.map((item) => (
-                    <Pill
+                    <Button
                       key={item.key}
-                      className={casePillClass}
                       ref={selectedCaseKey === item.key ? selectedCase : undefined}
-                      selected={selectedCaseKey === item.key}
                       onClick={() => setCaseKey(item.key)}
+                      aria-pressed={selectedCaseKey === item.key}
+                      variant="ghost"
+                      className={cn(
+                        'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
+                        casePillClass,
+                      )}
                     >
                       {item.name}
-                    </Pill>
+                    </Button>
                   ))}
-                  <Pill
-                    className={casePillClass}
-                    selected={selectedCaseKey === CUSTOM}
+                  <Button
                     onClick={() => setCaseKey(CUSTOM)}
+                    aria-pressed={selectedCaseKey === CUSTOM}
+                    variant="ghost"
+                    className={cn(
+                      'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
+                      casePillClass,
+                    )}
                   >
                     自定义
-                  </Pill>
+                  </Button>
                 </div>
                 {sample ? (
                   <Button
-                    size="sm"
                     variant="ghost"
-                    className="text-fg-meta"
+                    className="text-muted-foreground"
                     disabled={disabled}
                     onClick={() => writeCustom(sample.input)}
                   >
@@ -442,13 +450,12 @@ export function CustomRunWorkbench({
                   <OutputView label="预期输出" text={sample.expected ?? ''} />
                 </div>
               ) : (
-                <section aria-label="自定义输入" className="bg-surface-subtle rounded-item min-w-0">
+                <section aria-label="自定义输入" className="bg-muted min-w-0 rounded-md">
                   <div className="flex min-h-8 items-center justify-between gap-2 px-3 py-1">
-                    <span className="text-fg-2 text-xs">标准输入</span>
+                    <span className="text-secondary-foreground text-xs">标准输入</span>
                     <Button
-                      size="sm"
                       variant="ghost"
-                      className="text-fg-meta -mr-2"
+                      className="text-muted-foreground -mr-2"
                       disabled={disabled || !custom}
                       onClick={() => writeCustom('')}
                     >
@@ -469,9 +476,14 @@ export function CustomRunWorkbench({
                 </section>
               )}
             </TabsContent>
-            <TabsContent value="run" className={cn('space-y-3 pt-3', body)}>
+            <TabsContent
+              value="run"
+              className={cn('min-h-0 min-w-0 text-sm', 'space-y-3 pt-3', body)}
+            >
               {disabled ? (
-                <p className="text-fg-muted">登录或题目状态暂时无法确认，运行结果已隐藏。</p>
+                <p className="text-muted-foreground">
+                  登录或题目状态暂时无法确认，运行结果已隐藏。
+                </p>
               ) : attempt ? (
                 <RunReport
                   attempt={attempt}
@@ -493,10 +505,10 @@ export function CustomRunWorkbench({
                   stale={source !== attempt.source || custom !== attempt.custom}
                 />
               ) : (
-                <p className="text-fg-muted">尚未运行</p>
+                <p className="text-muted-foreground">尚未运行</p>
               )}
             </TabsContent>
-            <TabsContent value="submission" className={cn('pt-3', body)}>
+            <TabsContent value="submission" className={cn('min-h-0 min-w-0 text-sm', 'pt-3', body)}>
               {submission}
             </TabsContent>
           </div>
@@ -515,7 +527,7 @@ export function CustomRunWorkbench({
               <DialogDescription>需要保留当前输入时，请先取消并复制备份。</DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="secondary" onClick={() => setReplaceCustom(null)}>
+              <Button variant="outline" onClick={() => setReplaceCustom(null)} size="lg">
                 取消
               </Button>
               <Button
@@ -526,6 +538,7 @@ export function CustomRunWorkbench({
                   }
                   setReplaceCustom(null);
                 }}
+                size="lg"
               >
                 {replaceCustom === '' ? '确认清空' : '确认替换'}
               </Button>
@@ -581,12 +594,16 @@ function RunReport({
   const SummaryIcon = busy ? LoaderCircle : hasProblem ? CircleAlert : Check;
   return (
     <section aria-label="自定义运行结果" className="space-y-2.5">
-      <div className="bg-surface-subtle rounded-item flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+      <div className="bg-muted flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
         <p
           role="status"
           className={cn(
-            'font-heading flex min-w-0 items-center gap-2 text-sm',
-            busy ? 'text-fg-2' : hasProblem ? 'text-danger' : 'text-success',
+            'flex min-w-0 items-center gap-2 text-sm font-semibold',
+            busy
+              ? 'text-secondary-foreground'
+              : hasProblem
+                ? 'text-destructive'
+                : 'text-emerald-700 dark:text-emerald-400',
           )}
         >
           <SummaryIcon
@@ -595,24 +612,26 @@ function RunReport({
           />
           <span>{summary}</span>
           {busy ? (
-            <span className="text-fg-meta text-xs tabular-nums">
+            <span className="text-muted-foreground text-xs tabular-nums">
               {Math.min(done + 1, attempt.cases.length)} / {attempt.cases.length}
             </span>
           ) : null}
         </p>
         {!busy && !error && checked.length > 0 && customVerdict && failed(customVerdict) ? (
-          <span className="text-danger text-xs">自定义 · {caseLabels[customVerdict]}</span>
+          <span className="text-destructive text-xs">自定义 · {caseLabels[customVerdict]}</span>
         ) : null}
-        <span className="text-fg-meta ml-auto min-w-0 text-xs tabular-nums">
+        <span className="text-muted-foreground ml-auto min-w-0 text-xs tabular-nums">
           {attempt.languageName} · {attempt.started}
         </span>
       </div>
       {error ? (
-        <p role="alert" className="text-fg-2 wrap-anywhere">
+        <p role="alert" className="text-secondary-foreground wrap-anywhere">
           {error}
         </p>
       ) : null}
-      {stale ? <p className="text-fg-meta text-xs">代码或输入已修改，这些修改尚未运行。</p> : null}
+      {stale ? (
+        <p className="text-muted-foreground text-xs">代码或输入已修改，这些修改尚未运行。</p>
+      ) : null}
       {compile ? (
         <OutputView label="编译诊断" text={compile.value.compileDiagnostic ?? ''} />
       ) : (
@@ -638,11 +657,15 @@ function RunReport({
                         ? CircleDot
                         : Minus;
                 return (
-                  <Pill
+                  <Button
                     key={item.key}
-                    className={casePillClass}
-                    selected={current?.key === item.key}
                     onClick={() => onSelect(item.key)}
+                    aria-pressed={current?.key === item.key}
+                    variant="ghost"
+                    className={cn(
+                      'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
+                      casePillClass,
+                    )}
                   >
                     <span className="flex items-center gap-1.5">
                       <Icon
@@ -650,10 +673,10 @@ function RunReport({
                         className={cn(
                           'size-3.5 shrink-0',
                           isFailure
-                            ? 'text-danger'
+                            ? 'text-destructive'
                             : verdict === 'AC'
-                              ? 'text-success'
-                              : 'text-fg-meta',
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-muted-foreground',
                         )}
                       />
                       {item.name}
@@ -661,7 +684,7 @@ function RunReport({
                         （{verdict ? caseLabels[verdict] : isRunning ? '运行中' : '尚未运行'}）
                       </span>
                     </span>
-                  </Pill>
+                  </Button>
                 );
               })}
             </div>
@@ -692,21 +715,27 @@ function CaseResult({
   onShowInput: () => void;
 }) {
   if (!outcome) {
-    return <p className="text-fg-muted">{running ? '等待程序输出…' : `${item.name}尚未运行。`}</p>;
+    return (
+      <p className="text-muted-foreground">
+        {running ? '等待程序输出…' : `${item.name}尚未运行。`}
+      </p>
+    );
   }
   const { value, verdict } = outcome;
   return (
     <section aria-label={`${item.name}结果`} className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <Badge variant={failed(verdict) ? 'danger' : verdict === 'AC' ? 'success' : 'neutral'}>
+          <Badge
+            variant={failed(verdict) ? 'destructive' : verdict === 'AC' ? 'success' : 'secondary'}
+          >
             {verdict === 'RAN' || verdict === 'UNCHECKED'
               ? caseLabels[verdict]
               : `${verdict} · ${caseLabels[verdict]}`}
           </Badge>
-          <p className="text-fg-meta text-xs tabular-nums">
+          <p className="text-muted-foreground text-xs tabular-nums">
             {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
-              <span className="text-fg-2">
+              <span className="text-secondary-foreground">
                 CPU {value.cpuNs / 1000000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
               </span>
             ) : null}
@@ -714,7 +743,7 @@ function CaseResult({
             {value.effectiveLimits.memoryBytes / 1048576} MiB）
           </p>
         </div>
-        <Button variant="ghost" size="sm" onClick={onShowInput}>
+        <Button variant="ghost" onClick={onShowInput}>
           <ArrowLeft aria-hidden="true" />
           {item.key === CUSTOM ? '编辑自定义输入' : '查看测试用例'}
         </Button>
@@ -732,8 +761,8 @@ function CaseResult({
         )}
       </div>
       {item.expected !== undefined ? (
-        <details className="border-border-soft border-t pt-2">
-          <summary className="text-fg-muted rounded-item focus-visible:outline-ring my-1 w-fit cursor-pointer text-xs focus-visible:outline-1">
+        <details className="border-border border-t pt-2">
+          <summary className="text-muted-foreground focus-visible:outline-ring my-1 w-fit cursor-pointer rounded-md text-xs focus-visible:outline-2">
             本次运行的输入
           </summary>
           <OutputView label="输入" text={item.input} />
@@ -758,13 +787,15 @@ function OutputView({
   truncated?: boolean | undefined;
 }) {
   return (
-    <section aria-label={label} className="bg-surface-subtle rounded-item min-w-0 overflow-hidden">
+    <section aria-label={label} className="bg-muted min-w-0 overflow-hidden rounded-md">
       <div className="flex min-h-8 flex-wrap items-center gap-1 px-3 py-0.5">
-        <span className="text-fg-2 font-heading min-w-0 text-xs wrap-anywhere">{label}</span>
-        {truncated ? <span className="text-fg-meta text-xs">已截断</span> : null}
+        <span className="text-secondary-foreground min-w-0 text-xs font-semibold wrap-anywhere">
+          {label}
+        </span>
+        {truncated ? <span className="text-muted-foreground text-xs">已截断</span> : null}
         {text ? (
           <div className="ml-auto">
-            <CopyIconButton value={text} label={`复制${editorLabel}`} />
+            <CopyButton compact value={text} label={`复制${editorLabel}`} />
           </div>
         ) : null}
       </div>
@@ -779,7 +810,7 @@ function OutputView({
           aria-label={editorLabel}
         />
       ) : (
-        <p className="text-fg-meta px-3 pb-3 text-xs">无{label}</p>
+        <p className="text-muted-foreground px-3 pb-3 text-xs">无{label}</p>
       )}
     </section>
   );

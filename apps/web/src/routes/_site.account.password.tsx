@@ -3,10 +3,8 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { FieldError } from '@/components/ui/field';
-import { Container, Section, Stack } from '@/components/ui/layout';
-import { Heading, Text } from '@/components/ui/typography';
 import { changePassword } from '@/features/auth/api/auth-api';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
@@ -56,87 +54,84 @@ function ChangePasswordPage() {
   }, [invalidCurrentPassword]);
 
   return (
-    <Container className="max-w-[460px]">
-      <Section className="py-6 sm:py-10">
-        <Card padding="lg" className="p-6 sm:p-7">
-          <Stack gap={6}>
-            <div className="space-y-1.5">
-              <Heading level={1} size="xl">
-                修改登录密码
-              </Heading>
-              <Text size="sm" tone="muted">
-                设置新密码后将自动退出当前及所有已登录会话，请使用新密码重新登录。
-              </Text>
+    <div className="mx-auto flex min-h-[75dvh] w-full max-w-md flex-col justify-center px-4 py-10">
+      <Card className="gap-6 py-6">
+        <CardHeader className="gap-4 px-6">
+          <img src="/brand-mark.svg" alt="" className="size-8" />
+          <div className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight">修改登录密码</h1>
+            <p className="text-muted-foreground min-w-0 text-sm">
+              设置新密码后将自动退出当前及所有已登录会话，请使用新密码重新登录。
+            </p>
+          </div>
+        </CardHeader>
+        <CardContent className="min-w-0 px-6">
+          <ErrorNotice
+            message={
+              mutation.isError && !invalidCurrentPassword
+                ? authErrorMessage(mutation.error)
+                : undefined
+            }
+          />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!mismatch && !mutation.isPending)
+                mutation.mutate({ currentPassword, newPassword });
+            }}
+          >
+            <div className="grid min-w-0 gap-4">
+              <PasswordField
+                id="current-password"
+                label="当前密码"
+                value={currentPassword}
+                onChange={(value) => {
+                  setCurrentPassword(value);
+                  if (invalidCurrentPassword) mutation.reset();
+                }}
+                autoComplete="current-password"
+                inputRef={currentPasswordRef}
+                invalid={invalidCurrentPassword}
+                errorDescriptionId="current-password-error"
+              />
+              {invalidCurrentPassword ? (
+                <FieldError id="current-password-error">当前密码验证失败，请重新输入。</FieldError>
+              ) : null}
+              <PasswordField
+                id="new-password"
+                label="新密码（至少 12 位）"
+                value={newPassword}
+                onChange={setNewPassword}
+                autoComplete="new-password"
+                minLength={12}
+              />
+              <PasswordField
+                id="confirm-password"
+                label="确认新密码"
+                value={confirmation}
+                onChange={setConfirmation}
+                autoComplete="new-password"
+                minLength={12}
+                invalid={mismatch}
+                errorDescriptionId="password-mismatch"
+              />
+              {mismatch ? (
+                <FieldError id="password-mismatch">两次输入的新密码不一致。</FieldError>
+              ) : null}
+              <Button
+                type="submit"
+                className="mt-1 w-full"
+                disabled={mismatch}
+                loading={mutation.isPending}
+                loadingLabel="正在修改…"
+                size="lg"
+              >
+                修改密码并退出
+              </Button>
             </div>
-            <ErrorNotice
-              message={
-                mutation.isError && !invalidCurrentPassword
-                  ? authErrorMessage(mutation.error)
-                  : undefined
-              }
-            />
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!mismatch && !mutation.isPending)
-                  mutation.mutate({ currentPassword, newPassword });
-              }}
-            >
-              <Stack gap={4}>
-                <PasswordField
-                  id="current-password"
-                  label="当前密码"
-                  value={currentPassword}
-                  onChange={(value) => {
-                    setCurrentPassword(value);
-                    if (invalidCurrentPassword) mutation.reset();
-                  }}
-                  autoComplete="current-password"
-                  inputRef={currentPasswordRef}
-                  invalid={invalidCurrentPassword}
-                  errorDescriptionId="current-password-error"
-                />
-                {invalidCurrentPassword ? (
-                  <FieldError id="current-password-error">
-                    当前密码验证失败，请重新输入。
-                  </FieldError>
-                ) : null}
-                <PasswordField
-                  id="new-password"
-                  label="新密码（至少 12 位）"
-                  value={newPassword}
-                  onChange={setNewPassword}
-                  autoComplete="new-password"
-                  minLength={12}
-                />
-                <PasswordField
-                  id="confirm-password"
-                  label="确认新密码"
-                  value={confirmation}
-                  onChange={setConfirmation}
-                  autoComplete="new-password"
-                  minLength={12}
-                  invalid={mismatch}
-                  errorDescriptionId="password-mismatch"
-                />
-                {mismatch ? (
-                  <FieldError id="password-mismatch">两次输入的新密码不一致。</FieldError>
-                ) : null}
-                <Button
-                  type="submit"
-                  size="md"
-                  className="mt-1 w-full"
-                  disabled={mismatch}
-                  loading={mutation.isPending}
-                  loadingLabel="正在修改…"
-                >
-                  修改密码并退出
-                </Button>
-              </Stack>
-            </form>
-          </Stack>
-        </Card>
-      </Section>
-    </Container>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

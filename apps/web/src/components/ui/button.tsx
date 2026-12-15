@@ -1,92 +1,82 @@
 import { Button as ButtonPrimitive } from '@base-ui/react/button';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { LoaderCircle } from 'lucide-react';
+import { cn } from 'cn';
 
-import { cn } from '@/lib/utils';
-
-const secondaryButtonClasses =
-  'border-border-soft bg-surface text-foreground shadow-ring hover:bg-surface-hover active:bg-surface-hover aria-pressed:bg-surface-hover';
+import { Spinner } from '@/components/ui/spinner';
 
 const buttonVariants = cva(
-  'relative inline-flex max-w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-field border border-transparent font-display leading-tight font-body transition-[background-color,color,border-color,box-shadow,transform] duration-fast ease-standard select-none active:scale-[0.98] focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-border! disabled:bg-surface-translucent! disabled:text-fg-disabled! motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
+  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        primary:
-          'bg-primary text-primary-foreground shadow-subtle hover:bg-brand-surface-hover active:bg-brand-surface-active aria-pressed:bg-brand-surface-active disabled:bg-secondary disabled:text-fg-disabled',
-        secondary: secondaryButtonClasses,
+        default: 'bg-primary text-primary-foreground hover:bg-primary/80',
+        outline:
+          'border-border bg-background hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50',
+        secondary:
+          'bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground',
         ghost:
-          'bg-transparent text-fg-2 hover:bg-surface-hover hover:text-foreground active:bg-surface-translucent-selected aria-pressed:bg-surface-hover aria-pressed:text-foreground',
-        subtle:
-          'bg-surface-subtle text-fg-2 hover:bg-surface-hover hover:text-foreground active:bg-surface-hover aria-pressed:bg-surface-hover aria-pressed:text-foreground',
-        toolbar:
-          'border-border-soft bg-surface text-fg-2 shadow-ring hover:bg-surface-hover hover:text-foreground active:bg-surface-hover aria-pressed:bg-surface-hover aria-pressed:text-foreground',
-        danger:
-          'bg-destructive text-destructive-foreground shadow-subtle hover:bg-danger active:bg-danger-solid aria-pressed:outline-2 aria-pressed:outline-offset-[-2px] aria-pressed:outline-danger-on-solid',
+          'hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50',
+        destructive:
+          'bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40',
+        link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {
-        sm: 'h-8 px-3.5 text-xs',
-        md: 'min-h-9 px-4 py-1.5 text-sm',
-        lg: 'min-h-10 px-5 py-2 text-15',
+        default:
+          'h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
+        xs: "h-6 gap-1 rounded-[min(var(--radius-md),10px)] px-2 text-xs in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] in-data-[slot=button-group]:rounded-lg has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: 'h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
+        icon: 'size-8',
+        'icon-xs':
+          "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",
+        'icon-sm':
+          'size-7 rounded-[min(var(--radius-md),12px)] in-data-[slot=button-group]:rounded-lg',
+        'icon-lg': 'size-9',
       },
     },
     defaultVariants: {
-      variant: 'primary',
-      size: 'md',
+      variant: 'default',
+      size: 'default',
     },
   },
 );
 
-type ButtonProps = ButtonPrimitive.Props &
-  VariantProps<typeof buttonVariants> &
-  Readonly<{
-    loading?: boolean;
-    loadingLabel?: string;
-  }>;
-
 function Button({
-  'aria-label': ariaLabel,
-  children,
   className,
-  disabled,
-  loading = false,
+  variant = 'default',
+  size = 'default',
+  loading,
   loadingLabel = '处理中…',
-  size = 'md',
+  disabled,
+  children,
   type = 'button',
-  variant = 'primary',
   ...props
-}: ButtonProps) {
+}: ButtonPrimitive.Props &
+  VariantProps<typeof buttonVariants> & { loading?: boolean; loadingLabel?: string }) {
   return (
     <ButtonPrimitive
-      {...props}
-      type={type}
       data-slot="button"
-      data-loading={loading ? '' : undefined}
-      aria-label={loading ? loadingLabel : ariaLabel}
-      aria-busy={loading || undefined}
-      className={cn(buttonVariants({ variant, size, className }))}
+      type={type}
+      className={cn(buttonVariants({ variant, size }), loading && 'relative', className)}
+      {...props}
       disabled={disabled || loading}
+      aria-label={loading ? loadingLabel : props['aria-label']}
+      aria-busy={loading || props['aria-busy']}
     >
-      <span
-        className={cn(
-          'inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal',
-          loading && 'invisible',
-        )}
-        aria-hidden={loading || undefined}
-      >
-        {children}
-      </span>
       {loading ? (
-        <span
-          className="absolute inset-0 inline-flex items-center justify-center gap-2"
-          role="status"
-        >
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-          {loadingLabel}
-        </span>
-      ) : null}
+        <>
+          <span aria-hidden className="invisible inline-flex items-center gap-1.5">
+            {children}
+          </span>
+          <span role="status" className="absolute inset-0 flex items-center justify-center gap-1">
+            <Spinner aria-hidden />
+            <span className="sr-only">{loadingLabel}</span>
+          </span>
+        </>
+      ) : (
+        children
+      )}
     </ButtonPrimitive>
   );
 }
-
-export { Button, type ButtonProps, buttonVariants };
+export { Button, buttonVariants };

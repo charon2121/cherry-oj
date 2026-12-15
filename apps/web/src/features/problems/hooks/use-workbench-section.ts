@@ -5,7 +5,6 @@ export function useWorkbenchSection(
   titleId: string,
   samplesId: string,
   languagesId: string,
-  preparationId: string,
 ) {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState(titleId);
@@ -19,10 +18,8 @@ export function useWorkbenchSection(
     const form = title?.closest('form');
     const samples = document.getElementById(samplesId);
     const languages = document.getElementById(languagesId);
-    const preparation = document.getElementById(preparationId);
 
     function sectionFor(target: Element) {
-      if (preparation?.contains(target)) return preparationId;
       if (languages?.contains(target)) return languagesId;
       if (samples?.contains(target)) return samplesId;
       if (form?.contains(target)) return titleId;
@@ -76,7 +73,7 @@ export function useWorkbenchSection(
       viewport.removeEventListener('scroll', trackScroll);
       window.cancelAnimationFrame(frame);
     };
-  }, [wide, titleId, samplesId, languagesId, preparationId]);
+  }, [wide, titleId, samplesId, languagesId]);
 
   return { toolbarRef, section };
 }

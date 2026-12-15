@@ -1,0 +1,117 @@
+@reference './globals.css';
+@layer components {
+  .studio {
+    @apply grid min-w-0 grid-cols-[minmax(0,1fr)] items-start;
+  }
+  .studio-index {
+    @apply bg-background sticky top-14 z-10 min-w-0 border-b;
+  }
+  .studio-steps {
+    @apply grid grid-cols-3 gap-1 p-2 md:grid-cols-6;
+  }
+  .studio-steps button > span:first-child {
+    @apply border-border grid size-5 shrink-0 place-items-center rounded-full border font-mono text-xs;
+  }
+  .studio-steps button[aria-current] > span:first-child {
+    @apply border-foreground;
+  }
+  .studio-steps button[data-done] > span:first-child {
+    @apply border-transparent bg-emerald-500/10 text-emerald-700 dark:text-emerald-400;
+  }
+  .studio-steps button svg {
+    @apply size-3.5;
+  }
+  .studio-info {
+    @apply grid grid-cols-[minmax(0,1fr)] gap-4 border-t p-4 text-sm sm:grid-cols-2;
+  }
+  .studio-info > section {
+    @apply grid grid-cols-[minmax(0,1fr)] content-start gap-3;
+  }
+  .studio-info p {
+    @apply text-muted-foreground mt-1 text-xs;
+  }
+  .studio-info [data-slot='property-button'] {
+    @apply text-primary p-0;
+  }
+  .studio-info h2,
+  .next-step h2 {
+    @apply text-muted-foreground text-xs;
+  }
+  .next-step {
+    @apply grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 p-4 pb-0 lg:grid-cols-1 lg:gap-2 lg:pt-1 lg:pb-4;
+  }
+  .next-step + .studio-info {
+    @apply lg:border-0 lg:pt-0;
+  }
+  .studio-paper {
+    @apply min-w-0 px-4 py-5 sm:p-7 lg:px-10;
+  }
+  .studio-paper
+    :is(section, textarea, [data-slot='rich-markdown-editor'], [data-slot='code-block-editor']) {
+    @apply scroll-mt-44 md:scroll-mt-32 lg:scroll-mt-20;
+  }
+  @media (min-width: 64rem) {
+    .studio {
+      @apply min-h-[calc(100dvh-3.5rem)] grid-cols-[15rem_minmax(0,1fr)];
+    }
+    .studio-index {
+      @apply static border-none bg-transparent;
+    }
+    .studio-rail {
+      @apply sticky top-14 h-[calc(100dvh-3.5rem)] min-w-0 overflow-y-auto overscroll-contain border-r;
+    }
+    .studio-steps {
+      @apply grid-cols-[minmax(0,1fr)] p-4;
+    }
+    .studio-steps button > span:last-child {
+      @apply flex flex-1 flex-wrap items-center justify-between gap-1;
+    }
+    .studio-steps button > span:first-child {
+      @apply size-6;
+    }
+    .studio-info {
+      @apply grid-cols-[minmax(0,1fr)] gap-5;
+    }
+    .studio-info > section + section {
+      @apply border-t pt-4;
+    }
+  }
+  @media (max-width: 63.99rem) {
+    .studio-rail {
+      display: contents;
+    }
+    .studio-info {
+      @apply order-3;
+    }
+  }
+  .task-view {
+    @apply bg-background text-foreground fixed inset-0 z-50 flex h-dvh w-full min-w-0 flex-col overflow-hidden outline-none;
+  }
+  .task-title {
+    @apply flex min-h-11 shrink-0 items-center gap-2 border-b px-3 text-sm sm:min-h-14 sm:gap-5 sm:px-6;
+  }
+  .task-title button {
+    @apply text-secondary-foreground hover:bg-muted flex shrink-0 items-center gap-1.5 rounded-lg px-1 py-1 text-xs sm:text-sm;
+  }
+  .task-title svg {
+    @apply size-4;
+  }
+  .task-title strong {
+    @apply min-w-0 truncate border-l pl-2 font-semibold sm:pl-5;
+  }
+  .task-title > span {
+    @apply text-muted-foreground ml-auto shrink-0 text-xs tabular-nums;
+  }
+  .task-content {
+    @apply mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-col overflow-hidden wrap-anywhere;
+  }
+  .task-view[data-stage='data'] .task-content {
+    @apply max-w-none grow;
+  }
+  .task-view[data-stage='review'] .task-content {
+    @apply max-w-3xl;
+  }
+  .task-view[data-stage='authoring'] .task-content {
+    @apply gap-3 px-3 py-3 sm:px-6;
+  }
+}

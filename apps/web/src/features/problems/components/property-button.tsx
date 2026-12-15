@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 type PropertyButtonProps = Omit<ComponentProps<'button'>, 'children'> &
@@ -20,21 +21,20 @@ function PropertyButton({
   ...props
 }: PropertyButtonProps) {
   return (
-    <button
+    <Button
+      variant="ghost"
       type={type}
       data-slot="property-button"
-      className={cn(
-        'font-body hover:bg-surface-hover focus-visible:outline-ring data-[popup-open]:bg-surface-hover duration-fast ease-standard rounded-field inline-flex h-8 max-w-full min-w-0 items-center gap-2 px-2.5 text-sm transition-colors outline-none focus-visible:outline-1 disabled:cursor-default disabled:hover:bg-transparent motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0',
-        muted ? 'text-fg-meta hover:text-fg-2' : 'text-fg-2',
-        className,
-      )}
+      className={cn('max-w-full min-w-0 gap-2', muted && 'text-muted-foreground', className)}
       {...props}
     >
       {icon === undefined ? null : (
-        <span className="text-fg-meta inline-flex size-4 items-center justify-center">{icon}</span>
+        <span className="text-muted-foreground inline-flex size-4 items-center justify-center">
+          {icon}
+        </span>
       )}
       <span className="min-w-0 truncate">{children}</span>
-    </button>
+    </Button>
   );
 }
 
