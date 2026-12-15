@@ -13,6 +13,7 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AuthoringMapper;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Summary;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.io.ByteArrayInputStream;
 import java.time.Clock;
 import java.time.Instant;
@@ -41,7 +42,8 @@ public class AuthoringService {
             int attempt,
             Instant createdAt,
             Instant updatedAt,
-            Instant appliedAt) {
+            Instant appliedAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String mode) {
         static JobSummary from(Summary summary) {
             return new JobSummary(
                     summary.id(),
@@ -52,7 +54,8 @@ public class AuthoringService {
                     summary.attempt(),
                     utc(summary.createdAt()),
                     utc(summary.updatedAt()),
-                    utc(summary.appliedAt()));
+                    utc(summary.appliedAt()),
+                    summary.jobMode());
         }
 
         private static Instant utc(LocalDateTime date) {
@@ -231,8 +234,10 @@ public class AuthoringService {
     }
 
     private static List<String> order(JsonNode frozen) {
-        if (!frozen.has("runner")) return null;
-        return StreamSupport.stream(frozen.path("runner").path("cases").spliterator(), false)
+        if (!frozen.has("runner")
+                && !AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null))) return null;
+        var runner = frozen.has("runner") ? frozen.path("runner") : frozen;
+        return StreamSupport.stream(runner.path("cases").spliterator(), false)
                 .map(item -> item.path("name").asText())
                 .toList();
     }

@@ -60,7 +60,13 @@ class PackageRebuildIntegrationTests {
                 if grep -Eq '"(testData|baselineDigest|environmentDigest|runner)"' "$2"; then exit 2; fi
                 mkdir "$4"
                 cp "$(dirname "$0")/testdata.zip" "$4/testdata.zip"
-                cp "$(dirname "$0")/result.json" "$4/result.json"
+                if grep -q ANSWERS_ONLY "$2"; then
+                    grep -q '"reference"' "$2"
+                    if grep -Eq '"(generatorSource|wrongSolutions|referenceSource)"' "$2"; then exit 2; fi
+                    cp "$(dirname "$0")/answers.json" "$4/result.json"
+                else
+                    cp "$(dirname "$0")/result.json" "$4/result.json"
+                fi
                 echo 'fixture completed' > "$4/report.txt"
                 """);
         Files.setPosixFilePermissions(runner, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
@@ -68,6 +74,10 @@ class PackageRebuildIntegrationTests {
         Files.writeString(root.resolve("result.json"), """
                 {"schemaVersion":1,"stage":"EXPORT","status":"SUCCEEDED","testDataDigest":"%s","testcaseCount":2,
                  "languages":[{"languageId":"cpp","status":"PASSED","verdict":"AC"}]}
+                """.formatted(DIGEST));
+        Files.writeString(root.resolve("answers.json"), """
+                {"schemaVersion":1,"mode":"ANSWERS_ONLY","stage":"EXPORT","status":"SUCCEEDED",
+                "testDataDigest":"%s","testcaseCount":2,"languages":[{"languageId":"cpp","status":"NOT_RUN","verdict":"RAN"}]}
                 """.formatted(DIGEST));
         registry.add("cherry.problem.authoring.binary", runner::toString);
         registry.add("cherry.problem.authoring.judge-url", () -> "http://127.0.0.1:15051");
@@ -114,6 +124,55 @@ class PackageRebuildIntegrationTests {
 
     @Autowired
     ObjectMapper json;
+
+    @Test
+    void generatesOrderedAnswersWithoutVerificationAndWaitsForExplicitApply() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("answer-source", "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var body = (ObjectNode) json.readTree("""
+                {"kind":"BUILD","input":{"mode":"ANSWERS_ONLY","languageId":"cpp","referenceSource":"reference",
+                "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
+                "cases":[{"name":"sample","input":"2 3\\n"},{"name":"negative","input":"-3 -2\\n"}]}}
+                """);
+        body.put("rowVersion", problem.rowVersion());
+        var plan = (ObjectNode) body.get("input");
+        var point = (ObjectNode) plan.at("/cases/1");
+        for (var name : List.of("sample", "../a", "")) {
+            point.put("name", name);
+            assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        }
+        point.put("name", "negative").put("input", "中".repeat(22000));
+        assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        point.put("input", String.valueOf(Character.MIN_HIGH_SURROGATE));
+        assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        point.put("input", "-3 -2\n");
+        plan.put("referenceSource", "中".repeat(22000));
+        assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        plan.put("referenceSource", "reference");
+        plan.put("mode", "UNKNOWN");
+        assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        plan.put("mode", "ANSWERS_ONLY");
+        plan.put("generatorSource", "mixed");
+        assertThatThrownBy(() -> jobs.create(id, body, ACTOR)).isInstanceOf(ProblemApiException.class);
+        plan.remove("generatorSource");
+        var task = jobs.create(id, body, ACTOR);
+        assertThat(task.job().mode()).isEqualTo("ANSWERS_ONLY");
+        assertThat(jobs.create(id, body, ACTOR)).isEqualTo(task);
+        assertThat(jobs.list(id).items()).containsExactly(task.job());
+        complete(id, task.job().id());
+        var detail = jobs.get(id, task.job().id());
+        assertThat(detail.buildResult().path("mode").asText()).isEqualTo("ANSWERS_ONLY");
+        assertThat(admin.getProblem(id).testData()).isNull();
+        assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo("NO_BASELINE");
+        var apply =
+                json.createObjectNode().put("rowVersion", problem.rowVersion()).put("testDataDigest", DIGEST);
+        var dataSet = jobs.apply(id, task.job().id(), apply, ACTOR);
+        assertThat(dataSet.manifest().files())
+                .extracting(ManifestFile::name)
+                .containsExactly("sample.in", "sample.out", "negative.in", "negative.out");
+    }
 
     @Test
     void legacyEmptySampleKeepsItsTextButNotItsConfirmation() throws Exception {

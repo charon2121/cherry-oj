@@ -141,7 +141,8 @@ final class AuthoringWorker {
         if (metadata == null) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         var result = json.readTree(metadata);
         var report = read(output.resolve("report.txt"), REPORT_BYTES);
-        if (result.path("schemaVersion").asInt() != 1
+        if (!frozen.path("mode").equals(result.path("mode"))
+                || result.path("schemaVersion").asInt() != 1
                 || !BUILD_STAGES.contains(result.path("stage").asText())
                 || !result.path("languages").isArray()
                 || result.path("languages").size() > 4
@@ -159,7 +160,7 @@ final class AuthoringWorker {
                 || !"EXPORT".equals(result.path("stage").asText())
                 || !digest.matches("[a-f0-9]{64}")
                 || result.path("testcaseCount").asInt() != frozen.path("cases").size()
-                || !languageResultsMatch(frozen.path("languages"), result.path("languages"))) {
+                || !languageResultsMatch(frozen, result.path("languages"))) {
             return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         }
         byte[] archive = read(output.resolve("testdata.zip"), ARCHIVE_BYTES);
@@ -168,8 +169,17 @@ final class AuthoringWorker {
     }
 
     private static boolean languageResultsMatch(JsonNode frozen, JsonNode results) {
+        if (frozen.has("mode")) {
+            if (!AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null)) || results.size() != 1)
+                return false;
+            var language = results.get(0);
+            return frozen.path("languageId").equals(language.path("languageId"))
+                    && "RAN".equals(language.path("verdict").asText())
+                    && "NOT_RUN".equals(language.path("status").asText());
+        }
         var expected = new HashSet<String>();
-        frozen.forEach(item -> expected.add(item.path("languageId").asText()));
+        frozen.path("languages")
+                .forEach(item -> expected.add(item.path("languageId").asText()));
         for (var language : results) {
             if (!expected.remove(language.path("languageId").asText())
                     || !"AC".equals(language.path("verdict").asText())

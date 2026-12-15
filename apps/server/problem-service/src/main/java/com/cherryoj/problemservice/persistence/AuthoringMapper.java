@@ -11,12 +11,13 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface AuthoringMapper {
     String SUMMARY = """
-            BIN_TO_UUID(id) AS id, kind, status, stage, row_version, attempt, created_at, updated_at, applied_at
+            BIN_TO_UUID(id) AS id, kind, status, stage, row_version, attempt, created_at, updated_at, applied_at,
+            JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.mode')) AS job_mode
             """;
     String JOB = """
             BIN_TO_UUID(id) AS id, BIN_TO_UUID(problem_id) AS problem_id, kind, status, stage, row_version, attempt,
             created_at, updated_at, applied_at, snapshot_digest, input_json, result_json, error_code, applied_json,
-            report IS NOT NULL AS report_available
+            report IS NOT NULL AS report_available, JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.mode')) AS job_mode
             """;
 
     record Summary(
@@ -28,7 +29,8 @@ public interface AuthoringMapper {
             int attempt,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
-            LocalDateTime appliedAt) {}
+            LocalDateTime appliedAt,
+            String jobMode) {}
 
     record Job(
             String id,
@@ -46,9 +48,10 @@ public interface AuthoringMapper {
             String resultJson,
             String errorCode,
             String appliedJson,
-            boolean reportAvailable) {
+            boolean reportAvailable,
+            String jobMode) {
         public Summary summary() {
-            return new Summary(id, kind, status, stage, rowVersion, attempt, createdAt, updatedAt, appliedAt);
+            return new Summary(id, kind, status, stage, rowVersion, attempt, createdAt, updatedAt, appliedAt, jobMode);
         }
     }
 

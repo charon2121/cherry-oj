@@ -38,6 +38,35 @@ class AdminProblemsControllerTests {
     private static final String DIGEST = "a".repeat(64);
 
     @Test
+    void answerGenerationForwardsExactInputsAndReturnsTheJobLocation() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        String path = "/api/admin/problems/" + PROBLEM_ID + "/authoring/jobs";
+        String payload = """
+                {"kind":"BUILD","rowVersion":0,"input":{"mode":"ANSWERS_ONLY","languageId":"cpp",
+                "referenceSource":"ref","cases":[{"name":"01","input":" \\n"}],
+                "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000}}}
+                """;
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload));
+        var actor = identity(requestId(exchange));
+        when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(actor));
+        var result = JsonMapper.builder().build().createObjectNode();
+        String jobId = "019c8e42-7f70-7000-8000-000000000102";
+        result.putObject("job").put("id", jobId).put("mode", "ANSWERS_ONLY");
+        when(service.authoring(
+                        actor, HttpMethod.POST, PROBLEM_ID, null, null, payload.getBytes(StandardCharsets.UTF_8)))
+                .thenReturn(Mono.just(result));
+        var response = new AdminAuthoringController(access, service)
+                .create(PROBLEM_ID, exchange)
+                .block();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(response.getHeaders().getLocation().getPath()).isEqualTo(path + "/" + jobId);
+        assertThat(response.getBody().data()).isEqualTo(result);
+    }
+
+    @Test
     void readUsesExactlyOneActingUserAndNeverOwnsRecovery() {
         AdminGatewayAccess adminAccess = mock(AdminGatewayAccess.class);
         ProblemServiceClient problemService = mock(ProblemServiceClient.class);

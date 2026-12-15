@@ -6,6 +6,7 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
+import com.cherryoj.problemservice.storage.TestDataMetadata;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.DigestOutputStream;
@@ -29,6 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Component
 final class AuthoringInput {
+    static final String ANSWERS_ONLY = "ANSWERS_ONLY";
     static final int MAX_JOB_BYTES = 8 << 20;
     private static final int MAX_SOURCE_BYTES = 64 << 10;
 
@@ -97,7 +99,8 @@ final class AuthoringInput {
 
     Frozen build(JsonNode request, Snapshot snapshot) {
         fields(request, "kind", "rowVersion", "input");
-        var plan = runnerInput(request.path("input"), snapshot, false);
+        var input = request.path("input");
+        var plan = input.has("mode") ? answerInput(input, snapshot) : runnerInput(input, snapshot, false);
         String result = json.writeValueAsString(plan);
         if (bytes(result) > MAX_JOB_BYTES) throw tooLarge();
         return new Frozen("BUILD", snapshot.digest(), result);
@@ -195,6 +198,46 @@ final class AuthoringInput {
         return candidate;
     }
 
+    private ObjectNode answerInput(JsonNode plan, Snapshot snapshot) {
+        fields(plan, "mode", "languageId", "limits", "referenceSource", "cases");
+        if (!ANSWERS_ONLY.equals(plan.path("mode").stringValue(null))) throw invalid("未知的生成模式。");
+        String id = requiredText(plan, "languageId", 32);
+        var language = snapshot.languages().get(id);
+        if (language == null) throw invalid("题目未配置这门标程语言。");
+        var runner = json.createObjectNode()
+                .put("schemaVersion", 1)
+                .put("statementDigest", snapshot.statementDigest())
+                .put("mode", ANSWERS_ONLY)
+                .put("languageId", id);
+        copyLimits(plan, runner);
+        runner.set(
+                "reference",
+                program(
+                        language,
+                        requiredText(plan, "referenceSource", MAX_SOURCE_BYTES),
+                        snapshot.codeMode() == CodeMode.CORE));
+        var cases = runner.putArray("cases");
+        var names = new HashSet<String>();
+        for (var item : array(plan, "cases", 1, 64)) {
+            fields(item, "name", "input");
+            String name = requiredText(item, "name", 124);
+            if (!TestDataMetadata.NAME.matcher(name).matches() || !names.add(name)) {
+                throw invalid("测试点名称无效或重复。");
+            }
+            cases.addObject().put("name", name).put("input", text(item, "input", MAX_SOURCE_BYTES));
+        }
+        return runner;
+    }
+
+    private static void copyLimits(JsonNode item, ObjectNode target) {
+        var limits = item.path("limits");
+        fields(limits, "cpuNs", "clockNs", "memoryBytes");
+        target.putObject("limits")
+                .put("cpuNs", integer(limits, "cpuNs", 1, 10_000_000_000L))
+                .put("clockNs", integer(limits, "clockNs", 1, 120_000_000_000L))
+                .put("memoryBytes", integer(limits, "memoryBytes", 1, 1L << 30));
+    }
+
     ObjectNode runnerInput(JsonNode plan, Snapshot snapshot, boolean packageOrder) {
         fields(plan, "generatorSource", "validatorSource", "oracleSource", "answerLanguageId", "cases", "languages");
         var runner = json.createObjectNode().put("schemaVersion", 1).put("statementDigest", snapshot.statementDigest());
@@ -249,12 +292,7 @@ final class AuthoringInput {
             if (language == null || configured.containsKey(id)) throw invalid("作答语言未配置或重复。");
             String reference = requiredText(item, "referenceSource", MAX_SOURCE_BYTES);
             var target = json.createObjectNode().put("languageId", id);
-            var limits = item.path("limits");
-            fields(limits, "cpuNs", "clockNs", "memoryBytes");
-            target.putObject("limits")
-                    .put("cpuNs", integer(limits, "cpuNs", 1, 10_000_000_000L))
-                    .put("clockNs", integer(limits, "clockNs", 1, 120_000_000_000L))
-                    .put("memoryBytes", integer(limits, "memoryBytes", 1, 1L << 30));
+            copyLimits(item, target);
             boolean core = snapshot.codeMode() == CodeMode.CORE;
             target.set("reference", program(language, reference, core));
             if (core)
@@ -326,7 +364,11 @@ final class AuthoringInput {
 
     private static String text(JsonNode node, String name, int limit) {
         var value = node.path(name);
-        if (!value.isString() || bytes(value.asText()) > limit) throw invalid(name + " 格式无效或超过大小上限。");
+        if (!value.isString()
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(value.asText())
+                || bytes(value.asText()) > limit) {
+            throw invalid(name + " 格式无效或超过大小上限。");
+        }
         return value.asText();
     }
 
