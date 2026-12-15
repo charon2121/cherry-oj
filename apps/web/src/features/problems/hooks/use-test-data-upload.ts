@@ -71,5 +71,11 @@ export function useTestDataUpload(problemId: string, refreshTestData: () => Prom
     activeUpload.current?.abort();
   }
 
-  return { isUploading: upload.isPending, uploadMessage, startUpload, cancelUpload };
+  return {
+    isUploading: upload.isPending,
+    uploadedDigest: upload.isSuccess ? upload.data.digest : undefined,
+    uploadMessage,
+    startUpload,
+    cancelUpload,
+  };
 }

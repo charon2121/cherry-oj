@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type {
+  AnswerPlan,
   ProblemAuthoringApplyRequest,
   ProblemAuthoringProposalRequest,
 } from '@/generated/api';
@@ -82,6 +83,7 @@ const stage = z.enum([
 const summary = z.object({
   id,
   kind: z.enum(['BUILD', 'PROPOSAL']),
+  mode: z.literal('ANSWERS_ONLY').optional(),
   status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED']),
   stage: stage.or(z.enum(['QUEUED', 'MODEL', 'COMPLETE'])),
   rowVersion: z.number().int(),
@@ -120,6 +122,7 @@ export const authoringDetailSchema = z.object({
   buildResult: z
     .object({
       schemaVersion: z.literal(1),
+      mode: z.literal('ANSWERS_ONLY').optional(),
       status: z.enum(['SUCCEEDED', 'FAILED']),
       stage,
       testDataDigest: digest.optional(),
@@ -162,7 +165,7 @@ export type CreateAuthoringJob =
   | {
       kind: 'BUILD';
       rowVersion: number;
-      input: AuthoringPlan;
+      input: AuthoringPlan | AnswerPlan;
     };
 
 const jobsPath = (problemId: string) =>

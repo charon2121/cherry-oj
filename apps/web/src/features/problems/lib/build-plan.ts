@@ -147,6 +147,15 @@ const fieldNames: Record<string, string> = {
   wrongSolutions: '错误解法',
 };
 
+const encoder = new TextEncoder();
+const tooLong = (value: string) => encoder.encode(value).length > 65_536;
+
+export function sampleBuildIssue(sample: AdminProblem['samples'][number]) {
+  if (!sample.output.trim()) return '输出缺少非空白字符';
+  if (tooLong(sample.input) || tooLong(sample.output)) return '输入或输出超过 64 KiB';
+  return undefined;
+}
+
 export function validateBuildPlan(
   plan: BuildPlan,
   problem: Pick<AdminProblem, 'allowedLanguages' | 'samples'>,
@@ -172,8 +181,6 @@ export function validateBuildPlan(
       report(field, `请检查${fieldNames[key] ?? key}，确保已填写且未超出长度限制。`);
     }
   }
-  const encoder = new TextEncoder();
-  const tooLong = (value: string) => encoder.encode(value).length > 65_536;
   function checkSource(field: string, label: string, value: string) {
     if (!building && value === '') return;
     if (!value.trim()) report(field, `${label}不能为空。`);
@@ -188,7 +195,8 @@ export function validateBuildPlan(
     const prefix = `cases.${index}.`;
     if (names.has(item.name)) report(prefix + 'name', '测试点名称不能重复。');
     names.add(item.name);
-    if (tooLong(item.generatorInput)) report(prefix + 'generatorInput', '生成器输入超过 64 KiB。');
+    if (tooLong(item.generatorInput))
+      report(prefix + 'generatorInput', '传给生成器的参数超过 64 KiB。');
     if (item.sampleOrdinal !== undefined) {
       const sample = problem.samples.find(({ ordinal }) => ordinal === item.sampleOrdinal);
       if (!sample || samples.has(sample.ordinal)) {
@@ -197,10 +205,11 @@ export function validateBuildPlan(
         samples.add(sample.ordinal);
         if (item.expectedOutput !== undefined && item.expectedOutput !== sample.output)
           report(prefix + 'expectedOutput', '预期输出与关联样例不一致。');
-        if (building && (!sample.output.trim() || tooLong(sample.input) || tooLong(sample.output)))
+        const issue = sampleBuildIssue(sample);
+        if (building && issue)
           report(
             prefix + 'sampleOrdinal',
-            '自动验题要求样例输出非空，输入和输出各不超过 64 KiB。请先核对题面样例。',
+            '样例 ' + sample.ordinal + issue + '，请先核对题面样例。',
           );
       }
     } else if (building && !item.oracle && item.expectedOutput === undefined) {
