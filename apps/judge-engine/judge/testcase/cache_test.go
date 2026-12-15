@@ -30,6 +30,84 @@ func readBlobString(t *testing.T, b testcase.Blob) string {
 	return string(data)
 }
 
+func TestCacheHitChecksCurrentLocalFilesWithoutDisturbingActiveSets(t *testing.T) {
+	for _, tt := range []struct {
+		name, file, content string
+	}{
+		{"same size input", "1.in", "2 1\n"},
+		{"same size answer", "2.out", "94\n"},
+		{"missing answer", "1.out", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newTestData(t, golden)
+			opts := options(t)
+			opts.Cache = testcase.NewCache(testcase.CacheOptions{MaxEntries: 1})
+			active, err := testcase.Load(t.Context(), opts, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, tt.file)
+			if tt.content == "" {
+				err = os.Remove(path)
+			} else {
+				err = os.WriteFile(path, []byte(tt.content), 0o644)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if set, err := testcase.Load(t.Context(), opts, dir); err == nil {
+				set.Close()
+				t.Fatal("cache hid a changed file")
+			} else if !strings.Contains(err.Error(), tt.file) {
+				t.Fatalf("missing file name in error: %v", err)
+			}
+			for i, tc := range active.Testcases {
+				if read(t, tc.Input) != golden[i].in || read(t, *tc.Expected) != golden[i].out {
+					t.Fatal("an active snapshot changed")
+				}
+			}
+			if err := active.Close(); err != nil {
+				t.Fatal(err)
+			}
+			other, err := testcase.Load(t.Context(), opts, newTestData(t, golden[:1]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Close()
+			if left := entries(t, opts.WorkRoot); len(left) != 1 {
+				t.Fatalf("failed cache hit leaked a reference: %v", left)
+			}
+		})
+	}
+}
+
+func TestCacheHitRetriesInconsistentSizesEvenWhenDigestMatches(t *testing.T) {
+	opts := options(t)
+	opts.Cache = testcase.NewCache(testcase.CacheOptions{})
+	first, err := testcase.Load(t.Context(), opts, newTestData(t, golden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+
+	// 只改变声明的长度，保证指纹和声明总量仍然自洽。
+	meta := metadataFor(golden)
+	tc := meta["testcases"].([]any)[0].(map[string]any)
+	tc["input"].(map[string]any)["sizeBytes"] = len(golden[0].in) + 1
+	meta["totalBytes"] = meta["totalBytes"].(int64) + 1
+	table := map[string]string{"/data/testdata.json": string(marshal(t, meta))}
+	srv := serve(t, func(w http.ResponseWriter, path string, _ int) { respond(w, table, path) })
+	if set, err := testcase.Load(t.Context(), opts, srv.URL+"/data"); err == nil {
+		set.Close()
+		t.Fatal("cache accepted inconsistent file sizes")
+	} else if !strings.Contains(err.Error(), "file sizes") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := srv.hitCount("/data/testdata.json"); got != 2 {
+		t.Fatalf("metadata reads = %d, want 2 including one retry", got)
+	}
+}
+
 func TestCacheHitAvoidsRefetchingFiles(t *testing.T) {
 	dir := newTestData(t, golden)
 	var dataFetches atomic.Int32

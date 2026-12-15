@@ -26,6 +26,7 @@ import (
 	"cherry-oj/judge-engine/internal/contract"
 	"cherry-oj/judge-engine/judge/config"
 	"cherry-oj/judge-engine/judge/flow"
+	"cherry-oj/judge-engine/judge/testcase"
 )
 
 type runReply struct {
@@ -651,6 +652,39 @@ func TestJudgeExpectedFileDisappearsIsSE(t *testing.T) {
 	result := mustJudge(t, context.Background(), fake, cfg, req, nil)
 	if result.Verdict != contract.VerdictSE || !strings.Contains(result.TestcaseResults[0].Message, "open expected output") {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestJudgeWithCacheRejectsTamperedInputBeforeRunningAnyTestcase(t *testing.T) {
+	data := writeTestData(t, map[string][2]string{"1": {"1 2\n", "3\n"}})
+	cfg := submitConfig(t)
+	cache := testcase.NewCache(testcase.CacheOptions{})
+	req := contract.JudgeRequest{
+		ProblemID: "a-plus-b", TestDataLocation: data.location, Mode: contract.ModeSubmit,
+		LanguageID: "python", Source: "print(sum(map(int, input().split())))",
+		Limits: contract.JudgeLimits{CPUNs: 1_000, MemoryBytes: 2_000},
+	}
+	for _, tt := range []struct {
+		name  string
+		input string
+		want  contract.Verdict
+	}{
+		{"warm", "1 2\n", contract.VerdictAC},
+		{"tampered_input", "1 2\ntampered\n", contract.VerdictSE},
+		{"restored", "1 2\n", contract.VerdictAC},
+	} {
+		if err := os.WriteFile(filepath.Join(data.location, "1.in"), []byte(tt.input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		req.SubmissionID = tt.name
+		exec := &fakeExecution{runs: []runReply{runOK("3\n")}}
+		result, err := flow.JudgeWithCache(t.Context(), exec, cfg, req, cache, nil)
+		if err != nil || result.Verdict != tt.want || result.TestDataDigest != data.digest {
+			t.Fatalf("%s: result=%+v err=%v, want %s with digest %s", tt.name, result, err, tt.want, data.digest)
+		}
+		if tt.want == contract.VerdictSE && (len(exec.calls) != 0 || len(result.TestcaseResults) != 0 || !strings.Contains(result.Message, "1.in")) {
+			t.Fatalf("unexpected execution or missing file diagnostic: calls=%d result=%+v", len(exec.calls), result)
+		}
 	}
 }
 

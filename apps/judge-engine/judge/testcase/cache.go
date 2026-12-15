@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -68,7 +69,7 @@ func NewCache(opts CacheOptions) *Cache {
 	}
 }
 
-func (c *Cache) acquire(ctx context.Context, meta metadata, workRoot string, copyFn func(dir string) error) (Set, error) {
+func (c *Cache) acquire(ctx context.Context, src source, meta metadata, workRoot string) (Set, error) {
 	for {
 		c.mu.Lock()
 		if e, ok := c.entries[meta.Digest]; ok {
@@ -76,7 +77,13 @@ func (c *Cache) acquire(ctx context.Context, meta metadata, workRoot string, cop
 			c.clock++
 			e.lastUsed = c.clock
 			c.mu.Unlock()
-			return c.buildSet(e), nil
+
+			// 先持有引用再解锁，校验期间不阻塞其他题目，也不影响正在判题的副本。
+			set := c.buildSet(e)
+			if err := e.validateHit(ctx, src, meta); err != nil {
+				return Set{}, errors.Join(err, set.Close())
+			}
+			return set, nil
 		}
 		if in, ok := c.inflight[meta.Digest]; ok {
 			c.mu.Unlock()
@@ -94,7 +101,7 @@ func (c *Cache) acquire(ctx context.Context, meta metadata, workRoot string, cop
 		c.inflight[meta.Digest] = in
 		c.mu.Unlock()
 
-		e, err := c.populate(meta, workRoot, copyFn)
+		e, err := c.populate(ctx, src, meta, workRoot)
 
 		c.mu.Lock()
 		delete(c.inflight, meta.Digest)
@@ -119,7 +126,32 @@ func (c *Cache) acquire(ctx context.Context, meta metadata, workRoot string, cop
 	}
 }
 
-func (c *Cache) populate(meta metadata, workRoot string, copyFn func(dir string) error) (*cacheEntry, error) {
+func (e *cacheEntry) validateHit(ctx context.Context, src source, meta metadata) error {
+	// digest 只覆盖文件名、顺序和 SHA-256，不含声明的字节数。
+	if !slices.Equal(e.meta.Testcases, meta.Testcases) {
+		return fmt.Errorf("%w: file sizes differ from the verified copy", errChanged)
+	}
+	local, ok := src.(localSource)
+	if !ok {
+		// HTTP 发布地址按协议不可变，命中后继续复用已验证的下载。
+		return nil
+	}
+	// 本地发布目录的文件可能被单独修改，清单相同不能证明文件仍然匹配。
+	for _, tc := range meta.Testcases {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := local.verify(ctx, tc.inputFile(), tc.Input); err != nil {
+			return err
+		}
+		if err := local.verify(ctx, tc.outputFile(), tc.Output); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Cache) populate(ctx context.Context, src source, meta metadata, workRoot string) (*cacheEntry, error) {
 	if err := os.MkdirAll(workRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("create work root: %w", err)
 	}
@@ -133,7 +165,7 @@ func (c *Cache) populate(meta metadata, workRoot string, copyFn func(dir string)
 			os.RemoveAll(tmpDir)
 		}
 	}()
-	if err := copyFn(tmpDir); err != nil {
+	if _, err := copyFiles(ctx, src, tmpDir, meta); err != nil {
 		return nil, err
 	}
 	finalDir := filepath.Join(workRoot, "cache-"+meta.Digest)

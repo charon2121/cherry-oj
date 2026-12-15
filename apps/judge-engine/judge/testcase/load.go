@@ -23,7 +23,7 @@ const (
 type Options struct {
 	// WorkRoot 是本地副本的父目录；未配置 Cache 时每次 Load 在下面建临时子目录，Set.Close 时删除。
 	WorkRoot string
-	// Cache 非空时按 testdata.json 的 digest 复用本地只读副本，避免重复拷贝与 SHA-256 计算。
+	// Cache 非空时按 digest 复用只读副本，避免重复下载和复制。本地发布文件仍按清单校验。
 	Cache *Cache
 	// MaxFileBytes 与 MaxTotalBytes 限制元数据声明的单个文件与全部文件的大小；超限整体拒绝。
 	MaxFileBytes  int64
@@ -182,10 +182,7 @@ func checkLimits(meta metadata, opts Options) error {
 
 func materialize(ctx context.Context, src source, meta metadata, opts Options) (Set, error) {
 	if opts.Cache != nil {
-		return opts.Cache.acquire(ctx, meta, opts.WorkRoot, func(dir string) error {
-			_, err := copyFiles(ctx, src, dir, meta)
-			return err
-		})
+		return opts.Cache.acquire(ctx, src, meta, opts.WorkRoot)
 	}
 	if err := os.MkdirAll(opts.WorkRoot, 0o700); err != nil {
 		return Set{}, fmt.Errorf("create work root: %w", err)
@@ -234,22 +231,35 @@ func copyFile(ctx context.Context, src source, dir, name string, want fileMetada
 	if err != nil {
 		return Blob{}, fmt.Errorf("create %s: %w", path, err)
 	}
-	hash := sha256.New()
-	// 多读一个字节：文件比声明的长时能看出来，而不是悄悄截断。
-	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(rc, want.SizeBytes+1))
-	if closeErr := f.Close(); copyErr == nil {
-		copyErr = closeErr
-	}
-	if copyErr != nil {
-		return Blob{}, fmt.Errorf("copy %s: %w", name, copyErr)
-	}
-	if n != want.SizeBytes {
-		return Blob{}, fmt.Errorf("%w: %s does not have the %d bytes declared", errChanged, name, want.SizeBytes)
-	}
-	if got := hex.EncodeToString(hash.Sum(nil)); got != want.SHA256 {
-		return Blob{}, fmt.Errorf("%w: %s has sha256 %s, declared %s", errChanged, name, got, want.SHA256)
+	if err := errors.Join(copyVerified(f, rc, name, want), f.Close()); err != nil {
+		return Blob{}, fmt.Errorf("copy %s: %w", name, err)
 	}
 	return Blob{Size: want.SizeBytes, Open: func() (io.ReadCloser, error) { return os.Open(path) }}, nil
+}
+
+func (s localSource) verify(ctx context.Context, name string, want fileMetadata) error {
+	rc, err := s.open(ctx, name)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", name, err)
+	}
+	defer rc.Close()
+	return copyVerified(io.Discard, rc, name, want)
+}
+
+// 冷加载和缓存命中都按声明的上限流式校验，多读一个字节以发现追加的内容。
+func copyVerified(dst io.Writer, src io.Reader, name string, want fileMetadata) error {
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(src, want.SizeBytes+1))
+	if err != nil {
+		return fmt.Errorf("read or write %s: %w", name, err)
+	}
+	if n != want.SizeBytes {
+		return fmt.Errorf("%w: %s does not have the %d bytes declared", errChanged, name, want.SizeBytes)
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != want.SHA256 {
+		return fmt.Errorf("%w: %s has sha256 %s, declared %s", errChanged, name, got, want.SHA256)
+	}
+	return nil
 }
 
 // PrepareWorkRoot 建好本地副本的父目录，并清掉上一个进程遗留的内容。
