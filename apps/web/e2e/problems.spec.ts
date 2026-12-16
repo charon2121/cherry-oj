@@ -1641,14 +1641,12 @@ test('a published problem keeps its manual save reachable without widening a 320
     await page.keyboard.insertText(' // draft');
     await expect(cppSource).toHaveText('int cppStarter; // draft');
 
-    const language = page.getByRole('combobox', { name: '编辑语言' });
-    await language.click();
-    await page.getByRole('option', { name: 'C', exact: true }).click();
+    const languages = page.getByRole('region', { name: '题目语言配置', exact: true });
+    await languages.getByRole('button', { name: '编辑 C', exact: true }).click();
     const cSource = page.getByRole('textbox', { name: 'C 起始代码', exact: true });
     await cSource.press(`${modifier}+z`);
     await expect(cSource).toHaveText('int cStarter;');
-    await language.click();
-    await page.getByRole('option', { name: 'C++', exact: true }).click();
+    await languages.getByRole('button', { name: '编辑 C++', exact: true }).click();
     await expect(cppSource).toHaveText('int cppStarter; // draft');
   });
 

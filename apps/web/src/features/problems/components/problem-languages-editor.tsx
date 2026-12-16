@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
 import { type Ref, useEffect, useImperativeHandle, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
-import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -19,10 +18,12 @@ import {
 import { driverSkeleton, editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, ProblemLanguageInput } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
+import { cn } from '@/lib/utils';
 
 import { languageLimitsQuery, problemKeys, replaceProblemLanguages } from '../api/problems-api';
-import { useWorkbenchMedia } from '../hooks/use-workbench-media';
+import { codeModeLabels } from '../lib/code-mode';
 import { problemLimitSource } from '../lib/problem-language-limits';
+import { type DriverEdit, problemLanguageOptions } from '../lib/problem-language-options';
 import { ConfirmationDialog } from './problem-workbench-dialogs';
 
 function values(problem: AdminProblem): ProblemLanguageInput[] {
@@ -68,7 +69,6 @@ export function ProblemLanguagesEditor({
   validatedCalibrations: Record<string, string>;
 }) {
   const client = useQueryClient();
-  const desktop = useWorkbenchMedia('(min-width: 1024px)');
   // 首次进入再创建代码编辑器。切换出题阶段只隐藏面板，保留选区与撤销历史。
   const [visited, setVisited] = useState(active);
   if (active && !visited) setVisited(true);
@@ -85,10 +85,8 @@ export function ProblemLanguagesEditor({
   const [seen, setSeen] = useState(problem);
   const [selected, setSelected] = useState(problem.allowedLanguages[0]?.id ?? '');
   const [removing, setRemoving] = useState<string>();
-  const [edited, setEdited] = useState<Record<string, string>>({});
+  const [edited, setEdited] = useState<Record<string, DriverEdit>>({});
   const dirty = JSON.stringify(drafts) !== JSON.stringify(saved);
-  const added = drafts.filter((item) => !saved.some((original) => original.id === item.id)).length;
-  const removed = saved.length + added - drafts.length;
   if (seen !== problem) {
     setSeen(problem);
     if (!dirty) {
@@ -97,14 +95,23 @@ export function ProblemLanguagesEditor({
     }
   }
   const editable = problem.status === 'ACTIVE';
-  const current = drafts.find((language) => language.id === selected) ?? drafts[0];
-  const settings = catalog.data?.find((language) => language.id === current?.id);
-  const known = problem.allowedLanguages.find((language) => language.id === current?.id);
-  const displayName = settings?.displayName ?? known?.displayName ?? current?.id ?? '';
-  const prefix = settings?.solutionPrefix ?? known?.solutionPrefix;
-  const available = (catalog.data ?? []).filter(
-    (item) => !drafts.some((language) => language.id === item.id),
-  );
+  const options = problemLanguageOptions({
+    problem,
+    catalog: catalog.data,
+    drafts,
+    saved,
+    edited,
+    validated: validatedCalibrations,
+  });
+  const added = options.filter((option) => option.change === '待新增').length;
+  const removed = options.filter((option) => option.change === '待移除').length;
+  const selectedOption =
+    options.find((option) => option.id === selected && option.draft) ?? options[0];
+  const current = selectedOption?.draft;
+  const displayName = selectedOption?.displayName ?? '';
+  const prefix = selectedOption?.prefix;
+  const driverStatus = selectedOption?.issue;
+  const incomplete = options.filter((option) => option.issue && option.issue !== '驱动待验证');
   const save = useMutation({
     mutationFn: (submitted: { languages: ProblemLanguageInput[]; rowVersion: number }) =>
       replaceProblemLanguages(problem.id, {
@@ -154,11 +161,15 @@ export function ProblemLanguagesEditor({
   function change(field: 'starterCode' | 'judgeTemplate', value: string) {
     if (!current) return;
     save.reset();
-    if (field === 'judgeTemplate')
-      setEdited((previous) => ({
-        ...previous,
-        [current.id]: validatedCalibrations[current.id] ?? '',
-      }));
+    if (field === 'judgeTemplate') {
+      // 回到修改前的驱动（含撤销）时，不再提示这次编辑需要重新验证。
+      const calibrationId = validatedCalibrations[current.id];
+      setEdited((previous) => {
+        const baseline = previous[current.id];
+        if (baseline && baseline.calibrationId === calibrationId) return previous;
+        return { ...previous, [current.id]: { calibrationId, before: current.judgeTemplate } };
+      });
+    }
     setDrafts((previous) =>
       previous.map((language) =>
         language.id === current.id
@@ -168,28 +179,29 @@ export function ProblemLanguagesEditor({
     );
   }
 
-  const isSkeleton = Boolean(
-    current?.judgeTemplate && current.judgeTemplate.trim() === driverSkeleton(current.id)?.trim(),
-  );
-  const changedDriver =
-    current &&
-    Object.hasOwn(edited, current.id) &&
-    (validatedCalibrations[current.id] ?? '') === edited[current.id];
+  function addLanguage(id: string, original: ProblemLanguageInput | undefined) {
+    save.reset();
+    const next = [...drafts];
+    if (original) {
+      // 撤销移除时复用原配置和展示顺序，避免把已保存的模板清空。
+      const preceding = saved.slice(0, saved.indexOf(original));
+      const index = preceding.filter((item) => next.some((draft) => draft.id === item.id)).length;
+      next.splice(index, 0, original);
+    } else {
+      next.push({ id, starterCode: '', judgeTemplate: null });
+    }
+    setDrafts(next);
+    setSelected(id);
+  }
+
+  const isSkeleton = driverStatus === '仅有骨架';
   const limit = limits.data?.find((item) => item.languageId === current?.id);
   const calibrated = Boolean(!limits.isError && limit?.limitSource);
-  const driverStatus =
-    problem.codeMode !== 'CORE'
-      ? undefined
-      : !current?.judgeTemplate?.trim()
-        ? '缺驱动'
-        : isSkeleton
-          ? '仅有骨架'
-          : prefix == null
-            ? '缺平台前缀'
-            : changedDriver
-              ? '驱动待验证'
-              : undefined;
-  const driverLabel = driverStatus && desktop ? `${displayName} ${driverStatus}` : driverStatus;
+  const issue = incomplete[0] ?? options.find((option) => option.issue);
+  const driverLabel =
+    incomplete.length > 1
+      ? `${incomplete.length} 门待补齐`
+      : issue && `${issue.displayName} ${issue.issue}`;
   useEffect(() => onDriverStatus(driverLabel), [driverLabel, onDriverStatus]);
   const saveStatus =
     editable && problem.visibility === 'PRIVATE' && dirty && !save.isError ? (
@@ -204,7 +216,10 @@ export function ProblemLanguagesEditor({
         保存语言
       </Button>
     ) : (
-      <span className="text-muted-foreground inline-flex items-center gap-1 text-xs" role="status">
+      <span
+        className="text-muted-foreground inline-flex shrink-0 items-center gap-1 text-xs"
+        role="status"
+      >
         {save.isPending ? (
           '正在保存语言…'
         ) : (
@@ -223,93 +238,134 @@ export function ProblemLanguagesEditor({
       className="@container grid min-w-0 grid-cols-1 gap-5 outline-none"
       aria-label="题目语言配置"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <div className="flex min-h-8 w-full items-center justify-between gap-2 lg:w-auto">
-          <h2 className="text-foreground text-sm font-medium">语言配置</h2>
-          {!desktop && saveStatus}
-        </div>
-        <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:basis-full @xl:flex-none">
-          {drafts.length === 1 ? (
-            <span
-              className="text-secondary-foreground min-w-0 truncate text-sm lg:max-w-48"
-              title={displayName}
-            >
-              {displayName}
+      <div className="grid min-w-0 grid-cols-1 gap-2">
+        <div className="flex min-h-8 items-center justify-between gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h2 className="text-foreground text-sm font-medium">语言配置</h2>
+            <span className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+              <span>{codeModeLabels[problem.codeMode]}</span>
+              {added > 0 || removed > 0 ? (
+                <span role="status">
+                  已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
+                  {removed > 0 && ` · 待移除 ${removed} 门`}
+                </span>
+              ) : (
+                <span>本题 {drafts.length} 门</span>
+              )}
+              {incomplete.length > 0 && <span>{incomplete.length} 门待补齐</span>}
             </span>
-          ) : (
-            <SelectField
-              label="编辑语言"
-              labelPlacement="hidden"
-              className="w-36 flex-1 @xl:flex-none"
-              value={current?.id ?? ''}
-              items={drafts.map((language) => ({
-                value: language.id,
-                label:
-                  catalog.data?.find((item) => item.id === language.id)?.displayName ??
-                  problem.allowedLanguages.find((item) => item.id === language.id)?.displayName ??
-                  language.id,
-              }))}
-              onValueChange={setSelected}
-            />
-          )}
-          {editable && current && drafts.length > 1 ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                disabled={save.isPending}
-                render={
-                  <Button
-                    aria-label="当前语言操作"
-                    title="当前语言操作"
-                    variant="ghost"
-                    size="icon-sm"
-                  >
-                    <MoreHorizontal aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <DropdownMenuContent
-                align="start"
-                className="w-auto max-w-(--available-width) min-w-44"
-              >
-                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(current.id)}>
-                  移除 {displayName}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {editable ? (
-            <SelectField
-              label="添加语言"
-              labelPlacement="hidden"
-              className="w-28 shrink-0"
-              placeholder="添加语言"
-              value=""
-              disabled={
-                catalog.isPending ||
-                catalog.isError ||
-                save.isPending ||
-                drafts.length >= 32 ||
-                available.length === 0
-              }
-              items={available.map((item) => ({ value: item.id, label: item.displayName }))}
-              onValueChange={(id) => {
-                if (id && !drafts.some((item) => item.id === id)) {
-                  save.reset();
-                  setDrafts([...drafts, { id, starterCode: '', judgeTemplate: null }]);
-                  setSelected(id);
-                }
-              }}
-            />
-          ) : null}
+          </div>
+          {saveStatus}
         </div>
-        {desktop && <div className="ml-auto flex min-h-8 items-center">{saveStatus}</div>}
+        <ul aria-label="本题与可添加语言" className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
+          {options.map(({ id, displayName: name, draft, original, change, issue }) => {
+            const selected = current?.id === id;
+            const showMenu = selected && editable && drafts.length > 1;
+            const action = draft
+              ? editable
+                ? '编辑'
+                : '查看'
+              : original
+                ? '撤销移除'
+                : editable
+                  ? '添加'
+                  : '未添加';
+            const label = [issue, change].filter(Boolean).join(' · ');
+            const statusId = `${sectionId}-status-${id}`;
+            return (
+              <li
+                key={id}
+                className={cn(
+                  'relative flex min-w-0 items-center rounded-lg border',
+                  !draft && 'border-dashed',
+                  selected && 'border-foreground bg-muted/50',
+                )}
+              >
+                <Button
+                  aria-label={`${action} ${name}`}
+                  aria-describedby={statusId}
+                  aria-pressed={draft ? selected : undefined}
+                  variant="ghost"
+                  className="h-full min-h-11 min-w-0 flex-1 flex-col items-start justify-center gap-1 px-3 py-2 text-left whitespace-normal @4xl:flex-row @4xl:flex-wrap @4xl:items-center @4xl:justify-between @4xl:gap-x-2"
+                  disabled={
+                    !draft &&
+                    (!editable ||
+                      save.isPending ||
+                      drafts.length >= 32 ||
+                      (!original && catalog.isError))
+                  }
+                  onClick={() => (draft ? setSelected(id) : addLanguage(id, original))}
+                >
+                  <span className={cn('min-w-0 wrap-anywhere', showMenu && '@max-4xl:pr-6')}>
+                    {name}
+                  </span>
+                  <span
+                    id={statusId}
+                    className={cn(
+                      'text-muted-foreground inline-flex items-center gap-1 text-xs font-normal break-keep',
+                      issue && 'text-amber-800 dark:text-amber-400',
+                    )}
+                  >
+                    {draft ? (
+                      label || (
+                        <>
+                          <Check aria-hidden className="size-3.5" />
+                          已配置
+                        </>
+                      )
+                    ) : original ? (
+                      <>
+                        <Undo2 aria-hidden className="size-3.5" />
+                        待移除 · 撤销
+                      </>
+                    ) : editable ? (
+                      <>
+                        <Plus aria-hidden className="size-3.5" />
+                        添加
+                      </>
+                    ) : (
+                      '未添加'
+                    )}
+                  </span>
+                </Button>
+                {showMenu ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      disabled={save.isPending}
+                      render={
+                        <Button
+                          aria-label="当前语言操作"
+                          title={`${name} 操作`}
+                          className="mr-1 @max-4xl:absolute @max-4xl:top-1 @max-4xl:right-0"
+                          variant="ghost"
+                          size="icon-sm"
+                        >
+                          <MoreHorizontal aria-hidden />
+                        </Button>
+                      }
+                    />
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-auto max-w-(--available-width) min-w-44"
+                    >
+                      <DropdownMenuItem variant="destructive" onClick={() => setRemoving(id)}>
+                        移除 {name}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {catalog.isPending ? (
+          <p className="text-muted-foreground text-xs" role="status">
+            正在读取可添加语言…
+          </p>
+        ) : drafts.length >= 32 && options.length > drafts.length ? (
+          <p className="text-muted-foreground text-xs">每题最多添加 32 门语言。</p>
+        ) : null}
       </div>
-      {added > 0 || removed > 0 ? (
-        <p className="text-secondary-foreground text-xs" role="status">
-          已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
-          {removed > 0 && ` · 待移除 ${removed} 门`}
-        </p>
-      ) : null}
       {blocked && dirty ? (
         <p className="text-secondary-foreground text-xs" role="status">
           {problem.visibility === 'PUBLIC'
@@ -333,7 +389,9 @@ export function ProblemLanguagesEditor({
                 caption={
                   <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
                     <h3 className="text-foreground text-sm font-semibold">判题驱动</h3>
-                    <span className="text-muted-foreground text-xs">必填</span>
+                    <span className="text-muted-foreground text-xs wrap-anywhere">
+                      {displayName} · 必填
+                    </span>
                     {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
                       <Button
                         type="button"
@@ -369,7 +427,7 @@ export function ProblemLanguagesEditor({
                           : !problem.testData
                             ? '驱动已填写，准备测试数据后可标定。'
                             : dirty
-                              ? '驱动尚未保存，保存后再标定。'
+                              ? '保存语言配置后再标定。'
                               : limits.isPending || limits.isError
                                 ? '等待确认当前运行限制。'
                                 : calibrated
@@ -383,7 +441,7 @@ export function ProblemLanguagesEditor({
                       <Button variant="outline" onClick={onPrepareTestData}>
                         准备测试数据
                       </Button>
-                    ) : known && !dirty && limits.isSuccess ? (
+                    ) : selectedOption.original && !dirty && limits.isSuccess ? (
                       <Button variant="outline" onClick={() => onCalibrate(current.id)}>
                         {calibrated ? '重新标定' : '开始标定'} {displayName}
                       </Button>
@@ -400,8 +458,11 @@ export function ProblemLanguagesEditor({
               caption={
                 <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
                   <h3 className="text-foreground text-sm font-semibold">学生起始代码</h3>
-                  <span className="text-muted-foreground text-xs">
-                    {problem.codeMode === 'CORE' ? '函数或类模板' : '完整程序模板'} · 可选
+                  <span className="text-muted-foreground text-xs text-balance wrap-anywhere">
+                    {displayName} ·{' '}
+                    <span className="whitespace-nowrap">
+                      {problem.codeMode === 'CORE' ? '函数或类模板' : '完整程序模板'} · 可选
+                    </span>
                   </span>
                 </div>
               }
@@ -502,7 +563,7 @@ export function ProblemLanguagesEditor({
           if (!open) setRemoving(undefined);
         }}
         title="移除这门语言？"
-        description="保存后关闭这门语言的新作答入口，保留标定事实与历史提交；当前未保存的该语言代码会被移除。"
+        description={`保存后关闭 ${displayName} 的新作答入口，保留标定事实与历史提交。该语言未保存的代码会被移除。`}
         confirmLabel="移除语言"
         onConfirm={() => {
           save.reset();

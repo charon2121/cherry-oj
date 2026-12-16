@@ -315,14 +315,20 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await expect(languageSection).toBeHidden();
   await languages.click();
   await expect(languageSection.getByRole('textbox', { name: 'C++ 起始代码' })).toBeVisible();
-  await expect(languageSection.getByRole('combobox', { name: '编辑语言' })).toHaveCount(0);
+  const cppOption = languageSection.getByRole('button', { name: '编辑 C++', exact: true });
+  const cOption = languageSection.getByRole('button', { name: '编辑 C', exact: true });
+  await expect(cppOption).toHaveAccessibleDescription('已配置');
+  await expect(cppOption).toHaveAttribute('aria-pressed', 'true');
+  await expect(languageSection.getByRole('button', { name: /^添加 / })).toHaveCount(3);
   await expect(languageSection.getByRole('button', { name: '当前语言操作' })).toHaveCount(0);
-  await choose(page, '添加语言', 'C');
+  await languageSection.getByRole('button', { name: '添加 C', exact: true }).click();
+  await expect(cOption).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('textbox', { name: 'C 起始代码', exact: true }).fill(c.starterCode);
   await expect
     .poll(() => state.problem.allowedLanguages.map((item) => item.id))
     .toEqual(['cpp', 'c']);
   await expect(page.getByRole('status').filter({ hasText: '语言配置已保存' })).toBeVisible();
+  await expect(cOption).toHaveAccessibleDescription('已配置');
   await expect(page.getByText('推导', { exact: true })).toBeVisible();
   const languageActions = languageSection.getByRole('button', { name: '当前语言操作' });
   await languageActions.press('Enter');
@@ -335,12 +341,12 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
     c.starterCode,
   );
 
-  await choose(page, '编辑语言', 'C++');
+  await cppOption.click();
   const cppEditor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
   const modifier = await page.evaluate(() => (/Mac/.test(navigator.platform) ? 'Meta' : 'Control'));
   await cppEditor.press(`${modifier}+z`);
   await expect(cppEditor).toHaveText(cpp.starterCode);
-  await choose(page, '编辑语言', 'C');
+  await cOption.click();
   await expect(page.getByRole('textbox', { name: 'C 起始代码', exact: true })).toHaveText(
     c.starterCode,
   );
@@ -384,7 +390,7 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   );
   await expect(page.getByRole('dialog')).toBeHidden();
   await languages.click();
-  await choose(page, '编辑语言', 'C');
+  await cOption.click();
   const updatedStarter = c.starterCode + ' // published edit';
   const starterEditor = page.getByRole('textbox', { name: 'C 起始代码', exact: true });
   await starterEditor.press('End');
@@ -425,10 +431,10 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
-  await page.getByRole('combobox', { name: '编辑语言', exact: true }).focus();
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('option', { name: 'C', exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await cppOption.press('Enter');
+  await expect(cppEditor).toBeVisible();
+  await cOption.press('Space');
+  await expect(starterEditor).toBeVisible();
   await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
   await expect(languageActions).toBeInViewport();
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
@@ -488,7 +494,9 @@ test('a narrow published workbench distinguishes pending languages and saves the
   await page.goto(`/admin/problems/${problemId}`);
   await page.getByRole('textbox', { name: '题目标题', exact: true }).fill('求和修订');
   await stageButton(page, '语言配置').click();
-  await choose(page, '添加语言', 'Java 21');
+  await page.getByRole('button', { name: '添加 Java 21', exact: true }).click();
+  const javaOption = page.getByRole('button', { name: '编辑 Java 21', exact: true });
+  await expect(javaOption).toHaveAccessibleDescription('待新增');
   const pending = page.getByText('已保存 2 门 · 待新增 1 门');
   await expect(pending).toBeVisible();
   await expect(page.getByText(/请用顶栏「保存题面和语言并生效」/)).toBeVisible();
@@ -498,8 +506,49 @@ test('a narrow published workbench distinguishes pending languages and saves the
   ).toBeLessThanOrEqual(1);
   await page.getByRole('button', { name: '保存题面和语言并生效', exact: true }).click();
   await expect(pending).toBeHidden();
+  await expect(javaOption).toHaveAccessibleDescription('已配置');
   expect(state.problem.title).toBe('求和修订');
   expect(state.problem.allowedLanguages.map((item) => item.id)).toEqual(['cpp', 'c', 'java']);
+});
+
+test('CORE keeps unselected language gaps visible and can undo a pending removal', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = {
+    ...state.problem,
+    codeMode: 'CORE',
+    visibility: 'PUBLIC',
+    publishedAt: time,
+    allowedLanguages: [
+      { ...cpp, judgeTemplate: 'int main() {}', solutionPrefix: '\n' },
+      { ...c, solutionPrefix: '\n' },
+    ],
+  };
+  await page.goto(`/admin/problems/${problemId}`);
+  await stageButton(page, '语言配置').click();
+  const section = page.getByRole('region', { name: '题目语言配置', exact: true });
+  const editCpp = section.getByRole('button', { name: '编辑 C++', exact: true });
+  const editC = section.getByRole('button', { name: '编辑 C', exact: true });
+  await expect(editCpp).toHaveAccessibleDescription('已配置');
+  await expect(editC).toHaveAccessibleDescription('缺驱动');
+  await expect(section.getByText(/1 门待补齐/)).toBeVisible();
+  await editC.click();
+  await section.getByRole('button', { name: '填入骨架' }).click();
+  await expect(editC).toHaveAccessibleDescription('仅有骨架 · 未保存');
+  await editCpp.click();
+  await section.getByRole('button', { name: '当前语言操作' }).click();
+  await page.getByRole('menuitem', { name: '移除 C++', exact: true }).click();
+  await page.getByRole('button', { name: '移除语言', exact: true }).click();
+  const restore = section.getByRole('button', { name: '撤销移除 C++', exact: true });
+  await expect(restore).toContainText('待移除');
+  await restore.click();
+  await expect(section.getByRole('textbox', { name: 'C++ 驱动代码' })).toHaveText('int main() {}');
+  await expect(editC).toHaveAccessibleDescription('仅有骨架 · 未保存');
+  await expect(section.getByRole('button', { name: /^编辑 / }).first()).toHaveAccessibleName(
+    '编辑 C++',
+  );
+  expect(state.problem.allowedLanguages[1]?.judgeTemplate).toBeNull();
 });
 
 test('a background language autosave can be retried from the basic fields without losing code', async ({
