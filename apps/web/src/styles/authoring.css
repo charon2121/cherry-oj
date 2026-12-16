@@ -4,7 +4,7 @@
     @apply bg-background sticky top-0 z-20 border-b;
   }
   .studio-bar {
-    @apply flex h-11 min-w-0 items-center justify-between gap-1 px-3 sm:gap-3 sm:px-6 md:h-14 lg:px-8;
+    @apply flex h-11 min-w-0 items-center justify-between gap-1 sm:gap-3 md:h-14;
   }
   .studio-bar a {
     @apply hover:text-foreground;
@@ -30,13 +30,13 @@
     @apply grid-cols-2;
   }
   .studio-preview {
-    @apply sticky top-[calc(3.5rem+1px)] h-[calc(100dvh-3.5rem-1px)] min-w-0 overflow-y-auto overscroll-contain border-l text-sm wrap-anywhere;
+    @apply sticky top-[calc(3.5rem+1px)] h-[calc(100dvh-3.5rem-1px)] min-w-0 overflow-y-auto overscroll-contain border-l pl-7 text-sm wrap-anywhere;
   }
   .studio-paper {
-    @apply min-w-0 px-4 pb-8 sm:px-8 lg:px-12;
+    @apply min-w-0 pb-8;
   }
   .studio[data-preview] .studio-paper {
-    @apply px-7;
+    @apply pr-7;
   }
   .studio-paper
     :is(section, textarea, [data-slot='rich-markdown-editor'], [data-slot='code-block-editor']) {

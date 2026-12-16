@@ -44,10 +44,12 @@ function focusStatementSection(heading: HTMLHeadingElement | null) {
 
 export function ProblemStatement({
   data,
+  className,
   inDialog = false,
   onChooseSample,
 }: {
   data: StatementContent;
+  className?: string;
   inDialog?: boolean;
   onChooseSample?: ((ordinal: number) => void) | undefined;
 }) {
@@ -59,7 +61,12 @@ export function ProblemStatement({
   const hasSamples = data.samples.length > 0;
 
   return (
-    <article className="text-secondary-foreground @container mx-auto w-full max-w-prose min-w-0 px-4 pt-5 pb-12 sm:px-8 sm:pt-8">
+    <article
+      className={cn(
+        'text-secondary-foreground @container mx-auto w-full max-w-prose min-w-0 px-4 pt-5 pb-12 sm:px-8 sm:pt-8',
+        className,
+      )}
+    >
       <header className="border-border border-b pb-4">
         {inDialog ? (
           <h3 className={cn('text-base font-semibold tracking-tight', titleClasses)}>

@@ -54,7 +54,9 @@ export function Console() {
         id="admin-main"
         className="bg-background relative min-h-0 min-w-0 overflow-auto outline-none"
       >
-        <Outlet />
+        <div className="mx-auto w-full max-w-7xl px-4 sm:px-8">
+          <Outlet />
+        </div>
       </main>
     </div>
   );

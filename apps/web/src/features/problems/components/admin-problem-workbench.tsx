@@ -104,39 +104,35 @@ export function AdminProblemWorkbench({
 
   if (problem.isPending) {
     return (
-      <div className="mx-auto max-w-7xl p-5">
-        <div className="mx-auto max-w-2xl py-8">
-          <RequestState
-            variant="loading"
-            size="page"
-            title="正在恢复题目工作台…"
-            progressLabel="正在恢复题目工作台…"
-          >
-            {null}
-          </RequestState>
-        </div>
+      <div className="py-13">
+        <RequestState
+          variant="loading"
+          size="page"
+          title="正在恢复题目工作台…"
+          progressLabel="正在恢复题目工作台…"
+        >
+          {null}
+        </RequestState>
       </div>
     );
   }
 
   if (problem.isError) {
     return (
-      <div className="mx-auto max-w-7xl p-5">
-        <div className="mx-auto max-w-2xl py-8">
-          <RequestState
-            variant="error"
-            size="page"
-            title="工作台无法加载"
-            action={
-              <Button variant="outline" onClick={() => void problem.refetch()} size="lg">
-                <RotateCcw aria-hidden="true" />
-                重新加载
-              </Button>
-            }
-          >
-            {apiErrorMessage(problem.error, '没有覆盖本地数据，请检查权限或链接。')}
-          </RequestState>
-        </div>
+      <div className="py-13">
+        <RequestState
+          variant="error"
+          size="page"
+          title="工作台无法加载"
+          action={
+            <Button variant="outline" onClick={() => void problem.refetch()} size="lg">
+              <RotateCcw aria-hidden="true" />
+              重新加载
+            </Button>
+          }
+        >
+          {apiErrorMessage(problem.error, '没有覆盖本地数据，请检查权限或链接。')}
+        </RequestState>
       </div>
     );
   }
@@ -812,7 +808,7 @@ function WorkbenchEditor({
             void form.handleSubmit();
           }}
         >
-          <div className="@container mx-auto max-w-[60rem] min-w-0">
+          <div className="@container min-w-0">
             {navigation}
             <h1
               className={
@@ -1140,7 +1136,11 @@ function WorkbenchEditor({
 
         {split && (
           <aside aria-label="学生视图" className="studio-preview">
-            <ProblemStatement data={deferredStatement} inDialog />
+            <ProblemStatement
+              data={deferredStatement}
+              inDialog
+              className="max-w-none px-0 sm:px-0"
+            />
           </aside>
         )}
       </div>

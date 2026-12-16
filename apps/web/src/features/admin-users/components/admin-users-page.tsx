@@ -437,7 +437,7 @@ export function AdminUsersPage({ page }: { page: number }) {
     ) : undefined;
 
   return (
-    <div className="mx-auto grid w-full max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">账号</h1>

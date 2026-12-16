@@ -1,4 +1,4 @@
-import { expect, type Page, type Route, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
 import type { EditTestDataRequest, TestData } from '../src/generated/api/types.gen.js';
 
@@ -41,11 +41,11 @@ function adminProblem(overrides: object = {}) {
   };
 }
 
-async function success(route: Route, data: object) {
+async function success(route: Route, data: object, metadata: object = {}) {
   await route.fulfill({
     contentType: 'application/json',
     headers: { 'X-Request-Id': requestId },
-    body: JSON.stringify({ data, meta: { requestId } }),
+    body: JSON.stringify({ data, meta: { requestId, ...metadata } }),
   });
 }
 
@@ -157,6 +157,57 @@ async function mockBackend(
   );
 }
 
+test('admin pages and split preview keep the same outer edges as the problem list', async ({
+  page,
+}) => {
+  await mockBackend(page, { problem: adminProblem(), requests: [] });
+  await page.route('**/api/admin/judging/judge-nodes', (route) => success(route, { items: [] }));
+  for (const resource of ['problems', 'users']) {
+    await page.route(`**/api/admin/${resource}?**`, (route) =>
+      success(
+        route,
+        { items: [] },
+        {
+          pagination: { kind: 'page', page: 1, size: 20, totalElements: 0, totalPages: 0 },
+        },
+      ),
+    );
+  }
+
+  const main = page.getByRole('main');
+  const header = main.locator('header').first();
+  const edges = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return { left, right };
+    });
+
+  for (const width of [320, 1680]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/admin/problems');
+    const list = await edges(header);
+    for (const path of ['/admin', '/admin/users', '/admin/languages', '/admin/languages/cpp']) {
+      await page.goto(path);
+      expect(await edges(header), path).toEqual(list);
+    }
+    await page.goto(`/admin?problemId=${problemId}`);
+    expect(await edges(main.getByRole('region', { name: '判题服务' }))).toEqual(list);
+
+    await page.goto(`/admin/problems/${problemId}`);
+    const statement = main.getByRole('region', { name: '题面', exact: true });
+    expect(await edges(statement)).toEqual(list);
+    expect(await edges(main.getByRole('navigation', { name: '面包屑' }))).toMatchObject({
+      left: list.left,
+    });
+    if (width === 1680) {
+      await page.getByRole('button', { name: '边写边看' }).click();
+      const preview = main.getByRole('complementary', { name: '学生视图' });
+      expect((await edges(preview.locator('header'))).right).toBe(list.right);
+      expect((await edges(statement)).left).toBe(list.left);
+    }
+  }
+});
+
 test('the dashboard resumes a private problem at data preparation and restores the filtered row', async ({
   page,
 }) => {
@@ -169,17 +220,13 @@ test('the dashboard resumes a private problem at data preparation and restores t
   await mockBackend(page, { problem, requests: [] });
   await page.route('**/api/admin/judging/judge-nodes', (route) => success(route, { items: [] }));
   await page.route('**/api/admin/problems?**', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      headers: { 'X-Request-Id': requestId },
-      body: JSON.stringify({
-        data: { items: [{ ...problem, hasTestData: false }] },
-        meta: {
-          requestId,
-          pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 },
-        },
-      }),
-    }),
+    success(
+      route,
+      { items: [{ ...problem, hasTestData: false }] },
+      {
+        pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 },
+      },
+    ),
   );
   await page.goto('/admin');
   await page.getByRole('link', { name: '准备数据 · 待出题' }).click();

@@ -276,7 +276,7 @@ export function AdminDashboardPage({
 }) {
   if (returnProblemId)
     return (
-      <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-6 sm:px-8 sm:py-10">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 py-6 sm:py-10">
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">判题服务</h1>
@@ -301,7 +301,7 @@ export function AdminDashboardPage({
       </div>
     );
   return (
-    <div className="mx-auto grid w-full max-w-6xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-6 sm:px-8 sm:py-10">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 py-6 sm:py-10">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">工作总览</h1>

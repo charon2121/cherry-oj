@@ -106,9 +106,6 @@
   .node-summary li {
     @apply rounded-full border px-2 py-1 font-mono text-xs wrap-anywhere;
   }
-  .service-line {
-    @apply mx-auto max-w-3xl;
-  }
   .language-list {
     @apply grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4 pt-5;
   }
