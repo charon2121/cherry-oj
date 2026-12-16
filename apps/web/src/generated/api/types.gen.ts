@@ -802,7 +802,14 @@ export type ProblemAuthoringJobList = {
 
 export type ProblemAuthoringApplyRequest = {
     rowVersion: number;
+    /**
+     * 审核的候选产物指纹，追加时也使用该指纹。
+     */
     testDataDigest: Digest;
+    /**
+     * APPEND 保留原数据并在末尾追加，REPLACE 整套替换。省略时按 REPLACE 处理。
+     */
+    mode?: 'APPEND' | 'REPLACE';
 };
 
 export type ProblemAuthoringJobSuccess = {
@@ -2713,15 +2720,15 @@ export type ApplyProblemAuthoringBuildErrors = {
      */
     404: ApiProblem;
     /**
-     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
+     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED、TEST_DATA_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
      */
     409: ApiProblem;
     /**
-     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或追加后超出测试数据字节限制。
      */
     413: ApiProblem;
     /**
-     * VALIDATION_FAILED：字段或交叉约束不合法。
+     * VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限。
      */
     422: ApiProblem;
     /**
@@ -2729,7 +2736,7 @@ export type ApplyProblemAuthoringBuildErrors = {
      */
     429: ApiProblem;
     /**
-     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。
+     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。TEST_DATA_STORAGE_UNAVAILABLE：测试数据存储暂不可用。
      */
     503: ApiProblem;
 };

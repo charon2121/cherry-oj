@@ -2921,7 +2921,7 @@
           "AdminProblems"
         ],
         "operationId": "applyProblemAuthoringBuild",
-        "description": "仅 ADMIN。仅成功 BUILD 的匹配指纹可应用。锁题目行校验 ACTIVE、PRIVATE、rowVersion、测试数据地址及所选语言的配置快照。同事务更新测试数据地址、记录任务应用与审计。同一产物重复调用返回第一次应用结果。标定与公开使用现有专用接口。",
+        "description": "仅 ADMIN。仅成功 BUILD 的匹配指纹可应用。锁题目行校验 ACTIVE、PRIVATE、rowVersion、测试数据地址及所选语言的配置快照。同事务更新测试数据地址、记录任务应用与审计。APPEND 将完整候选按原顺序追加在已有测试点之后，测试点重名或合并超限时整次拒绝。省略 mode 与 REPLACE 均整套替换。返回生效后的完整 TestData，同一产物重复调用返回第一次应用结果。标定与公开使用现有专用接口。",
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
@@ -2989,7 +2989,7 @@
             }
           },
           "409": {
-            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
+            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED、TEST_DATA_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2999,7 +2999,7 @@
             }
           },
           "413": {
-            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。",
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或追加后超出测试数据字节限制。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3009,7 +3009,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_FAILED：字段或交叉约束不合法。",
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3029,7 +3029,7 @@
             }
           },
           "503": {
-            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。",
+            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。TEST_DATA_STORAGE_UNAVAILABLE：测试数据存储暂不可用。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6624,7 +6624,16 @@
             "minimum": 0
           },
           "testDataDigest": {
-            "$ref": "problem-authoring.schema.json#/$defs/Digest"
+            "$ref": "problem-authoring.schema.json#/$defs/Digest",
+            "description": "审核的候选产物指纹，追加时也使用该指纹。"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "APPEND",
+              "REPLACE"
+            ],
+            "description": "APPEND 保留原数据并在末尾追加，REPLACE 整套替换。省略时按 REPLACE 处理。"
           }
         }
       },

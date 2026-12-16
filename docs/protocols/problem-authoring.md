@@ -34,6 +34,12 @@ HTTP 202 返回现有或新任务，`Location` 指向详情。详情显示当前
 
 成功构建绑定产物指纹。应用需要管理员操作，提交审核时的 `rowVersion` 和该指纹。服务持题目行锁检查私有状态、行版本、原有数据地址、样例与语言配置。发布 ZIP 按既有 [测试数据协议](./testdata.md) 核对指纹，应用、当前地址与审计在同一事务生效。重复应用返回原收据。正式标定和公开继续走各自的接口。
 
+向 `POST /api/admin/problems/{problemId}/authoring/jobs/{jobId}/apply` 提交 [ProblemAuthoringApplyRequest](../../contracts/web-api.openapi.json#/components/schemas/ProblemAuthoringApplyRequest)。可选的 `mode` 只影响应用方式，与构建时的 `ANSWERS_ONLY` 独立。
+
+- 省略或传 `REPLACE` 时使用整套候选，兼容原有调用。
+- `APPEND` 保留当前全部测试点，按候选顺序在末尾追加。没有原数据时直接使用候选。请求中的 `testDataDigest` 始终是审核过的候选指纹。服务端按最终顺序重新计算整套指纹，HTTP 200 返回实际生效的完整 `TestData`。对同一任务再次应用只返回首次收据，即使改了模式也不会再次写入。
+- 重名、测试点数量超限或非法模式返回 422，合并后超出字节限制返回 413。基线或候选已变化时返回 409，须重新核对并构建。失败不会只发布一部分。
+
 执行器按冻结输入中的 `cases` 顺序执行、生成产物和计算指纹。普通构建仍按名字冻结；题包重建保留作者保存的判题顺序。题包的原测试数据由 problem-service 在成功后独立比对，执行器只收到展开后的构建输入。
 
 执行器使用 `schemaVersion: 1`。任务输入出现未知字段或未知版本时拒绝。进程退出成功且结果完整才可应用产物。语言验证记录参考解、CORE 起始代码和实际资源使用，当前在线节点和标定由公开检查提供。
