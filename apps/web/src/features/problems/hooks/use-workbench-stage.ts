@@ -1,6 +1,6 @@
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef } from 'react';
 
-type Stage = 'basics' | 'languages';
+export type WorkbenchStage = 'basics' | 'languages' | 'test-data' | 'calibration' | 'publish';
 
 function focusField(target: HTMLElement, alignment: ScrollLogicalPosition = 'start') {
   if (!target.isConnected) return;
@@ -37,12 +37,15 @@ export function moveBetweenFields(event: KeyboardEvent<HTMLFormElement>) {
   if (!event.repeat) focusField(next, 'nearest');
 }
 
-// 两个阶段保留各自的阅读位置和编辑器实例，切换时不会清空撤销历史。
-export function useWorkbenchStage(languagesId: string) {
+// URL 决定分区，阅读位置和焦点只在本次题目编辑会话内恢复。
+export function useWorkbenchStage(
+  stage: WorkbenchStage,
+  languagesId: string,
+  onChange: (panel: 'languages' | undefined) => void,
+) {
   const formRef = useRef<HTMLFormElement>(null);
-  const [stage, setStage] = useState<Stage>('basics');
-  const positions = useRef<Record<Stage, number>>({ basics: 0, languages: 0 });
-  const editors = useRef<Partial<Record<Stage, HTMLElement>>>({});
+  const positions = useRef<Partial<Record<WorkbenchStage, number>>>({});
+  const editors = useRef<Partial<Record<WorkbenchStage, HTMLElement>>>({});
   const destination = useRef<HTMLElement | null>(null);
 
   function rememberEditor(target: HTMLElement) {
@@ -51,14 +54,13 @@ export function useWorkbenchStage(languagesId: string) {
     }
   }
 
-  function openStage(next: Stage, target?: HTMLElement | null) {
+  function openStage(next: 'basics' | 'languages', target?: HTMLElement | null) {
     if (next === stage) {
       if (target) focusField(target);
       return;
     }
-    positions.current[stage] = formRef.current?.closest('main')?.scrollTop ?? 0;
     destination.current = target ?? null;
-    setStage(next);
+    onChange(next === 'languages' ? 'languages' : undefined);
   }
 
   function locateField(target: HTMLElement) {
@@ -69,25 +71,41 @@ export function useWorkbenchStage(languagesId: string) {
     const form = formRef.current;
     const viewport = form?.closest('main');
     if (!form || !viewport) return;
+    const savePosition = () => {
+      positions.current[stage] = viewport.scrollTop;
+    };
+    viewport.addEventListener('scroll', savePosition);
+    return () => viewport.removeEventListener('scroll', savePosition);
+  }, [stage]);
+
+  useLayoutEffect(() => {
+    const viewport = formRef.current?.closest('main');
+    if (!viewport) return;
     const target = destination.current;
     destination.current = null;
     if (target) {
       focusField(target);
       return;
     }
-    viewport.scrollTop = positions.current[stage];
+    viewport.scrollTop = positions.current[stage] ?? 0;
+    const selected = viewport.querySelector<HTMLButtonElement>('.studio-index [aria-current]');
     const previous = editors.current[stage];
     // 用户可能已经滚过上次输入的位置，恢复时不让焦点拉走视口。
     if (previous?.isConnected) {
       const box = previous.getBoundingClientRect();
-      const top = form.querySelector('nav')?.getBoundingClientRect().bottom ?? 0;
+      const top = selected?.closest('nav')?.getBoundingClientRect().bottom ?? 0;
       if (box.bottom > top && box.top < viewport.getBoundingClientRect().bottom) {
         previous.focus({ preventScroll: true });
         return;
       }
     }
     if (stage === 'languages') document.getElementById(languagesId)?.focus({ preventScroll: true });
+    else if (
+      stage !== 'basics' ||
+      (document.activeElement === document.body && positions.current.basics !== undefined)
+    )
+      selected?.focus({ preventScroll: true });
   }, [stage, languagesId]);
 
-  return { stage, formRef, openStage, locateField, rememberEditor };
+  return { formRef, openStage, locateField, rememberEditor };
 }

@@ -121,6 +121,7 @@ export function useProblemWorkbenchSave(
   problem: AdminProblem,
   hasReferenceSource: boolean,
   hasToolDraft: boolean,
+  editingProblem: boolean,
 ) {
   const queryClient = useQueryClient();
   const [composing, setComposing] = useState(false);
@@ -263,6 +264,7 @@ export function useProblemWorkbenchSave(
       event.preventDefault();
       // 弹窗可能由 Portal 或放大后的编辑器承载，焦点切换时也不能保存背景题目。
       if (
+        !editingProblem ||
         event.repeat ||
         document.querySelector(
           '[role="dialog"][data-open], [role="alertdialog"][data-open], dialog[open]',
@@ -279,7 +281,7 @@ export function useProblemWorkbenchSave(
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composing, editable, form, hasUnsavedEdits, isSubmitting, languageSaving]);
+  }, [composing, editable, editingProblem, form, hasUnsavedEdits, isSubmitting, languageSaving]);
 
   // 测试数据、标定和公开都以服务端已保存的内容为准，本地还有没存的修改时先等它存好。
   let unsavedReason: string | undefined;
@@ -287,8 +289,7 @@ export function useProblemWorkbenchSave(
   else if (hasUnsavedEdits) {
     if (titleMissing) unsavedReason = '填写标题后才能保存题目修改。';
     else if (sampleBlockReason) unsavedReason = sampleBlockReason;
-    else if (save.isError || languageSaveFailure)
-      unsavedReason = '保存失败，请返回工作台处理后再继续。';
+    else if (save.isError || languageSaveFailure) unsavedReason = '保存失败，请先处理保存错误。';
     else unsavedReason = autosave ? '正在保存修改，完成后即可继续。' : '先保存题目修改。';
   }
 

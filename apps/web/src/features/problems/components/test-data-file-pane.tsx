@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Download, Search, Space, WrapText } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useState } from 'react';
 
 import { TextEditor, type TextEditorHandle } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
@@ -29,6 +29,7 @@ import {
 import { formatBytes } from './problem-workbench-dialogs';
 
 export function TestDataFilePane({
+  editorRef,
   problemId,
   baseDigest,
   testcase,
@@ -38,6 +39,7 @@ export function TestDataFilePane({
   onChange,
   onRefresh,
 }: {
+  editorRef: RefObject<TextEditorHandle | null>;
   problemId: string;
   baseDigest: string | null;
   testcase: DraftTestcase;
@@ -47,7 +49,6 @@ export function TestDataFilePane({
   onChange: (original: TestDataText, value: string) => void;
   onRefresh: () => void;
 }) {
-  const editorRef = useRef<TextEditorHandle>(null);
   const [wrap, setWrap] = useState(false);
   const [showWhitespace, setShowWhitespace] = useState(false);
   const extension = fileExtensions[side];

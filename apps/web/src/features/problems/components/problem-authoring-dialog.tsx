@@ -6,7 +6,13 @@ import { TextEditor } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
 import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AdminProblem, ProblemDifficulty, PublishCheck } from '@/generated/api';
@@ -36,7 +42,6 @@ import { BuildPlanEditor } from './build-plan-editor';
 import { difficultyLabel } from './difficulty-icon';
 import { ProblemBuildComparison } from './problem-build-comparison';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
-import { ProblemStage } from './problem-stage';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
 
@@ -91,7 +96,7 @@ export function ProblemAuthoringDialog({
   setAnswerDraft,
   editedPlan,
   setPlan,
-  onReturn,
+  fromTestData,
 }: {
   view: AuthoringView;
   setView: (view: AuthoringView) => void;
@@ -99,7 +104,7 @@ export function ProblemAuthoringDialog({
   setPlan: (next: BuildPlan | string | undefined) => void;
   answerDraft: AnswerDraft | undefined;
   setAnswerDraft: (draft: AnswerDraft | undefined) => void;
-  onReturn: (() => void) | undefined;
+  fromTestData: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   problem: AdminProblem;
@@ -322,9 +327,9 @@ export function ProblemAuthoringDialog({
         }
       }}
     >
-      <ProblemStage
-        stage="authoring"
-        title={problem.title}
+      <DialogContent
+        className="flex h-[min(90dvh,58rem)] min-w-0 flex-col gap-3 overflow-hidden p-3 sm:max-w-[min(94vw,76rem)] sm:p-5"
+        showCloseButton={false}
         initialFocus={view === 'answers' ? answersTab : view === 'build' ? buildTab : undefined}
         onKeyDown={(event) => {
           if (
@@ -352,15 +357,14 @@ export function ProblemAuthoringDialog({
             setFormError('本次计划仅在工作台保留。如需长期保存，请转到出题材料。');
         }}
       >
-        <DialogHeader>
-          <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle>自动出题</DialogTitle>
-            {onReturn && (
-              <Button variant="ghost" onClick={onReturn}>
-                返回测试数据
-              </Button>
-            )}
-          </div>
+        <DialogHeader className="flex-row flex-wrap items-center gap-2 pr-0">
+          <DialogTitle className="shrink-0">自动出题</DialogTitle>
+          <span className="text-muted-foreground min-w-0 flex-1 truncate text-sm">
+            {problem.title}
+          </span>
+          <DialogClose render={<Button variant="outline" />}>
+            {fromTestData ? '返回测试数据' : '返回题目'}
+          </DialogClose>
         </DialogHeader>
         <Tabs
           value={view}
@@ -976,7 +980,7 @@ export function ProblemAuthoringDialog({
             </div>
           </TabsContent>
         </Tabs>
-      </ProblemStage>
+      </DialogContent>
       <ConfirmationDialog
         open={open && confirmed !== undefined}
         onOpenChange={(next) => {

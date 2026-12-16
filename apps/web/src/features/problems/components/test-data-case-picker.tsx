@@ -1,4 +1,4 @@
-import { Files, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Files, MoreHorizontal, Pencil, Search, Trash2 } from 'lucide-react';
 
 import { SelectField } from '@/components/select-field';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 
-import { type DraftTestcase, maxTestcases } from '../lib/test-data-draft';
+import type { DraftTestcase } from '../lib/test-data-draft';
 
 type TestDataCasePickerProps = {
   testcases: DraftTestcase[];
@@ -19,48 +19,24 @@ type TestDataCasePickerProps = {
   canEdit: boolean;
   onFilterChange: (value: string) => void;
   onChoose: (key: string) => void;
-  onAdd: () => void;
   onRename: () => void;
   onRemove: () => void;
 };
 
-export function TestDataCasePicker({
-  testcases,
-  selectedKey,
-  filter,
-  canEdit,
-  onFilterChange,
-  onChoose,
-  onAdd,
+export function TestDataCaseActions({
+  label,
   onRename,
   onRemove,
-}: TestDataCasePickerProps) {
-  const visibleCases = testcases.filter((item) =>
-    item.name.toLowerCase().includes(filter.toLowerCase()),
-  );
-  const add = (
-    <Button
-      disabled={!canEdit || testcases.length >= maxTestcases}
-      onClick={onAdd}
-      aria-label="新增测试点"
-      title="新增测试点"
-      variant="ghost"
-      size="icon-lg"
-    >
-      <Plus aria-hidden="true" />
-    </Button>
-  );
-  const actions = (
+}: {
+  label: string;
+  onRename: () => void;
+  onRemove: () => void;
+}) {
+  return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button
-            disabled={!canEdit}
-            aria-label="测试点操作"
-            title="测试点操作"
-            variant="ghost"
-            size="icon"
-          >
+          <Button aria-label={label} title={label} variant="ghost" size="icon">
             <MoreHorizontal aria-hidden="true" />
           </Button>
         }
@@ -77,21 +53,31 @@ export function TestDataCasePicker({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
 
+export function TestDataCasePicker({
+  testcases,
+  selectedKey,
+  filter,
+  canEdit,
+  onFilterChange,
+  onChoose,
+  onRename,
+  onRemove,
+}: TestDataCasePickerProps) {
+  const visibleCases = testcases.filter((item) =>
+    item.name.toLowerCase().includes(filter.toLowerCase()),
+  );
+  const actions = (
+    <TestDataCaseActions label="测试点操作" onRename={onRename} onRemove={onRemove} />
+  );
   return (
     <>
       <aside
         aria-label="测试点列表"
-        className="border-border hidden min-h-0 min-w-0 flex-col border-r sm:flex"
+        className="border-border hidden min-h-0 min-w-0 flex-col border-r @2xl:flex"
       >
         <div className="grid shrink-0 gap-2 px-3 pt-2.5 pb-2">
-          <div className="flex items-center gap-2 px-1">
-            <span className="text-foreground min-w-0 text-sm font-semibold">测试点</span>
-            <span className="text-muted-foreground min-w-0 text-xs tabular-nums">
-              {testcases.length} 组
-            </span>
-            <div className="ml-auto">{add}</div>
-          </div>
           <div className="relative">
             <Search
               aria-hidden="true"
@@ -131,7 +117,7 @@ export function TestDataCasePicker({
                   </span>
                   {isModified ? (
                     <span className="ml-auto shrink-0 text-xs text-amber-800 dark:text-amber-400">
-                      已修改
+                      {item.source ? '已修改' : '新增'}
                     </span>
                   ) : null}
                 </Button>
@@ -149,7 +135,7 @@ export function TestDataCasePicker({
         </ul>
       </aside>
       {selectedKey ? (
-        <div className="border-border flex shrink-0 items-center gap-1 border-b px-3 py-2 sm:hidden">
+        <div className="border-border flex shrink-0 items-center gap-1 border-b px-3 py-2 @2xl:hidden">
           <div className="min-w-0 grow">
             <SelectField
               label="测试点"
@@ -161,7 +147,6 @@ export function TestDataCasePicker({
               }}
             />
           </div>
-          {add}
           {canEdit ? actions : null}
         </div>
       ) : null}

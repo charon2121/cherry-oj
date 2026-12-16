@@ -72,7 +72,7 @@ export function WorkbenchKeyboardHelp({
       ? [
           { label: '基础信息 · 下一项', keys: [modKey, 'Enter'] },
           { label: '基础信息 · 上一项', keys: [modKey, 'Shift', 'Enter'] },
-          { label: '保存当前题目的修改（弹窗内不生效）', keys: [saveShortcut] },
+          { label: '保存题面与语言，或保存当前测试数据', keys: [saveShortcut] },
         ]
       : []),
   ];

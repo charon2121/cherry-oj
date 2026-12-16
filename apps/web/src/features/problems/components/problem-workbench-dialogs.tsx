@@ -30,7 +30,6 @@ import {
   type PublishDraftIssues,
   type WorkbenchPublishCheck,
 } from '../lib/publish-check-status';
-import { ProblemStage } from './problem-stage';
 
 export function formatBytes(value: number | null): string {
   if (value === null) return '大小未知';
@@ -130,12 +129,10 @@ export function LoadReference({
   );
 }
 
-export function CalibrationDialog({
+export function CalibrationPanel({
   problem,
   answerSource,
   planSource,
-  open,
-  onOpenChange,
   limits,
   limitsContext,
   onLimitsChange,
@@ -157,8 +154,6 @@ export function CalibrationDialog({
   errorMessage,
   onRun,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   problem: AdminProblem;
   limits: CalibrationLimits;
   limitsContext: CalibrationLimitsContext;
@@ -188,151 +183,122 @@ export function CalibrationDialog({
   const canEditLimits = editable && !running && !limitsContext.loading;
   const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <ProblemStage stage="calibration" title={problem.title}>
-        <DialogHeader className="border-border shrink-0 border-b px-4 py-3 pr-14 sm:px-6 sm:pr-14">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-            <DialogTitle>标定</DialogTitle>
-            <span className="text-muted-foreground min-w-0 truncate text-sm">
-              {languageName} · 用标准程序测定运行限制
-            </span>
-          </div>
-          {onReturnToCheck ? (
-            <Button variant="ghost" className="-ml-2 w-fit" onClick={onReturnToCheck}>
-              <ArrowLeft aria-hidden="true" />
-              返回公开检查
-            </Button>
-          ) : null}
-        </DialogHeader>
-        <div className="grid min-h-0 gap-4 overflow-y-auto px-4 py-4 sm:px-6">
-          {hasTestData && blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-          {!hasTestData ? (
-            <div className="grid justify-items-start gap-2">
-              <p className="min-w-0 text-sm">先准备测试数据。</p>
-              <Button variant={showForm ? 'outline' : 'default'} onClick={onOpenTestData} size="lg">
-                去准备测试数据
-              </Button>
-            </div>
-          ) : null}
-          {showForm ? (
-            <>
-              {configuration}
-              <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <section aria-label="标定用正确解法" className="grid min-w-0 gap-2">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <h3 className="text-foreground text-sm font-semibold">标定用正确解法</h3>
-                    <span className="text-muted-foreground text-xs">
-                      {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
-                    </span>
-                    {open && editable && !running && !referenceSource && answerSource?.trim() && (
-                      <Button
-                        variant="outline"
-                        onClick={() => onReferenceSourceChange(answerSource)}
-                      >
-                        使用生成答案的标程
-                      </Button>
-                    )}
-                    {open &&
-                      editable &&
-                      !running &&
-                      !referenceSource &&
-                      planSource?.trim() &&
-                      planSource !== answerSource && (
-                        <Button
-                          variant="outline"
-                          onClick={() => onReferenceSourceChange(planSource)}
-                        >
-                          使用本次计划标程
-                        </Button>
-                      )}
-                    {open && editable && !running && !referenceSource && (
-                      <LoadReference
-                        key={languageId + ':' + problem.rowVersion}
-                        problem={problem}
-                        languageId={languageId}
-                        onLoad={onReferenceSourceChange}
-                      />
-                    )}
-                  </div>
-                  <CodeBlockEditor
-                    key={languageId}
-                    mode="code"
-                    caption={languageName}
-                    language={editorSyntax(languageId)}
-                    size="compact"
-                    value={referenceSource}
-                    readOnly={!editable || running}
-                    aria-label={`${languageName} ${referenceLabel}编辑器`}
-                    onChange={onReferenceSourceChange}
-                  />
-                </section>
-                <section
-                  aria-label="运行限制"
-                  className="border-border grid min-w-0 gap-2 border-t pt-3"
-                >
-                  <h3 className="text-foreground text-sm font-semibold">运行限制</h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p role="status" className="min-w-0 text-sm">
-                      {limitsContext.current}
-                    </p>
-                    {limitsContext.retry ? (
-                      <Button type="button" variant="ghost" onClick={limitsContext.retry}>
-                        重试读取当前限制
-                      </Button>
-                    ) : null}
-                  </div>
-                  {!limitsContext.loading ? (
-                    <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.origin}</p>
-                  ) : null}
-                  <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
-                    <LimitInput
-                      label="CPU 时间"
-                      unit="秒"
-                      value={limits.cpuSeconds}
-                      disabled={!canEditLimits}
-                      onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
-                    />
-                    <LimitInput
-                      label="内存"
-                      unit="MiB"
-                      value={limits.memoryMib}
-                      disabled={!canEditLimits}
-                      onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
-                    />
-                    <LimitInput
-                      label="墙钟时间"
-                      unit="秒"
-                      placeholder="可选"
-                      value={limits.clockSeconds}
-                      disabled={!canEditLimits}
-                      onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
-                    />
-                  </div>
-                  {hasTestData && editable ? (
-                    <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.impact}</p>
-                  ) : null}
-                </section>
-              </div>
-            </>
-          ) : null}
+    <section aria-label="标定" className="grid min-w-0 gap-5 pb-8">
+      {onReturnToCheck && !resultMessage && (
+        <Button variant="ghost" className="-ml-2 w-fit" onClick={onReturnToCheck}>
+          <ArrowLeft aria-hidden="true" />
+          返回公开检查
+        </Button>
+      )}
+      {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+      {!hasTestData ? (
+        <div className="grid justify-items-start gap-2">
+          {!blockedReason && <p className="min-w-0 text-sm">先准备测试数据。</p>}
+          <Button variant={showForm ? 'outline' : 'default'} onClick={onOpenTestData} size="lg">
+            去准备测试数据
+          </Button>
         </div>
-        <div className="border-border grid max-h-[40dvh] shrink-0 gap-2 overflow-y-auto border-t px-4 py-3 empty:hidden sm:px-6">
-          {resultMessage ? (
-            <p role="status" className="min-w-0 text-sm">
-              {resultMessage}
-            </p>
-          ) : null}
-          {errorMessage ? (
-            <p role="alert" className="text-destructive min-w-0 text-sm">
-              {errorMessage}
-            </p>
-          ) : null}
-          {showForm ? (
-            <DialogFooter className="items-center justify-between pt-0 sm:justify-between">
-              <p className="text-muted-foreground min-w-0 text-xs">
-                {languageName} · {problem.testData?.testcaseCount ?? 0} 组测试数据 ·
-                标定源码仅供本次运行，不写入出题材料
+      ) : null}
+      {showForm ? (
+        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-8">
+          <section aria-label="标定用正确解法" className="grid min-w-0 gap-3">
+            {configuration}
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <h3 className="text-foreground text-sm font-semibold">标定用正确解法</h3>
+              <span className="text-muted-foreground text-xs">
+                {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
+              </span>
+              {editable && !running && !referenceSource && answerSource?.trim() && (
+                <Button variant="outline" onClick={() => onReferenceSourceChange(answerSource)}>
+                  使用生成答案的标程
+                </Button>
+              )}
+              {editable &&
+                !running &&
+                !referenceSource &&
+                planSource?.trim() &&
+                planSource !== answerSource && (
+                  <Button variant="outline" onClick={() => onReferenceSourceChange(planSource)}>
+                    使用本次计划标程
+                  </Button>
+                )}
+              {editable && !running && !referenceSource && (
+                <LoadReference
+                  key={languageId + ':' + problem.rowVersion}
+                  problem={problem}
+                  languageId={languageId}
+                  onLoad={onReferenceSourceChange}
+                />
+              )}
+            </div>
+            <CodeBlockEditor
+              key={languageId}
+              mode="code"
+              caption={languageName}
+              language={editorSyntax(languageId)}
+              size="compact"
+              value={referenceSource}
+              readOnly={!editable || running}
+              aria-label={`${languageName} ${referenceLabel}编辑器`}
+              onChange={onReferenceSourceChange}
+            />
+          </section>
+          <section
+            aria-label="运行限制"
+            className="grid min-w-0 gap-3 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8"
+          >
+            <h3 className="text-foreground text-sm font-semibold">运行限制</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="min-w-0 text-sm">
+                {limitsContext.current}
               </p>
+              {limitsContext.retry ? (
+                <Button type="button" variant="ghost" onClick={limitsContext.retry}>
+                  重试读取当前限制
+                </Button>
+              ) : null}
+            </div>
+            {!limitsContext.loading ? (
+              <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.origin}</p>
+            ) : null}
+            <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+              <LimitInput
+                label="CPU 时间"
+                unit="秒"
+                value={limits.cpuSeconds}
+                disabled={!canEditLimits}
+                onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
+              />
+              <LimitInput
+                label="内存"
+                unit="MiB"
+                value={limits.memoryMib}
+                disabled={!canEditLimits}
+                onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
+              />
+              <LimitInput
+                label="墙钟时间"
+                unit="秒"
+                placeholder="可选"
+                value={limits.clockSeconds}
+                disabled={!canEditLimits}
+                onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
+              />
+            </div>
+            {hasTestData && editable ? (
+              <p className="text-muted-foreground min-w-0 text-sm">{limitsContext.impact}</p>
+            ) : null}
+            <div className="grid min-w-0 gap-2 border-t pt-4">
+              {resultMessage ? (
+                <p role="status" className="min-w-0 text-sm">
+                  {resultMessage}
+                </p>
+              ) : null}
+              {errorMessage ? (
+                <p role="alert" className="text-destructive min-w-0 text-sm">
+                  {errorMessage}
+                </p>
+              ) : null}
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {!running && resultMessage && (
                   <Button variant="default" onClick={onReturnToCheck ?? onReview} size="lg">
@@ -351,11 +317,11 @@ export function CalibrationDialog({
                   运行{referenceLabel}标定
                 </Button>
               </div>
-            </DialogFooter>
-          ) : null}
+            </div>
+          </section>
         </div>
-      </ProblemStage>
-    </Dialog>
+      ) : null}
+    </section>
   );
 }
 
@@ -467,11 +433,8 @@ function PublishCheckGroup({
   );
 }
 
-export function PublishDialog({
+export function PublishPanel({
   problem,
-  open,
-  onOpenChange,
-  onCloseComplete,
   check,
   draftIssues,
   codeMode,
@@ -480,7 +443,6 @@ export function PublishDialog({
   checkFetching,
   checkError,
   onRecheck,
-  previewAction,
   isPublic,
   blockedReason,
   acting,
@@ -489,10 +451,7 @@ export function PublishDialog({
   onUnpublish,
   onResolve,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   problem: AdminProblem;
-  onCloseComplete: () => void;
   check: WorkbenchPublishCheck | undefined;
   draftIssues: PublishDraftIssues;
   codeMode: AdminProblem['codeMode'];
@@ -501,7 +460,6 @@ export function PublishDialog({
   checkFetching: boolean;
   checkError: string | undefined;
   onRecheck: () => void;
-  previewAction: ReactNode;
   isPublic: boolean;
   blockedReason: string | undefined;
   acting: boolean;
@@ -559,121 +517,101 @@ export function PublishDialog({
     .map((item) => waitingCheckLabels[item.code]);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) onCloseComplete();
-      }}
+    <section
+      aria-label={isPublic ? '公开设置' : '检查与公开'}
+      className="grid min-w-0 items-start gap-5 pb-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-8"
     >
-      <ProblemStage stage="review" title={problem.title}>
-        <DialogHeader className="border-border shrink-0 border-b px-4 py-4 pr-14 sm:px-6 sm:pr-14">
-          <DialogTitle>{isPublic ? '公开设置' : '检查与公开'}</DialogTitle>
-          <div className="text-secondary-foreground min-w-0 text-sm">
-            <p className="line-clamp-2 wrap-anywhere" title={problem.title}>
-              {problem.title}
-            </p>
-            <p className="text-muted-foreground font-mono text-xs wrap-anywhere">{problem.slug}</p>
-            <p className="text-muted-foreground mt-1 text-xs wrap-anywhere">
-              {problem.testData?.testcaseCount ?? 0} 组测试数据
-              {readyNames.length > 0 && ` · 可作答语言 ${readyNames.join('、')}`}
-            </p>
-          </div>
-          <DialogDescription>
-            {isPublic
-              ? '题目已公开。取消公开后变回私有，已有提交记录保留。'
-              : '公开后学生立即可见。'}
-          </DialogDescription>
-        </DialogHeader>
+      <div className="grid min-w-0 gap-4">
+        {checkPending ? (
+          <RequestState
+            variant="loading"
+            size="inline"
+            title="正在运行公开检查…"
+            progressLabel="正在运行公开检查…"
+          >
+            {null}
+          </RequestState>
+        ) : null}
+        <PublishCheckGroup
+          title="待处理"
+          checks={groups.failed}
+          draftIssues={draftIssues}
+          onResolve={onResolve}
+        />
+        {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
+          <section
+            aria-label="待检查"
+            className="bg-muted grid min-w-0 gap-1 rounded-md px-3 py-2.5"
+          >
+            <h3 className="text-secondary-foreground text-xs font-semibold">待检查</h3>
+            {waitingLanguages.length > 0 ? (
+              <ul aria-label="待检查语言" className="text-secondary-foreground grid gap-1 text-sm">
+                {waitingLanguages.map(({ id, label }) => (
+                  <li key={id}>{label}</li>
+                ))}
+              </ul>
+            ) : null}
+            {waitingLabels.length > 0 ? (
+              <p className="text-muted-foreground min-w-0 text-sm">{waitingLabels.join('、')}</p>
+            ) : null}
+            <p className="text-muted-foreground min-w-0 text-xs">测试数据就绪后继续检查。</p>
+          </section>
+        ) : null}
+        <PublishCheckGroup
+          title="已通过"
+          checks={groups.passed}
+          draftIssues={draftIssues}
+          onResolve={onResolve}
+        />
+        {checkError && (
+          <p role="alert" className="text-destructive min-w-0 text-sm">
+            {checkError}
+          </p>
+        )}
+      </div>
+      <div className="grid min-w-0 gap-3 border-t pt-4 lg:sticky lg:top-32 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+        <h2 className="text-base font-semibold">{isPublic ? '公开设置' : '检查与公开'}</h2>
+        <p className="text-muted-foreground text-sm wrap-anywhere">
+          {problem.testData?.testcaseCount ?? 0} 组测试数据
+          {readyNames.length > 0 && ` · 可作答语言 ${readyNames.join('、')}`}
+        </p>
+        {checkedLanguages.length > 0 ? (
+          <ul aria-label="各语言检查" className="grid gap-1">
+            {checkedLanguages.map(({ id, label, failures }) => (
+              <li key={id} className="text-secondary-foreground text-xs">
+                {failures.length === 0 ? (
+                  <span className="block px-2.5 py-1.5">{label}</span>
+                ) : (
+                  <details>
+                    <summary className="hover:bg-accent focus-visible:outline-ring min-h-8 cursor-pointer rounded-lg px-2.5 py-2 focus-visible:outline-2">
+                      {label}
+                    </summary>
+                    <ul className="text-muted-foreground grid gap-1 px-3 pt-1 pb-2">
+                      {failures.map((item) => (
+                        <li key={item.code}>{item.message}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="text-secondary-foreground text-sm">
+          {isPublic ? '题目已公开。取消公开后变回私有，已有提交记录保留。' : '公开后学生立即可见。'}
+        </p>
+        {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+        {actionError ? (
+          <p role="alert" className="text-destructive min-w-0 text-sm">
+            {actionError}
+          </p>
+        ) : null}
 
-        <div className="grid min-h-0 min-w-0 gap-4 overflow-y-auto px-4 py-4 sm:px-6">
-          {checkPending ? (
-            <RequestState
-              variant="loading"
-              size="inline"
-              title="正在运行公开检查…"
-              progressLabel="正在运行公开检查…"
-            >
-              {null}
-            </RequestState>
-          ) : null}
-          <PublishCheckGroup
-            title="待处理"
-            checks={groups.failed}
-            draftIssues={draftIssues}
-            onResolve={onResolve}
-          />
-          {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
-            <section
-              aria-label="待检查"
-              className="bg-muted grid min-w-0 gap-1 rounded-md px-3 py-2.5"
-            >
-              <h3 className="text-secondary-foreground text-xs font-semibold">待检查</h3>
-              {waitingLanguages.length > 0 ? (
-                <ul
-                  aria-label="待检查语言"
-                  className="text-secondary-foreground grid gap-1 text-sm"
-                >
-                  {waitingLanguages.map(({ id, label }) => (
-                    <li key={id}>{label}</li>
-                  ))}
-                </ul>
-              ) : null}
-              {waitingLabels.length > 0 ? (
-                <p className="text-muted-foreground min-w-0 text-sm">{waitingLabels.join('、')}</p>
-              ) : null}
-              <p className="text-muted-foreground min-w-0 text-xs">测试数据就绪后继续检查。</p>
-            </section>
-          ) : null}
-          <PublishCheckGroup
-            title="已通过"
-            checks={groups.passed}
-            draftIssues={draftIssues}
-            onResolve={onResolve}
-          />
-          {checkedLanguages.length > 0 ? (
-            <ul aria-label="各语言检查" className="grid gap-1">
-              {checkedLanguages.map(({ id, label, failures }) => (
-                <li key={id} className="text-secondary-foreground text-xs">
-                  {failures.length === 0 ? (
-                    <span className="block px-2.5 py-1.5">{label}</span>
-                  ) : (
-                    <details>
-                      <summary className="hover:bg-accent focus-visible:outline-ring min-h-8 cursor-pointer rounded-lg px-2.5 py-2 focus-visible:outline-2">
-                        {label}
-                      </summary>
-                      <ul className="text-muted-foreground grid gap-1 px-3 pt-1 pb-2">
-                        {failures.map((item) => (
-                          <li key={item.code}>{item.message}</li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {checkError ? (
-            <p role="alert" className="text-destructive min-w-0 text-sm">
-              {checkError}
-            </p>
-          ) : null}
-          {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-          {actionError ? (
-            <p role="alert" className="text-destructive min-w-0 text-sm">
-              {actionError}
-            </p>
-          ) : null}
-        </div>
-
-        <DialogFooter className="border-border shrink-0 border-t px-4 py-3 sm:justify-between sm:px-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="ghost" loading={checkFetching} onClick={onRecheck}>
-              <RotateCcw aria-hidden="true" />
-              重新检查
-            </Button>
-            {previewAction}
-          </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 border-t pt-4">
+          <Button variant="outline" loading={checkFetching} onClick={onRecheck}>
+            <RotateCcw aria-hidden="true" />
+            重新检查
+          </Button>
           {isPublic ? (
             <Button
               variant="outline"
@@ -696,9 +634,9 @@ export function PublishDialog({
               公开题目
             </Button>
           )}
-        </DialogFooter>
-      </ProblemStage>
-    </Dialog>
+        </div>
+      </div>
+    </section>
   );
 }
 

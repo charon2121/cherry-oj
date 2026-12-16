@@ -354,7 +354,7 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
   await choose(page, '标定语言', 'C');
   await choose(page, '标定方式', '覆盖标定');
-  const calibration = page.getByRole('dialog', { name: '标定', exact: true });
+  const calibration = page.getByRole('region', { name: '标定', exact: true });
   const referenceEditor = calibration.getByRole('textbox', {
     name: 'C 参考程序编辑器',
     exact: true,
@@ -698,16 +698,16 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   });
 
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
-  const dialog = page.getByRole('dialog', { name: '标定', exact: true });
-  const cpu = dialog.getByLabel('CPU 时间 (秒)');
-  const clock = dialog.getByLabel('墙钟时间 (秒)');
-  await expect(dialog.getByText(/当前生效限制（基础标定）/)).toBeVisible();
+  const calibration = page.getByRole('region', { name: '标定', exact: true });
+  const cpu = calibration.getByLabel('CPU 时间 (秒)');
+  const clock = calibration.getByLabel('墙钟时间 (秒)');
+  await expect(calibration.getByText(/当前生效限制（基础标定）/)).toBeVisible();
   await expect(cpu).toHaveValue('1.2');
   await cpu.fill('2.5');
 
   await choose(page, '标定语言', 'C');
-  await expect(dialog.getByText(/当前生效限制（推导）/)).toBeVisible();
-  await expect(dialog.getByRole('combobox', { name: '标定方式' })).toContainText('覆盖标定');
+  await expect(calibration.getByText(/当前生效限制（推导）/)).toBeVisible();
+  await expect(calibration.getByRole('combobox', { name: '标定方式' })).toContainText('覆盖标定');
   await expect(cpu).toHaveValue('1.001');
   await clock.fill('4');
   await choose(page, '标定方式', '基础标定');
@@ -719,22 +719,22 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   await expect(clock).toHaveValue('4');
   await expect(cpu).toHaveValue('1.001');
 
-  const reference = dialog.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true });
-  const run = dialog.getByRole('button', { name: '运行参考程序标定', exact: true });
+  const reference = calibration.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true });
+  const run = calibration.getByRole('button', { name: '运行参考程序标定', exact: true });
   await reference.fill(c.starterCode);
   await run.click();
   await expect.poll(() => sent.length).toBe(1);
-  await expect(dialog.getByRole('combobox', { name: '标定语言' })).toBeDisabled();
-  await expect(dialog.getByRole('combobox', { name: '标定方式' })).toBeDisabled();
+  await expect(calibration.getByRole('combobox', { name: '标定语言' })).toBeDisabled();
+  await expect(calibration.getByRole('combobox', { name: '标定方式' })).toBeDisabled();
   await expect(cpu).toBeDisabled();
   releaseFailure();
-  await expect(dialog.getByRole('alert')).toContainText('参考代码判定为答案错误');
+  await expect(calibration.getByRole('alert')).toContainText('参考代码判定为答案错误');
   await expect(reference).toHaveText(c.starterCode);
   await run.click();
-  await expect(dialog.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
+  await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
   await expect(reference).toHaveText('');
   await reference.fill('new reference');
-  await expect(dialog.getByRole('status').filter({ hasText: '标定已生效' })).toHaveCount(0);
+  await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toHaveCount(0);
   expect(sent).toEqual(
     Array.from({ length: 2 }, () => ({
       languageId: 'c',

@@ -80,7 +80,8 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 - 用户端、认证流程和后台共用默认暗色的中性主题、排版和控件。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
   视觉规范与页面构图见 [`design-system.md`](./design-system.md)。
 - `src/styles/globals.css` 引入 shadcn/ui、Tailwind 与 Geist 字体。`public/theme-init.js` 在 React 启动前读取 `cherry-oj.theme`。`src/lib/theme/` 处理浅色与深色模式、跨标签页同步和存储失败。主题独立于操作系统偏好。
-- `src/components/ui/` 提供 shadcn/ui 组件，`src/components/editors/` 隔离编辑器适配。`Portal` 提供站点导航，`Console` 提供后台侧栏与移动导航，题目分区和操作由题目编辑页提供。题目编辑页在「基础信息」编辑题面和样例，在「语言配置」单独编辑各语言的起始代码和判题驱动。切换时保留两处编辑状态，共用保存和离开保护。后台按路由加载 `workspace.css`、`authoring.css`。
+- `src/components/ui/` 提供 shadcn/ui 组件，`src/components/editors/` 隔离编辑器适配。`Portal` 提供站点导航，`Console` 提供后台侧栏与移动导航。后台按路由加载 `workspace.css`、`authoring.css`。
+- 题目工作台在同一编辑页切换基础信息、语言配置、测试数据、标定和公开检查。分区写入路由查询参数，切换时保留当前题目的编辑会话。题面与语言配置共用保存操作，语言列表分别标记已配置、缺项和可添加项。测试数据先显示文件列表，手写和成对文件追加共用独立的显式保存。标定、公开和应用生成结果前须先处理未保存的测试数据。
 - 通过 Storybook 查看不同交互状态，使用浏览器检查明暗模式、键盘、窄屏和可访问性。
 
 ### 2.5 测试与工程质量

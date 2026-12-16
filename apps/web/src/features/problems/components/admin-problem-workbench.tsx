@@ -29,6 +29,7 @@ import { type ReactNode, useDeferredValue, useId, useRef, useState } from 'react
 import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
 import { RequestState } from '@/components/request-state';
 import { SelectField } from '@/components/select-field';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -59,7 +60,11 @@ import { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useProblemPublication } from '../hooks/use-problem-publication';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
-import { moveBetweenFields, useWorkbenchStage } from '../hooks/use-workbench-stage';
+import {
+  moveBetweenFields,
+  useWorkbenchStage,
+  type WorkbenchStage,
+} from '../hooks/use-workbench-stage';
 import type { AnswerDraft } from '../lib/answer-plan';
 import { readPlan } from '../lib/build-plan';
 import { codeModeLabels } from '../lib/code-mode';
@@ -68,6 +73,7 @@ import {
   getEffectivePublishCheck,
   hasLocalLanguageIssue,
   type PublishContentField,
+  publishContentLabels,
 } from '../lib/publish-check-status';
 import { sectionLabels, type StatementKey } from '../lib/statement-sections';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
@@ -77,16 +83,22 @@ import { focusSampleInput, ProblemSampleList } from './problem-sample-list';
 import { ProblemStatement } from './problem-statement';
 import { ProblemStatementPreview } from './problem-statement-preview';
 import { ProblemTagProperty } from './problem-tag-property';
-import { CalibrationDialog, ConfirmationDialog, PublishDialog } from './problem-workbench-dialogs';
+import { CalibrationPanel, ConfirmationDialog, PublishPanel } from './problem-workbench-dialogs';
 import { StatementPasteDialog } from './statement-paste-dialog';
-import { TestDataDialog } from './test-data-dialog';
+import { type TestDataActivity, TestDataPanel } from './test-data-panel';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
 import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 
-/** 工作台上可以直接链接打开的对话框。 */
-export type ProblemWorkbenchPanel = 'test-data' | 'calibration' | 'publish' | 'authoring';
+/** 基础信息是默认分区，自动出题是可从任一分区打开的独立工具。 */
+export type ProblemWorkbenchPanel = Exclude<WorkbenchStage, 'basics'> | 'authoring';
 
 const difficulties: ReadonlyArray<ProblemDifficulty> = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
+const testDataStatus = {
+  uploading: { hint: '上传中', reason: '正在上传并检查 ZIP，请稍候。' },
+  reading: { hint: '读取中', reason: '正在读取测试点文件，请稍候。' },
+  saving: { hint: '保存中', reason: '正在保存测试数据，请稍候。' },
+  dirty: { hint: '未保存', reason: '测试数据尚未保存，请先保存或放弃修改。' },
+};
 
 export function AdminProblemWorkbench({
   problemId,
@@ -179,11 +191,19 @@ function WorkbenchEditor({
     problem.visibility === 'PRIVATE' &&
     !problem.statementMarkdown?.trim();
   const [keyboardHelp, setKeyboardHelp] = useState(false);
-  const { stage, formRef, openStage, locateField, rememberEditor } = useWorkbenchStage(languagesId);
+  const [toolTrail, setToolTrail] = useState<ProblemWorkbenchPanel[]>([]);
+  const previousTool = toolTrail.at(-1);
+  const activePanel = panel === 'authoring' ? previousTool : panel;
+  const stage = activePanel && activePanel !== 'authoring' ? activePanel : 'basics';
+  const basic = stage === 'basics';
   const configuring = stage === 'languages';
+  const { formRef, openStage, locateField, rememberEditor } = useWorkbenchStage(
+    stage,
+    languagesId,
+    openPanel,
+  );
   const [livePreview, setLivePreview] = useState(false);
-  const split = wide && livePreview && !configuring;
-  const publicationFocus = useRef<HTMLElement | null>(null);
+  const split = wide && livePreview && basic;
   const [confirming, setConfirming] = useState<'archive' | 'delete'>();
   const [driverStatus, setDriverStatus] = useState<string>();
   const [hasBuildDraft, setHasPlanDraft] = useState(false);
@@ -193,8 +213,7 @@ function WorkbenchEditor({
   const hasPlanDraft = hasBuildDraft || !!answerDraft;
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
   const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
-  const [toolTrail, setToolTrail] = useState<ProblemWorkbenchPanel[]>([]);
-  const previousTool = toolTrail.at(-1);
+  const [dataActivity, setDataActivity] = useState<TestDataActivity>();
 
   function openPanel(next: ProblemWorkbenchPanel | undefined) {
     setToolTrail([]);
@@ -202,7 +221,7 @@ function WorkbenchEditor({
   }
 
   function openPrerequisite(next: ProblemWorkbenchPanel) {
-    if (panel) setToolTrail((trail) => [...trail, panel]);
+    if (panel && panel !== next) setToolTrail((trail) => [...trail, panel]);
     onPanelChange(next);
   }
 
@@ -258,14 +277,20 @@ function WorkbenchEditor({
     problem,
     calibration.hasReferenceSource,
     hasTestDataDraft || hasMaterialDraft || hasPlanDraft,
+    basic || configuring,
   );
   const check = getEffectivePublishCheck(publication.check, draftIssues);
   const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
   const totalChecks = check?.checks.length ?? 0;
 
   const upload = useTestDataUpload(problem.id, refresh);
+  const dataState = upload.isUploading
+    ? 'uploading'
+    : (dataActivity ?? (hasTestDataDraft ? 'dirty' : undefined));
+  const dataBlock = dataState && testDataStatus[dataState];
+  const dependencyBlock = unsavedReason ?? dataBlock?.reason;
   const activePlan =
-    panel === 'calibration' && typeof editedPlan === 'string'
+    stage === 'calibration' && typeof editedPlan === 'string'
       ? readPlan(editedPlan).data
       : typeof editedPlan === 'string'
         ? undefined
@@ -306,12 +331,7 @@ function WorkbenchEditor({
   });
 
   const goToField = (target: HTMLElement | null) => {
-    if (panel === 'publish') {
-      publicationFocus.current = target;
-      openPanel(undefined);
-    } else if (target) {
-      locateField(target);
-    }
+    if (target) locateField(target);
   };
 
   const contentFieldIds: Record<PublishContentField, string> = {
@@ -342,9 +362,16 @@ function WorkbenchEditor({
     }
   };
 
-  const readyToPublish = check?.ready && !publication.checkError && !unsavedReason;
+  const readyToPublish = check?.ready && !publication.checkError && !dependencyBlock;
   const incompleteContent = draftIssues.missingFields.length;
   const incompleteSamples = !draftIssues.hasSamples || draftIssues.emptySampleOrdinals.length > 0;
+  const missingBasics = [
+    ...draftIssues.missingFields.map((field) => publishContentLabels[field]),
+    ...(!draftIssues.hasSamples
+      ? ['样例']
+      : draftIssues.emptySampleOrdinals.map((n) => `样例 ${n}`)),
+  ];
+  const missingCount = `缺 ${missingBasics.length} 项`;
   const incompleteLanguages = problem.allowedLanguages.every((language) =>
     hasLocalLanguageIssue(problem.codeMode, language),
   );
@@ -369,18 +396,7 @@ function WorkbenchEditor({
         !incompleteLanguages &&
         !nodeUnavailable &&
         check?.checks.some((item) => item.code === 'LANGUAGE' && item.passed)));
-  const firstIncompleteSection =
-    !editable || isPublic
-      ? undefined
-      : incompleteContent > 0 || incompleteSamples
-        ? titleId
-        : incompleteLanguages
-          ? languagesId
-          : !problem.testData
-            ? dataId
-            : !calibrationReady && canCalibrate
-              ? calibrationId
-              : publishId;
+
   function goToSamples() {
     if (editable && incompleteSamples) resolveCheck('SAMPLES');
     else goToField(document.getElementById(samplesId));
@@ -438,23 +454,43 @@ function WorkbenchEditor({
       else openPanel('calibration');
     } else if (id === languagesId) {
       openStage('languages', configuring ? document.getElementById(languagesId) : undefined);
-    } else if (configuring) {
+    } else if (!basic) {
       openStage('basics');
     } else if (editable && incompleteContent) {
       resolveCheck('CONTENT');
+    } else if (editable && incompleteSamples) {
+      resolveCheck('SAMPLES');
     } else goToField(document.getElementById(titleId));
   }
+  function nextStep() {
+    if (!editable || isPublic) return;
+    if (incompleteContent) return { id: titleId, hint: missingCount };
+    if (incompleteSamples)
+      return { id: titleId, hint: draftIssues.hasSamples ? '补样例' : '缺样例' };
+    if (incompleteLanguages) return { id: languagesId, hint: '待配置' };
+    if (dataBlock) return;
+    if (!problem.testData) return { id: dataId, hint: '待准备' };
+    if (calibration.isRunning) return { id: calibrationId, hint: '标定中' };
+    if (!calibrationReady && canCalibrate) return { id: calibrationId, hint: '待标定' };
+    if (publication.checkError) return { id: publishId, hint: '待重试' };
+    if (readyToPublish) return { id: publishId, hint: '可公开' };
+    if (showCheckCount) return { id: publishId, hint: `${passedChecks}/${totalChecks}` };
+  }
+  const next = nextStep();
+  const currentStep = {
+    basics: titleId,
+    languages: languagesId,
+    'test-data': dataId,
+    calibration: calibrationId,
+    publish: publishId,
+  }[stage];
   const steps = [
     {
       icon: FileText,
       label: '基础信息',
       short: '基础',
       id: titleId,
-      status: incompleteContent
-        ? '缺 ' + incompleteContent + ' 项'
-        : incompleteSamples
-          ? '待补充样例'
-          : '已填写',
+      status: missingBasics.length ? `${missingCount} · ${missingBasics.join('、')}` : '已填写',
     },
     {
       icon: CodeXml,
@@ -471,7 +507,8 @@ function WorkbenchEditor({
       short: '数据',
       id: dataId,
       name: problem.testData ? '管理测试数据' : '准备测试数据',
-      status: problem.testData ? `${problem.testData.testcaseCount} 组` : '待准备',
+      status:
+        dataBlock?.reason ?? (problem.testData ? `${problem.testData.testcaseCount} 组` : '待准备'),
     },
     {
       icon: Gauge,
@@ -604,47 +641,60 @@ function WorkbenchEditor({
           ]?.focus();
         }}
       >
-        {steps.map((step) => (
-          <KeyboardToolbar.Button
-            key={step.id}
-            render={
-              <Button
-                variant="ghost"
-                className="text-muted-foreground hover:text-foreground aria-[current]:text-foreground relative h-9 min-w-0 gap-2 rounded-md border-0 px-0 text-sm font-medium focus-visible:ring-inset aria-[current]:font-semibold @md:px-2 @2xl:px-3"
-              />
-            }
-            aria-label={step.name ?? step.label}
-            aria-current={
-              step.id === (configuring ? languagesId : titleId) ? 'location' : undefined
-            }
-            aria-describedby={step.id + '-status'}
-            aria-haspopup={step.name ? 'dialog' : undefined}
-            title={step.label + ' · ' + step.status}
-            data-next={step.id === firstIncompleteSection || undefined}
-            onClick={() => goToStep(step.id)}
-          >
-            <step.icon className="hidden size-4 @2xl:block" aria-hidden />
-            <span className="hidden @md:inline">{step.label}</span>
-            <span className="@md:hidden">{step.short ?? step.label}</span>
-            <span id={step.id + '-status'} className="sr-only">
-              {step.status}
-            </span>
-          </KeyboardToolbar.Button>
-        ))}
+        {steps.map((step) => {
+          const hint =
+            step.id === dataId && dataBlock ? dataBlock.hint : step.id === next?.id && next.hint;
+          return (
+            <KeyboardToolbar.Button
+              key={step.id}
+              render={
+                <Button
+                  variant="ghost"
+                  className={cn(
+                    'text-muted-foreground hover:text-foreground aria-[current]:text-foreground relative h-9 min-w-0 gap-1.5 rounded-md border-0 px-0 text-sm font-medium transition-colors focus-visible:ring-inset aria-[current]:font-semibold @xl:px-1.5 @4xl:gap-2 @4xl:px-3',
+                    (next || dataBlock) && '@max-xl:flex-col @max-xl:justify-start @max-xl:gap-0',
+                  )}
+                />
+              }
+              aria-label={step.name ?? step.label}
+              aria-current={step.id === currentStep ? 'location' : undefined}
+              aria-describedby={step.id + '-status'}
+              title={step.label + ' · ' + step.status}
+              onClick={() => goToStep(step.id)}
+            >
+              <step.icon className="hidden size-4 @3xl:block" aria-hidden />
+              <span className="hidden @md:inline">{step.label}</span>
+              <span className="@md:hidden">{step.short ?? step.label}</span>
+              {hint && (
+                <Badge
+                  aria-hidden
+                  variant={step.id === dataId && dataState === 'dirty' ? 'warning' : 'secondary'}
+                  className="rounded-md px-1.5 tabular-nums @max-xl:h-4 @max-xl:border-0 @max-xl:px-0.5 @max-md:tracking-tight"
+                >
+                  {hint}
+                </Badge>
+              )}
+              <span id={step.id + '-status'} hidden>
+                {step.status}
+              </span>
+            </KeyboardToolbar.Button>
+          );
+        })}
       </KeyboardToolbar.Root>
       <Button
         variant="ghost"
-        className="text-secondary-foreground size-8 shrink-0 px-0 text-[0.8125rem] @xl:w-auto @xl:px-2"
+        className="text-secondary-foreground size-8 shrink-0 px-0 text-[0.8125rem] @2xl:w-auto @2xl:px-2"
         title="自动出题"
         aria-haspopup="dialog"
-        onClick={() => openPanel('authoring')}
+        onClick={() => openPrerequisite('authoring')}
       >
         <FlaskConical aria-hidden="true" />
-        <span className="sr-only @xl:not-sr-only">
+        <span className="sr-only @2xl:not-sr-only">
           自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
         </span>
       </Button>
       {editable &&
+        stage !== 'publish' &&
         problem.testData &&
         !canCalibrate &&
         !publication.checkError &&
@@ -667,7 +717,7 @@ function WorkbenchEditor({
 
   return (
     <div className="flex min-h-full min-w-0 flex-col">
-      <div className="studio-header">
+      <div className="studio-header @container">
         <div className="studio-bar">
           <ObjectPath name={problem.slug} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -694,26 +744,28 @@ function WorkbenchEditor({
                 {editable ? '私有' : '已归档'}
               </span>
             )}
-            <SaveStatus
-              autosave={autosave}
-              isDirty={hasUnsavedEdits}
-              isSaving={isSaving}
-              onErrorClick={
-                saveError || languageSaveFailure
-                  ? () => {
-                      const problemAlert = statementError.current ?? languageError.current;
-                      problemAlert?.focus({ preventScroll: true });
-                      problemAlert?.scrollIntoView({ block: 'center' });
-                    }
-                  : undefined
-              }
-              titleMissing={titleMissing}
-              lastSavedAt={lastSavedAt}
-            />
-            {autosave || !editable ? null : (
+            {(basic || configuring || hasUnsavedEdits || isSaving) && (
+              <SaveStatus
+                autosave={autosave}
+                isDirty={hasUnsavedEdits}
+                isSaving={isSaving}
+                onErrorClick={
+                  saveError || languageSaveFailure
+                    ? () => {
+                        const problemAlert = statementError.current ?? languageError.current;
+                        problemAlert?.focus({ preventScroll: true });
+                        problemAlert?.scrollIntoView({ block: 'center' });
+                      }
+                    : undefined
+                }
+                titleMissing={titleMissing}
+                lastSavedAt={lastSavedAt}
+              />
+            )}
+            {autosave || !editable || (!basic && !configuring && !hasUnsavedEdits) ? null : (
               <Button
                 title={sampleBlockReason ?? saveLabel}
-                aria-keyshortcuts="Meta+S Control+S"
+                aria-keyshortcuts={basic || configuring ? 'Meta+S Control+S' : undefined}
                 disabled={!hasUnsavedEdits || titleMissing || !!sampleBlockReason || isSaving}
                 loading={isSaving}
                 onClick={() => void form.handleSubmit()}
@@ -724,7 +776,7 @@ function WorkbenchEditor({
               </Button>
             )}
 
-            {wide && !configuring && (
+            {wide && basic && (
               <Button
                 size="icon"
                 variant="ghost"
@@ -786,6 +838,7 @@ function WorkbenchEditor({
             </DropdownMenu>
           </div>
         </div>
+        {navigation}
       </div>
       <WorkbenchKeyboardHelp
         editable={editable}
@@ -800,19 +853,18 @@ function WorkbenchEditor({
           onCompositionStartCapture={() => setComposing(true)}
           onCompositionEndCapture={() => setComposing(false)}
           onBlurCapture={() => setComposing(false)}
-          onKeyDownCapture={editable && !configuring ? moveBetweenFields : undefined}
+          onKeyDownCapture={editable && basic ? moveBetweenFields : undefined}
           onFocusCapture={(event) => rememberEditor(event.target)}
-          className="studio-paper"
+          className={cn('studio-paper', !basic && !configuring && 'pb-3')}
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
           }}
         >
           <div className="@container min-w-0">
-            {navigation}
             <h1
               className={
-                configuring
+                !basic
                   ? 'mb-2 py-1 text-2xl leading-tight font-semibold tracking-tight wrap-anywhere md:text-[1.75rem]'
                   : 'sr-only'
               }
@@ -822,14 +874,14 @@ function WorkbenchEditor({
             {sampleBlockReason && (
               <p role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-400">
                 {sampleBlockReason}
-                {configuring && (
+                {!basic && (
                   <Button variant="link" className="h-auto py-0" onClick={goToSamples}>
                     返回样例
                   </Button>
                 )}
               </p>
             )}
-            {configuring && titleMissing && editable && (
+            {!basic && titleMissing && editable && (
               <Button
                 variant="link"
                 className="text-destructive h-auto p-0"
@@ -838,7 +890,7 @@ function WorkbenchEditor({
                 返回基础信息填写标题
               </Button>
             )}
-            <div data-basic-fields hidden={configuring}>
+            <div data-basic-fields hidden={!basic}>
               <form.Field name="title">
                 {(field) => (
                   <div className="grid min-w-0 gap-2">
@@ -1063,7 +1115,7 @@ function WorkbenchEditor({
               </div>
             ) : null}
 
-            <div data-basic-fields hidden={configuring}>
+            <div data-basic-fields hidden={!basic}>
               <section aria-label="题面" className="mt-5 grid min-w-0 gap-5 @md:mt-6">
                 <h2 className="sr-only">题面</h2>
                 {markdownField('statementMarkdown', '输入题目内容…')}
@@ -1145,9 +1197,9 @@ function WorkbenchEditor({
         )}
       </div>
 
-      <TestDataDialog
-        open={panel === 'test-data'}
-        onOpenChange={(open) => openPanel(open ? 'test-data' : undefined)}
+      <TestDataPanel
+        open={stage === 'test-data'}
+        onActivityChange={setDataActivity}
         returnAction={
           panel === 'test-data' && previousTool
             ? {
@@ -1183,99 +1235,97 @@ function WorkbenchEditor({
         setAnswerDraft={setAnswerDraft}
         editedPlan={editedPlan}
         setPlan={setPlan}
-        onReturn={previousTool === 'test-data' ? returnToPreviousTool : undefined}
-        onOpenChange={(open) => openPanel(open ? 'authoring' : undefined)}
+        fromTestData={previousTool === 'test-data'}
+        onOpenChange={(open) => {
+          if (open) return;
+          if (previousTool) returnToPreviousTool();
+          else openPanel(undefined);
+        }}
         problem={problem}
         check={publication.check}
-        blockedReason={unsavedReason}
+        blockedReason={dependencyBlock}
         refresh={refresh}
         onPlanDirty={setHasPlanDraft}
         onMaterialsDirty={setHasMaterialDraft}
         onAdopt={adoptProposal}
         onCalibrate={(id) => openLanguageCalibration(id ?? calibrationTarget.id)}
       />
-      <CalibrationDialog
-        problem={problem}
-        open={panel === 'calibration'}
-        onOpenChange={(open) => openPanel(open ? 'calibration' : undefined)}
-        hasTestData={Boolean(problem.testData)}
-        configuration={
-          <div className="grid min-w-0 grid-cols-2 gap-2 sm:w-fit">
-            <SelectField
-              label="标定语言"
-              value={calibration.language.id}
-              disabled={calibration.isRunning}
-              items={problem.allowedLanguages.map((item) => ({
-                value: item.id,
-                label: item.displayName,
-              }))}
-              onValueChange={calibration.selectLanguage}
-            />
-            <SelectField
-              label="标定方式"
-              value={calibration.kind}
-              disabled={calibration.isRunning}
-              items={[
-                { value: 'BASE', label: '基础标定' },
-                { value: 'OVERRIDE', label: '覆盖标定' },
-              ]}
-              onValueChange={(kind) => {
-                if (kind === 'BASE' || kind === 'OVERRIDE') calibration.setKind(kind);
-              }}
-            />
-          </div>
-        }
-        limits={calibration.limits}
-        limitsContext={calibration.limitsContext}
-        onLimitsChange={calibration.setLimits}
-        codeMode={problem.codeMode}
-        languageId={calibration.language.id}
-        languageName={calibration.language.displayName}
-        referenceSource={calibration.referenceSource}
-        answerSource={answerDraft?.sources[calibration.language.id]}
-        planSource={planSource}
-        hasReferenceSource={calibration.hasReferenceSource}
-        onReferenceSourceChange={calibration.setReferenceSource}
-        editable={editable}
-        blockedReason={calibration.blockedReason(unsavedReason)}
-        onOpenTestData={() => openPrerequisite('test-data')}
-        onReturnToCheck={
-          panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
-        }
-        onReview={() => openPanel('publish')}
-        running={calibration.isRunning}
-        resultMessage={calibration.resultMessage}
-        errorMessage={calibration.errorMessage}
-        onRun={calibration.run}
-      />
-      <PublishDialog
-        open={panel === 'publish'}
-        onOpenChange={(open) => openPanel(open ? 'publish' : undefined)}
-        onCloseComplete={() => {
-          const target = publicationFocus.current;
-          publicationFocus.current = null;
-          if (target === null) return;
-          // 先让对话框完成焦点归还，再把键盘焦点和视口移到编辑区。
-          window.requestAnimationFrame(() => locateField(target));
-        }}
-        problem={problem}
-        check={check}
-        draftIssues={draftIssues}
-        codeMode={problem.codeMode}
-        languages={problem.allowedLanguages}
-        checkPending={publication.isChecking}
-        checkFetching={publication.isRefreshingCheck}
-        checkError={publication.checkError}
-        onRecheck={publication.refreshCheck}
-        previewAction={<ProblemStatementPreview problem={problem} draft={previewDraft} />}
-        isPublic={isPublic}
-        blockedReason={unsavedReason}
-        acting={publication.isChangingVisibility}
-        actionError={publication.actionError}
-        onPublish={() => publication.publish(() => openPanel(undefined))}
-        onUnpublish={() => publication.unpublish(() => openPanel(undefined))}
-        onResolve={resolveCheck}
-      />
+      {stage === 'calibration' && (
+        <CalibrationPanel
+          problem={problem}
+          hasTestData={Boolean(problem.testData)}
+          configuration={
+            <div className="grid min-w-0 grid-cols-2 gap-2 sm:w-fit">
+              <SelectField
+                label="标定语言"
+                value={calibration.language.id}
+                disabled={calibration.isRunning}
+                items={problem.allowedLanguages.map((item) => ({
+                  value: item.id,
+                  label: item.displayName,
+                }))}
+                onValueChange={calibration.selectLanguage}
+              />
+              <SelectField
+                label="标定方式"
+                value={calibration.kind}
+                disabled={calibration.isRunning}
+                items={[
+                  { value: 'BASE', label: '基础标定' },
+                  { value: 'OVERRIDE', label: '覆盖标定' },
+                ]}
+                onValueChange={(kind) => {
+                  if (kind === 'BASE' || kind === 'OVERRIDE') calibration.setKind(kind);
+                }}
+              />
+            </div>
+          }
+          limits={calibration.limits}
+          limitsContext={calibration.limitsContext}
+          onLimitsChange={calibration.setLimits}
+          codeMode={problem.codeMode}
+          languageId={calibration.language.id}
+          languageName={calibration.language.displayName}
+          referenceSource={calibration.referenceSource}
+          answerSource={answerDraft?.sources[calibration.language.id]}
+          planSource={planSource}
+          hasReferenceSource={calibration.hasReferenceSource}
+          onReferenceSourceChange={calibration.setReferenceSource}
+          editable={editable}
+          blockedReason={
+            problem.testData ? calibration.blockedReason(dependencyBlock) : dependencyBlock
+          }
+          onOpenTestData={() => openPrerequisite('test-data')}
+          onReturnToCheck={
+            panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
+          }
+          onReview={() => openPanel('publish')}
+          running={calibration.isRunning}
+          resultMessage={calibration.resultMessage}
+          errorMessage={calibration.errorMessage}
+          onRun={calibration.run}
+        />
+      )}
+      {stage === 'publish' && (
+        <PublishPanel
+          problem={problem}
+          check={check}
+          draftIssues={draftIssues}
+          codeMode={problem.codeMode}
+          languages={problem.allowedLanguages}
+          checkPending={publication.isChecking}
+          checkFetching={publication.isRefreshingCheck}
+          checkError={publication.checkError}
+          onRecheck={publication.refreshCheck}
+          isPublic={isPublic}
+          blockedReason={dependencyBlock}
+          acting={publication.isChangingVisibility}
+          actionError={publication.actionError}
+          onPublish={() => publication.publish(() => openPanel(undefined))}
+          onUnpublish={() => publication.unpublish(() => openPanel(undefined))}
+          onResolve={resolveCheck}
+        />
+      )}
       <ConfirmationDialog
         open={confirming === 'archive'}
         onOpenChange={(open) => setConfirming(open ? 'archive' : undefined)}

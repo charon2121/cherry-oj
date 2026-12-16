@@ -178,7 +178,7 @@ test('admin quick navigation opens private work and tools by keyboard without st
   await expect(dialog.getByRole('option', { name: '打开公开检查' })).toBeVisible();
   await search.press('ArrowDown');
   await search.press('Enter');
-  const checks = page.getByRole('dialog', { name: '检查与公开' });
+  const checks = page.getByRole('region', { name: '检查与公开' });
   await expect(checks).toBeVisible();
   await expect(page).toHaveURL(
     (url) =>
@@ -186,13 +186,15 @@ test('admin quick navigation opens private work and tools by keyboard without st
       Boolean(url.searchParams.get('list')?.includes('私有区间')),
   );
   await page.keyboard.press('ControlOrMeta+k');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(checks).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(1);
 
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '基础信息', exact: true }).click();
   await expect(checks).toBeHidden();
   const title = page.getByLabel('题目标题');
   await title.fill('');

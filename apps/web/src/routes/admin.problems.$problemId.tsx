@@ -8,7 +8,10 @@ import {
 import { adminProblemSearchSchema } from '@/features/problems/lib/admin-problem-search';
 
 const searchSchema = z.object({
-  panel: z.enum(['test-data', 'calibration', 'publish', 'authoring']).optional().catch(undefined),
+  panel: z
+    .enum(['languages', 'test-data', 'calibration', 'publish', 'authoring'])
+    .optional()
+    .catch(undefined),
   list: adminProblemSearchSchema.optional().catch(undefined),
 });
 
@@ -26,7 +29,11 @@ function ProblemWorkbenchRoute() {
       problemId={problemId}
       panel={panel}
       onPanelChange={(next: ProblemWorkbenchPanel | undefined) =>
-        void navigate({ search: (previous) => ({ ...previous, panel: next }), replace: true })
+        void navigate({
+          search: (previous) => ({ ...previous, panel: next }),
+          replace: true,
+          resetScroll: false,
+        })
       }
     />
   );

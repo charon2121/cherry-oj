@@ -78,11 +78,9 @@ export function TestDataArchivePanel({
           <code className="font-mono">01.out</code>
         </p>
         <p className="text-foreground/75 min-w-0 text-xs">
-          {isPublic
+          {isPublic || testData
             ? '选择后需确认，确认将替换整份数据。'
-            : testData
-              ? '选择或拖入文件后立即替换整份数据。'
-              : '选择或拖入文件后立即导入。'}
+            : '选择或拖入文件后立即导入。'}
         </p>
         {testData ? (
           <p className="text-foreground/75 min-w-0 text-sm">更换为不同内容后，旧标定将过期。</p>

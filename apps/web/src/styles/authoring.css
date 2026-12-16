@@ -1,7 +1,10 @@
 @reference './globals.css';
 @layer components {
   .studio-header {
-    @apply bg-background sticky top-0 z-20 border-b;
+    @apply bg-background sticky top-0 z-20 mb-5 md:mb-6;
+  }
+  .studio-header .studio-bar {
+    @apply border-b;
   }
   .studio-bar {
     @apply flex h-11 min-w-0 items-center justify-between gap-1 sm:gap-3 md:h-14;
@@ -10,18 +13,14 @@
     @apply hover:text-foreground;
   }
   .studio-index {
-    @apply bg-background sticky top-[calc(2.75rem+1px)] z-10 mb-5 flex min-h-12 min-w-0 items-center border-b md:top-[calc(3.5rem+1px)] md:mb-6;
+    @apply flex min-h-12 min-w-0 items-center border-b;
   }
   .studio-steps {
-    @apply grid min-w-0 flex-1 grid-cols-5 @md:flex @md:gap-1 @xl:gap-2;
+    @apply grid min-w-0 flex-1 grid-cols-5 @xl:flex @xl:gap-1 @3xl:gap-2;
   }
   .studio-steps button[aria-current]::after {
     content: '';
     @apply border-foreground absolute inset-x-1 -bottom-1.5 border-b-2;
-  }
-  .studio-steps button[data-next]::before {
-    content: '';
-    @apply absolute top-1 right-0 size-1 rounded-full border-2 border-amber-500 @md:size-1.5 @md:border-3;
   }
   .studio {
     @apply grid min-w-0 grid-cols-[minmax(0,1fr)] items-start;
@@ -30,7 +29,7 @@
     @apply grid-cols-2;
   }
   .studio-preview {
-    @apply sticky top-[calc(3.5rem+1px)] h-[calc(100dvh-3.5rem-1px)] min-w-0 overflow-y-auto overscroll-contain border-l pl-7 text-sm wrap-anywhere;
+    @apply sticky top-32 h-[calc(100dvh-8rem)] min-w-0 overflow-y-auto overscroll-contain border-l pl-7 text-sm wrap-anywhere;
   }
   .studio-paper {
     @apply min-w-0 pb-8;
@@ -60,35 +59,5 @@
     .studio-steps button[aria-current]::after {
       border-color: Highlight;
     }
-    .studio-steps button[data-next]::before {
-      border-color: ButtonText;
-    }
-  }
-  .task-view {
-    @apply bg-background text-foreground fixed inset-0 z-50 flex h-dvh w-full min-w-0 flex-col overflow-hidden outline-none;
-  }
-  .task-title {
-    @apply flex min-h-11 shrink-0 items-center gap-2 border-b px-3 text-sm sm:min-h-14 sm:gap-5 sm:px-6;
-  }
-  .task-title button {
-    @apply text-secondary-foreground hover:bg-muted flex shrink-0 items-center gap-1.5 rounded-lg px-1 py-1 text-xs sm:text-sm;
-  }
-  .task-title svg {
-    @apply size-4;
-  }
-  .task-title strong {
-    @apply min-w-0 truncate border-l pl-2 font-semibold sm:pl-5;
-  }
-  .task-content {
-    @apply mx-auto flex min-h-0 w-full max-w-7xl min-w-0 flex-col overflow-hidden wrap-anywhere;
-  }
-  .task-view[data-stage='data'] .task-content {
-    @apply max-w-none grow;
-  }
-  .task-view[data-stage='review'] .task-content {
-    @apply max-w-3xl;
-  }
-  .task-view[data-stage='authoring'] .task-content {
-    @apply gap-3 px-3 py-3 sm:px-6;
   }
 }
