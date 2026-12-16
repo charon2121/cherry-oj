@@ -147,7 +147,7 @@ public final class FileTestDataStore implements TestDataStore {
         return describeDirectory(editableDirectory(problemId, location));
     }
 
-    /** JSON 文件的字段顺序任意。先在私有目录完整解码和验指纹，再按正常流程交付。 */
+    /** 先在私有目录完整写入并校验数据，再按正常流程交付。 */
     Prepared prepareInline(String problemId, InlineReader reader) throws AssetException {
         requireProblemId(problemId);
         String generation = problemId + "-" + UUID.randomUUID();
@@ -174,6 +174,48 @@ public final class FileTestDataStore implements TestDataStore {
     @FunctionalInterface
     interface InlineReader {
         TestDataMetadata.Document materialize(Path building) throws IOException;
+    }
+
+    @Override
+    public Prepared prepareAppend(String location, Info original, Prepared candidate) throws AssetException {
+        String problemId = candidate.problemId();
+        if (!belongsTo(problemId, candidate.generation(), PUBLISHED_GENERATION)) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
+        }
+        Path current = editableDirectory(problemId, location);
+        Path staged = stagingDirectory(candidate.generation());
+        var entries = new ArrayList<>(original.testcases());
+        entries.addAll(candidate.info().testcases());
+        if (entries.size() > TestDataMetadata.MAX_CASES || entries.size() * 2 > properties.maxFiles()) {
+            throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
+        }
+        var names = new HashSet<String>();
+        long remaining = properties.maxExpandedSize().toBytes();
+        long maxFileBytes = properties.maxEntrySize().toBytes();
+        for (var item : entries) {
+            if (!TestDataMetadata.NAME.matcher(item.name()).matches()) {
+                throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+            }
+            if (!names.add(item.name())) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", item.name());
+            checkEditSize(item.name() + ".in", item.input().sizeBytes(), maxFileBytes, remaining);
+            remaining -= item.input().sizeBytes();
+            checkEditSize(item.name() + ".out", item.output().sizeBytes(), maxFileBytes, remaining);
+            remaining -= item.output().sizeBytes();
+        }
+        return prepareInline(problemId, building -> {
+            copyCases(current, building, original);
+            copyCases(staged, building, candidate.info());
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    private static void copyCases(Path source, Path target, Info info) throws IOException {
+        for (var item : info.testcases()) {
+            String input = item.name() + ".in";
+            String output = item.name() + ".out";
+            copyVerified(source.resolve(input), target.resolve(input), item.input());
+            copyVerified(source.resolve(output), target.resolve(output), item.output());
+        }
     }
 
     @Override

@@ -18,6 +18,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
@@ -125,18 +127,22 @@ class PackageRebuildIntegrationTests {
     @Autowired
     ObjectMapper json;
 
+    private ObjectNode answerPlan(long version) {
+        var body = (ObjectNode) json.readTree("""
+                {"kind":"BUILD","input":{"mode":"ANSWERS_ONLY","languageId":"cpp","referenceSource":"reference",
+                "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
+                "cases":[{"name":"sample","input":"2 3\\n"},{"name":"negative","input":"-3 -2\\n"}]}}
+                """);
+        return body.put("rowVersion", version);
+    }
+
     @Test
     void generatesOrderedAnswersWithoutVerificationAndWaitsForExplicitApply() throws Exception {
         writeCandidate(runnerSettings.workRoot(), "-5\n");
         var problem = admin.create(
                 new CreateProblemRequest("answer-source", "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
         String id = problem.id();
-        var body = (ObjectNode) json.readTree("""
-                {"kind":"BUILD","input":{"mode":"ANSWERS_ONLY","languageId":"cpp","referenceSource":"reference",
-                "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
-                "cases":[{"name":"sample","input":"2 3\\n"},{"name":"negative","input":"-3 -2\\n"}]}}
-                """);
-        body.put("rowVersion", problem.rowVersion());
+        var body = answerPlan(problem.rowVersion());
         var plan = (ObjectNode) body.get("input");
         var point = (ObjectNode) plan.at("/cases/1");
         for (var name : List.of("sample", "../a", "")) {
@@ -172,6 +178,100 @@ class PackageRebuildIntegrationTests {
         assertThat(dataSet.manifest().files())
                 .extracting(ManifestFile::name)
                 .containsExactly("sample.in", "sample.out", "negative.in", "negative.out");
+    }
+
+    @Test
+    void appendKeepsOriginalAndCandidateOrderAndReplaysTheFirstMergedReceipt() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("append-answers", "Append", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var original = data.edit(
+                id,
+                new EditTestDataRequest(
+                        null,
+                        List.of(
+                                new EditedCase("manual", null, "1 2\r\n", "3\r\n"),
+                                new EditedCase("01", null, "", "0"))),
+                ACTOR);
+        var oldLocation = Path.of(data.forJudging(id).location());
+        var job = jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        complete(id, job);
+        assertThat(jobs.comparison(id, job).expectedDigest()).isEqualTo(original.digest());
+        var append = json.createObjectNode()
+                .put("rowVersion", problem.rowVersion())
+                .put("testDataDigest", DIGEST)
+                .put("mode", "APPEND");
+        for (var invalid : List.of(
+                append.deepCopy().put("mode", "append"), append.deepCopy().putNull("mode"))) {
+            assertThatThrownBy(() -> jobs.apply(id, job, invalid, ACTOR))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
+        }
+        assertThatThrownBy(() -> jobs.apply(id, job, append.deepCopy().put("testDataDigest", original.digest()), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+        assertThat(data.get(id)).isEqualTo(original);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> jobs.apply(id, job, append, ACTOR));
+            var second = executor.submit(() -> jobs.apply(id, job, append, ACTOR));
+            var receipt = first.get(30, TimeUnit.SECONDS);
+            assertThat(second.get(30, TimeUnit.SECONDS)).isEqualTo(receipt);
+            assertThat(data.get(id)).isEqualTo(receipt);
+            var files = receipt.manifest().files();
+            assertThat(files)
+                    .extracting(ManifestFile::name)
+                    .containsExactly(
+                            "manual.in",
+                            "manual.out",
+                            "01.in",
+                            "01.out",
+                            "sample.in",
+                            "sample.out",
+                            "negative.in",
+                            "negative.out");
+            assertThat(files.subList(0, 4)).isEqualTo(original.manifest().files());
+            assertThat(receipt.digest())
+                    .isEqualTo(AuthoringInput.digest(files.stream()
+                            .map(file -> file.sha256() + "  " + file.name() + "\n")
+                            .collect(java.util.stream.Collectors.joining())));
+            assertThat(receipt.digest()).isNotEqualTo(DIGEST);
+            var location = Path.of(data.forJudging(id).location());
+            assertThat(location).isNotEqualTo(oldLocation);
+            assertThat(Files.readString(location.resolve("manual.in"))).isEqualTo("1 2\r\n");
+            assertThat(Files.readString(location.resolve("negative.out"))).isEqualTo("-5\n");
+            assertThat(oldLocation.resolve("sample.in")).doesNotExist();
+            assertThat(jobs.apply(id, job, append.deepCopy().put("mode", "REPLACE"), ACTOR))
+                    .isEqualTo(receipt);
+            assertThat(data.forJudging(id).location()).isEqualTo(location.toString());
+        }
+    }
+
+    @Test
+    void duplicateAppendCannotPartiallyPublishAndExplicitReplaceRemainsAvailable() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("append-duplicate", "Duplicate", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var original = data.edit(
+                id, new EditTestDataRequest(null, List.of(new EditedCase("negative", null, "7 8", "15"))), ACTOR);
+        var job = jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        complete(id, job);
+        var apply = json.createObjectNode()
+                .put("rowVersion", problem.rowVersion())
+                .put("testDataDigest", DIGEST)
+                .put("mode", "APPEND");
+        assertThatThrownBy(() -> jobs.apply(id, job, apply, ACTOR))
+                .isInstanceOfSatisfying(ProblemApiException.class, e -> {
+                    assertThat(e.code()).isEqualTo("VALIDATION_FAILED");
+                    assertThat(e.getMessage()).contains("negative");
+                });
+        assertThat(jobs.get(id, job).job().appliedAt()).isNull();
+        assertThat(data.get(id)).isEqualTo(original);
+        var replaced = jobs.apply(id, job, apply.put("mode", "REPLACE"), ACTOR);
+        assertThat(replaced.digest()).isEqualTo(DIGEST);
+        assertThat(data.get(id)).isEqualTo(replaced);
     }
 
     @Test
@@ -252,6 +352,10 @@ class PackageRebuildIntegrationTests {
                                 new EditedCase("negative", "negative", null, "-6\n"))),
                 ACTOR);
         assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("STALE");
+        assertThatThrownBy(
+                        () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "APPEND"), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_INPUT_CHANGED"));
         assertThatThrownBy(() -> jobs.apply(id, second.job().id(), apply, ACTOR))
                 .isInstanceOf(ProblemApiException.class);
 

@@ -67,6 +67,35 @@ class AdminProblemsControllerTests {
     }
 
     @Test
+    void applyingAnAppendForwardsTheCandidateFingerprintAndReturnsTheMergedData() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        String jobId = "019c8e42-7f70-7000-8000-000000000102";
+        String path = "/api/admin/problems/" + PROBLEM_ID + "/authoring/jobs/" + jobId + "/apply";
+        String payload = """
+                {"rowVersion":3,"testDataDigest":"%s","mode":"APPEND"}
+                """.formatted(DIGEST);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(payload));
+        var actor = identity(requestId(exchange));
+        when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(actor));
+        var result = JsonMapper.builder()
+                .build()
+                .createObjectNode()
+                .put("digest", "b".repeat(64))
+                .put("testcaseCount", 3);
+        when(service.authoring(
+                        actor, HttpMethod.POST, PROBLEM_ID, jobId, "apply", payload.getBytes(StandardCharsets.UTF_8)))
+                .thenReturn(Mono.just(result));
+        var response = new AdminAuthoringController(access, service)
+                .apply(PROBLEM_ID, jobId, exchange)
+                .block();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().data()).isEqualTo(result);
+    }
+
+    @Test
     void readUsesExactlyOneActingUserAndNeverOwnsRecovery() {
         AdminGatewayAccess adminAccess = mock(AdminGatewayAccess.class);
         ProblemServiceClient problemService = mock(ProblemServiceClient.class);

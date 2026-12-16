@@ -98,6 +98,39 @@ class FileTestDataStoreTests {
     }
 
     @Test
+    void appendEnforcesTheCombinedFileCountAndByteBudgetBeforePublishing() throws Exception {
+        var limits = new TestDataStorageProperties(
+                temporary.resolve("append-limits"),
+                DataSize.ofMegabytes(1),
+                DataSize.ofBytes(20),
+                DataSize.ofBytes(10),
+                6,
+                100,
+                Duration.ofHours(1));
+        var store = new FileTestDataStore(limits, CLOCK, JsonMapper.builder().build());
+        store.initialize();
+        var original = store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries())));
+        String location = store.seal(original);
+        var many = store.prepareEdits(
+                PROBLEM, null, null, List.of(new EditedCase("x", null, "", ""), new EditedCase("y", null, "", "")));
+        assertThatThrownBy(() -> store.prepareAppend(location, original.info(), many))
+                .isInstanceOf(AssetException.class)
+                .hasMessage("TEST_DATA_TOO_MANY_FILES");
+        var large = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("z", null, "1234", "5")));
+        assertThatThrownBy(() -> store.prepareAppend(location, original.info(), large))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.PAYLOAD_TOO_LARGE));
+        var fits = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("0", null, "1234", "")));
+        var merged = store.prepareAppend(location, original.info(), fits);
+        assertThat(merged.info().totalBytes()).isEqualTo(20);
+        assertThat(store.describe(store.seal(merged)).testcases())
+                .extracting(TestDataMetadata.TestcaseEntry::name)
+                .containsExactly("1", "2", "0");
+        assertThat(store.describe(location)).isEqualTo(original.info());
+    }
+
+    @Test
     void onlineEditCannotCrossProblemFoldersOrReadFileSymlinks() throws Exception {
         var store = store(temporary.resolve("editor-paths"), 100);
         String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));

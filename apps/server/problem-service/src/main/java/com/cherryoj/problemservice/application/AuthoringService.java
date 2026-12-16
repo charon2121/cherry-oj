@@ -274,7 +274,9 @@ public class AuthoringService {
     }
 
     public TestData apply(String problemId, String id, JsonNode body, String actor) {
-        fields(body, "rowVersion", "testDataDigest");
+        fields(body, "rowVersion", "testDataDigest", "mode");
+        String mode = body.has("mode") ? requiredText(body, "mode", 7) : "REPLACE";
+        if (!mode.equals("APPEND") && !mode.equals("REPLACE")) throw invalid("应用方式只能是 APPEND 或 REPLACE。");
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
         String digest = requiredText(body, "testDataDigest", 64);
         if (!digest.matches("[a-f0-9]{64}")) throw invalid("产物指纹格式无效。");
@@ -294,6 +296,7 @@ public class AuthoringService {
                 actor,
                 digest,
                 order(json.readTree(job.inputJson())),
+                mode.equals("APPEND"),
                 draft -> {
                     var current = require(jobs.lock(problemId, id));
                     checkArtifact(current, digest, rowVersion);
@@ -315,7 +318,11 @@ public class AuthoringService {
                     if (jobs.applied(id, json.writeValueAsString(result), now()) != 1) {
                         throw conflict("RESOURCE_STATE_CONFLICT", "任务应用状态已变化。");
                     }
-                    audit.append(problemId, actor, "AUTHORING_ARTIFACT_APPLIED", Map.of("jobId", id, "digest", digest));
+                    audit.append(
+                            problemId,
+                            actor,
+                            "AUTHORING_ARTIFACT_APPLIED",
+                            Map.of("jobId", id, "mode", mode, "digest", digest, "appliedDigest", result.digest()));
                 });
     }
 

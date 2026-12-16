@@ -111,7 +111,7 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 
 提供以下接口：
 
-- 面向用户和管理员的题库、详情、编辑和公开 API。测试数据上传即整体替换，出题任务提供报告查询和产物应用接口。
+- 面向用户和管理员的题库、详情、编辑和公开 API。测试数据支持在线编辑和 ZIP 整套替换，出题任务提供报告查询和产物追加、替换接口。
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
 - 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`：当前测试数据的地址、指纹、测试点数（只接受 judging-service 的调用）。
 

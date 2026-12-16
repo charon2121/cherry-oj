@@ -155,10 +155,37 @@ public class TestDataService {
             String actorUserId,
             String expectedDigest,
             List<String> order,
+            boolean append,
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
-        Prepared prepared = prepareArtifact(problemId, archive, order, expectedDigest);
-        return publishPrepared(problemId, prepared, actorUserId, verify, record);
+        var problem = append ? requireProblem(problemId, false) : null;
+        var original = append ? describeEditable(problem) : null;
+        Prepared candidate = prepareArtifact(problemId, archive, order, expectedDigest);
+        if (original == null) return publishPrepared(problemId, candidate, actorUserId, verify, record);
+
+        // 合并可能需要复制大文件，在事务外完成。发布时再锁题目、核对任务快照和本次复制的基线。
+        Prepared combined;
+        try {
+            combined = store.prepareAppend(problem.testDataLocation(), original, candidate);
+        } catch (AssetException error) {
+            // 并发请求可能已经应用了这份候选。先查回执和快照，不能把重放误报为同名冲突。
+            var replay = transactions.execute(tx -> verify.apply(requireProblem(problemId, true)));
+            if (replay != null) return replay;
+            throw assetProblem(error);
+        } finally {
+            store.discard(candidate);
+        }
+        return publishPrepared(
+                problemId,
+                combined,
+                actorUserId,
+                locked -> {
+                    var replay = verify.apply(locked);
+                    if (replay != null) return replay;
+                    requireDigest(original.digest(), describeEditable(locked));
+                    return null;
+                },
+                record);
     }
 
     Info inspectArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
@@ -358,7 +385,7 @@ public class TestDataService {
 
     private static String invalidEditDetail(AssetException error) {
         return switch (error.getMessage()) {
-            case "TEST_DATA_DUPLICATE_CASES" -> "测试点名称不能重复。";
+            case "TEST_DATA_DUPLICATE_CASES" -> "测试点名称「" + error.entry() + "」重复，请更换名称。";
             case "TEST_DATA_DUPLICATE_SOURCES" -> "同一旧测试点只能引用一次。";
             case "TEST_DATA_SOURCE_CASE_NOT_FOUND" -> "原测试点「" + error.entry() + "」不存在。";
             case "TEST_DATA_EDIT_PAIR_REQUIRED" -> "新测试点「" + error.entry() + "」需要同时提供输入和输出。";
