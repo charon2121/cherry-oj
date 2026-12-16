@@ -15,8 +15,8 @@ export function ProblemBuildComparison({ value }: { value: ProblemPackageCompari
         <ul className="max-h-48 overflow-y-auto text-sm">
           {value.changes.map((item) => {
             const changes = [];
-            if (item.expectedOrdinal === null) changes.push('新增测试点');
-            else if (item.actualOrdinal === null) changes.push('缺少测试点');
+            if (item.expectedOrdinal === null) changes.push('仅候选包含');
+            else if (item.actualOrdinal === null) changes.push('仅原数据包含');
             else {
               if (item.actualOrdinal !== item.expectedOrdinal)
                 changes.push(`顺序 ${item.expectedOrdinal} → ${item.actualOrdinal}`);

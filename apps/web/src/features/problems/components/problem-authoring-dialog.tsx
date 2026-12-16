@@ -15,7 +15,12 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import type { AdminProblem, ProblemDifficulty, PublishCheck } from '@/generated/api';
+import type {
+  AdminProblem,
+  ProblemAuthoringApplyRequest,
+  ProblemDifficulty,
+  PublishCheck,
+} from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
@@ -37,6 +42,7 @@ import { problemKeys } from '../api/problems-api';
 import { usePackageMaterials } from '../hooks/use-package-materials';
 import type { AnswerDraft } from '../lib/answer-plan';
 import { buildTemplate, planFromMaterials, readPlan, validateBuildPlan } from '../lib/build-plan';
+import { maxTestcases } from '../lib/test-data-draft';
 import { AnswerPlanEditor } from './answer-plan-editor';
 import { BuildPlanEditor } from './build-plan-editor';
 import { difficultyLabel } from './difficulty-icon';
@@ -44,6 +50,8 @@ import { ProblemBuildComparison } from './problem-build-comparison';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
+
+type ApplyMode = NonNullable<ProblemAuthoringApplyRequest['mode']>;
 
 const statuses: Record<AuthoringJob['status'], string> = {
   QUEUED: '待执行',
@@ -137,6 +145,7 @@ export function ProblemAuthoringDialog({
     digest: string;
     baseline: string | null;
     version: number;
+    mode: ApplyMode;
   }>();
   const key = [...problemKeys.adminProblem(problem.id), 'authoring'] as const;
   const jobs = useQuery({
@@ -161,9 +170,6 @@ export function ProblemAuthoringDialog({
   const proposal = detail.data?.proposal;
   const result = detail.data?.buildResult;
   const answersOnly = job?.mode === 'ANSWERS_ONLY' || result?.mode === 'ANSWERS_ONLY';
-  const appliesToCurrentData = Boolean(
-    job?.appliedAt && result?.testDataDigest && result.testDataDigest === problem.testData?.digest,
-  );
   const isDraft = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const disabledReason = isDraft ? blockedReason : '只有在用的私有题目可以构建或生成提案。';
   const stale = job !== undefined && job.rowVersion !== problem.rowVersion;
@@ -201,9 +207,43 @@ export function ProblemAuthoringDialog({
     !stale &&
     !!verifiedComparison &&
     verifiedComparison.status !== 'STALE' &&
+    verifiedComparison.expectedDigest === (problem.testData?.digest ?? null) &&
     verifiedComparison.actualDigest === result?.testDataDigest;
+  const existingCount = problem.testData?.testcaseCount ?? 0;
+  const candidateCount = result?.testcaseCount ?? 0;
+  // 比对只列差异。相同且同序的测试点不会出现在清单里，也属于重名。
+  const addedCount = verifiedComparison?.changes.filter(
+    (item) => item.expectedOrdinal === null,
+  ).length;
+  const appendBlock =
+    !canApply || !existingCount
+      ? undefined
+      : !candidateCount || addedCount !== candidateCount
+        ? '候选包含同名测试点，请改名后重新生成才能追加。'
+        : existingCount + candidateCount > maxTestcases
+          ? `追加后超过 ${maxTestcases} 组上限。`
+          : undefined;
+  function reviewApplication(mode: ApplyMode) {
+    if (!canApply || !verifiedComparison || !job || (mode === 'APPEND' && appendBlock)) return;
+    setReviewed({
+      id: job.id,
+      digest: verifiedComparison.actualDigest,
+      baseline: verifiedComparison.expectedDigest,
+      version: problem.rowVersion,
+      mode,
+    });
+    setConfirmed('apply');
+  }
+  const append = reviewed?.mode === 'APPEND';
+  const applyLabel = append ? '追加测试点' : reviewed?.baseline ? '替换全部数据' : '应用到草稿';
+  const applyImpact = append
+    ? `保留现有 ${existingCount} 组，在末尾追加 ${candidateCount} 组，共 ${existingCount + candidateCount} 组。旧标定将过期。`
+    : problem.testData
+      ? `将用候选的 ${candidateCount} 组测试点替换现有 ${existingCount} 组。内容变化时旧标定将过期。`
+      : `将把这 ${candidateCount} 组测试点应用到私有题目。`;
   const sameReview =
     canApply &&
+    !(append && appendBlock) &&
     reviewed?.id === job?.id &&
     reviewed?.digest === verifiedComparison?.actualDigest &&
     reviewed?.baseline === verifiedComparison?.expectedDigest &&
@@ -222,10 +262,11 @@ export function ProblemAuthoringDialog({
     onSuccess: selectJob,
   });
   const apply = useMutation({
-    mutationFn: ({ id, digest }: { id: string; digest: string }) =>
+    mutationFn: ({ id, digest, version, mode, baseline }: NonNullable<typeof reviewed>) =>
       applyAuthoringBuild(problem.id, id, {
-        rowVersion: problem.rowVersion,
+        rowVersion: version,
         testDataDigest: digest,
+        ...(baseline ? { mode } : {}),
       }),
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409) {
@@ -241,6 +282,12 @@ export function ProblemAuthoringDialog({
     },
   });
 
+  // 追加后的整套指纹与候选指纹不同。只用当前任务的回执判断这次应用是否仍生效。
+  const appliedDigest =
+    apply.variables?.id === job?.id && apply.data ? apply.data.digest : result?.testDataDigest;
+  const appliesToCurrentData = Boolean(
+    job?.appliedAt && appliedDigest && appliedDigest === problem.testData?.digest,
+  );
   function resumePlan() {
     const saved = materials.query.data;
     if (!saved || materials.draft || planDirty) return;
@@ -727,7 +774,7 @@ export function ProblemAuthoringDialog({
                       ? job.appliedAt
                         ? appliesToCurrentData
                           ? '测试数据已应用'
-                          : '这份数据曾经应用，题目当前的数据已变化'
+                          : '已应用过这份候选，当前整套数据与候选不同'
                         : answersOnly
                           ? '候选答案已生成 · 尚未应用'
                           : '验题完成 · 测试数据尚未应用'
@@ -835,16 +882,18 @@ export function ProblemAuthoringDialog({
                         <p className="min-w-0 text-sm">
                           {verifiedComparison.status === 'STALE'
                             ? '当前数据或出题条件已变化。请重新生成后再比对。'
-                            : problem.testData
-                              ? '当前数据 ' +
-                                problem.testData.testcaseCount +
-                                ' 组，本次候选 ' +
-                                result?.testcaseCount +
-                                ' 组。确认应用后将整份替换。'
-                              : '当前题目尚无测试数据。应用这 ' +
-                                result?.testcaseCount +
-                                ' 组后即可标定。'}
+                            : verifiedComparison.expectedDigest !==
+                                (problem.testData?.digest ?? null)
+                              ? '题目数据有更新，请刷新后重新核对。'
+                              : problem.testData
+                                ? `现有 ${existingCount} 组 · 候选 ${candidateCount} 组`
+                                : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可标定。`}
                         </p>
+                        {appendBlock && (
+                          <p role="status" className="text-sm text-amber-800 dark:text-amber-400">
+                            {appendBlock}
+                          </p>
+                        )}
                         <ProblemBuildComparison value={verifiedComparison} />
                       </div>
                     ) : (
@@ -924,22 +973,25 @@ export function ProblemAuthoringDialog({
                       </Button>
                     ) : null}
                     {result?.testDataDigest && job.status === 'SUCCEEDED' && !job.appliedAt ? (
-                      <Button
-                        disabled={!canApply}
-                        onClick={() => {
-                          if (!verifiedComparison) return;
-                          setReviewed({
-                            id: job.id,
-                            digest: verifiedComparison.actualDigest,
-                            baseline: verifiedComparison.expectedDigest,
-                            version: problem.rowVersion,
-                          });
-                          setConfirmed('apply');
-                        }}
-                        size="lg"
-                      >
-                        应用到草稿
-                      </Button>
+                      <>
+                        {existingCount > 0 && (
+                          <Button
+                            variant="outline"
+                            disabled={!canApply || apply.isPending}
+                            onClick={() => reviewApplication('REPLACE')}
+                            size="lg"
+                          >
+                            替换全部数据
+                          </Button>
+                        )}
+                        <Button
+                          disabled={!canApply || !!appendBlock || apply.isPending}
+                          onClick={() => reviewApplication(existingCount ? 'APPEND' : 'REPLACE')}
+                          size="lg"
+                        >
+                          {existingCount ? '追加测试点' : '应用到草稿'}
+                        </Button>
+                      </>
                     ) : null}
                     {appliesToCurrentData ? (
                       <Button
@@ -990,24 +1042,22 @@ export function ProblemAuthoringDialog({
           confirmed === 'discard'
             ? '放弃材料修改'
             : confirmed === 'apply'
-              ? answersOnly
-                ? '应用标程生成的答案'
-                : '应用验题产物'
+              ? reviewed?.baseline
+                ? applyLabel
+                : answersOnly
+                  ? '应用标程生成的答案'
+                  : '应用验题产物'
               : '采用 AI 提案'
         }
         description={
           confirmed === 'discard'
             ? '将重新载入当前题目已保存的标程、生成方案和限额建议。'
             : confirmed === 'apply'
-              ? answersOnly
-                ? '候选答案未经独立验题。确认后将整份应用到私有题目，替换原有数据。内容变化时旧标定将过期。'
-                : problem.testData
-                  ? '将替换草稿的当前测试数据。若内容变化，旧标定将过期。'
-                  : '将把验题产物用作草稿的测试数据。'
+              ? (answersOnly ? '候选答案未经独立验题。' : '') + applyImpact
               : '将替换当前草稿的题面、样例、语言配置和本次构建计划。'
         }
         confirmLabel={
-          confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? '应用到草稿' : '采用提案'
+          confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? applyLabel : '采用提案'
         }
         loading={apply.isPending}
         confirmDisabled={confirmed === 'apply' && !sameReview}
@@ -1017,7 +1067,7 @@ export function ProblemAuthoringDialog({
             materials.edit(undefined);
             materials.query.refetch();
           } else if (confirmed === 'apply' && sameReview && reviewed) {
-            await apply.mutateAsync({ id: reviewed.id, digest: reviewed.digest });
+            await apply.mutateAsync(reviewed);
           } else if (proposal && canAdopt) {
             onAdopt(proposal);
             setPlan(proposal.input);

@@ -1305,6 +1305,111 @@ function privateProblem(names: string[], hash: string) {
   });
 }
 
+for (const mode of ['APPEND', 'REPLACE'] as const) {
+  test(`reviewing a candidate with existing files confirms ${mode} and uses the resulting collection`, async ({
+    page,
+  }) => {
+    const state = { problem: privateProblem(['manual'], digest), requests: [] };
+    const append = mode === 'APPEND';
+    const candidate = 'b'.repeat(64);
+    const result = append ? 'c'.repeat(64) : candidate;
+    const job = {
+      id: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65773',
+      kind: 'BUILD',
+      mode: 'ANSWERS_ONLY',
+      status: 'SUCCEEDED',
+      stage: 'COMPLETE',
+      rowVersion: 4,
+      attempt: 1,
+      createdAt: time,
+      updatedAt: time,
+      appliedAt: null as string | null,
+    };
+    const jobs = '**/api/admin/problems/' + problemId + '/authoring/jobs';
+    const path = jobs + '/' + job.id;
+    const applications: unknown[] = [];
+    await mockBackend(page, state);
+    await page.route(jobs, (route) => success(route, { items: [job] }));
+    await page.route(path, (route) =>
+      success(route, {
+        job,
+        proposal: null,
+        errorCode: null,
+        reportAvailable: true,
+        buildResult: {
+          schemaVersion: 1,
+          mode: 'ANSWERS_ONLY',
+          status: 'SUCCEEDED',
+          stage: 'EXPORT',
+          testDataDigest: candidate,
+          testcaseCount: 1,
+          languages: [{ languageId: 'cpp', verdict: 'RAN', status: 'NOT_RUN' }],
+        },
+      }),
+    );
+    await page.route(path + '/comparison', (route) =>
+      success(route, {
+        status: 'DIFFERENT',
+        expectedDigest: digest,
+        actualDigest: candidate,
+        changes: append
+          ? [
+              {
+                name: 'generated',
+                expectedOrdinal: null,
+                actualOrdinal: 1,
+                inputChanged: false,
+                outputChanged: false,
+              },
+              {
+                name: 'manual',
+                expectedOrdinal: 1,
+                actualOrdinal: null,
+                inputChanged: false,
+                outputChanged: false,
+              },
+            ]
+          : [
+              {
+                name: 'manual',
+                expectedOrdinal: 1,
+                actualOrdinal: 1,
+                inputChanged: false,
+                outputChanged: true,
+              },
+            ],
+      }),
+    );
+    await page.route(path + '/apply', (route) => {
+      applications.push(route.request().postDataJSON());
+      job.appliedAt = time;
+      state.problem = privateProblem(append ? ['manual', 'generated'] : ['manual'], result);
+      return success(route, state.problem.testData);
+    });
+    await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+    await page.getByRole('button', { name: '自动出题', exact: true }).click();
+    const tool = page.getByRole('dialog', { name: '自动出题' });
+    const action = append ? '追加测试点' : '替换全部数据';
+    if (!append) {
+      await expect(tool.getByText(/候选包含同名测试点/)).toBeVisible();
+      await expect(tool.getByRole('button', { name: '追加测试点' })).toBeDisabled();
+    }
+    await tool.getByRole('button', { name: action }).click();
+    const confirm = page.getByRole('dialog', { name: action });
+    await expect(confirm).toContainText(
+      append ? '保留现有 1 组，在末尾追加 1 组，共 2 组' : '替换现有 1 组',
+    );
+    expect(applications).toEqual([]);
+    await confirm.getByRole('button', { name: action }).click();
+    await expect(tool.getByRole('button', { name: '进入标定' })).toBeVisible();
+    expect(applications).toEqual([{ rowVersion: 4, testDataDigest: candidate, mode }]);
+    await tool.getByRole('button', { name: '返回测试数据' }).click();
+    const files = page.getByRole('region', { name: '测试文件列表' });
+    await expect(files.getByRole('button', { name: 'manual.in' })).toBeVisible();
+    await expect(files.getByRole('button', { name: 'generated.in' })).toHaveCount(append ? 1 : 0);
+  });
+}
+
 test('handwritten and uploaded pairs stay together until the author saves the complete collection', async ({
   page,
 }) => {
