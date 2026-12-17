@@ -41,7 +41,10 @@ export function useProblemPublication(
     refreshCheck: () => void check.refetch(),
     nodeUnavailable,
     calibrationReady,
-    justPublished: publishing.isSuccess && publishing.submittedAt > unpublishing.submittedAt,
+    justPublished:
+      publishing.isSuccess &&
+      publishing.data.rowVersion === rowVersion &&
+      publishing.submittedAt > unpublishing.submittedAt,
     isChangingVisibility: publishing.isPending || unpublishing.isPending,
     actionError:
       publishing.isError || unpublishing.isError
