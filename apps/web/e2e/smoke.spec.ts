@@ -469,7 +469,7 @@ test('a long account name fits on mobile and the menu returns keyboard focus', a
   await expect(identity.getByText(username)).toBeInViewport({ ratio: 1 });
   expect(await identity.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
   const menu = page.getByRole('menu', { name: /账号菜单/ });
-  await expect(menu.getByRole('menuitem')).toHaveText(['修改密码', '退出登录']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['提交记录', '修改密码', '退出登录']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();

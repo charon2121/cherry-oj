@@ -88,7 +88,10 @@ type SubmissionControls = {
   renderResults: (submission: ReactNode, actions: ReactNode, feedback: ReactNode) => ReactNode;
 };
 
-export type RunWorkbenchHandle = { selectSample: (ordinal: number) => void };
+export type RunWorkbenchHandle = {
+  showSubmission: () => void;
+  selectSample: (ordinal: number) => void;
+};
 
 export function CustomRunWorkbench({
   ref,
@@ -294,7 +297,13 @@ export function CustomRunWorkbench({
   }
 
   // 题面入口只改变选中的样例。不复制到自定义输入，也不触发运行或正式提交。
+  const submissionTab = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => ({
+    showSubmission() {
+      setTab('submission');
+      if (collapsed) dock?.onCollapsedChange(false);
+      window.requestAnimationFrame(() => submissionTab.current?.focus());
+    },
     selectSample(ordinal) {
       if (disabled || !problem.samples.some((item) => item.ordinal === ordinal)) return;
       expandConsole();
@@ -445,7 +454,12 @@ export function CustomRunWorkbench({
                 运行结果
                 <Tabs.Indicator />
               </Tabs.Tab>
-              <Tabs.Tab id="submission" onPress={expandConsole} className={consoleTabClass}>
+              <Tabs.Tab
+                ref={submissionTab}
+                id="submission"
+                onPress={expandConsole}
+                className={consoleTabClass}
+              >
                 提交结果
                 <Tabs.Indicator />
               </Tabs.Tab>

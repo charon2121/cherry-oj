@@ -200,6 +200,19 @@ test('a mobile submission link lands on its result and loads code only on reques
     'historical attempt',
   );
   expect(state.sourceRequests).toBe(1);
+  await page.getByRole('button', { name: '返回提交结果' }).click();
+  await expect(result).toBeVisible();
+  await result.getByRole('button', { name: '查看提交代码' }).click();
+  await expect(page.getByRole('button', { name: '返回提交结果' })).toBeVisible();
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await page.getByRole('tab', { name: '提交记录', exact: true }).click();
+  await expect(page.getByRole('region', { name: '本题提交记录' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /WA · 答案错误/ })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('tab', { name: '代码', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   expect(state.creates).toBe(0);
 });
 
@@ -217,7 +230,7 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   const historicalCode = page.getByRole('region', { name: '历史代码', exact: true });
   await expect(historicalCode.getByText('只读', { exact: true })).toBeVisible();
   await expect(historicalCode.getByRole('button', { name: '复制历史代码' })).toBeEnabled();
-  const snapshot = page.getByRole('region', { name: '本次提交结果', exact: true });
+  const snapshot = page.getByRole('region', { name: '历史提交结果', exact: true });
   await expect(snapshot.getByText('C++', { exact: true })).toBeVisible();
   await expect(snapshot.locator('time')).toHaveAttribute('datetime', row.createdAt);
   await expect(snapshot.getByText(`#${submissionId.slice(-8)}`, { exact: true })).toBeVisible();
@@ -490,6 +503,7 @@ test('a denied source is hidden and can be retried without overwriting code', as
   await page.setViewportSize({ width: 320, height: 750 });
   await page.goto(`/problems/history-sum?tab=submissions&historySubmissionId=${submissionId}`);
   await expect(page.getByRole('button', { name: '重试代码' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '历史提交结果' })).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '历史提交代码' })).not.toBeVisible();
   await expect(page.getByRole('button', { name: '载入编辑器', exact: true })).not.toBeVisible();
   await page.unroute('**/api/submissions/*/source');
@@ -523,4 +537,248 @@ test('another tab changing the draft invalidates an open load confirmation', asy
   await expect.poll(() => code(page)).toBe('// saved draft');
   await expect(page.getByRole('button', { name: '查看恢复副本' })).toBeVisible();
   await other.close();
+});
+
+// Keep the API boundaries of the real routes: the list has no source, and only
+// the selected record is allowed to request source code.
+async function manyAttempts(page: Page) {
+  const auth = await setup(page);
+  const state = {
+    pending: false,
+    fail: false,
+    retired: false,
+    queries: [] as URLSearchParams[],
+    sources: [] as string[],
+  };
+  const attempts = Array.from({ length: 23 }, (_, n) => ({
+    ...row,
+    id: submissionId.slice(0, -3) + String(n).padStart(3, '0'),
+    createdAt: new Date(Date.parse(row.createdAt) - n * 1000).toISOString(),
+    passedTestcaseCount: n + 1,
+    testcaseCount: 25,
+  }));
+  await page.route('**/api/problems?*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('problemId')).toBe(problemId);
+    const items = state.retired
+      ? []
+      : [
+          {
+            problemId,
+            slug: 'history-sum',
+            codeMode: 'ACM',
+            title: '求和练习',
+            difficulty: 'EASY',
+            tags: [],
+            allowedLanguages: [cpp],
+          },
+        ];
+    return success(
+      route,
+      { items },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    );
+  });
+  await page.route('**/api/submissions**', (route) => {
+    const url = new URL(route.request().url());
+    const params = url.searchParams;
+    if (url.pathname === '/api/submissions') {
+      expect(route.request().headers()['x-expected-user-id']).toBe(userId);
+      state.queries.push(params);
+      if (state.fail) return route.fulfill({ status: 503, body: 'unavailable' });
+      const current = Number(params.get('page') ?? 1);
+      const records = attempts
+        .slice((current - 1) * 20, current * 20)
+        .map((item, i) =>
+          !i && state.pending ? { ...item, status: 'JUDGING', verdict: undefined } : item,
+        );
+      return success(route, records, {
+        pagination: { kind: 'page', page: current, size: 20, totalElements: 23, totalPages: 2 },
+      });
+    }
+    const record = attempts.find((item) => url.pathname.split('/')[3] === item.id);
+    if (!record) return route.fallback();
+    if (url.pathname.endsWith('/source')) {
+      state.sources.push(record.id);
+      return success(route, {
+        submissionId: record.id,
+        problemId,
+        languageId: 'cpp',
+        source: '// attempt ' + record.passedTestcaseCount,
+      });
+    }
+    return success(route, record);
+  });
+  return { state, auth, attempts };
+}
+
+for (const width of [320, 1280]) {
+  test('page position, focus, adjacent records and browser back at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const { state, attempts } = await manyAttempts(page);
+    await page.goto('/problems/history-sum');
+    await page.getByRole('tab', { name: '提交记录' }).click();
+    const entry = page.locator('[data-record-row]').nth(19).getByRole('button');
+    await entry.focus();
+    await expect(entry).toBeInViewport();
+    const y = (await entry.boundingBox())?.y;
+    await entry.press('Enter');
+    const back = page.getByRole('button', { name: '返回提交记录' });
+    await expect(back).toBeFocused();
+    await page.goBack();
+    await expect(entry).toBeFocused();
+    await expect(entry).toBeInViewport();
+    await expect
+      .poll(async () => Math.round((await entry.boundingBox())?.y ?? -1))
+      .toBe(Math.round(y ?? 0));
+    await entry.click();
+    await page.getByRole('button', { name: '下一条', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp('historySubmissionId=' + attempts[20]?.id));
+    const source = page.getByRole('textbox', { name: '历史提交代码' });
+    await expect(source).toContainText('attempt 21');
+    await page.getByRole('button', { name: '上一条', exact: true }).click();
+    await expect(source).toContainText('attempt 20');
+    await back.click();
+    await expect(entry).toBeFocused();
+    await expect(entry).toBeInViewport();
+    await entry.click();
+    await page.getByRole('button', { name: '下一条', exact: true }).click();
+    await expect(source).toContainText('attempt 21');
+    await page.goBack();
+    await expect(entry).toBeFocused();
+    await expect(entry).toBeInViewport();
+    expect(state.sources.every((id) => id === attempts[19]?.id || id === attempts[20]?.id)).toBe(
+      true,
+    );
+  });
+}
+
+test('personal history uses the authenticated API and preserves search and ownership', async ({
+  page,
+}) => {
+  const { state, attempts } = await manyAttempts(page);
+  await page.goto('/problems/history-sum');
+  await page.getByRole('button', { name: /账号菜单/ }).click();
+  await page.getByRole('menuitem', { name: '提交记录' }).click();
+  await expect(page.getByRole('region', { name: '我的提交记录' })).toBeVisible();
+  const query = page.getByRole('searchbox', { name: '提交时的题名' });
+  await query.fill('求和');
+  await query.press('Enter');
+  await page.getByRole('button', { name: /全部语言/ }).click();
+  await page.getByRole('option', { name: 'cpp', exact: true }).click();
+  await page.getByRole('button', { name: '提交时间', exact: true }).click();
+  await page.getByLabel('开始日期').fill('2026-09-08');
+  await page.getByLabel('结束日期').fill('2026-09-07');
+  await expect(page.getByRole('button', { name: '应用' })).toBeDisabled();
+  await page.getByLabel('开始日期').fill('2026-09-01');
+  await page.getByRole('button', { name: '应用' }).click();
+  await expect.poll(() => state.queries.at(-1)?.has('createdBefore')).toBe(true);
+  const filters = state.queries.at(-1);
+  expect(filters?.get('scope')).toBe('ALL');
+  expect(filters?.get('problemId')).toBeNull();
+  expect(filters?.get('q')).toBe('求和');
+  expect(filters?.get('languageId')).toBe('cpp');
+  const range = await page.evaluate(() => [
+    new Date(2026, 8, 1).toISOString(),
+    new Date(2026, 8, 8).toISOString(),
+  ]);
+  expect([filters?.get('createdFrom'), filters?.get('createdBefore')]).toEqual(range);
+  expect(state.sources).toHaveLength(0);
+  const entry = page.locator('[data-record-row]').first().getByRole('button');
+  await entry.click();
+  await expect(page.getByRole('button', { name: '复制历史代码' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '载入编辑器' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '在题目中打开' })).toHaveAttribute(
+    'href',
+    new RegExp('history-sum.*' + attempts[0]?.id),
+  );
+  await page.goBack();
+  await expect(query).toHaveValue('求和');
+  await expect(entry).toBeFocused();
+  state.retired = true;
+  await entry.click();
+  await expect(page.getByText('题目当前不可访问')).toBeVisible();
+  await expect(page.getByRole('link', { name: '在题目中打开' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText('attempt 1');
+});
+
+test('a saved result link still reaches the owned source after the problem is withdrawn', async ({
+  page,
+}) => {
+  const { state, attempts } = await manyAttempts(page);
+  state.retired = true;
+  await page.route('**/api/problems/history-sum', (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/problem+json',
+      headers: { 'X-Request-Id': requestId },
+      body: JSON.stringify({
+        type: 'urn:cherry-oj:problem:not-found',
+        title: '题目不存在',
+        status: 404,
+        code: 'PROBLEM_NOT_FOUND',
+        instance: `urn:cherry-oj:request:${requestId}`,
+        meta: { requestId },
+      }),
+    }),
+  );
+  await page.goto('/problems/history-sum?submissionId=' + attempts[1]?.id);
+  const link = page.getByRole('link', { name: '查看本人提交' });
+  await expect(link).toBeVisible();
+  expect(state.sources).toHaveLength(0);
+  await link.click();
+  await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText('attempt 2');
+  await expect(page.getByText('题目当前不可访问')).toBeVisible();
+  await expect(page.getByRole('button', { name: '载入编辑器' })).toHaveCount(0);
+  expect(state.sources).toEqual([attempts[1]?.id]);
+});
+
+test('a completed detail updates the paused list before the next poll', async ({ page }) => {
+  const { state } = await manyAttempts(page);
+  state.pending = true;
+  await page.goto('/problems/history-sum?tab=submissions');
+  await page.getByRole('button', { name: '正在判题' }).click();
+  await expect(page.getByRole('region', { name: '历史提交结果' })).toContainText('WA');
+  await page.getByRole('button', { name: '返回提交记录' }).click();
+  await expect(page.locator('[data-record-row]').first()).toContainText('WA');
+});
+
+test('the list refreshes unfinished records and keeps known rows through a transient failure', async ({
+  page,
+}) => {
+  const { state } = await manyAttempts(page);
+  state.pending = true;
+  await page.goto('/problems/history-sum?tab=submissions');
+  await expect(page.getByRole('button', { name: '正在判题' })).toBeVisible();
+  state.pending = false;
+  await expect(page.getByRole('button', { name: '正在判题' })).toHaveCount(0, { timeout: 8000 });
+  expect(state.queries.length).toBeGreaterThan(1);
+  expect(state.sources).toHaveLength(0);
+  state.fail = true;
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('region', { name: '题目' }).getByRole('alert')).toContainText(
+    '仍显示上次加载的记录',
+  );
+  await expect(page.locator('[data-record-row]')).toHaveCount(20);
+  state.fail = false;
+  await page.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(page.getByRole('region', { name: '题目' }).getByRole('alert')).toHaveCount(0);
+});
+
+test('comparing the history does not replace the draft or submit it', async ({ page }) => {
+  const state = await setup(page);
+  await page.goto('/problems/history-sum');
+  await replace(page, '// keep my draft');
+  await openHistory(page);
+  await page.getByRole('button', { name: '对比当前代码' }).click();
+  const dialog = page.getByRole('dialog', { name: '代码对比' });
+  await expect(dialog.locator('.monaco-diff-editor')).toBeVisible();
+  await expect(dialog).toContainText('当前草稿');
+  await expect(dialog).toContainText('1 处差异');
+  await page.setViewportSize({ width: 390, height: 810 });
+  await expect(dialog).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expect.poll(() => code(page)).toBe('// keep my draft');
+  expect(state.creates).toBe(0);
 });

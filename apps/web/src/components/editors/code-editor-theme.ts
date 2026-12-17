@@ -4,6 +4,9 @@ import type { ThemeSnapshot } from '@/lib/theme/theme-runtime';
 
 type ColorScheme = ThemeSnapshot['colorScheme'];
 
+// Monaco shares the active theme across all editors, including the read-only diff view.
+export const codeEditorThemeName = 'cherry-semantic-code';
+
 /** Monaco accepts resolved colors, so CSS remains the only authored color source. */
 function readColor(
   context: CanvasRenderingContext2D,
@@ -110,6 +113,16 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       'editorBracketMatch.border': border,
       'editorGutter.background': background,
       'editorWhitespace.foreground': muted,
+      'diffEditor.insertedLineBackground': color('--success-soft', 'transparent'),
+      'diffEditor.removedLineBackground': color('--danger-soft', 'transparent'),
+      'diffEditor.insertedTextBackground': color('--success-soft-hover', 'transparent'),
+      'diffEditor.removedTextBackground': color('--danger-soft-hover', 'transparent'),
+      ...(forced
+        ? {
+            'diffEditor.insertedTextBorder': foreground,
+            'diffEditor.removedTextBorder': foreground,
+          }
+        : {}),
       'editorIndentGuide.background1': panel,
       'editorIndentGuide.activeBackground1': border,
       'editorWidget.background': surface,

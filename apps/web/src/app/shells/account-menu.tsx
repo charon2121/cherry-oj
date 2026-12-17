@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   ChevronDown,
   CircleAlert,
+  History,
   KeyRound,
   LayoutDashboard,
   LogIn,
@@ -41,6 +42,7 @@ type AccountMenuProps = Readonly<{
 
 type AccountMenuViewProps = Readonly<{
   adminHref: string;
+  historyHref: string;
   className?: string;
   defaultOpen?: boolean;
   logoutError: string | null;
@@ -57,6 +59,7 @@ type AccountMenuViewProps = Readonly<{
 
 function AccountMenuView({
   adminHref,
+  historyHref,
   className,
   defaultOpen = false,
   logoutError,
@@ -165,6 +168,12 @@ function AccountMenuView({
               <Dropdown.Item id="admin" href={adminHref} textValue="管理中心">
                 <LayoutDashboard className="text-muted size-4" aria-hidden />
                 <Label>管理中心</Label>
+              </Dropdown.Item>
+            )}
+            {!showSiteEntry && !passwordChangeRequired && (
+              <Dropdown.Item id="submissions" href={historyHref} textValue="提交记录">
+                <History className="text-muted size-4" aria-hidden />
+                <Label>提交记录</Label>
               </Dropdown.Item>
             )}
             <Dropdown.Item id="password" href={passwordHref} textValue={passwordLabel}>
@@ -283,6 +292,7 @@ function AccountMenu({
     <AccountMenuView
       {...(className === undefined ? {} : { className })}
       adminHref={router.buildLocation({ to: '/admin' }).href}
+      historyHref={router.buildLocation({ to: '/submissions' }).href}
       logoutError={mutation.isError ? authErrorMessage(mutation.error) : null}
       logoutState={mutation.isPending ? 'pending' : mutation.isError ? 'error' : 'idle'}
       onLogout={() => mutation.mutate()}

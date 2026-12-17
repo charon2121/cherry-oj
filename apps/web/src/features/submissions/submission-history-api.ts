@@ -9,16 +9,26 @@ import { ApiError, requestJson } from '@/lib/api/api-client';
 import { submissionSchema } from './submissions-api';
 
 export const verdictSchema = z.enum(['AC', 'WA', 'PE', 'CE', 'RE', 'TLE', 'MLE', 'OLE', 'SE']);
-export const historySearchSchema = z.object({
-  submissionId: z.string().uuid().optional().catch(undefined),
-  tab: z.enum(['statement', 'submissions']).optional().catch(undefined),
+const filters = z.object({
   historyPage: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   historyVerdict: verdictSchema.optional().catch(undefined),
+  historyLanguage: languageIdSchema.optional().catch(undefined),
+  historyFrom: z.iso.date().optional().catch(undefined),
+  historyTo: z.iso.date().optional().catch(undefined),
   historySubmissionId: z.string().uuid().optional().catch(undefined),
 });
-export type HistorySearch = z.infer<typeof historySearchSchema>;
+export const historySearchSchema = filters.extend({
+  submissionId: z.string().uuid().optional().catch(undefined),
+  tab: z.enum(['statement', 'submissions']).optional().catch(undefined),
+  historyOrigin: z.literal('result').optional().catch(undefined),
+});
+export const personalHistorySearchSchema = filters.extend({
+  historyQuery: z.string().trim().min(1).max(100).optional().catch(undefined),
+});
+export type HistorySearch = z.infer<typeof personalHistorySearchSchema>;
 export const historyKeys = {
-  all: (userId: string, problemId: string) => ['submission-history', userId, problemId] as const,
+  all: (userId: string, problemId?: string) =>
+    ['submission-history', userId, problemId ?? 'ALL'] as const,
 };
 export const sourceSchema = z.object({
   submissionId: z.string().uuid(),
@@ -70,18 +80,31 @@ export async function withHistoryIdentity<T>(
   }
 }
 
+// 日期按浏览器本地日历解释。结束日的下一次午夜不一定相隔 24 小时。
+function midnight(day: string, next = false) {
+  const date = new Date(day + 'T00:00:00');
+  if (next) date.setDate(date.getDate() + 1);
+  return date.toISOString();
+}
+export function historyParams(problemId: string | undefined, search: HistorySearch) {
+  const params = new URLSearchParams(problemId === undefined ? { scope: 'ALL' } : { problemId });
+  params.set('page', String(search.historyPage ?? 1));
+  params.set('size', '20');
+  if (search.historyVerdict) params.set('verdict', search.historyVerdict);
+  if (search.historyLanguage) params.set('languageId', search.historyLanguage);
+  if (search.historyQuery) params.set('q', search.historyQuery);
+  if (search.historyFrom) params.set('createdFrom', midnight(search.historyFrom));
+  if (search.historyTo) params.set('createdBefore', midnight(search.historyTo, true));
+  return params;
+}
+
 export async function listProblemSubmissions(
   userId: string,
-  problemId: string,
+  problemId: string | undefined,
   search: HistorySearch,
   signal: AbortSignal,
 ) {
-  const params = new URLSearchParams({
-    problemId,
-    page: String(search.historyPage ?? 1),
-    size: '20',
-  });
-  if (search.historyVerdict) params.set('verdict', search.historyVerdict);
+  const params = historyParams(problemId, search);
   const result = await requestJson(
     `/api/submissions?${params}`,
     z.array(submissionSchema).max(20),
@@ -93,7 +116,12 @@ export async function listProblemSubmissions(
     pagination.kind !== 'page' ||
     pagination.page !== (search.historyPage ?? 1) ||
     pagination.size !== 20 ||
-    result.data.some((row) => row.problemId !== problemId)
+    result.data.some(
+      (row) =>
+        (problemId !== undefined && row.problemId !== problemId) ||
+        (search.historyLanguage && row.languageId !== search.historyLanguage) ||
+        (search.historyVerdict && row.verdict !== search.historyVerdict),
+    )
   ) {
     throw new ApiError('提交记录响应不符合查询条件。', { kind: 'contract' });
   }

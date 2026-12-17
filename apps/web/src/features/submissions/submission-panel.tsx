@@ -1,37 +1,27 @@
-import { Button, cn, ProgressBar, Tooltip, Typography } from '@heroui/react';
+import { Button, cn, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import {
-  CircleCheck,
-  CircleX,
-  FileCode2,
-  LoaderCircle,
-  Play,
-  TriangleAlert,
-  Upload,
-} from 'lucide-react';
+import { FileCode2, LoaderCircle, Play, Upload } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { languageName, problemLanguage } from '@/features/languages/language';
 import { catalogProgressKeys } from '@/features/problems/api/catalog-progress';
-import type { ProblemDetail, SubmissionData } from '@/generated/api';
+import type { ProblemDetail } from '@/generated/api';
 import { answerSourceError } from '@/lib/answer-source';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
-import { verdictLabels } from '@/lib/verdict-labels';
 
+import { historyKeys, isPrivateAccessError } from './submission-history-api';
 import {
   loadRecovery,
   newSubmissionKey,
   recoveryKey,
   type SubmissionRecovery,
 } from './submission-recovery';
+import { SubmissionResult } from './submission-result';
 import { createSubmission, findSubmission, getSubmission } from './submissions-api';
 
-const submissionTimeFormat = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
+export { SubmissionResult };
 
 export function SubmissionPanel({
   userId,
@@ -44,6 +34,7 @@ export function SubmissionPanel({
   renderResults,
   onSubmissionStart,
   onOpenHistory,
+  historyVisible = false,
   className,
 }: {
   userId: string;
@@ -57,6 +48,7 @@ export function SubmissionPanel({
   renderResults?: (results: ReactNode, actions: ReactNode, feedback: ReactNode) => ReactNode;
   onSubmissionStart?: () => void;
   onOpenHistory?: (id: string) => void;
+  historyVisible?: boolean;
   /** 自己排版结果区时，外层容器的样式。 */
   className?: string | undefined;
 }) {
@@ -97,7 +89,7 @@ export function SubmissionPanel({
       if (!alive.current) return;
       void queryClient.invalidateQueries({ queryKey: catalogProgressKeys.all(userId) });
       void queryClient.invalidateQueries({
-        queryKey: ['submission-history', userId, problem.problemId],
+        queryKey: [...historyKeys.all(userId, problem.problemId), 'list'],
       });
       try {
         save({ ...original, submissionId: value.id });
@@ -153,12 +145,12 @@ export function SubmissionPanel({
       return Math.min(15_000, 2000 * 2 ** Math.min(query.state.fetchFailureCount, 3));
     },
   });
-  const shown = result.data;
+  const shown = isPrivateAccessError(result.error) ? undefined : result.data;
   useEffect(() => {
     if (shown?.status !== 'DONE') return;
     void queryClient.invalidateQueries({ queryKey: catalogProgressKeys.all(userId) });
     void queryClient.invalidateQueries({
-      queryKey: ['submission-history', userId, problem.problemId],
+      queryKey: [...historyKeys.all(userId, problem.problemId), 'list'],
     });
   }, [shown?.status, shown?.id, queryClient, userId, problem.problemId]);
   useEffect(() => {
@@ -243,6 +235,8 @@ export function SubmissionPanel({
       : original !== undefined && source !== original
         ? '代码已修改，当前版本尚未提交'
         : undefined;
+  const alsoInHistory =
+    historyVisible && search.tab === 'submissions' && search.historySubmissionId === shown?.id;
   const results = (
     <>
       <div
@@ -274,8 +268,9 @@ export function SubmissionPanel({
           <SubmissionResult
             value={shown}
             language={languageName({ allowedLanguages: resultLanguages }, shown.languageId)}
+            alsoInHistory={alsoInHistory}
           >
-            {onOpenHistory ? (
+            {onOpenHistory && !alsoInHistory ? (
               <Button size="sm" variant="ghost" onPress={() => onOpenHistory(shown.id)}>
                 <FileCode2 aria-hidden="true" />
                 查看提交代码
@@ -385,102 +380,5 @@ export function SubmissionPanel({
       ) : null}
       {results}
     </div>
-  );
-}
-
-export function SubmissionResult({
-  value,
-  language,
-  children,
-}: {
-  value: SubmissionData;
-  language: string;
-  children?: ReactNode;
-}) {
-  const finished = value.status === 'DONE';
-  const accepted = finished && value.verdict === 'AC';
-  const platformError = finished && value.verdict === 'SE';
-  const Icon = !finished
-    ? LoaderCircle
-    : accepted
-      ? CircleCheck
-      : platformError
-        ? TriangleAlert
-        : CircleX;
-  const judging = value.status === 'JUDGING';
-  const progress =
-    judging && value.executedTestcaseCount !== undefined && value.testcaseCount !== undefined
-      ? { value: value.executedTestcaseCount, maxValue: value.testcaseCount }
-      : undefined;
-  const label =
-    finished && value.verdict
-      ? `${value.verdict} · ${verdictLabels[value.verdict]}`
-      : progress
-        ? `正在判题 ${progress.value} / ${progress.maxValue}`
-        : judging
-          ? '正在判题'
-          : '等待判题';
-  return (
-    <section aria-label="本次提交结果" className="min-w-0 space-y-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <Typography
-            type="body"
-            weight="semibold"
-            className={cn(
-              'flex min-w-0 items-center gap-2 tabular-nums',
-              !finished
-                ? 'text-surface-foreground'
-                : accepted
-                  ? 'text-success-soft-foreground'
-                  : platformError
-                    ? 'text-warning-soft-foreground'
-                    : 'text-danger-soft-foreground',
-            )}
-          >
-            <Icon
-              aria-hidden="true"
-              className={cn('size-5 shrink-0', !finished && 'motion-safe:animate-spin')}
-            />
-            {label}
-          </Typography>
-          {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
-            <span className="text-surface-foreground text-sm tabular-nums">
-              通过 {value.passedTestcaseCount} / {value.testcaseCount}
-            </span>
-          ) : null}
-        </div>
-        {children ? <div className="ml-auto">{children}</div> : null}
-      </div>
-      {!finished ? (
-        <ProgressBar size="sm" aria-label="判题进度" {...(progress ?? { isIndeterminate: true })}>
-          <ProgressBar.Track>
-            <ProgressBar.Fill />
-          </ProgressBar.Track>
-        </ProgressBar>
-      ) : null}
-      {value.message && (value.verdict === 'CE' || value.verdict === 'SE') ? (
-        <pre className="bg-surface-secondary text-surface-secondary-foreground scrollbar max-h-48 overflow-auto rounded-lg p-3 font-mono text-sm wrap-anywhere whitespace-pre-wrap">
-          {value.message}
-        </pre>
-      ) : null}
-      {value.cpuNs !== undefined || value.memoryBytes !== undefined ? (
-        <div className="text-surface-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
-          {value.cpuNs !== undefined ? <span>CPU {value.cpuNs / 1_000_000} ms</span> : null}
-          {value.memoryBytes !== undefined ? (
-            <span>内存 {value.memoryBytes / 1024} KiB</span>
-          ) : null}
-        </div>
-      ) : null}
-      <div className="text-muted flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-xs tabular-nums">
-        <span className="wrap-anywhere">{language}</span>
-        <time dateTime={value.createdAt}>
-          {submissionTimeFormat.format(new Date(value.createdAt))}
-        </time>
-        <span title={value.id} className="font-mono">
-          #{value.id.slice(-8)}
-        </span>
-      </div>
-    </section>
   );
 }

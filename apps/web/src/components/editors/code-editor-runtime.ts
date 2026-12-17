@@ -26,7 +26,7 @@ import {
 
 import type { ThemeSnapshot } from '@/lib/theme/theme-runtime';
 
-import { readCodeEditorTheme } from './code-editor-theme';
+import { codeEditorThemeName as themeName, readCodeEditorTheme } from './code-editor-theme';
 
 type CodeEditorSettings = Readonly<{
   colorScheme: ThemeSnapshot['colorScheme'];
@@ -75,7 +75,6 @@ export async function createCodeEditor(
   // Initialize the locally registered tokenizer before reporting a usable editor.
   await monaco.editor.colorize('', modelLanguage(settings.syntax), {});
   const initialTheme = readCodeEditorTheme(host, settings.colorScheme);
-  const themeName = 'cherry-semantic-code';
   monaco.editor.defineTheme(themeName, initialTheme.theme);
   const model = monaco.editor.createModel(value, modelLanguage(settings.syntax));
   model.updateOptions({ insertSpaces: true, tabSize: 4 });

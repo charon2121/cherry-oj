@@ -1,5 +1,5 @@
 import { Button, cn, Dropdown, Modal, Typography } from '@heroui/react';
-import { useBlocker } from '@tanstack/react-router';
+import { useBlocker, useSearch } from '@tanstack/react-router';
 import { Download, Ellipsis, RotateCcw } from 'lucide-react';
 import {
   type ReactNode,
@@ -15,6 +15,7 @@ import { CopyButton } from '@/components/copy-button';
 import { CodeEditor } from '@/components/editors/code-editor';
 import { TextEditor } from '@/components/editors/text-editor';
 import { editorSyntax, sourceFileName } from '@/features/languages/language';
+import { HistoryDiff, HistoryIdentity } from '@/features/submissions/history-diff';
 import type { HistoryLoad } from '@/features/submissions/submission-history-panel';
 
 import { useCodeDraft } from '../hooks/use-code-draft';
@@ -112,6 +113,8 @@ export function Pane({
 
 export type DraftEditorHandle = {
   requestLoad: (value: HistoryLoad) => void;
+  requestCompare: (value: HistoryLoad) => void;
+  dismissHistory: () => void;
   requestLanguageChange: (languageId: string) => void;
 };
 
@@ -168,26 +171,53 @@ export function DraftEditor({
   const [pendingLoad, setPendingLoad] = useState<{ value: HistoryLoad; original: string } | null>(
     null,
   );
+  const [comparison, setComparison] = useState<HistoryLoad | null>(null);
+  const selectedSubmission = useSearch({
+    from: '/_site/problems/$slug',
+    select: (search) => (search.tab === 'submissions' ? search.historySubmissionId : undefined),
+  });
+  function matchesDraft({ userId, source, result }: HistoryLoad) {
+    return (
+      !readOnly &&
+      userId === identity.userId &&
+      source.problemId === identity.problemId &&
+      source.languageId === identity.languageId &&
+      result.id === selectedSubmission &&
+      result.id === source.submissionId &&
+      result.problemId === source.problemId &&
+      result.languageId === source.languageId
+    );
+  }
   const [pendingLanguageId, setPendingLanguageId] = useState<string>();
   useImperativeHandle(ref, () => ({
     requestLoad(value) {
-      if (
-        readOnly ||
-        value.userId !== identity.userId ||
-        value.source.problemId !== identity.problemId ||
-        value.source.languageId !== identity.languageId
-      )
-        return;
+      if (!matchesDraft(value)) return;
       setPendingLoad({ value, original: draft.value });
+    },
+    requestCompare(value) {
+      if (matchesDraft(value)) setComparison(value);
+    },
+    dismissHistory() {
+      setComparison(null);
+      setPendingLoad(null);
     },
     requestLanguageChange(languageId) {
       if (draft.flush()) onSelectLanguage?.(languageId);
       else setPendingLanguageId(languageId);
     },
   }));
-  if (readOnly && pendingLoad) setPendingLoad(null);
+  // 浏览器后退、题目状态变化时，编辑器会继续挂载，旧记录的弹窗必须随来源退出。
+  if (pendingLoad && !matchesDraft(pendingLoad.value)) setPendingLoad(null);
+  if (comparison && !matchesDraft(comparison)) setComparison(null);
   const loadChanged =
     pendingLoad !== null && (pendingLoad.original !== draft.value || draft.status === 'conflict');
+  const offerDownload =
+    pendingLoad !== null &&
+    !loadChanged &&
+    draft.value.length > 0 &&
+    draft.value !== identity.starterCode &&
+    draft.value !== pendingLoad.value.source.source;
+  const unsavedLoad = offerDownload && draft.status === 'error' && draft.hasUnsavedChanges;
   const [resetOpen, setResetOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const blocker = useBlocker({
@@ -289,6 +319,12 @@ export function DraftEditor({
         </>,
         renderSubmission?.(draft.value),
       )}
+      <HistoryDiff
+        value={comparison}
+        draft={draft.value}
+        language={languageName}
+        onClose={() => setComparison(null)}
+      />
       <Modal.Backdrop
         ref={dialogRef}
         isOpen={pendingLoad !== null && !readOnly}
@@ -301,30 +337,52 @@ export function DraftEditor({
             <Modal.CloseTrigger aria-label="关闭" />
             <Modal.Header>
               <Modal.Heading className="pe-6">载入历史代码？</Modal.Heading>
-              <Typography type="body-sm" color="muted">
-                这次提交的代码会替换当前的 {languageName}{' '}
-                草稿。需要备份时，请先取消并复制或下载草稿。 新提交按题目当前的测试数据判题。
-              </Typography>
+              {pendingLoad ? (
+                <HistoryIdentity result={pendingLoad.value.result} language={languageName} />
+              ) : null}
             </Modal.Header>
-            {loadChanged ? (
-              <Typography type="body-sm" role="alert">
-                草稿已变化或存在多标签冲突，请取消、处理后重新载入。
-              </Typography>
-            ) : null}
+            <Modal.Body>
+              {loadChanged ? (
+                <Typography type="body-sm" role="alert" className="text-danger-soft-foreground">
+                  草稿已变化或存在多标签冲突，请取消、处理后重新载入。
+                </Typography>
+              ) : (
+                <>
+                  <Typography type="body-sm" className="text-overlay-foreground">
+                    将替换当前的 {languageName} 草稿。
+                  </Typography>
+                  {unsavedLoad ? (
+                    <Typography type="body-sm" role="alert" className="text-danger-soft-foreground">
+                      当前草稿未保存到本机，建议先下载备份。
+                    </Typography>
+                  ) : null}
+                  <Typography type="body-sm" color="muted">
+                    新提交按题目当前的测试数据判题。
+                  </Typography>
+                </>
+              )}
+            </Modal.Body>
             <Modal.Footer>
+              {offerDownload ? (
+                <Button
+                  size="sm"
+                  aria-label="下载当前草稿"
+                  variant="ghost"
+                  className="me-auto"
+                  onPress={exportSource}
+                >
+                  <Download aria-hidden />
+                  <span className="max-sm:sr-only">下载草稿</span>
+                </Button>
+              ) : null}
               <Button variant="outline" onPress={() => setPendingLoad(null)} size="md">
                 取消
               </Button>
               <Button
                 isDisabled={readOnly || loadChanged}
+                variant={unsavedLoad ? 'danger' : 'primary'}
                 onPress={() => {
-                  if (
-                    !pendingLoad ||
-                    readOnly ||
-                    loadChanged ||
-                    pendingLoad.value.userId !== identity.userId
-                  )
-                    return;
+                  if (!pendingLoad || !matchesDraft(pendingLoad.value) || loadChanged) return;
                   draft.setValue(pendingLoad.value.source.source);
                   showCode();
                   setPendingLoad(null);

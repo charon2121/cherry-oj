@@ -16,6 +16,7 @@ type Story = StoryObj<typeof meta>;
 
 const baseArgs = {
   adminHref: '#admin',
+  historyHref: '#submissions',
   defaultOpen: true,
   logoutError: null,
   logoutState: 'idle' as const,

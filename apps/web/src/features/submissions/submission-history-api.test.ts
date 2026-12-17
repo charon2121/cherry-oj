@@ -3,13 +3,56 @@ import { describe, expect, it } from 'vitest';
 
 import { authKeys } from '@/features/auth/api/session-query';
 
-import { historySearchSchema, sourceSchema, withHistoryIdentity } from './submission-history-api';
+import {
+  historyParams,
+  historySearchSchema,
+  personalHistorySearchSchema,
+  sourceSchema,
+  withHistoryIdentity,
+} from './submission-history-api';
 
 const userId = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
 const session = {
   authenticated: true,
   user: { id: userId, status: 'ACTIVE', passwordChangeRequired: false },
 };
+
+describe('history search', () => {
+  it('sends mutually exclusive scopes, local calendar bounds and a literal title', () => {
+    const search = personalHistorySearchSchema.parse({
+      historySubmissionId: userId,
+      historyQuery: '  100% & _+  ',
+      historyLanguage: 'cpp',
+      historyVerdict: 'WA',
+      historyPage: '2',
+      historyFrom: '2026-03-08',
+      historyTo: '2026-03-08',
+    });
+    expect(Object.fromEntries(historyParams(undefined, search))).toEqual({
+      scope: 'ALL',
+      page: '2',
+      size: '20',
+      languageId: 'cpp',
+      verdict: 'WA',
+      q: '100% & _+',
+      createdFrom: new Date(2026, 2, 8).toISOString(),
+      createdBefore: new Date(2026, 2, 9).toISOString(),
+    });
+    const single = historySearchSchema.parse({
+      historyQuery: 'unrelated',
+      historyFrom: '2026-02-29',
+      historyTo: 'bad-date',
+      historySubmissionId: userId,
+      submissionId: userId,
+      historyOrigin: 'result',
+    });
+    expect(Object.fromEntries(historyParams(userId, single))).toEqual({
+      problemId: userId,
+      page: '1',
+      size: '20',
+    });
+  });
+});
 
 describe('history identity and source boundaries', () => {
   it('rejects a late private response after switching account or logging out', async () => {

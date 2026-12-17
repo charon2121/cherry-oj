@@ -59,7 +59,9 @@ const readingTabClass = 'w-auto flex-none gap-1.5 whitespace-nowrap [&_svg]:size
 
 export function ProblemDetailPage({ slug }: { slug: string }) {
   const problem = useQuery(problemQuery(slug));
-  const { catalog } = useSearch({ from: '/_site/problems/$slug' });
+  const { catalog, historySubmissionId, submissionId } = useSearch({
+    from: '/_site/problems/$slug',
+  });
   const returnSearch = catalog ?? defaultProblemCatalogSearch;
   if (!problem.data) {
     const notFound =
@@ -81,13 +83,24 @@ export function ProblemDetailPage({ slug }: { slug: string }) {
             }
             action={
               problem.isPending ? undefined : (
-                <Link
-                  to="/problems"
-                  search={returnSearch}
-                  className={buttonVariants({ variant: 'outline' })}
-                >
-                  返回题库
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  {notFound && (historySubmissionId || submissionId) && (
+                    <Link
+                      to="/submissions"
+                      search={{ historySubmissionId: historySubmissionId ?? submissionId }}
+                      className={buttonVariants({ variant: 'primary' })}
+                    >
+                      查看本人提交
+                    </Link>
+                  )}
+                  <Link
+                    to="/problems"
+                    search={returnSearch}
+                    className={buttonVariants({ variant: 'outline' })}
+                  >
+                    返回题库
+                  </Link>
+                </div>
               )
             }
           >
@@ -116,7 +129,8 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const router = useRouter();
   // 题目没有版本：管理员改了题面，刷新后即可看到新题面；本机草稿按题目保存，不受影响。
   const [pane, setPane] = useState<'statement' | 'code' | 'tests'>(() => {
-    if (historySearch.tab === 'submissions') return 'statement';
+    if (historySearch.tab === 'submissions' && historySearch.historyOrigin !== 'result')
+      return 'statement';
     if (historySearch.submissionId) return 'tests';
     return historySearch.answerLanguage ? 'code' : 'statement';
   });
@@ -128,6 +142,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const wide = useWorkbenchMedia('(min-width: 1024px)');
   const codePane = useRef<HTMLDivElement>(null);
   const draftEditor = useRef<DraftEditorHandle>(null);
+  const resultEntry = useRef<string | undefined>(undefined);
   const historyTab = useRef<HTMLDivElement>(null);
   const tests = useRef<RunWorkbenchHandle>(null);
   const headerTarget = useContext(ProblemHeaderTarget);
@@ -188,6 +203,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     </nav>
   );
   const viewingHistory = historySearch.tab === 'submissions';
+  const visiblePane = !wide && viewingHistory ? 'statement' : pane;
   const hasStarter = guest && !viewingHistory && !unavailable && !!language?.starterCode.trim();
   function selectReadingTab(value: string) {
     setPreviewStarter(value === 'starter');
@@ -195,9 +211,13 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     void navigate({
       search: (previous) => ({
         ...previous,
+        ...(previous.historyOrigin === 'result'
+          ? { historyOrigin: undefined, historySubmissionId: undefined }
+          : {}),
         tab: value === 'submissions' ? 'submissions' : 'statement',
       }),
-      replace: true,
+      replace: value !== 'submissions',
+      resetScroll: false,
     });
   }
   function showAnswer(target: 'code' | 'tests') {
@@ -284,20 +304,44 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         </Tabs.Panel>
       ) : null}
       {!guest || viewingHistory ? (
-        <Tabs.Panel
-          id="submissions"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-0 text-sm"
-        >
-          <SubmissionHistoryPanel
-            problem={data}
-            canLoad={!unavailable && readyLanguages !== undefined}
-            readyLanguages={readyLanguages ?? []}
-            activeLanguageId={language?.id}
-            onSelectLanguage={requestLanguage}
-            onLoad={(value) => {
-              if (!unavailable) draftEditor.current?.requestLoad(value);
-            }}
-          />
+        <Tabs.Panel id="submissions" className="min-h-0 min-w-0 flex-1 overflow-hidden p-0 text-sm">
+          <div className="flex h-full min-h-0 min-w-0 flex-col">
+            <SubmissionHistoryPanel
+              problem={data}
+              canLoad={!unavailable && readyLanguages !== undefined}
+              readyLanguages={readyLanguages ?? []}
+              activeLanguageId={language?.id}
+              onSelectLanguage={requestLanguage}
+              onCompare={(value) => {
+                if (!unavailable) draftEditor.current?.requestCompare(value);
+              }}
+              onAccessLost={() => draftEditor.current?.dismissHistory()}
+              onReturnResult={() => {
+                tests.current?.showSubmission();
+                setPane('tests');
+                if (
+                  resultEntry.current &&
+                  resultEntry.current === router.state.location.state.__TSR_key &&
+                  router.history.canGoBack()
+                )
+                  router.history.back();
+                else
+                  void navigate({
+                    search: (previous) => ({
+                      ...previous,
+                      tab: 'statement',
+                      historyOrigin: undefined,
+                      historySubmissionId: undefined,
+                    }),
+                    replace: true,
+                    resetScroll: false,
+                  });
+              }}
+              onLoad={(value) => {
+                if (!unavailable) draftEditor.current?.requestLoad(value);
+              }}
+            />
+          </div>
         </Tabs.Panel>
       ) : null}
     </Tabs>
@@ -367,21 +411,30 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       session={identity}
       unavailable={unavailable}
       wide={wide}
+      historyVisible={wide && !focusEditing && viewingHistory}
       language={language}
       languages={languages}
       onRequestLanguage={requestLanguage}
       onSelectLanguage={selectLanguage}
       actionsTarget={actionsTarget}
-      testsVisible={pane === 'tests' && canTest}
+      testsVisible={visiblePane === 'tests' && canTest}
       onShowTests={() => showAnswer('tests')}
       onShowCode={() => showAnswer('code')}
       onOpenHistory={(id) => {
         setFocusEditing(false);
-        setPane('statement');
+        setPane('tests');
         void navigate({
-          search: (previous) => ({ ...previous, tab: 'submissions', historySubmissionId: id }),
-          replace: true,
-        }).then(() => historyTab.current?.focus());
+          search: (previous) => ({
+            ...previous,
+            tab: 'submissions',
+            historySubmissionId: id,
+            historyOrigin: 'result',
+          }),
+          resetScroll: false,
+        }).then(() => {
+          resultEntry.current = router.state.location.state.__TSR_key;
+          historyTab.current?.focus();
+        });
       }}
     />
   );
@@ -390,13 +443,13 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     ? focusEditing
       ? 'second'
       : 'split'
-    : pane === 'statement'
+    : visiblePane === 'statement'
       ? 'first'
       : 'second';
   const showStatement = layout !== 'second';
   const showCode = layout !== 'first';
   const mobileTab =
-    pane === 'statement' && viewingHistory
+    visiblePane === 'statement' && viewingHistory
       ? 'submissions'
       : pane === 'tests' && !canTest
         ? 'code'
@@ -441,7 +494,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
               showAnswer(value);
               return;
             }
-            setPane('statement');
+            if (value === 'statement') setPane('statement');
             selectReadingTab(value === 'submissions' ? 'submissions' : 'statement');
           }}
           className="bg-surface border-separator shrink-0 border-b"
@@ -547,6 +600,7 @@ function ProblemCode({
   session,
   unavailable,
   wide,
+  historyVisible,
   language,
   languages,
   onRequestLanguage,
@@ -564,6 +618,7 @@ function ProblemCode({
   session: UseQueryResult<AuthSessionData>;
   unavailable: boolean;
   wide: boolean;
+  historyVisible: boolean;
   language: PublicProblemLanguage | undefined;
   languages: UseQueryResult<PublicProblemLanguage[]>;
   onRequestLanguage: (languageId: string) => void;
@@ -709,6 +764,7 @@ function ProblemCode({
           }}
           renderSubmission={(controls) => (
             <SubmissionPanel
+              historyVisible={historyVisible}
               {...controls}
               userId={user.id}
               problem={submissionProblem}
