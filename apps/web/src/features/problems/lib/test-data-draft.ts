@@ -3,6 +3,13 @@ import type { EditTestDataRequest, EditTestDataTestcase, TestData } from '@/gene
 export const testcaseNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/;
 export const maxTestcases = 1000;
 
+export function nextTestcaseName(cases: readonly { name: string }[]) {
+  const names = new Set(cases.map(({ name }) => name));
+  let number = cases.length + 1;
+  while (names.has(String(number).padStart(2, '0'))) number++;
+  return String(number).padStart(2, '0');
+}
+
 export type TestDataSide = 'input' | 'output';
 export const fileExtensions = { input: 'in', output: 'out' } as const;
 

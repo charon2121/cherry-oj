@@ -2,7 +2,12 @@ import { expect, test } from 'vitest';
 
 import type { AnswerPlan } from '@/generated/api';
 
-import { newAnswerDraft, readAnswerFiles, validateAnswers } from './answer-plan';
+import {
+  appendAnswerInputs,
+  newAnswerDraft,
+  readAnswerFiles,
+  validateAnswers,
+} from './answer-plan';
 
 const plan: AnswerPlan = {
   mode: 'ANSWERS_ONLY',
@@ -26,6 +31,29 @@ test('input files keep their selection order, BOM, line endings and empty bytes'
     { name: '2', input: raw },
     { name: '01', input: '' },
   ]);
+});
+
+test('transferring staged inputs keeps the current program and selects the first new input', async () => {
+  const draft = {
+    ...newAnswerDraft('cpp'),
+    sources: { cpp: 'int main(){}' },
+    cases: [{ name: 'original', input: '42\n' }],
+  };
+  const staged = await readAnswerFiles(
+    [input('02.in', new TextEncoder().encode('\uFEFF 23\r\n')), input('01.in')],
+    [],
+  );
+  const combined = appendAnswerInputs(draft, staged);
+  expect(combined).toEqual({
+    ...draft,
+    selected: 1,
+    cases: [...draft.cases, { name: '02', input: '\uFEFF 23\r\n' }, { name: '01', input: '' }],
+  });
+  expect(() => appendAnswerInputs(combined, staged)).toThrow('02.in · 测试点名称重复');
+  const cases = Array.from({ length: 63 }, (_, i) => ({ name: 'old' + i, input: '' }));
+  expect(() => appendAnswerInputs({ ...draft, cases }, staged)).toThrow('64 组');
+  expect(draft.cases).toEqual([{ name: 'original', input: '42\n' }]);
+  expect(staged).toHaveLength(2);
 });
 
 test('a single invalid file rejects the batch without changing previous input', async () => {

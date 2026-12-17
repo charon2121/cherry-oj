@@ -7,11 +7,20 @@ import {
   emptyTestDataFile,
   encodeTestDataText,
   isTestDataDraftDirty,
+  nextTestcaseName,
   testDataEditRequest,
 } from './test-data-draft';
 
 const digest = 'a'.repeat(64);
 const encoder = new TextEncoder();
+
+test('suggests an available sequential file name without renaming existing cases', () => {
+  expect(nextTestcaseName([])).toBe('01');
+  expect(nextTestcaseName([{ name: 'custom' }, { name: '03' }])).toBe('04');
+  expect(nextTestcaseName(Array.from({ length: 99 }, (_, i) => ({ name: String(i + 1) })))).toBe(
+    '100',
+  );
+});
 
 test('keeps paired files in manifest order, including dotted names and untouched large files', () => {
   const data = {

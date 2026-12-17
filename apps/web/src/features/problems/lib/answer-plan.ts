@@ -5,6 +5,7 @@ import { testcaseNamePattern, utf8Size } from './test-data-draft';
 
 export type AnswerDraft = Pick<AnswerPlan, 'cases' | 'languageId' | 'limits'> & {
   sources: Record<string, string>;
+  selected?: number;
 };
 
 const textLimit = 64 * 1024;
@@ -22,17 +23,25 @@ function nameError(name: string, seen: Set<string>) {
   return undefined;
 }
 
-export async function readAnswerFiles(files: File[], existing: AnswerCases): Promise<AnswerCases> {
-  if (files.length + existing.length > maxAnswerCases) throw new Error('每次最多生成 64 组答案。');
+function validateNewNames(added: { name: string }[], existing: AnswerCases) {
+  if (added.length + existing.length > maxAnswerCases) throw new Error('每次最多生成 64 组答案。');
   const names = new Set(existing.map((item) => item.name));
+  for (const { name } of added) {
+    const error = nameError(name, names);
+    if (error) throw new Error(name + '.in · ' + error);
+  }
+}
+
+export async function readAnswerFiles(files: File[], existing: AnswerCases): Promise<AnswerCases> {
+  const inputs = files.map((file) => {
+    if (!file.name.endsWith('.in')) throw new Error(file.name + ' 需要是 .in 文件。');
+    return { file, name: file.name.slice(0, -3) };
+  });
+  validateNewNames(inputs, existing);
   const added: AnswerCases = [];
   // 文件全部通过后再加入草稿。保留换行和 BOM，拒绝替换损坏字符。
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  for (const file of files) {
-    if (!file.name.endsWith('.in')) throw new Error(file.name + ' 需要是 .in 文件。');
-    const name = file.name.slice(0, -3);
-    const error = nameError(name, names);
-    if (error) throw new Error(file.name + ' · ' + error);
+  for (const { file, name } of inputs) {
     if (file.size > textLimit) throw new Error(file.name + ' 超过 64 KiB。');
     try {
       added.push({ name, input: decoder.decode(await file.arrayBuffer()) });
@@ -41,6 +50,12 @@ export async function readAnswerFiles(files: File[], existing: AnswerCases): Pro
     }
   }
   return added;
+}
+
+// 文件可以在列表里暂存，期间标程草稿可能已在其他入口修改。转入时以最新草稿为准。
+export function appendAnswerInputs(draft: AnswerDraft, inputs: AnswerCases): AnswerDraft {
+  validateNewNames(inputs, draft.cases);
+  return { ...draft, cases: [...draft.cases, ...inputs], selected: draft.cases.length };
 }
 
 export function validateAnswers(
