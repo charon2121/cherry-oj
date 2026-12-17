@@ -794,6 +794,80 @@ async function submissionSetup(page: Page) {
   await page.route('**/api/submission-requests/*', missingSubmission);
 }
 
+test('a short workspace reveals the selected panel without replacing the saved split', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1152, height: 470 });
+  await page.addInitScript(() => localStorage.setItem('cherry-oj.problem-split.rows', '0.85'));
+  await submissionSetup(page);
+  await page.route(`**/api/submissions/${submissionId}`, (route) => success(route, submission()));
+  await page.goto(`/problems/workspace-sum?submissionId=${submissionId}`);
+  const verdict = page.getByText('WA · 答案错误', { exact: true });
+  const tests = page.getByRole('tab', { name: '测试用例' });
+  const cases = page.getByRole('group', { name: '选择测试用例' });
+  const divider = page.getByRole('separator', { name: '调整代码与测试区的高度' });
+  const preference = () =>
+    page.evaluate(() => localStorage.getItem('cherry-oj.problem-split.rows'));
+  await expect(verdict).toBeInViewport({ ratio: 1 });
+  await tests.click();
+  await expect(cases).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.locator('[data-console]').getByText('预期输出', { exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '放大测试区' }).click();
+  await expect(editor(page)).toBeHidden();
+  await page.getByRole('button', { name: '还原测试区' }).click();
+  await expect(editor(page)).toBeVisible();
+  expect(await preference()).toBe('0.85');
+
+  await divider.press('End');
+  await expect(cases).toBeHidden();
+  await expect(page.getByRole('button', { name: '展开测试区' })).toBeFocused();
+  await tests.press('Enter');
+  await expect(cases).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1152, height: 370 });
+  await expect(page.getByRole('button', { name: '返回代码' })).toBeInViewport();
+  await expect(editor(page)).toBeHidden();
+  await tests.press('Escape');
+  await expect(editor(page)).toBeFocused();
+  await expect(cases).toBeHidden();
+  await page.getByRole('tab', { name: '提交结果' }).click();
+  await expect(verdict).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '返回代码' }).click();
+  await expectCode(page, starterCode);
+  expect(await preference()).toBe('0.85');
+
+  await page.setViewportSize({ width: 1152, height: 720 });
+  await tests.click();
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', '62');
+  expect(await preference()).toBeNull();
+  await page.getByRole('tab', { name: '提交结果' }).click();
+  await replaceCode(page, 'int working = 42;');
+  await page.setViewportSize({ width: 1152, height: 370 });
+  await expect(page.getByRole('button', { name: '展开测试区' })).toBeInViewport();
+  await expect(editor(page)).toBeFocused();
+  await expectCode(page, 'int working = 42;');
+});
+
+test('a keyboard submission on a very short screen lets you return to the same code', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1152, height: 370 });
+  await submissionSetup(page);
+  await page.route('**/api/submissions', (route) => success(route, submission('PENDING')));
+  await page.route(`**/api/submissions/${submissionId}`, (route) => success(route, submission()));
+  await page.goto('/problems/workspace-sum');
+  await replaceCode(page, 'int count = 7;');
+  await expect(page.getByRole('button', { name: '展开测试区' })).toBeInViewport();
+  await pressEditorShortcut(page, 'Shift+Enter');
+  await expect(page.getByText('WA · 答案错误', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('tab', { name: '提交结果' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(editor(page)).toBeFocused();
+  await expectCode(page, 'int count = 7;');
+});
+
 test('reading the statement never runs or submits the mounted editor, even with a valid draft', async ({
   page,
 }) => {

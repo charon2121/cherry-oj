@@ -19,8 +19,11 @@ import {
   CircleAlert,
   CircleDot,
   Clock3,
+  CopyPlus,
   FileCode2,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   Minus,
   Play,
   X,
@@ -33,6 +36,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,15 +47,18 @@ import { CopyButton } from '@/components/copy-button';
 import { TextEditor, type TextEditorProps } from '@/components/editors/text-editor';
 import { authKeys } from '@/features/auth/api/session-query';
 import { editorSyntax, problemLanguage } from '@/features/languages/language';
+import { formatCpu, formatMemory } from '@/features/submissions/submission-result';
 import type { AuthSessionData, CustomRunData, ProblemDetail } from '@/generated/api';
 import { answerSourceError } from '@/lib/answer-source';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
 import { verdictLabels } from '@/lib/verdict-labels';
 
+import { CaseStrip } from './case-strip';
 import { createCustomRun } from './custom-run-api';
 import { CUSTOM, inputsChanged, type RunCase, runPlan, type RunScope } from './run-plan';
 import { type CaseVerdict, caseVerdict, firstTokenDifference } from './sample-check';
+import type { useRunInputs } from './use-run-inputs';
 
 // 判定名称与正式提交同一套；只有自测才有的两种结论另起名字。
 const caseLabels: Record<CaseVerdict, string> = {
@@ -70,18 +77,49 @@ type Attempt = {
   /** 运行时用的语言显示名，结果头部照它标出。 */
   languageName: string;
 };
-const consoleTabClass = 'whitespace-nowrap max-lg:flex-1 lg:w-auto lg:flex-none';
-const casePillClass =
-  'aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground aria-pressed:font-semibold forced-colors:aria-pressed:outline';
+const consoleTabClass =
+  'whitespace-nowrap max-lg:flex-1 lg:w-auto lg:flex-none @max-[26rem]/console:px-2';
 const comparisonClass =
-  'border-border divide-border bg-surface-secondary rounded-md grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
+  'border-separator divide-separator bg-surface-secondary rounded-lg grid min-w-0 grid-cols-1 divide-y @min-[26rem]/console:grid-cols-2 @min-[26rem]/console:divide-y-0 @min-[26rem]/console:divide-x overflow-hidden border [&>section]:rounded-none';
+
+// 只滚动当前用例所在的横向列表，避免带动外层页面或抢走代码焦点。
+function useCaseScroll(key: string | undefined, visible = true) {
+  const selected = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = selected.current;
+    const strip = button?.parentElement;
+    if (!visible || !button || !strip) return;
+    const reveal = () => {
+      const { left, right } = button.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      // 将选中的标签移出两侧淡出的区域。
+      if (left < bounds.left + 14 || right > bounds.right - 14) {
+        strip.scrollLeft += (left + right - bounds.left - bounds.right) / 2;
+      }
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [key, visible]);
+  return selected;
+}
+
+// 连续运行或提交时，结果标签可能一直处于选中状态，主动回到本次摘要。
+function useResultPanel() {
+  const ref = useRef<HTMLDivElement>(null);
+  function resetScroll() {
+    if (ref.current) ref.current.scrollTop = 0;
+  }
+  return { ref, resetScroll };
+}
 
 function failed(verdict: CaseVerdict) {
   return verdict !== 'AC' && verdict !== 'RAN' && verdict !== 'UNCHECKED';
 }
 
 type SubmissionControls = {
-  shortcutScope: RefObject<HTMLElement | null>;
   onSubmissionStart: () => void;
   runControl: ReactNode;
   className: string | undefined;
@@ -97,6 +135,7 @@ export function CustomRunWorkbench({
   ref,
   shortcutScope,
   userId,
+  inputs,
   problem,
   source,
   disabled,
@@ -109,6 +148,7 @@ export function CustomRunWorkbench({
   dock,
 }: {
   ref?: Ref<RunWorkbenchHandle>;
+  inputs: ReturnType<typeof useRunInputs>;
   shortcutScope: RefObject<HTMLElement | null>;
   userId: string;
   problem: ProblemDetail;
@@ -120,11 +160,20 @@ export function CustomRunWorkbench({
   onReveal?: () => void;
   onResultView?: (active: boolean) => void;
   wide?: boolean;
-  dock?: { collapsed: boolean; onCollapsedChange: (collapsed: boolean) => void };
+  dock?: {
+    collapsed: boolean;
+    full: boolean;
+    short: boolean;
+    toggle: Ref<HTMLButtonElement>;
+    reveal: () => void;
+    onToggle: () => void;
+    onReturnToCode: () => void;
+    onMaximize: () => void;
+  };
 }) {
   const client = useQueryClient();
   const [tab, setTab] = useState(() => (showSubmissionFirst() ? 'submission' : 'input'));
-  useEffect(() => {
+  useLayoutEffect(() => {
     onResultView?.(tab !== 'input');
   }, [tab, onResultView]);
   const samples = useMemo<RunCase[]>(
@@ -137,9 +186,7 @@ export function CustomRunWorkbench({
       })),
     [problem.samples],
   );
-  const [custom, setCustom] = useState('');
-  const [caseKey, setCaseKey] = useState(() => samples[0]?.key ?? CUSTOM);
-  const [scope, setScope] = useState<RunScope>('all');
+  const { custom, setCustom, caseKey, setCaseKey, scope, setScope } = inputs;
   const [replaceCustom, setReplaceCustom] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
@@ -150,7 +197,6 @@ export function CustomRunWorkbench({
   const sequence = useRef(0);
   const resultSelectionEdited = useRef(false);
   const customEditor = useRef<ComponentRef<typeof TextEditor>>(null);
-  const selectedCase = useRef<HTMLButtonElement>(null);
   const focusInputAfterSwitch = useRef(false);
   const runHelp = useId();
   const consoleBody = useId();
@@ -186,15 +232,31 @@ export function CustomRunWorkbench({
   );
   const sample = plan.sample;
   const selectedCaseKey = plan.current.key;
+  const selectedCase = useCaseScroll(selectedCaseKey, tab === 'input' && !collapsed);
+  const tabs = useRef<HTMLDivElement>(null);
+  // 极短窗口中，快捷键可能隐藏刚才持有焦点的编辑器。
+  useLayoutEffect(() => {
+    if (
+      !dock?.full ||
+      (document.activeElement !== document.body && !document.activeElement?.closest('[hidden]'))
+    )
+      return;
+    tabs.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.focus({ preventScroll: true });
+  }, [dock?.full]);
+  const reportPanel = useResultPanel();
+  const submissionPanel = useResultPanel();
+  const toggleLabel = collapsed ? '展开测试区' : dock?.short ? '返回代码' : '收起测试区';
   useEffect(() => {
     if (tab !== 'input' || !focusInputAfterSwitch.current) return;
     focusInputAfterSwitch.current = false;
     const target = selectedCaseKey === CUSTOM ? customEditor.current : selectedCase.current;
     target?.focus();
-  }, [tab, selectedCaseKey]);
+  }, [tab, selectedCaseKey, selectedCase]);
   function expandConsole() {
     onReveal?.();
-    if (collapsed) dock?.onCollapsedChange(false);
+    dock?.reveal();
   }
   const sameUser = () => {
     const session = client.getQueryData<AuthSessionData>(authKeys.session());
@@ -232,6 +294,7 @@ export function CustomRunWorkbench({
     );
     setError('');
     setBusy(true);
+    reportPanel.resetScroll();
     setTab('run');
     expandConsole();
     let firstFailure: string | undefined;
@@ -287,6 +350,7 @@ export function CustomRunWorkbench({
     if (!runDisabled) void run();
   });
   function chooseCase(key: string) {
+    dock?.reveal();
     setCaseKey(key);
     setScope('current');
   }
@@ -301,7 +365,7 @@ export function CustomRunWorkbench({
   useImperativeHandle(ref, () => ({
     showSubmission() {
       setTab('submission');
-      if (collapsed) dock?.onCollapsedChange(false);
+      dock?.reveal();
       window.requestAnimationFrame(() => submissionTab.current?.focus());
     },
     selectSample(ordinal) {
@@ -334,12 +398,13 @@ export function CustomRunWorkbench({
       {blocked ?? plan.description}
     </Typography>
   );
+  function onSubmissionStart() {
+    submissionPanel.resetScroll();
+    setTab('submission');
+    expandConsole();
+  }
   return renderSubmission({
-    shortcutScope,
-    onSubmissionStart: () => {
-      setTab('submission');
-      expandConsole();
-    },
+    onSubmissionStart,
     runControl: (
       <ButtonGroup variant="outline" aria-label="自测" className="min-w-0">
         <Tooltip delay={500} closeDelay={0}>
@@ -442,46 +507,95 @@ export function CustomRunWorkbench({
           <Tabs.ListContainer
             className={cn(
               'min-w-0 shrink-0',
-              wide ? 'border-separator pt-1.5 pr-12 pl-3' : 'mx-3 mt-2',
+              wide ? 'border-separator pt-2 pl-1 @min-[26rem]/console:pl-3' : 'mx-2 mt-2',
+              wide &&
+                (collapsed ? 'pr-11' : dock?.short ? 'pr-24 @max-[21rem]/console:pr-11' : 'pr-19'),
             )}
           >
-            <Tabs.List aria-label="测试与提交" className="flex-nowrap justify-start max-lg:w-full">
-              <Tabs.Tab id="input" onPress={expandConsole} className={consoleTabClass}>
-                测试用例
+            <Tabs.List
+              ref={tabs}
+              aria-label="测试与提交"
+              className="flex-nowrap justify-start max-lg:w-full"
+            >
+              <Tabs.Tab
+                aria-label="测试用例"
+                id="input"
+                onPress={expandConsole}
+                className={consoleTabClass}
+              >
+                <span>
+                  <span className="lg:@max-[24rem]/console:sr-only">测试</span>用例
+                </span>
                 <Tabs.Indicator />
               </Tabs.Tab>
-              <Tabs.Tab id="run" onPress={expandConsole} className={consoleTabClass}>
-                运行结果
+              <Tabs.Tab
+                aria-label="运行结果"
+                id="run"
+                onPress={expandConsole}
+                className={consoleTabClass}
+              >
+                <span>
+                  运行<span className="lg:@max-[24rem]/console:sr-only">结果</span>
+                </span>
                 <Tabs.Indicator />
               </Tabs.Tab>
               <Tabs.Tab
                 ref={submissionTab}
+                aria-label="提交结果"
                 id="submission"
                 onPress={expandConsole}
                 className={consoleTabClass}
               >
-                提交结果
+                <span>
+                  提交<span className="lg:@max-[24rem]/console:sr-only">结果</span>
+                </span>
                 <Tabs.Indicator />
               </Tabs.Tab>
             </Tabs.List>
           </Tabs.ListContainer>
-          {dock ? (
-            <Tooltip delay={500} closeDelay={0}>
-              <Button
-                className="absolute top-1 right-2"
-                aria-expanded={!collapsed}
-                aria-controls={consoleBody}
-                onPress={() => dock.onCollapsedChange(!collapsed)}
-                aria-label={collapsed ? '展开测试区' : '收起测试区'}
-                variant="ghost"
-                isIconOnly
-                size="sm"
-              >
-                {collapsed ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-              </Button>
-              <Tooltip.Content>{collapsed ? '展开测试区' : '收起测试区'}</Tooltip.Content>
-            </Tooltip>
-          ) : null}
+          {dock && (
+            <div className="absolute top-1 right-1 flex items-center">
+              {!collapsed && !dock.short && (
+                <Tooltip delay={400} closeDelay={0}>
+                  <Button
+                    aria-label={dock.full ? '还原测试区' : '放大测试区'}
+                    aria-controls={consoleBody}
+                    onPress={dock.onMaximize}
+                    variant="ghost"
+                    isIconOnly
+                    size="sm"
+                  >
+                    {dock.full ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+                  </Button>
+                  <Tooltip.Content>{dock.full ? '还原测试区' : '放大测试区'}</Tooltip.Content>
+                </Tooltip>
+              )}
+              <Tooltip delay={400} closeDelay={0}>
+                <Button
+                  ref={dock.toggle}
+                  aria-expanded={!collapsed}
+                  aria-controls={consoleBody}
+                  onPress={dock.short && !collapsed ? dock.onReturnToCode : dock.onToggle}
+                  aria-label={toggleLabel}
+                  variant="ghost"
+                  isIconOnly={collapsed || !dock.short}
+                  size="sm"
+                >
+                  {collapsed ? (
+                    <ChevronUp aria-hidden />
+                  ) : dock.short ? (
+                    <>
+                      <ArrowLeft aria-hidden />
+                      <span className="@max-[21rem]/console:hidden">返回代码</span>
+                    </>
+                  ) : (
+                    <ChevronDown aria-hidden />
+                  )}
+                </Button>
+                <Tooltip.Content>{toggleLabel}</Tooltip.Content>
+              </Tooltip>
+            </div>
+          )}
           {(wide || !actionsTarget) && (
             <>
               {feedback}
@@ -498,44 +612,29 @@ export function CustomRunWorkbench({
               id="input"
               className={cn('min-h-0 min-w-0 text-sm', 'space-y-2.5 pt-3', body)}
             >
-              <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
-                <div
-                  role="group"
-                  aria-label="选择测试用例"
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  {samples.map((item) => (
+              <div className="flex min-w-0 items-center justify-between gap-1">
+                <CaseStrip
+                  label="选择测试用例"
+                  items={[...samples, { key: CUSTOM, name: '自定义' }]}
+                  selected={selectedCaseKey}
+                  selectedRef={selectedCase}
+                  onSelect={chooseCase}
+                />
+                {sample ? (
+                  <Tooltip delay={400} closeDelay={0}>
                     <Button
-                      key={item.key}
-                      ref={selectedCaseKey === item.key ? selectedCase : undefined}
-                      onPress={() => chooseCase(item.key)}
-                      aria-pressed={selectedCaseKey === item.key}
                       variant="ghost"
                       size="sm"
-                      className={casePillClass}
+                      isDisabled={disabled}
+                      className="shrink-0 @max-[24rem]/console:w-8 @max-[24rem]/console:min-w-8 @max-[24rem]/console:px-0"
+                      aria-label="复制到自定义"
+                      onPress={() => writeCustom(sample.input)}
                     >
-                      {item.name}
+                      <CopyPlus aria-hidden className="@min-[24rem]/console:hidden" />
+                      <span className="@max-[24rem]/console:hidden">复制到自定义</span>
                     </Button>
-                  ))}
-                  <Button
-                    onPress={() => chooseCase(CUSTOM)}
-                    aria-pressed={selectedCaseKey === CUSTOM}
-                    variant="ghost"
-                    size="sm"
-                    className={casePillClass}
-                  >
-                    自定义
-                  </Button>
-                </div>
-                {sample ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    isDisabled={disabled}
-                    onPress={() => writeCustom(sample.input)}
-                  >
-                    复制到自定义
-                  </Button>
+                    <Tooltip.Content>复制到自定义</Tooltip.Content>
+                  </Tooltip>
                 ) : null}
               </div>
               {sample ? (
@@ -574,6 +673,7 @@ export function CustomRunWorkbench({
             </Tabs.Panel>
             <Tabs.Panel
               id="run"
+              ref={reportPanel.ref}
               className={cn(
                 '[container-type:size] min-h-0 min-w-0 text-sm',
                 'space-y-3 pt-3',
@@ -610,7 +710,11 @@ export function CustomRunWorkbench({
                 </Typography>
               )}
             </Tabs.Panel>
-            <Tabs.Panel id="submission" className={cn('min-h-0 min-w-0 text-sm', 'pt-3', body)}>
+            <Tabs.Panel
+              ref={submissionPanel.ref}
+              id="submission"
+              className={cn('min-h-0 min-w-0 text-sm', 'pt-3', body)}
+            >
               {submission}
             </Tabs.Panel>
           </div>
@@ -683,17 +787,7 @@ function RunReport({
   const done = attempt.cases.filter((item) => outcomes[item.key]).length;
   const anyFailed = Object.values(outcomes).some((outcome) => failed(outcome.verdict));
   const current = attempt.cases.find((item) => item.key === selected) ?? attempt.cases[0];
-  const selectedButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    // 运行结束可能自动选到很靠后的错误样例。只移动用例栏，不抢焦点或滚动外层页面。
-    const button = selectedButton.current;
-    const strip = button?.parentElement;
-    if (!button || !strip) return;
-    const { left, right } = button.getBoundingClientRect();
-    const bounds = strip.getBoundingClientRect();
-    if (left < bounds.left) strip.scrollLeft += left - bounds.left;
-    else if (right > bounds.right) strip.scrollLeft += right - bounds.right;
-  }, [current?.key]);
+  const selectedButton = useCaseScroll(current?.key);
   const firstVerdict = outcomes[attempt.cases[0]?.key ?? '']?.verdict;
   const customVerdict = outcomes[CUSTOM]?.verdict;
   const running = busy ? attempt.cases[done] : undefined;
@@ -816,12 +910,12 @@ function RunReport({
           onShowInput={() => onShowInput(current.key)}
         >
           {attempt.cases.length > 1 ? (
-            <div
-              role="group"
-              aria-label="按用例查看结果"
-              className="scrollbar flex min-w-[min(100%,10rem)] flex-1 items-center gap-1 overflow-x-auto"
-            >
-              {attempt.cases.map((item) => {
+            <CaseStrip
+              label="按用例查看结果"
+              selected={current.key}
+              selectedRef={selectedButton}
+              onSelect={onSelect}
+              items={attempt.cases.map((item) => {
                 const outcome = outcomes[item.key];
                 const isRunning = running?.key === item.key;
                 const verdict = outcome?.verdict;
@@ -835,37 +929,26 @@ function RunReport({
                       : verdict
                         ? CircleDot
                         : Minus;
-                return (
-                  <Button
-                    key={item.key}
-                    ref={current.key === item.key ? selectedButton : undefined}
-                    onPress={() => onSelect(item.key)}
-                    aria-pressed={current.key === item.key}
-                    variant="ghost"
-                    size="sm"
-                    className={cn(casePillClass, 'shrink-0 focus-visible:outline-offset-[-2px]')}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Icon
-                        aria-hidden="true"
-                        className={cn(
-                          'size-3.5 shrink-0',
-                          isFailure
-                            ? 'text-danger-soft-foreground'
-                            : verdict === 'AC'
-                              ? 'text-success-soft-foreground'
-                              : 'text-muted',
-                        )}
-                      />
-                      {item.name}
-                      <span className="sr-only">
-                        （{verdict ? caseLabels[verdict] : isRunning ? '运行中' : '尚未运行'}）
-                      </span>
-                    </span>
-                  </Button>
-                );
+                return {
+                  key: item.key,
+                  name: item.name,
+                  status: verdict ? caseLabels[verdict] : isRunning ? '运行中' : '尚未运行',
+                  icon: (
+                    <Icon
+                      aria-hidden="true"
+                      className={cn(
+                        'size-3.5 shrink-0',
+                        isFailure
+                          ? 'text-danger-soft-foreground'
+                          : verdict === 'AC'
+                            ? 'text-success-soft-foreground'
+                            : 'text-muted',
+                      )}
+                    />
+                  ),
+                };
               })}
-            </div>
+            />
           ) : null}
         </CaseResult>
       ) : null}
@@ -935,7 +1018,10 @@ function CaseResult({
       </div>
       {value ? (
         <>
-          <div className="grid min-w-0 grid-cols-2 gap-2" key={item.key}>
+          <div
+            className="grid min-w-0 grid-cols-1 gap-2 @min-[26rem]/console:grid-cols-2"
+            key={item.key}
+          >
             <OutputView
               label="实际输出"
               text={value.stdout?.text ?? ''}
@@ -979,11 +1065,11 @@ function CaseResult({
             <Typography type="body-xs" color="muted" className="min-w-0 tabular-nums">
               {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
                 <span className="text-surface-foreground">
-                  CPU {value.cpuNs / 1_000_000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
+                  CPU {formatCpu(value.cpuNs)} · 内存 {formatMemory(value.memoryBytes)}{' '}
                 </span>
               ) : null}
-              （限制 {value.effectiveLimits.cpuNs / 1_000_000} ms ·{' '}
-              {value.effectiveLimits.memoryBytes / 1_048_576} MiB）
+              （限制 {formatCpu(value.effectiveLimits.cpuNs)} ·{' '}
+              {formatMemory(value.effectiveLimits.memoryBytes)}）
             </Typography>
             <Button variant="ghost" size="sm" onPress={onShowInput}>
               <ArrowLeft aria-hidden="true" />

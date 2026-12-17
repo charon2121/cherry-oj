@@ -93,13 +93,16 @@ export function Pane({
   children,
   className,
   label,
+  onFocus,
 }: {
   children: ReactNode;
   className?: string;
   label?: string;
+  onFocus?: () => void;
 }) {
   return (
     <section
+      onFocusCapture={onFocus}
       aria-label={label}
       className={cn(
         'bg-surface text-surface-foreground lg:shadow-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-xl',
@@ -116,6 +119,7 @@ export type DraftEditorHandle = {
   requestCompare: (value: HistoryLoad) => void;
   dismissHistory: () => void;
   requestLanguageChange: (languageId: string) => void;
+  focusCode: () => void;
 };
 
 function editorFocusTarget(host: HTMLDivElement | null) {
@@ -202,6 +206,9 @@ export function DraftEditor({
     dismissHistory() {
       setComparison(null);
       setPendingLoad(null);
+    },
+    focusCode() {
+      editorFocusTarget(sourceEditor.current)?.focus();
     },
     requestLanguageChange(languageId) {
       if (draft.flush()) onSelectLanguage?.(languageId);

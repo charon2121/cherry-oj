@@ -11,6 +11,7 @@ import { ThemeProvider } from '@/lib/theme';
 import { server } from '@/test/mocks/server';
 
 import { CustomRunWorkbench } from './custom-run-workbench';
+import { useRunInputs } from './use-run-inputs';
 
 const userId = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
 const problem: ProblemDetail = {
@@ -67,21 +68,25 @@ test('keyboard selection is reversible and the shortcut runs only the chosen sam
   );
   const user = userEvent.setup();
   const pane = createRef<HTMLDivElement>();
+  function Workbench() {
+    return (
+      <CustomRunWorkbench
+        inputs={useRunInputs(problem)}
+        shortcutScope={pane}
+        userId={userId}
+        problem={problem}
+        source="int main() {}"
+        disabled={false}
+        showSubmissionFirst={() => false}
+        renderSubmission={({ runControl, renderResults }) => renderResults(null, runControl, null)}
+      />
+    );
+  }
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider>
         <div ref={pane}>
-          <CustomRunWorkbench
-            shortcutScope={pane}
-            userId={userId}
-            problem={problem}
-            source="int main() {}"
-            disabled={false}
-            showSubmissionFirst={() => false}
-            renderSubmission={({ runControl, renderResults }) =>
-              renderResults(null, runControl, null)
-            }
-          />
+          <Workbench />
         </div>
       </ThemeProvider>
     </QueryClientProvider>,

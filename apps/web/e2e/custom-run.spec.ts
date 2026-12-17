@@ -61,7 +61,7 @@ async function setup(page: Page, data = problem()) {
     success(route, { token: 'test-csrf-token-0123456789', headerName: 'X-CSRF-Token' }),
   );
   await page.route('**/api/problems/workspace-sum/languages', (route) =>
-    success(route, { items: problem().allowedLanguages }),
+    success(route, { items: data.allowedLanguages }),
   );
   await page.route('**/api/problems/workspace-sum', (route) => success(route, data));
   await page.goto('/problems/workspace-sum');
@@ -249,6 +249,92 @@ test('selecting a sample from the article targets only that input until all is c
   await run.click();
   await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
   expect(inputs).toEqual(['0 3', '1 2', '0 3']);
+});
+
+test('a narrow console keeps every sample on one row and reveals the one chosen in the article', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await setup(page, {
+    ...problem(),
+    samples: Array.from({ length: 12 }, (_, index) => ({
+      ordinal: index + 1,
+      input: `${index + 1} 1`,
+      output: String(index + 2),
+      explanationMarkdown: '',
+    })),
+  });
+  await page.getByRole('separator', { name: '调整题目与代码的宽度' }).press('End');
+  const cases = page.getByRole('group', { name: '选择测试用例' });
+  const last = cases.getByRole('button', { name: '样例 12', exact: true });
+  await expect(cases.getByRole('button')).toHaveCount(13);
+  await expect(last).not.toBeInViewport();
+  await page.getByRole('button', { name: '全部用例', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: '样例 9', exact: true }).click();
+  const ninth = cases.getByRole('button', { name: '样例 9', exact: true });
+  await expect(ninth).toHaveAttribute('aria-pressed', 'true');
+  await expect(ninth).toBeInViewport({ ratio: 0.98 });
+  await page.getByRole('button', { name: '在测试区查看样例 12', exact: true }).click();
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  const rows = await cases
+    .getByRole('button')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => Math.round(button.getBoundingClientRect().top)),
+    );
+  expect(new Set(rows).size).toBe(1);
+  await expect(page.getByRole('textbox', { name: '样例 12输入' })).toContainText('12 1');
+  for (const name of ['运行结果', '提交结果', '测试用例']) {
+    const tab = page.getByRole('tab', { name, exact: true });
+    await expect(tab).toBeInViewport({ ratio: 0.98 });
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+  }
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await page.getByRole('button', { name: '复制到自定义', exact: true }).click();
+  await expect(customCase(page)).toBeInViewport({ ratio: 0.98 });
+  await expect(input(page)).toContainText('12 1');
+  await page.route('**/api/custom-runs', (route) => success(route, result));
+  await selectAll(page);
+  await page.getByRole('button', { name: '运行', exact: true }).click();
+  await expect(page.getByText('样例通过 1 / 12')).toBeInViewport();
+  await page.getByRole('button', { name: '全部用例', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /样例 12/ }).click();
+  await expect(page.getByRole('region', { name: '样例 12结果' })).toBeVisible();
+  await expect(
+    page.getByRole('group', { name: '按用例查看结果' }).getByRole('button', { name: /样例 12/ }),
+  ).toBeInViewport({ ratio: 0.98 });
+});
+
+test('switching language keeps custom input and run scope but isolates the result', async ({
+  page,
+}) => {
+  const requests: unknown[] = [];
+  const c = { id: 'c', displayName: 'C', starterCode: 'int main(void) { return 0; }' };
+  const data = problem();
+  await page.route('**/api/custom-runs', (route) => {
+    requests.push(route.request().postDataJSON());
+    return success(route, { ...result, languageId: c.id });
+  });
+  await setup(page, { ...data, allowedLanguages: [...data.allowedLanguages, c] });
+  await customCase(page).click();
+  await input(page).fill('4 -1');
+  const picker = page.getByRole('button', { name: /作答语言$/ });
+  await picker.click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await expect(input(page)).toContainText('4 -1');
+  await expect(page.getByRole('button', { name: /^运行范围/ })).toContainText('仅自定义');
+  await page.getByRole('button', { name: '运行', exact: true }).click();
+  const report = page.getByRole('region', { name: '自定义结果', exact: true });
+  await expect(report.getByRole('textbox', { name: '实际输出' })).toContainText('3');
+  expect(requests).toMatchObject([{ languageId: c.id, source: c.starterCode, inputText: '4 -1' }]);
+  await picker.click();
+  await page.getByRole('option', { name: 'C++', exact: true }).click();
+  await page.getByRole('tab', { name: '运行结果', exact: true }).click();
+  await expect(page.getByText('尚未运行', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '测试用例', exact: true }).click();
+  await expect(input(page)).toContainText('4 -1');
 });
 
 test('the first difference scrolls inside both outputs without pushing the summary away', async ({

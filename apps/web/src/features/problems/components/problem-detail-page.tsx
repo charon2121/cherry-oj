@@ -22,13 +22,14 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { EditorSplit } from '@/components/editors/editor-split';
+import { EditorSplit, SplitLayout } from '@/components/editors/editor-split';
 import { RequestState } from '@/components/request-state';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import {
   CustomRunWorkbench,
   type RunWorkbenchHandle,
 } from '@/features/custom-runs/custom-run-workbench';
+import { useRunInputs } from '@/features/custom-runs/use-run-inputs';
 import { SubmissionHistoryPanel } from '@/features/submissions/submission-history-panel';
 import { SubmissionPanel } from '@/features/submissions/submission-panel';
 import { loadRecovery, recoveryKey } from '@/features/submissions/submission-recovery';
@@ -36,6 +37,7 @@ import type { AuthSessionData, ProblemDetail, PublicProblemLanguage } from '@/ge
 import { ApiError } from '@/lib/api/api-client';
 
 import { problemQuery, readyLanguagesQuery } from '../api/problems-api';
+import { useTestPanel } from '../hooks/use-test-panel';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import {
   defaultProblemCatalogSearch,
@@ -396,7 +398,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const canTest = Boolean(canChooseSample && language);
   const code = (
     <ProblemCode
-      key={data.problemId}
+      key={identity.data?.authenticated ? identity.data.user.id : 'anonymous'}
       data={data}
       shortcutScope={codePane}
       draftRef={draftEditor}
@@ -607,7 +609,7 @@ function ProblemCode({
 }: {
   data: ProblemDetail;
   shortcutScope: RefObject<HTMLElement | null>;
-  draftRef: Ref<DraftEditorHandle>;
+  draftRef: RefObject<DraftEditorHandle | null>;
   testsRef: Ref<RunWorkbenchHandle>;
   session: UseQueryResult<AuthSessionData>;
   unavailable: boolean;
@@ -624,8 +626,8 @@ function ProblemCode({
   onShowTests: () => void;
   onOpenHistory: (id: string) => void;
 }) {
-  const [showingResult, setShowingResult] = useState(false);
-  const [consoleCollapsed, setConsoleCollapsed] = useState(false);
+  const panel = useTestPanel(wide, testsVisible);
+  const inputs = useRunInputs(data);
   const { submissionId } = useSearch({ from: '/_site/problems/$slug' });
   const returnTo = useLocation({ select: (location) => location.href });
   // ACM 与核心代码都可以作答：核心代码的前缀与驱动代码在服务端合并，编辑器里只有用户自己的代码。
@@ -703,6 +705,11 @@ function ProblemCode({
     );
   }
 
+  function returnToCode() {
+    panel.showCode();
+    onShowCode();
+    requestAnimationFrame(() => draftRef.current?.focusCode());
+  }
   const submissionProblem = { ...data, allowedLanguages: [language] };
   const disabled = session.isError || unavailable;
 
@@ -718,12 +725,16 @@ function ProblemCode({
       readOnly={session.isError || unavailable}
       ref={draftRef}
       onSelectLanguage={onSelectLanguage}
-      onShowCode={onShowCode}
+      onShowCode={() => {
+        panel.showCode();
+        onShowCode();
+      }}
       toolbarStart={header}
       toolbarEnd={editorViewControl}
       renderSubmission={(source) => (
         <CustomRunWorkbench
           ref={testsRef}
+          inputs={inputs}
           shortcutScope={shortcutScope}
           userId={user.id}
           problem={submissionProblem}
@@ -732,9 +743,14 @@ function ProblemCode({
           wide={wide}
           actionsTarget={actionsTarget}
           onReveal={onShowTests}
-          onResultView={setShowingResult}
+          onResultView={panel.setResult}
           {...(wide
-            ? { dock: { collapsed: consoleCollapsed, onCollapsedChange: setConsoleCollapsed } }
+            ? {
+                dock: {
+                  ...panel.dock,
+                  onReturnToCode: returnToCode,
+                },
+              }
             : {})}
           showSubmissionFirst={() => {
             try {
@@ -748,6 +764,7 @@ function ProblemCode({
           }}
           renderSubmission={(controls) => (
             <SubmissionPanel
+              shortcutScope={shortcutScope}
               historyVisible={historyVisible}
               {...controls}
               userId={user.id}
@@ -761,24 +778,36 @@ function ProblemCode({
         />
       )}
       layout={(editor: ReactNode, submission: ReactNode) => (
-        <EditorSplit
+        <SplitLayout
+          {...panel.split}
           orientation="vertical"
-          layout={wide ? (consoleCollapsed ? 'dock' : 'split') : testsVisible ? 'second' : 'first'}
           label="调整代码与测试区的高度"
-          storageKey="cherry-oj.problem-split.rows"
-          defaultRatio={showingResult ? 0.51 : 0.62}
-          min={0.3}
-          max={0.85}
-          className={cn('flex-1', wide && consoleCollapsed && 'gap-2')}
+          className={cn('flex-1', wide && panel.dock.collapsed && 'gap-2')}
           first={
-            <Pane label="代码">
+            <Pane label="代码" onFocus={panel.onEditorFocus}>
               {noticeBar}
               {editor}
             </Pane>
           }
           second={
             <Pane label="测试">
-              <div data-console className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div
+                data-console
+                onKeyDownCapture={(event) => {
+                  if (
+                    wide &&
+                    panel.dock.full &&
+                    event.key === 'Escape' &&
+                    !event.defaultPrevented &&
+                    !event.nativeEvent.isComposing &&
+                    event.currentTarget.contains(event.target as Node)
+                  ) {
+                    event.preventDefault();
+                    returnToCode();
+                  }
+                }}
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
+              >
                 {submission}
               </div>
             </Pane>
