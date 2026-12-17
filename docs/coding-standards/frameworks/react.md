@@ -13,8 +13,9 @@
 |---|---|
 | 可分享、刷新后应保留的页面状态（页码、关键字、难度、标签） | **TanStack Router search params** |
 | 来自 `apps/server` 的题目、用户、提交、判题结果 | **TanStack Query** |
-| 表单值、校验错误、dirty / submitting | **TanStack Form** |
-| 表格列、排序、行选择 | **TanStack Table**（需分享或恢复的筛选分页同步到 Router） |
+| 出题长表单值、校验错误、dirty / submitting | **TanStack Form** |
+| 登录、改密和新建账号 | **HeroUI Form** 与原生校验，异步错误归对应表单 |
+| 表格列、当前页的临时选择 | **所属组件**，需分享或恢复的排序、筛选与分页交给 Router |
 | 代码草稿、提交恢复记录 | **localStorage**，由对应 feature 按用户、题目和语言读写 |
 | 分栏比例等小型非敏感偏好 | `localStorage` |
 | 只影响一个组件树的临时交互 | `useState` / `useReducer` |
@@ -61,7 +62,7 @@
 ## 5. 样式、组件与可访问性
 
 - 条件 class 使用 `@heroui/react` 导出的 `cn()`，class 顺序交给 `prettier-plugin-tailwindcss`。
-- 直接使用 HeroUI v3 组件和主题变量，使用 Tailwind 处理布局。按 [DESIGN.md](../../../DESIGN.md) 配对前景和背景，错误文字使用 `text-danger`。共享编辑器见 `src/components/editors/`。
+- 直接使用 HeroUI v3 组件和主题变量，使用 Tailwind 处理布局。按 [DESIGN.md](../../../DESIGN.md) 配对前景和背景。字段错误使用 `FieldError` 或 `errorMessageVariants`，普通表面上的独立错误文字使用 `text-danger-soft-foreground`。共享编辑器见 `src/components/editors/`。
 - 优先选择组件自带的尺寸和语义变体，使用 `onPress` 处理按钮动作。共享视觉设置放在主题中，**不在调用处复制长 class 串**。
 - `style` 只用于必须运行时计算的连续值，静态视觉规则放 Tailwind / CSS。
 - 优先语义化 HTML：可点击元素用 `button` / `a`，**不拿 `div` 模拟**。

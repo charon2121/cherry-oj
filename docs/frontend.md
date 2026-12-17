@@ -24,7 +24,7 @@
 
 - **语言与运行时**：React 19、TypeScript strict、浏览器原生 Web API。
 - **构建与包管理**：Vite、npm、`package-lock.json`。
-- **TanStack 核心**：Router、Query、Table、Form；Virtual 仅在性能数据证明需要时引入。
+- **TanStack 核心**包括 Router、Query 和 Form。Virtual 仅在性能数据证明需要时引入。
 - **数据契约**：Gateway OpenAPI 生成 TypeScript 类型，Zod 校验不可信运行时输入。
 - **网络边界**：原生 `fetch` 薄封装、RFC 9457 Problem Details、`AbortSignal`、Request ID、
   Cookie/CSRF；不使用 Axios。
@@ -54,9 +54,8 @@ Web 服务或网关托管。
 - **TanStack Router**：应用路由、嵌套路由、路由级代码分割、加载状态和类型安全的
   path/search 参数。
 - **TanStack Query**：服务端状态的请求、缓存、失效、重试、Mutation 和乐观更新。
-- **TanStack Table**：题库、提交记录、排行榜和管理后台表格的排序、筛选、分页与选择状态。
-- **TanStack Form + Zod**：登录、注册、个人资料和题目编辑等表单；Form 管理交互状态，
-  Zod 定义运行时校验规则。使用稳定主版本，不跟进 alpha/beta 版本。
+- **TanStack Form** 管理出题长表单的字段值、校验与提交。登录、改密和账号创建使用 HeroUI Form 与浏览器原生校验，
+  字段错误用中文显示。**Zod** 在数据边界校验运行时输入。
 - **TanStack Virtual（按需）**：只有真实数据量证明普通渲染不够时，才用于超长列表或
   表格虚拟化。
 
@@ -66,6 +65,8 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 
 - **Tailwind CSS**：布局、设计 token 和组件样式。
 - **HeroUI React v3** 提供组件、交互和无障碍行为。`@heroui/styles` 提供语义变量与组件样式。
+- 账号列表使用 HeroUI Table。题目管理表通过 `tableVariants` 在原生表格上应用同一套样式，保留逐项 Tab 和题目间方向键导航。
+  服务端筛选和分页参数由路由管理，页面内的临时选择由所属组件管理。
 - **Culori** 负责主题画板的颜色空间转换。**Fontsource** 提供随站点分发的界面字体，默认使用 Inter。代码区保留系统等宽字体栈。
 - **React Aria Components** 是 HeroUI 的交互基础。使用 `@heroui/react` 导出的 `RouterProvider` 对接 TanStack Router，维持站内导航行为。
 - **Lucide React**：统一图标集。
@@ -76,8 +77,10 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 
 ### 2.4 设计系统
 
-- 用户端、认证流程和后台共用 HeroUI 主题、排版和控件。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
-  视觉规范与页面构图见 [`design-system.md`](./design-system.md)。
+- 用户端、认证流程和后台共用 HeroUI 主题、排版和控件。视觉规范与页面构图见 [`design-system.md`](./design-system.md)。
+- 题库将个人进度与公开列表分开查询。登录后按当前批次的题目 ID 一次请求本人进度，查询失败仍可选题和独立重试。
+- 宽屏作答区左侧切换题面与提交记录，右侧上下排列编辑器和测试区。结果出现时测试区自动增高，手动调整的比例优先，双击分隔线恢复默认布局。
+  窄屏通过题目、代码、测试、提交记录切换面板，保留编辑会话和自定义输入。无可用语言时仍可读题。
 - `src/styles/globals.css` 依次引入 Tailwind、`@heroui/styles`、本地字体和画板样式。`public/theme-init.js` 在 React 启动前应用主题，默认深色，独立于操作系统偏好。
 - `src/lib/theme/` 分别管理明暗模式（`cherry-oj.theme`）与[主题画板](../apps/web/README.md#主题画板)设置（`cherry-oj.palette`），兼容旧偏好，处理跨标签页同步和存储失败。预览只改变当前页面，保存后由同源页面共用。
 - 直接组合 `@heroui/react` 导出的组件，`src/components/editors/` 隔离编辑器适配。`src/app/shells/` 提供站点导航、后台侧栏与移动导航。后台按路由加载 `workspace.css`、`authoring.css`。
@@ -100,11 +103,10 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 ## 3. 状态归属
 
 每类状态只设一个主要所有者，避免把所有数据都塞进「全局状态库」。**具体归属表**（Router /
-Query / Form / Table / localStorage / useState 各管什么）见
+Query / Form / localStorage / useState 各管什么）见
 [`coding-standards/frameworks/react.md`](./coding-standards/frameworks/react.md) §1。
 
-这里只记选型理由：初期**不引入 Zustand、Redux Toolkit 或 TanStack Store**。TanStack 四件套已经
-各自承担了一类状态，再加一个全局 store，边界会立刻模糊——「放哪都行」的状态最后一定会放错地方。
+初期**不引入 Zustand、Redux Toolkit 或 TanStack Store 作为全局状态库**。路由、服务端数据、表单与组件本地状态各有归属。
 只有出现上述边界无法自然承载的跨页面纯客户端状态，并且有具体用例和测试时，才重新评估。
 
 
@@ -165,8 +167,10 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
   草稿属于当前浏览器，不代表提交或跨设备同步，也不抵御同设备开发者工具访问。
 - 用户端题目页复用 `GET /api/auth/session` 的现有 Query；15 秒及窗口恢复时重新确认会话，
   网络失败保留已有文本并暂停编辑；确认失效后隐藏旧账号内容。普通用户和管理员均可编写代码。
-- Monaco 本地异步加载，各语言 ACM / CORE 起始代码来自题目语言配置；手机触控回退 CodeMirror。后台仍使用
-  `TextEditor`。自测与正式提交在工作台底栏就近触发并支持键盘快捷键。
+- Monaco 本地异步加载，各语言 ACM / CORE 起始代码来自题目语言配置，手机触控回退 CodeMirror。后台仍使用 `TextEditor`。
+- 宽屏的运行与提交固定在工作台顶栏，窄屏在代码与测试面板共用底栏。作答区内用 Ctrl/Cmd + Enter 运行，额外按 Shift 正式提交。
+- 初始运行全部样例。从题面选样例或在测试区选择用例后，运行范围切换为该用例，允许单独运行空的自定义输入。
+  选回全部时，非空的自定义输入排在样例之后。选择本身不发起运行。自测仅比较公开样例，输出截断时不推断差异。
 
 ### 4.5 提交与判题轮询
 
@@ -249,7 +253,7 @@ HeroUI React、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
 
 ### 阶段 2：业务组件
 
-按页面落地 TanStack Form、Zod、TanStack Table、Monaco Editor、Markdown 渲染、本机草稿、
+按页面落地 TanStack Form、Zod、HeroUI Table、Monaco Editor、Markdown 渲染、本机草稿、
 Gateway OpenAPI 类型生成和 Playwright 关键路径。
 
 ### 阶段 3：有证据再优化
