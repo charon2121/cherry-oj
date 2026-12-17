@@ -18,7 +18,7 @@
     --accent-foreground: var(--black);
     --accent-hover: color-mix(in oklab, var(--accent) 90%, var(--white));
   }
-  :root:not([data-preset='default']) {
+  :root:not([data-color-preset='default']) {
     --focus: color-mix(in oklab, var(--accent) 52%, var(--foreground));
   }
   /* 次要文字也会落在灰底标签栏上，出题与作答使用相同的对比度。 */
@@ -84,6 +84,13 @@
 }
 
 @layer components {
+  /* HeroUI 在校验文字、标签和必填星号上直接使用危险色。仅在这些部件内使用适合表面底色的文字色。 */
+  .label,
+  .field-error,
+  .error-message {
+    --danger: var(--danger-soft-foreground);
+  }
+
   /* 危险操作沿用预设的红色色相，限制实底亮度，避免悬停时白字融入背景。 */
   .button--danger {
     --button-bg: oklch(from var(--danger) min(l, 0.55) c h);

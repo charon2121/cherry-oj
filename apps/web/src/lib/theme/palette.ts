@@ -110,18 +110,25 @@ export const presets = [
   }),
 ];
 
-export function matchingPreset(current: Palette) {
-  if (current.baseHue !== undefined) return;
-  return presets.find(
+// 画板按整套设置显示「自定义」，颜色则只随强调色和底色切换。
+function resolvePresets(current: Palette) {
+  const colors = presets.find(
     ({ palette }) =>
-      palette.font === current.font &&
-      palette.radius === current.radius &&
-      palette.fieldRadius === current.fieldRadius &&
+      current.baseHue === undefined &&
       palette.base === current.base &&
       palette.hue === current.hue &&
       palette.lightness === current.lightness &&
       palette.chroma === current.chroma,
   );
+  const matches =
+    colors?.palette.font === current.font &&
+    colors.palette.radius === current.radius &&
+    colors.palette.fieldRadius === current.fieldRadius;
+  return { colors, exact: matches ? colors : undefined };
+}
+
+export function matchingPreset(current: Palette) {
+  return resolvePresets(current).exact;
 }
 
 export function accentHex({ lightness, chroma, hue }: Accent) {
@@ -205,9 +212,11 @@ export function persistPalette(palette: Palette): boolean {
 
 export function applyPalette(root: HTMLElement, palette: Palette) {
   const { hue, chroma, lightness, base, radius, fieldRadius, font, vibrant } = palette;
-  const theme = matchingPreset(palette);
-  if (theme) root.dataset.preset = theme.id;
+  const { exact, colors } = resolvePresets(palette);
+  if (exact) root.dataset.preset = exact.id;
   else delete root.dataset.preset;
+  if (colors) root.dataset.colorPreset = colors.id;
+  else delete root.dataset.colorPreset;
   if (vibrant) root.dataset.vibrantPalette = 'true';
   else delete root.dataset.vibrantPalette;
 

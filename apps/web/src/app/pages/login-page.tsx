@@ -1,17 +1,8 @@
-import {
-  Button,
-  Card,
-  FieldError,
-  Form,
-  Input,
-  Label,
-  Spinner,
-  TextField,
-  Typography,
-} from '@heroui/react';
+import { Button, Card, Form, Spinner, Typography } from '@heroui/react';
 
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { PasswordField } from '@/features/auth/components/password-field';
+import { UsernameField } from '@/features/auth/components/username-field';
 
 type LoginPageViewProps = Readonly<{
   errorMessage: string | undefined;
@@ -48,23 +39,8 @@ function LoginPageView({
               if (!pending) onSubmit();
             }}
           >
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
-              <TextField
-                isRequired
-                fullWidth
-                id="username"
-                name="username"
-                autoComplete="username"
-                minLength={3}
-                maxLength={64}
-                pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}"
-                value={username}
-                onChange={onUsernameChange}
-              >
-                <Label>用户名</Label>
-                <Input />
-                <FieldError />
-              </TextField>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
+              <UsernameField purpose="login" value={username} onChange={onUsernameChange} />
               <PasswordField
                 id="password"
                 label="密码"

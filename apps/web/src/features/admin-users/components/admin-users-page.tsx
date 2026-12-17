@@ -1,30 +1,27 @@
 import {
   Button,
   Chip,
-  Description,
   Dropdown,
-  FieldError,
   Form,
-  Input,
-  Label,
   Modal,
   Pagination,
   Skeleton,
   Spinner,
   Table,
-  TextField,
   Typography,
 } from '@heroui/react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
+import { Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
+import { CopyButton } from '@/components/copy-button';
 import { FilterButtons } from '@/components/filter-buttons';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
+import { UsernameField } from '@/features/auth/components/username-field';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
 import type { UserAccountData } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
@@ -52,15 +49,11 @@ function TemporaryPasswordDialog({
   onClose: () => void;
   password: string | undefined;
 }) {
-  const [copied, setCopied] = useState(false);
   return (
     <Modal.Backdrop
       isOpen={password !== undefined}
       onOpenChange={(open) => {
-        if (!open) {
-          setCopied(false);
-          onClose();
-        }
+        if (!open) onClose();
       }}
     >
       <Modal.Container size="sm">
@@ -78,19 +71,7 @@ function TemporaryPasswordDialog({
             </Typography.Code>
           </Modal.Body>
           <Modal.Footer>
-            <Button
-              variant="outline"
-              onPress={() => {
-                if (password === undefined) return;
-                void navigator.clipboard
-                  .writeText(password)
-                  .then(() => setCopied(true))
-                  .catch(() => setCopied(false));
-              }}
-            >
-              {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-              {copied ? '已复制' : '复制'}
-            </Button>
+            {password !== undefined && <CopyButton value={password} label="复制" />}
             <Button slot="close">我已保存，关闭</Button>
           </Modal.Footer>
         </Modal.Dialog>
@@ -152,33 +133,17 @@ function CreateUserDialog({
                 className="grid gap-4"
                 onSubmit={(event) => void submit(event)}
               >
-                <TextField
-                  // eslint-disable-next-line jsx-a11y/no-autofocus -- 管理员主动打开新建账号，直接输入用户名。
-                  autoFocus
-                  name="username"
-                  autoComplete="off"
-                  isRequired
-                  isInvalid={usernameExists}
-                  isReadOnly={creating}
-                  fullWidth
-                  minLength={3}
-                  maxLength={64}
-                  pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}"
+                <UsernameField
+                  purpose="create"
+                  inputRef={usernameRef}
+                  readOnly={creating}
+                  error={usernameExists ? authErrorMessage(error) : undefined}
                   value={username}
                   onChange={(next) => {
                     setUsername(next);
                     if (usernameExists) setError(undefined);
                   }}
-                >
-                  <Label>用户名</Label>
-                  <Input ref={usernameRef} />
-                  <Description>3–64 位，以字母或数字开头，可用点、下划线和连字符。</Description>
-                  <FieldError>
-                    {usernameExists ? (
-                      <span role="alert">{authErrorMessage(error)}</span>
-                    ) : undefined}
-                  </FieldError>
-                </TextField>
+                />
                 <ErrorNotice
                   message={
                     error !== undefined && !usernameExists ? authErrorMessage(error) : undefined

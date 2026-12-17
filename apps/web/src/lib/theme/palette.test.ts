@@ -79,6 +79,28 @@ it('keeps the raw choice when previewing a saturated out-of-gamut accent', () =>
 });
 
 it.each(presets)(
+  'retains $name colors when customizing only typography or shape',
+  ({ id, palette }) => {
+    const root = document.createElement('div');
+    for (const change of [{ font: 'Figtree' }, { radius: 0 }, { fieldRadius: 0 }] as const) {
+      const custom = { ...palette, ...change };
+      expect(persistPalette(custom)).toBe(true);
+      const saved = readPalette();
+      expect(saved).toEqual(custom);
+      expect(matchingPreset(saved)).toBeUndefined();
+      applyPalette(root, saved);
+      expect(root).not.toHaveAttribute('data-preset');
+      expect(root.dataset.colorPreset).toBe(id);
+    }
+    for (const change of [{ base: 0.02 }, { hue: 330 }, { baseHue: 70 }] as const) {
+      applyPalette(root, palette);
+      applyPalette(root, { ...palette, ...change });
+      expect(root).not.toHaveAttribute('data-color-preset');
+    }
+  },
+);
+
+it.each(presets)(
   'saves the complete $name preset, including the independent vibrant setting',
   ({ id, palette }) => {
     const root = document.createElement('div');

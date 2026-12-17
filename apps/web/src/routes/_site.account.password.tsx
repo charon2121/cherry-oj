@@ -83,7 +83,7 @@ function ChangePasswordPage() {
                 mutation.mutate({ currentPassword, newPassword });
             }}
           >
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
               <PasswordField
                 id="current-password"
                 label="当前密码"

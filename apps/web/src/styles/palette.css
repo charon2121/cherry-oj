@@ -68,11 +68,11 @@
 
   /* theme-values.ts 中的品牌色覆盖，未指定的状态保留画板计算值。 */
   :root[data-palette]:is(
-      [data-preset='netflix'],
-      [data-preset='uber'],
-      [data-preset='spotify'],
-      [data-preset='coinbase'],
-      [data-preset='discord']
+      [data-color-preset='netflix'],
+      [data-color-preset='uber'],
+      [data-color-preset='spotify'],
+      [data-color-preset='coinbase'],
+      [data-color-preset='discord']
     ) {
     --success-foreground: light-dark(
       oklch(from var(--success) var(--palette-on-dim)),
@@ -82,7 +82,7 @@
     --danger-foreground: oklch(from var(--danger) var(--palette-on-dim));
   }
 
-  :root[data-palette][data-preset='netflix'] {
+  :root[data-palette][data-color-preset='netflix'] {
     --success: light-dark(oklch(0.5148 0.1337 146.82), oklch(0.7677 0.1899 148.1));
     --warning: light-dark(oklch(0.561 0.116571 78.9352), oklch(0.8239 0.153 74.6));
     --danger: light-dark(oklch(0.4823 0.1938 27.64), oklch(0.4964 0.1994 28.56));
@@ -92,32 +92,32 @@
     );
   }
 
-  :root[data-palette]:is([data-preset='uber'], [data-preset='coinbase']) {
+  :root[data-palette]:is([data-color-preset='uber'], [data-color-preset='coinbase']) {
     --danger-foreground: light-dark(
       oklch(from var(--danger) var(--palette-on-dim)),
       oklch(from var(--danger) var(--palette-on-bright))
     );
   }
 
-  :root[data-palette][data-preset='uber'] {
+  :root[data-palette][data-color-preset='uber'] {
     --success: light-dark(oklch(0.6277 0.1604 153.06), oklch(0.6514 0.1321 156.22));
     --warning: light-dark(oklch(0.8446 0.1525 80.6), oklch(0.8803 0.1348 86.06));
     --danger: light-dark(oklch(0.573 0.2249 21.97), oklch(0.7044 0.1872 23.19));
   }
 
-  :root[data-palette][data-preset='spotify'] {
+  :root[data-palette][data-color-preset='spotify'] {
     --success: light-dark(oklch(0.6072 0.1647 149.02), oklch(0.7697 0.2124 148.67));
     --warning: light-dark(oklch(0.6972 0.1687 54.22), oklch(0.7921 0.1626 67.42));
     --danger: light-dark(oklch(0.5509 0.2166 25.29), oklch(0.5931 0.2338 25.42));
   }
 
-  :root[data-palette][data-preset='coinbase'] {
+  :root[data-palette][data-color-preset='coinbase'] {
     --success: light-dark(oklch(0.5438 0.1268 157.17), oklch(0.7574 0.180554 156.931));
     --warning: oklch(0.8095 0.1119 61.69);
     --danger: light-dark(oklch(0.5507 0.2062 24), oklch(0.6545 0.2145 22.31));
   }
 
-  :root[data-palette][data-preset='airbnb'] {
+  :root[data-palette][data-color-preset='airbnb'] {
     --success: light-dark(oklch(0.5573 0.0947 199.48), oklch(0.652 0.114864 185.0749));
     --warning: light-dark(oklch(0.6904 0.1972 38.75), oklch(0.8197 0.170602 78.4658));
     --danger: oklch(0.5392 0.1816 33.72);
@@ -125,13 +125,13 @@
     --warning-foreground: light-dark(var(--snow), var(--palette-on-warning));
   }
 
-  :root[data-palette][data-preset='discord'] {
+  :root[data-palette][data-color-preset='discord'] {
     --success: light-dark(oklch(0.532 0.1238 151.57), oklch(0.8548 0.1967 150.16));
     --warning: oklch(0.9218 0.1571 99.87);
     --danger: light-dark(oklch(0.5884 0.1993 24.39), oklch(0.6318 0.2075 24.57));
   }
 
-  :root[data-palette][data-preset='rabbit'] {
+  :root[data-palette][data-color-preset='rabbit'] {
     --success: oklch(0.7113 0.2043 140.81);
     --danger: oklch(0.6291 0.2565 29.09);
     --success-foreground: oklch(from var(--success) var(--palette-on-bright));

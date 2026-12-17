@@ -210,7 +210,7 @@ test('keeps login title, form and feedback in one responsive column', async ({ p
   expect(zoomEquivalentOverflow).toBeLessThanOrEqual(1);
 });
 
-test('keeps empty login submission in native validation without sending credentials', async ({
+test('explains native login validation in Chinese without sending invalid credentials', async ({
   page,
 }) => {
   let loginCalls = 0;
@@ -229,6 +229,23 @@ test('keeps empty login submission in native validation without sending credenti
       .getByLabel('用户名')
       .evaluate((input: HTMLInputElement) => input.validity.valueMissing),
   ).toBe(true);
+  await expect(page.getByLabel('用户名')).toHaveAccessibleDescription('请输入用户名。');
+  await expect(page.getByLabel('密码', { exact: true })).toHaveAccessibleDescription(
+    '请输入密码。',
+  );
+  await page.getByLabel('用户名').fill('a');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByLabel('用户名')).toHaveAccessibleDescription('用户名需为 3–64 个字符。');
+  await page.getByLabel('用户名').fill('_abc');
+  await page.getByRole('button', { name: '登录' }).click();
+  await expect(page.getByLabel('用户名')).toHaveAccessibleDescription(/请以英文字母或数字开头/);
+  await page.getByLabel('用户名').fill('valid-user_01');
+  await expect(page.getByLabel('用户名')).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('用户名')).toHaveAccessibleDescription('');
+  const password = page.getByLabel('密码', { exact: true });
+  await password.fill(temporaryPassword);
+  await expect(password).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(password).toHaveAccessibleDescription('');
   expect(loginCalls).toBe(0);
 });
 
@@ -590,7 +607,12 @@ test('returns a first-login user to their task after retrying password change', 
   const newPassword = page.getByLabel('新密码（至少 12 位）');
   const submit = page.getByRole('button', { name: '修改密码并退出' });
   await currentPassword.fill('wrong-password');
+  await newPassword.fill('short');
+  await page.getByLabel('确认新密码').fill('short');
+  await submit.click();
+  await expect(newPassword).toHaveAccessibleDescription('密码需为 12–128 个字符。');
   await newPassword.fill('A-New-Password-42!');
+  await expect(newPassword).toHaveAccessibleDescription('');
   await page.getByLabel('确认新密码').fill('different-password');
   await expect(page.getByText('两次输入的新密码不一致。')).toBeVisible();
   await page.getByLabel('确认新密码').fill('A-New-Password-42!');
@@ -614,6 +636,8 @@ test('returns a first-login user to their task after retrying password change', 
 });
 
 test('lets an admin manage users and reveals a temporary password only once', async ({ page }) => {
+  const pageErrors: Error[] = [];
+  page.on('pageerror', (error) => pageErrors.push(error));
   const admin = account({ username: 'root-admin', role: 'ADMIN' });
   const disabledUser = account({
     id: 'a8412346-edf1-47d5-8eca-ceb29837b2ac',
@@ -697,13 +721,24 @@ test('lets an admin manage users and reveals a temporary password only once', as
     'Reset-Password-42!',
   );
   expect(passwordResets).toBe(1);
+  const credentials = page.getByRole('dialog', { name: '一次性临时密码' });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+  await credentials.getByRole('button', { name: '复制' }).press('Enter');
+  await expect(credentials.getByRole('status')).toHaveText('复制失败，请手动选择复制');
+  await expect(credentials.getByText('Reset-Password-42!')).toBeVisible();
   await page.getByRole('button', { name: '我已保存，关闭' }).click();
+  await expect(page.getByText('Reset-Password-42!')).toHaveCount(0);
 
   await page.getByRole('button', { name: '新建账号' }).click();
   const createDialog = page.getByRole('dialog', { name: '新建账号' });
   const username = createDialog.getByLabel('用户名');
   const createAccount = createDialog.getByRole('button', { name: '创建账号' });
   await expect(username).toBeFocused();
+  await username.fill('a');
+  await createAccount.click();
+  await expect(username).toHaveAccessibleDescription('用户名需为 3–64 个字符。');
   await username.fill('disabled-user');
   await createAccount.click();
   await expect(createDialog.getByRole('alert')).toHaveText('该用户名已存在。');
@@ -713,10 +748,31 @@ test('lets an admin manage users and reveals a temporary password only once', as
   await username.fill('new-user');
   await expect(createDialog.getByRole('alert')).toHaveCount(0);
   await createAccount.click();
-  const dialog = page.getByRole('dialog', { name: '一次性临时密码' });
-  await expect(dialog).toContainText(temporaryPassword);
-  await dialog.getByRole('button', { name: '我已保存，关闭' }).click();
+  await expect(credentials).toContainText(temporaryPassword);
+  await expect(credentials.getByRole('status')).toBeEmpty();
+  await page.evaluate(() => {
+    let denied = true;
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText() {
+          if (denied) {
+            denied = false;
+            return Promise.reject(new DOMException('Clipboard denied', 'NotAllowedError'));
+          }
+          return Promise.resolve();
+        },
+      },
+    });
+  });
+  const copy = credentials.getByRole('button', { name: '复制' });
+  await copy.click();
+  await expect(credentials.getByRole('status')).toHaveText('复制失败，请手动选择复制');
+  await expect(credentials.getByText(temporaryPassword)).toBeVisible();
+  await copy.click();
+  await expect(credentials.getByRole('status')).toHaveText('已复制');
+  await credentials.getByRole('button', { name: '我已保存，关闭' }).click();
   await expect(page.getByText(temporaryPassword)).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });
 
 test('redirects a signed-in non-admin away from user management', async ({ page }) => {

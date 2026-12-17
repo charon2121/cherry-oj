@@ -319,6 +319,52 @@ test('existing palettes retain their accent and radii when changing fonts', asyn
   await expect(submit).toHaveCSS('font-family', /Figtree/);
 });
 
+test('preset colors survive font and radius previews, save and reload', async ({ page }) => {
+  await installPreferenceAndFirstFrameProbe(page, { value: darkTheme.id });
+  await mockAnonymousShell(page);
+  await page.goto('/login');
+  const colors = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      const values = ['--accent', '--focus', '--success', '--warning', '--danger'].map((key) => {
+        probe.style.color = 'var(' + key + ')';
+        return getComputedStyle(probe).color;
+      });
+      probe.remove();
+      return values;
+    });
+  await page.getByRole('button', { name: '主题画板', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: '主题画板' });
+  const preset = panel.getByRole('button', { name: '主题预设' });
+  await preset.click();
+  await page.getByRole('option', { name: 'Netflix' }).click();
+  await expect(preset).toHaveText('Netflix');
+  const selected = await colors();
+  const canvas = await page
+    .locator('body')
+    .evaluate((body) => getComputedStyle(body).backgroundColor);
+  for (const [control, value] of [
+    ['字体', 'Figtree'],
+    ['通用圆角', '无圆角'],
+    ['表单圆角', '超大'],
+  ] as const) {
+    await panel.getByRole('button', { name: new RegExp(control) }).click();
+    await page.getByRole('option', { name: value, exact: true }).click();
+    await expect(preset).toHaveText('自定义');
+    expect(await colors()).toEqual(selected);
+  }
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(panel).toBeHidden();
+  await page.reload();
+  expect((await readFirstFrame(page)).backgroundColor).toBe(canvas);
+  const submit = page.locator('form button[type="submit"]');
+  await expect(submit).toHaveCSS('font-family', /Figtree/);
+  await expect(submit).toHaveCSS('border-radius', '0px');
+  await expect(page.getByLabel('用户名')).toHaveCSS('border-radius', '16px');
+  expect(await colors()).toEqual(selected);
+});
+
 test('palette previews locally, saves across shells, survives a reload and resets independently of mode', async ({
   page,
   context,
@@ -594,7 +640,7 @@ test('the router keeps a semantic not-found recovery path', async ({ page }) => 
 });
 
 // 在同一个生产页面上测量 HeroUI 的各个变体。半透明底色先叠加到画布，再按实际 sRGB 像素验算。
-async function buttonContrasts(submit: Locator) {
+async function formContrasts(submit: Locator) {
   return submit.evaluate((button) => {
     const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('Missing canvas color conversion');
@@ -631,18 +677,43 @@ async function buttonContrasts(submit: Locator) {
       }
       probe.remove();
     }
+    // 校验文案在卡片上，按实际祖先顺序叠加底色，不能直接拿页面背景代替。
+    const error = button.closest('form')?.querySelector('.field-error');
+    const label = error?.closest('.textfield')?.querySelector('.label');
+    if (!error || !label) throw new Error('Expected a visible validation message and its label');
+    for (const [variant, element, pseudo] of [
+      ['field-error', error, null],
+      ['invalid-label', label, null],
+      ['required-marker', label, '::after'],
+    ] as const) {
+      const layers: string[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        layers.unshift(getComputedStyle(node).backgroundColor);
+      }
+      let background = paint(base);
+      for (const layer of layers) background = paint(layer);
+      const text = paint(getComputedStyle(element, pseudo).color);
+      colors.push({ variant, state: 'invalid', background, text });
+    }
     return colors;
   });
 }
 
 for (const theme of themeRegistry) {
-  test(`${theme.label} keeps button text legible across palette changes`, async ({ page }) => {
+  test(`${theme.label} keeps button text and field errors legible across palette changes`, async ({
+    page,
+  }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await installPreferenceAndFirstFrameProbe(page, { value: theme.id });
     await mockAnonymousShell(page);
     await page.goto('/login');
     const submit = page.locator('form button[type="submit"]');
     await expect(submit).toHaveCSS('color', 'oklch(1 0 0)');
+    const username = page.getByLabel('用户名');
+    await username.fill('a');
+    await submit.click();
+    await expect(username).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('form .field-error').first()).toBeVisible();
     const custom = ['#000033', '#ffffff', '#00ff00'].map((name) => ({
       name,
       palette: { ...defaultPalette, ...fromHex(name, 0) },
@@ -660,7 +731,7 @@ for (const theme of themeRegistry) {
         const root = page.locator('html');
         if (vibrant) await expect(root).toHaveAttribute('data-vibrant-palette', 'true');
         else await expect(root).not.toHaveAttribute('data-vibrant-palette');
-        for (const { variant, state, background, text } of await buttonContrasts(submit)) {
+        for (const { variant, state, background, text } of await formContrasts(submit)) {
           expect(
             wcagContrast(background, text),
             [name, vibrant, variant, state, background, text].join(' '),

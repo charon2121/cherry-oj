@@ -1,5 +1,5 @@
 import { Button, Tooltip } from '@heroui/react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 export function CopyButton({
@@ -11,34 +11,42 @@ export function CopyButton({
   value: string;
   compact?: boolean;
 }) {
-  const [message, setMessage] = useState('');
+  const [result, setResult] = useState<'copied' | 'failed' | undefined>();
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const message =
+    result === 'copied' ? '已复制' : result === 'failed' ? '复制失败，请手动选择复制' : '';
   useEffect(() => {
-    if (!message) return;
-    const token = window.setTimeout(() => setMessage(''), 2200);
+    if (!result || (!compact && result === 'failed')) return;
+    const token = window.setTimeout(
+      () => {
+        setResult(undefined);
+        setTooltipOpen(false);
+      },
+      result === 'failed' ? 5000 : 2200,
+    );
     return () => window.clearTimeout(token);
-  }, [message]);
+  }, [compact, result]);
   async function copy() {
-    if (!navigator.clipboard) {
-      setMessage('复制不可用，请手动选择复制');
-      return;
-    }
     try {
       await navigator.clipboard.writeText(value);
-      setMessage('已复制');
+      setResult('copied');
     } catch {
-      setMessage('复制失败，请手动选择复制');
+      setResult('failed');
+      if (compact) setTooltipOpen(true);
     }
   }
   const glyph =
-    message === '已复制' ? (
+    result === 'copied' ? (
       <Check aria-hidden className="text-success-soft-foreground" />
+    ) : result === 'failed' ? (
+      <TriangleAlert aria-hidden className="text-danger-soft-foreground" />
     ) : (
       <Copy aria-hidden />
     );
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-1">
+    <span className="relative inline-flex min-w-0 flex-wrap items-center gap-1">
       {compact ? (
-        <Tooltip delay={500}>
+        <Tooltip delay={500} isOpen={tooltipOpen} onOpenChange={setTooltipOpen}>
           <Button
             aria-label={label}
             variant="ghost"
@@ -48,14 +56,23 @@ export function CopyButton({
           >
             {glyph}
           </Button>
-          <Tooltip.Content>{label}</Tooltip.Content>
+          <Tooltip.Content>{message || label}</Tooltip.Content>
         </Tooltip>
       ) : (
         <Button variant="ghost" aria-label={label} onPress={() => void copy()}>
           {glyph}复制
         </Button>
       )}
-      <span role="status" className={compact ? 'sr-only' : 'text-muted text-xs'}>
+      <span
+        role="status"
+        className={
+          compact
+            ? 'sr-only'
+            : result === 'failed'
+              ? 'text-danger-soft-foreground text-sm'
+              : 'text-muted text-xs'
+        }
+      >
         {message}
       </span>
     </span>
