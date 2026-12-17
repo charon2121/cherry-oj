@@ -83,6 +83,42 @@ class ProblemGatewayHttpTests {
     }
 
     @Test
+    void exactIdLookupForwardsOtherFiltersAndRejectsMismatchedResults() {
+        String id = "019c8e42-7f70-7000-8000-000000000101";
+        body.set(publicListJson()
+                .replace("\"opaque.next-token\"", "null")
+                .replace("\"hasMore\":true", "\"hasMore\":false"));
+        browser.get()
+                .uri("/api/problems?problemId=" + id + "&language=cpp&q={q}", "A+B")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.items[0].problemId")
+                .isEqualTo(id);
+        assertThat(upstreamRequest.get().url().getRawQuery()).contains("problemId=" + id, "language=cpp", "q=A%2BB");
+
+        browser.get()
+                .uri("/api/problems?problemId=019c8e42-7f70-7000-8000-000000000102")
+                .exchange()
+                .expectStatus()
+                .isEqualTo(502);
+    }
+
+    @Test
+    void invalidIdCannotFallBackToUnfilteredPublicList() {
+        String id = "019c8e42-7f70-7000-8000-000000000101";
+        for (String arg : new String[] {"", "=", "=1-2-3-4-5", "=" + id + "&problemId=" + id}) {
+            browser.get()
+                    .uri("/api/problems?problemId" + arg)
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest();
+        }
+        assertThat(upstreamRequest.get()).isNull();
+    }
+
+    @Test
     void onlyProblemNotFoundIsExposedAsPublic404() {
         status.set(404);
         body.set("{\"code\":\"TEST_DATA_NOT_FOUND\",\"message\":\"private path\"}");

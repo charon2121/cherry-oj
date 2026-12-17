@@ -226,7 +226,10 @@ function query(search: Record<string, string | number | string[] | undefined>) {
   return params.toString();
 }
 
-export async function listProblems(search: ProblemSearch, signal?: AbortSignal) {
+export async function listProblems(
+  search: ProblemSearch & { problemId?: string },
+  signal?: AbortSignal,
+) {
   const response = await requestJson(
     `/api/problems?${query(search)}`,
     z.object({ items: z.array(problemSummarySchema) }).loose(),

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 
 @RestController
@@ -42,10 +43,18 @@ public class ProblemsController {
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);
+        var ids = exchange.getRequest().getQueryParams().get("problemId");
+        String problemId = ids == null ? null : ids.getFirst();
+        if (ids != null
+                && (ids.size() != 1
+                        || problemId == null
+                        || !problemId.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
+            return Mono.error(new ServerWebInputException("Invalid problemId"));
+        }
         // Deliberately does not resolve a WebSession: public browsing must not depend on Redis/auth.
         return problemService
-                .listPublic(q, difficulty, tag, codeMode, language, sort, cursor, size, requestId)
-                .map(ProblemsController::validateList)
+                .listPublic(problemId, q, difficulty, tag, codeMode, language, sort, cursor, size, requestId)
+                .map(result -> validateList(result, problemId))
                 .onErrorMap(error -> ProblemApiErrors.map(error, true))
                 .map(result -> ResponseEntity.ok()
                         .body(ApiSuccess.of(
@@ -66,13 +75,15 @@ public class ProblemsController {
                 .map(detail -> ResponseEntity.ok().body(ApiSuccess.of(detail, requestId)));
     }
 
-    private static ProblemDtos.ProblemList validateList(ProblemDtos.ProblemList result) {
+    private static ProblemDtos.ProblemList validateList(ProblemDtos.ProblemList result, String problemId) {
         if (result == null
                 || result.items() == null
                 || result.items().size() > 100
+                || (problemId != null && (result.items().size() > 1 || result.hasMore()))
                 || result.items().stream()
                         .anyMatch(item -> item == null
                                 || item.problemId() == null
+                                || (problemId != null && !problemId.equalsIgnoreCase(item.problemId()))
                                 || item.slug() == null
                                 || item.title() == null
                                 || item.tags() == null

@@ -18,9 +18,11 @@
 
     <select id="findPublicProblems" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$ProblemRow">
         SELECT <include refid="publicProblemColumns"/>
-        FROM problem p FORCE INDEX (idx_problem_listing)
+        FROM problem p
+        <if test="problemId == null">FORCE INDEX (idx_problem_listing)</if>
         WHERE p.visibility = 'PUBLIC'
           AND p.status = 'ACTIVE'
+        <if test="problemId != null">AND p.id = UUID_TO_BIN(#{problemId})</if>
         <if test="q != null">
           AND (CONVERT(p.slug USING utf8mb4) COLLATE utf8mb4_bin LIKE CONCAT('%', #{q}, '%') ESCAPE '\\'
                OR p.title LIKE CONCAT('%', #{q}, '%') ESCAPE '\\')

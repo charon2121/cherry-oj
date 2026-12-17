@@ -44,8 +44,8 @@ class PublicProblemServiceTests {
                         row("102", "beta", "2026-08-30T01:00:02"),
                         row("103", "gamma", "2026-08-30T01:00:01")));
 
-        var page =
-                service.list(null, null, List.of("入门"), null, "cpp", PublicProblemService.Sort.UPDATED_DESC, null, 2);
+        var page = service.list(
+                null, null, null, List.of("入门"), null, "cpp", PublicProblemService.Sort.UPDATED_DESC, null, 2);
 
         assertThat(page.items()).extracting(item -> item.slug()).containsExactly("alpha", "beta");
         assertThat(page.hasMore()).isTrue();
@@ -57,6 +57,19 @@ class PublicProblemServiceTests {
         verify(mapper).findPublicProblems(search.capture());
         assertThat(search.getValue().limit()).isEqualTo(3);
         assertThatThrownBy(() -> service.list(
+                        page.items().getFirst().problemId(),
+                        null,
+                        null,
+                        List.of("入门"),
+                        null,
+                        "cpp",
+                        PublicProblemService.Sort.UPDATED_DESC,
+                        page.nextCursor(),
+                        2))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("游标");
+        assertThatThrownBy(() -> service.list(
+                        null,
                         null,
                         null,
                         List.of("不同标签"),

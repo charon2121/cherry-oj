@@ -87,6 +87,7 @@ class ProblemPersistenceIntegrationTests {
         assertThat(java.nio.file.Path.of(location).resolve("testdata.json")).isRegularFile();
 
         var page = problems.list(
+                null,
                 "A+B",
                 PublicProblemService.Difficulty.EASY,
                 List.of("入门"),
@@ -129,6 +130,28 @@ class ProblemPersistenceIntegrationTests {
     }
 
     @Test
+    void exactIdStillRequiresPublicActiveProblemAndAllOtherFilters() {
+        String id = ProblemFixtures.insertPublic(
+                jdbc, "history-link", "历史提交", "MEDIUM", "history", LocalDateTime.of(2026, 11, 19, 16, 0));
+        var sort = PublicProblemService.Sort.UPDATED_DESC;
+        var visible = problems.list(id, null, null, null, null, null, sort, null, 20);
+        assertThat(visible.items()).extracting(item -> item.slug()).containsExactly("history-link");
+        assertThat(visible.hasMore()).isFalse();
+        assertThat(problems.list(id, "other", null, null, null, null, sort, null, 20)
+                        .items())
+                .isEmpty();
+
+        jdbc.update("UPDATE problem SET visibility = 'PRIVATE' WHERE id = UUID_TO_BIN(?)", id);
+        assertThat(problems.list(id, null, null, null, null, null, sort, null, 20)
+                        .items())
+                .isEmpty();
+        jdbc.update("UPDATE problem SET status = 'ARCHIVED', visibility = 'PUBLIC' WHERE id = UUID_TO_BIN(?)", id);
+        assertThat(problems.list(id, null, null, null, null, null, sort, null, 20)
+                        .items())
+                .isEmpty();
+    }
+
+    @Test
     void keysetPaginationHandlesEqualTimestampsAndConcurrentNewerRows() {
         LocalDateTime sharedTime = LocalDateTime.of(2026, 8, 29, 1, 0);
         for (int index = 0; index < 25; index++) {
@@ -144,7 +167,7 @@ class ProblemPersistenceIntegrationTests {
         // 分页开始时已经公开的题目：25 道分页题加上 dev 种子题；分页途中新插入的那道更新的题不应出现。
         int publicBeforePaging = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM problem WHERE visibility = 'PUBLIC' AND status = 'ACTIVE'", Integer.class);
-        var first = problems.list(null, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
+        var first = problems.list(null, null, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
         assertThat(first.items()).hasSize(10);
         assertThat(first.hasMore()).isTrue();
 
@@ -160,7 +183,8 @@ class ProblemPersistenceIntegrationTests {
                 first.items().stream().map(item -> item.problemId()).toList());
         String cursor = first.nextCursor();
         while (cursor != null) {
-            var page = problems.list(null, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, cursor, 10);
+            var page = problems.list(
+                    null, null, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, cursor, 10);
             seen.addAll(page.items().stream().map(item -> item.problemId()).toList());
             cursor = page.nextCursor();
         }
@@ -168,6 +192,7 @@ class ProblemPersistenceIntegrationTests {
         assertThat(new HashSet<>(seen)).hasSize(publicBeforePaging);
 
         var filtered = problems.list(
+                null,
                 null,
                 PublicProblemService.Difficulty.MEDIUM,
                 List.of("pagination"),

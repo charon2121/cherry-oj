@@ -125,6 +125,7 @@ final class ProblemServiceClient {
     }
 
     Mono<ProblemDtos.ProblemList> listPublic(
+            String problemId,
             String q,
             String difficulty,
             List<String> tags,
@@ -138,7 +139,7 @@ final class ProblemServiceClient {
                 requests.request(
                         client.get().uri(builder -> {
                             builder.path("/internal/public/problems");
-                            query(builder, "q", q);
+                            query(builder, "problemId", problemId);
                             query(builder, "difficulty", difficulty);
                             if (tags != null) {
                                 tags.forEach(tag -> builder.queryParam("tag", tag));
@@ -147,7 +148,10 @@ final class ProblemServiceClient {
                             query(builder, "language", language);
                             query(builder, "sort", sort);
                             query(builder, "cursor", cursor);
-                            return builder.queryParam("size", size).build();
+                            builder.queryParam("size", size);
+                            return q == null
+                                    ? builder.build()
+                                    : builder.queryParam("q", "{q}").build(q);
                         }),
                         requestId),
                 ProblemDtos.ProblemList.class);

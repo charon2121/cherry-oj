@@ -471,8 +471,8 @@ class AdminProblemPersistenceIntegrationTests {
                 .as("Admin results for %s", query)
                 .containsExactly(expectedIds);
 
-        var publicPage =
-                publicProblems.list(query, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
+        var publicPage = publicProblems.list(
+                null, query, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
         assertThat(publicPage.items())
                 .extracting(problem -> problem.problemId())
                 .as("Public results for %s", query)

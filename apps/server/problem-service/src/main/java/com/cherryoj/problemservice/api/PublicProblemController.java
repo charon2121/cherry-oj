@@ -29,6 +29,8 @@ public class PublicProblemController {
 
     @GetMapping
     PublicProblemDtos.ProblemList list(
+            @RequestParam(required = false) @Pattern(regexp = "(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+                    String problemId,
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) Difficulty difficulty,
             @RequestParam(name = "tag", required = false) @Size(max = 10) List<@Size(min = 1, max = 32) String> tags,
@@ -37,7 +39,7 @@ public class PublicProblemController {
             @RequestParam(defaultValue = "UPDATED_DESC") Sort sort,
             @RequestParam(required = false) @Size(min = 1, max = 2048) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return problems.list(q, difficulty, tags, codeMode, language, sort, cursor, size);
+        return problems.list(problemId, q, difficulty, tags, codeMode, language, sort, cursor, size);
     }
 
     @GetMapping("/{slug}")

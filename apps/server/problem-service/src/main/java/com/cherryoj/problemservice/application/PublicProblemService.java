@@ -49,6 +49,7 @@ public class PublicProblemService {
 
     @Transactional(readOnly = true)
     public ProblemList list(
+            String problemId,
             String q,
             Difficulty difficulty,
             List<String> requestedTags,
@@ -61,9 +62,11 @@ public class PublicProblemService {
         String normalizedQuery = normalizeQuery(q);
         List<String> tags = normalizeTags(requestedTags);
         String normalizedLanguage = language == null ? null : language.toLowerCase(Locale.ROOT);
-        String fingerprint = fingerprint(normalizedQuery, difficulty, tags, codeMode, normalizedLanguage, sort);
+        String fingerprint =
+                fingerprint(problemId, normalizedQuery, difficulty, tags, codeMode, normalizedLanguage, sort);
         ProblemCursorCodec.CursorPosition position = cursors.decode(cursor, sort.name(), fingerprint);
         PublicProblemSearch search = new PublicProblemSearch(
+                problemId,
                 escapeLike(normalizedQuery),
                 name(difficulty),
                 tags,
@@ -198,7 +201,13 @@ public class PublicProblemService {
     }
 
     private static String fingerprint(
-            String q, Difficulty difficulty, List<String> tags, CodeMode codeMode, String language, Sort sort) {
+            String problemId,
+            String q,
+            Difficulty difficulty,
+            List<String> tags,
+            CodeMode codeMode,
+            String language,
+            Sort sort) {
         try {
             String source = String.join(
                     "\u001f",
@@ -208,6 +217,8 @@ public class PublicProblemService {
                     name(codeMode),
                     value(language),
                     sort.name());
+            // 没有 ID 条件时沿用已有游标的指纹。
+            if (problemId != null) source += "\u001f" + problemId.toLowerCase(Locale.ROOT);
             return HexFormat.of()
                     .formatHex(MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception error) {
