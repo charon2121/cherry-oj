@@ -66,7 +66,7 @@ function workspace(showingResult: boolean) {
   );
 }
 
-function dragSeparator(separator: HTMLElement) {
+function dragSeparator(separator: HTMLElement, cancel = false) {
   // jsdom 没有布局或指针捕获，模拟从容器顶部向下拖到 70% 后松手。
   const container = separator.parentElement;
   if (!container) throw new Error('找不到分栏容器');
@@ -78,9 +78,22 @@ function dragSeparator(separator: HTMLElement) {
   separator.hasPointerCapture = (id) => captured === id;
   fireEvent.pointerDown(separator, { pointerId: 1, button: 0, isPrimary: true });
   fireEvent.pointerMove(separator, { pointerId: 1, clientY: 450 });
+  if (cancel) fireEvent.pointerCancel(separator, { pointerId: 1 });
   captured = undefined;
   fireEvent.lostPointerCapture(separator, { pointerId: 1 });
 }
+
+test('clicking the separator or cancelling a drag keeps automatic sizing', () => {
+  const { rerender } = render(workspace(false));
+  const separator = screen.getByRole('separator');
+  fireEvent.lostPointerCapture(separator, { pointerId: 1 });
+  expect(localStorage.getItem('split-rows')).toBeNull();
+  dragSeparator(separator, true);
+  expect(separator).toHaveAttribute('aria-valuenow', '62');
+  expect(localStorage.getItem('split-rows')).toBeNull();
+  rerender(workspace(true));
+  expect(separator).toHaveAttribute('aria-valuenow', '51');
+});
 
 test.each([
   { method: 'keyboard', expected: '53' },

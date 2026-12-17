@@ -1,5 +1,5 @@
 import { cn } from '@heroui/react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type Ref, useRef, useState } from 'react';
 
 type Tracks = {
   orientation: 'horizontal' | 'vertical';
@@ -13,21 +13,7 @@ type Tracks = {
   layout?: 'split' | 'stack' | 'dock' | 'first' | 'second';
   className?: string;
 };
-// 用同一对容器承载双栏、单栏和收起态，切换视图不重建编辑器或中断请求。
-export function EditorSplit({
-  orientation,
-  label,
-  first,
-  second,
-  defaultRatio = 0.5,
-  min = 0.25,
-  max = 0.75,
-  storageKey,
-  layout = 'split',
-  className,
-}: Tracks) {
-  const row = orientation === 'horizontal';
-  const both = layout === 'split';
+export function useSplitPreference(storageKey: string | undefined, min: number, max: number) {
   const [preference, resize] = useState<number | undefined>(() => {
     try {
       const stored = storageKey && localStorage.getItem(storageKey);
@@ -38,27 +24,64 @@ export function EditorSplit({
     }
     return undefined;
   });
-  const ratio = preference ?? defaultRatio;
-  function reset() {
-    resize(undefined);
-    if (storageKey) {
-      try {
-        localStorage.removeItem(storageKey);
-      } catch {
-        /* 偏好不可用时，仍恢复本次会话的自适应布局。 */
-      }
+  function save(value: number | undefined) {
+    resize(value);
+    if (!storageKey) return;
+    try {
+      if (value === undefined) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, String(value));
+    } catch {
+      /* 偏好不可用时仍保留本次调整。 */
     }
   }
-  function set(value: number, persist = true) {
-    const next = Math.max(min, Math.min(value, max));
-    resize(next);
-    if (persist && storageKey)
-      try {
-        localStorage.setItem(storageKey, String(next));
-      } catch {
-        /* 本次会话继续使用当前比例。 */
-      }
-  }
+  return [preference, save] as const;
+}
+
+export function EditorSplit({
+  min = 0.25,
+  max = 0.75,
+  storageKey,
+  defaultRatio = 0.5,
+  ...props
+}: Tracks) {
+  const [preference, save] = useSplitPreference(storageKey, min, max);
+  return (
+    <SplitLayout
+      {...props}
+      min={min}
+      max={max}
+      ratio={preference ?? defaultRatio}
+      onResize={save}
+    />
+  );
+}
+
+// 保持两侧挂载。只有用户完成调整才通知外层，拖动预览和临时展开不覆盖保存的布局。
+export function SplitLayout({
+  ref,
+  orientation,
+  label,
+  first,
+  second,
+  ratio: applied,
+  min,
+  max,
+  onResize,
+  layout = 'split',
+  className,
+}: Omit<Tracks, 'storageKey' | 'defaultRatio' | 'min' | 'max'> & {
+  ref?: Ref<HTMLDivElement>;
+  min: number;
+  max: number;
+  ratio: number;
+  onResize: (value: number | undefined) => void;
+}) {
+  const row = orientation === 'horizontal';
+  const both = layout === 'split';
+  const [drag, setDrag] = useState<number>();
+  const pending = useRef<number | undefined>(undefined);
+  const ratio = drag ?? applied;
+  const clamp = (value: number) => Math.max(min, Math.min(value, max));
   const keys: Record<string, number> = {
     Home: min,
     End: max,
@@ -67,7 +90,7 @@ export function EditorSplit({
   };
   const cell = 'min-w-0 min-h-0 flex flex-col';
   return (
-    <div className={cn('flex min-h-0 min-w-0', (!both || !row) && 'flex-col', className)}>
+    <div ref={ref} className={cn('flex min-h-0 min-w-0', (!both || !row) && 'flex-col', className)}>
       <div
         hidden={layout === 'second'}
         className={cn(cell, layout === 'first' || layout === 'dock' ? 'flex-1' : 'shrink-0')}
@@ -96,10 +119,10 @@ export function EditorSplit({
           const value = keys[e.key];
           if (typeof value === 'number') {
             e.preventDefault();
-            set(value);
+            onResize(clamp(value));
           }
         }}
-        onDoubleClick={reset}
+        onDoubleClick={() => onResize(undefined)}
         onPointerDown={(e) => {
           if (e.isPrimary && e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
         }}
@@ -107,9 +130,22 @@ export function EditorSplit({
           if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
           const box = e.currentTarget.parentElement?.getBoundingClientRect();
           if (!box || !box.width || !box.height) return;
-          set(row ? (e.clientX - box.x) / box.width : (e.clientY - box.y) / box.height, false);
+          const next = clamp(
+            row ? (e.clientX - box.x) / box.width : (e.clientY - box.y) / box.height,
+          );
+          pending.current = next;
+          setDrag(next);
         }}
-        onLostPointerCapture={() => set(ratio)}
+        onPointerCancel={() => {
+          pending.current = undefined;
+          setDrag(undefined);
+        }}
+        onLostPointerCapture={() => {
+          const value = pending.current;
+          pending.current = undefined;
+          setDrag(undefined);
+          if (value !== undefined && value !== applied && both) onResize(value);
+        }}
       />
       <div
         hidden={layout === 'first'}
