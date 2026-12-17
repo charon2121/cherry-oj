@@ -43,6 +43,7 @@ type AccountMenuProps = Readonly<{
 type AccountMenuViewProps = Readonly<{
   adminHref: string;
   historyHref: string;
+  compact?: boolean;
   className?: string;
   defaultOpen?: boolean;
   logoutError: string | null;
@@ -60,6 +61,7 @@ type AccountMenuViewProps = Readonly<{
 function AccountMenuView({
   adminHref,
   historyHref,
+  compact = false,
   className,
   defaultOpen = false,
   logoutError,
@@ -93,10 +95,12 @@ function AccountMenuView({
         <Button
           variant="ghost"
           className={cn(
-            'group max-w-full gap-2 pr-2 pl-1 max-sm:pr-1',
+            'group max-w-full',
+            !compact && 'gap-2 pr-2 pl-1 max-sm:pr-1',
             showSiteEntry && 'md:gap-1 md:pr-1',
           )}
           aria-label={triggerLabel}
+          isIconOnly={compact}
         >
           <Avatar
             size="sm"
@@ -118,7 +122,8 @@ function AccountMenuView({
           </Avatar>
           <span
             className={cn(
-              'hidden max-w-28 min-w-0 truncate sm:inline',
+              'hidden max-w-28 min-w-0 truncate',
+              !compact && 'sm:inline',
               showSiteEntry && 'md:max-lg:hidden',
               hasLogoutError && 'text-danger-soft-foreground',
             )}
@@ -135,7 +140,8 @@ function AccountMenuView({
           <ChevronDown
             aria-hidden
             className={cn(
-              'text-muted hidden transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none sm:block',
+              'text-muted hidden transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none',
+              !compact && 'sm:block',
               showSiteEntry && 'md:hidden',
             )}
           />
@@ -290,6 +296,7 @@ function AccountMenu({
 
   return (
     <AccountMenuView
+      compact={compact}
       {...(className === undefined ? {} : { className })}
       adminHref={router.buildLocation({ to: '/admin' }).href}
       historyHref={router.buildLocation({ to: '/submissions' }).href}

@@ -4,7 +4,6 @@ import { Link, useLocation, useNavigate, useRouter, useSearch } from '@tanstack/
 import {
   ArrowLeft,
   BookOpen,
-  ChevronRight,
   Code2,
   Columns2,
   FileCode2,
@@ -25,13 +24,11 @@ import { createPortal } from 'react-dom';
 
 import { EditorSplit } from '@/components/editors/editor-split';
 import { RequestState } from '@/components/request-state';
-import { SelectField } from '@/components/select-field';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import {
   CustomRunWorkbench,
   type RunWorkbenchHandle,
 } from '@/features/custom-runs/custom-run-workbench';
-import { sourceFileName } from '@/features/languages/language';
 import { SubmissionHistoryPanel } from '@/features/submissions/submission-history-panel';
 import { SubmissionPanel } from '@/features/submissions/submission-panel';
 import { loadRecovery, recoveryKey } from '@/features/submissions/submission-recovery';
@@ -44,6 +41,7 @@ import {
   defaultProblemCatalogSearch,
   problemCatalogRowAnchor,
 } from '../lib/problem-catalog-search';
+import { AnswerLanguagePicker } from './answer-language-picker';
 import { ProblemCatalogSwitcher } from './problem-catalog-switcher';
 import { ProblemHeaderTarget } from './problem-header-context';
 import {
@@ -182,7 +180,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const breadcrumb = (
     <nav
       aria-label="面包屑"
-      className="flex min-h-7 min-w-0 flex-1 items-center gap-0.5 text-sm sm:gap-1.5"
+      className="flex min-h-7 min-w-0 flex-1 items-center gap-1 text-sm lg:max-w-[calc(50vw-14rem)]"
     >
       <Link
         to="/problems"
@@ -190,10 +188,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         hash={problemCatalogRowAnchor(data.slug)}
         className={buttonVariants({ variant: 'ghost', size: 'sm', className: 'shrink-0' })}
       >
-        <ArrowLeft className="hidden min-[380px]:block" aria-hidden="true" />
+        <ArrowLeft className="hidden sm:block" aria-hidden="true" />
         题库
       </Link>
-      <ChevronRight className="text-muted size-3.5 shrink-0" aria-hidden="true" />
+      <span className="bg-separator h-4 w-px shrink-0" aria-hidden />
       <ProblemCatalogSwitcher
         catalog={historySearch.catalog ?? defaultProblemCatalogSearch}
         slug={data.slug}
@@ -237,7 +235,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     >
       <Tabs.ListContainer
         className={cn(
-          'border-separator shrink-0 border-b px-3 pt-1.5 sm:px-4',
+          'border-separator shrink-0 border-b px-3 pt-3 sm:px-4',
           (guest ? !hasStarter && !viewingHistory : !wide) && 'hidden',
         )}
       >
@@ -291,7 +289,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         >
           <div className="text-muted flex shrink-0 items-center gap-2 border-b px-4 py-2 text-sm">
             <FileCode2 aria-hidden="true" className="size-4" />
-            {sourceFileName(language.id, data.codeMode)} · 只读
+            {language.displayName} · 只读
           </div>
           <SourceEditor
             key={language.id}
@@ -359,15 +357,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
               <div className="flex min-w-0 shrink-0 items-center gap-2 border-t px-3 py-2 sm:px-6 sm:py-3">
                 {language ? (
                   <>
-                    <SelectField
-                      label="作答语言"
-                      labelPlacement="hidden"
-                      items={(readyLanguages ?? []).map((item) => ({
-                        value: item.id,
-                        label: item.displayName,
-                      }))}
+                    <AnswerLanguagePicker
+                      languages={readyLanguages ?? []}
                       value={language.id}
-                      onValueChange={selectLanguage}
+                      onChange={selectLanguage}
                     />
                     <Link
                       to="/login"
@@ -412,6 +405,25 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       unavailable={unavailable}
       wide={wide}
       historyVisible={wide && !focusEditing && viewingHistory}
+      editorViewControl={
+        wide && (
+          <Tooltip delay={400}>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              aria-label={focusEditing ? '显示题面' : '专注编辑'}
+              onPress={() => {
+                if (!focusEditing) setPane('code');
+                setFocusEditing((focused) => !focused);
+              }}
+            >
+              {focusEditing ? <Columns2 aria-hidden /> : <Maximize2 aria-hidden />}
+            </Button>
+            <Tooltip.Content>{focusEditing ? '显示题面' : '专注编辑'}</Tooltip.Content>
+          </Tooltip>
+        )
+      }
       language={language}
       languages={languages}
       onRequestLanguage={requestLanguage}
@@ -455,28 +467,9 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         ? 'code'
         : pane;
   const header = (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center">
       {breadcrumb}
-      {wide && (
-        <>
-          <div ref={setActionsTarget} className="flex shrink-0 items-center gap-2" />
-          <Tooltip delay={400}>
-            <Button
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              aria-label={focusEditing ? '显示题面' : '专注编辑'}
-              onPress={() => {
-                if (!focusEditing) setPane('code');
-                setFocusEditing((focused) => !focused);
-              }}
-            >
-              {focusEditing ? <Columns2 aria-hidden /> : <Maximize2 aria-hidden />}
-            </Button>
-            <Tooltip.Content>{focusEditing ? '显示题面' : '专注编辑'}</Tooltip.Content>
-          </Tooltip>
-        </>
-      )}
+      {wide && <div ref={setActionsTarget} className="absolute left-1/2 -translate-x-1/2" />}
     </div>
   );
 
@@ -601,6 +594,7 @@ function ProblemCode({
   unavailable,
   wide,
   historyVisible,
+  editorViewControl,
   language,
   languages,
   onRequestLanguage,
@@ -619,6 +613,7 @@ function ProblemCode({
   unavailable: boolean;
   wide: boolean;
   historyVisible: boolean;
+  editorViewControl: ReactNode;
   language: PublicProblemLanguage | undefined;
   languages: UseQueryResult<PublicProblemLanguage[]>;
   onRequestLanguage: (languageId: string) => void;
@@ -656,24 +651,12 @@ function ProblemCode({
                   ? '可用语言暂时无法确认，请重试。'
                   : '此题目暂时没有就绪的作答语言。'
               : null;
-  const fileName = language ? sourceFileName(language.id, data.codeMode) : undefined;
   const header = language ? (
-    <>
-      <SelectField
-        label="作答语言"
-        labelPlacement="hidden"
-        items={(languages.data ?? []).map((item) => ({ value: item.id, label: item.displayName }))}
-        value={language.id}
-        onValueChange={onRequestLanguage}
-      />
-      <span
-        className="text-foreground/75 hidden min-w-0 items-center gap-1.5 lg:flex"
-        title={fileName}
-      >
-        <FileCode2 className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate font-mono">{fileName}</span>
-      </span>
-    </>
+    <AnswerLanguagePicker
+      languages={languages.data ?? []}
+      value={language.id}
+      onChange={onRequestLanguage}
+    />
   ) : null;
   const noticeBar = notice ? (
     <div
@@ -737,6 +720,7 @@ function ProblemCode({
       onSelectLanguage={onSelectLanguage}
       onShowCode={onShowCode}
       toolbarStart={header}
+      toolbarEnd={editorViewControl}
       renderSubmission={(source) => (
         <CustomRunWorkbench
           ref={testsRef}

@@ -79,7 +79,6 @@ function SourceActions({
   return (
     <HistoryCode
       code={code}
-      codeMode={editor.problem.codeMode}
       hint={hint}
       isDisabled={!active}
       switchTo={switchTo}

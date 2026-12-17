@@ -1083,6 +1083,68 @@ test('language switching restores separate drafts and sends the selected languag
   await page.screenshot({ path: '/tmp/cherry-multilang-student-320.png' });
 });
 
+test('a full language list supports keyboard search and keeps long names inside the editor toolbar', async ({
+  page,
+}) => {
+  const state = await backend(page, 'USER');
+  const python = { ...pypy, displayName: 'Python 3' + '（长期支持版）'.repeat(8) };
+  // 单题最多配置 32 门语言，最后一项使用 64 字符的显示名。
+  const languages = [
+    cpp,
+    ...Array.from({ length: 30 }, (_, index) => ({
+      ...c,
+      id: 'lang-' + index,
+      displayName: '语言 ' + index,
+    })),
+    python,
+  ];
+  state.problem = { ...state.problem, visibility: 'PUBLIC', allowedLanguages: languages };
+  state.ready = languages.map(({ id }) => id);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/problems/multi-sum');
+  await replaceCode(page, cpp.displayName, 'int keepDraft = 17;');
+  const picker = page.getByRole('button', { name: /作答语言$/ });
+  const search = page.getByRole('searchbox', { name: '搜索语言' });
+  const toolbarWidth = () => picker.evaluate((button) => button.getBoundingClientRect().width);
+  const width = await toolbarWidth();
+  expect(width).toBeGreaterThanOrEqual(144);
+  await expect(page.getByText('Main.cpp', { exact: true })).toHaveCount(0);
+  await downloadCode(page, 'Main.cpp');
+
+  await picker.press('Enter');
+  await expect(search).toBeFocused();
+  await expect(page.getByRole('option')).toHaveCount(32);
+  await search.pressSequentially('PyPy');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await expect(page.getByRole('option')).toHaveAccessibleName(python.displayName);
+  await search.press('Enter');
+  await expect(picker).toContainText(python.displayName);
+  await expect.poll(toolbarWidth).toBe(width);
+  await expect(page.getByText('Main.py', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.monaco-editor .view-lines')).toContainText('print');
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expect(picker).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: '代码操作' })).toBeInViewport({ ratio: 1 });
+  await picker.click();
+  await expect(search).toBeFocused();
+  const selected = page.getByRole('option', { selected: true });
+  await expect(selected).toHaveAccessibleName(python.displayName);
+  await expect(selected).toBeInViewport({ ratio: 0.9 });
+  await search.fill('不存在');
+  await expect(page.getByText('没有匹配的语言')).toBeVisible();
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await search.press('Escape');
+  await expect(picker).toBeFocused();
+  await expect(picker).toContainText(python.displayName);
+  await choose(page, '作答语言', cpp.displayName);
+  await expect(page.locator('.monaco-editor .view-lines')).toContainText('int keepDraft = 17;');
+  expect(state.runs).toHaveLength(0);
+  expect(state.submissions).toHaveLength(0);
+});
+
 test('no ready language remains readable and a readiness outage is distinguishable and retryable', async ({
   page,
 }) => {

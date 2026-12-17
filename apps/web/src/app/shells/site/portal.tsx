@@ -60,7 +60,7 @@ export function Portal({ children }: { children?: ReactNode }) {
         <div
           className={cn(
             'mx-auto flex items-center gap-1.5 px-3 sm:gap-5 sm:px-6',
-            study ? 'h-12 gap-1 px-2 sm:h-14 sm:gap-3 sm:px-4' : 'h-14 max-w-7xl',
+            study ? 'h-12 gap-1 px-2 sm:gap-2 sm:px-4' : 'h-14 max-w-7xl',
           )}
         >
           <PhoneMenu name="主导航" className="sm:hidden">
@@ -71,10 +71,10 @@ export function Portal({ children }: { children?: ReactNode }) {
               </>
             )}
           </PhoneMenu>
-          <AppBrand className={cn(study && 'max-sm:hidden')} />
+          <AppBrand iconOnly={study} className={cn(study && 'max-sm:hidden')} />
           {study ? <div ref={setProblemHeader} className="min-w-0 flex-1" /> : <Destinations />}
 
-          <div className="ml-auto flex min-w-0 items-center gap-0.5 sm:gap-2">
+          <div className={cn('ml-auto flex shrink-0 items-center gap-0.5', !study && 'sm:gap-2')}>
             <ThemePalette className="max-sm:hidden" />
             <ThemeSwitcher />
             <AccountMenu className="ml-0" compact={study} showAdminEntry />

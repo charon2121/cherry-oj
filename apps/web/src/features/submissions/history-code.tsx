@@ -4,12 +4,11 @@ import { useId } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
 import { TextEditor } from '@/components/editors/text-editor';
-import { editorSyntax, sourceFileName } from '@/features/languages/language';
+import { editorSyntax } from '@/features/languages/language';
 import type { PublicProblemLanguage, SubmissionSourceData } from '@/generated/api';
 
 type HistoryCodeProps = {
   code: SubmissionSourceData;
-  codeMode?: 'ACM' | 'CORE' | undefined;
   hint?: string | undefined;
   onCompare?: (() => void) | undefined;
   onLoad?: (() => void) | undefined;
@@ -19,7 +18,6 @@ type HistoryCodeProps = {
 
 export function HistoryCode({
   code,
-  codeMode,
   hint,
   onCompare,
   onLoad,
@@ -49,11 +47,6 @@ export function HistoryCode({
           <Chip size="sm" variant="tertiary">
             只读
           </Chip>
-          {codeMode ? (
-            <span className="text-muted hidden font-mono text-xs @xl/history-code:block">
-              {sourceFileName(code.languageId, codeMode)}
-            </span>
-          ) : null}
         </div>
         <div className="ml-auto flex min-w-0 items-center gap-1">
           <CopyButton compact value={code.source} label="复制历史代码" />

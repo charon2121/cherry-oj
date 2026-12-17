@@ -68,7 +68,7 @@ export function SourceEditor({
   );
 }
 
-/** 文件、草稿状态与编辑器操作分组，关键操作在窄屏仍保持可达。 */
+/** 作答语言、草稿状态与编辑器操作分组，关键操作在窄屏仍保持可达。 */
 export function PaneHeader({
   start,
   status,
@@ -79,7 +79,7 @@ export function PaneHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="border-separator @container/editor-bar flex min-h-12 shrink-0 items-center gap-2 border-b px-3 sm:gap-3 sm:px-4">
+    <div className="border-separator @container/editor-bar flex min-h-11 shrink-0 items-center gap-2 border-b px-2 @md:px-3">
       <div className="text-foreground/75 flex min-w-0 flex-1 items-center gap-2 text-xs">
         {start}
       </div>
@@ -145,6 +145,7 @@ type DraftEditorProps = {
   layout?: (editor: ReactNode, submission: ReactNode) => ReactNode;
   /** 放在工具行左侧的内容（语言与编码模式），与右侧的代码操作同一行。 */
   toolbarStart?: ReactNode;
+  toolbarEnd?: ReactNode;
 };
 
 export function DraftEditor({
@@ -155,6 +156,7 @@ export function DraftEditor({
   onSelectLanguage,
   onShowCode,
   toolbarStart,
+  toolbarEnd,
   languageName,
   codeMode,
   layout = (editor, submission) => (
@@ -250,7 +252,6 @@ export function DraftEditor({
     URL.revokeObjectURL(url);
   };
   const draftNeedsAttention = draft.status === 'error' || draft.status === 'conflict';
-  const emptyStarter = draft.status === 'clean' && !draft.value.trim();
   return (
     <>
       {layout(
@@ -258,10 +259,10 @@ export function DraftEditor({
           <PaneHeader
             start={toolbarStart}
             status={
-              !draftNeedsAttention && !emptyStarter ? (
+              !draftNeedsAttention && draft.status !== 'clean' ? (
                 <span
                   role="status"
-                  className="text-muted min-w-0 shrink truncate text-xs @max-2xs/editor-bar:sr-only"
+                  className="text-muted min-w-0 shrink truncate text-xs @max-[24rem]/editor-bar:sr-only"
                 >
                   {draft.message}
                 </span>
@@ -291,6 +292,7 @@ export function DraftEditor({
                 </Dropdown.Menu>
               </Dropdown.Popover>
             </Dropdown>
+            {toolbarEnd}
           </PaneHeader>
           {draftNeedsAttention ? (
             <div className="border-border bg-surface-secondary flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3.5 py-1.5">
