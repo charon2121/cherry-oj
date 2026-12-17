@@ -215,6 +215,12 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 核对会话账号，submission-service 只按调用令牌中的用户汇总本人正式提交。Gateway 按请求顺序在
 `data.items` 中逐题返回 `problemId` 和 `status`，并设置 `Cache-Control: no-store`。
 
+`GET /api/submissions` 沿用相同的账号校验和缓存策略。浏览器传 `problemId` 查单题，或传 `scope=ALL`
+查本人全部正式提交。submission-service 在提交时的题名中按字面查找 `q`，与语言 `languageId`、
+判定 `verdict` 和 UTC 时间区间 `[createdFrom, createdBefore)` 取交集，再按提交时间和提交 ID 降序分页。
+列表不含源码，查看源码仍由提交服务核对记录归属。返回做题时，浏览器通过 `GET /api/problems?problemId=…`
+查找题目当前的公开入口。未公开、已归档或不存在的题目均返回空列表，历史记录不依赖题目当前的可见性。
+
 浏览器请求 body 直接使用 endpoint DTO，不增加通用 wrapper。普通 JSON 成功响应统一为
 `{ data, meta: { requestId, pagination? } }`；失败使用 RFC 9457 `application/problem+json`，在标准
 字段之外携带稳定 `code`、`meta.requestId` 和可选 `violations`。Gateway 返回的 `X-Request-Id`
