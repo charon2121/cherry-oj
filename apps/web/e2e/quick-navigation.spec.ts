@@ -1,4 +1,4 @@
-import { expect, type Route, test } from '@playwright/test';
+import { expect, type Locator, type Route, test } from '@playwright/test';
 
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 const id = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
@@ -27,87 +27,78 @@ function success(route: Route, data: object, meta: object = {}) {
   });
 }
 
-test('public quick navigation restores focus, discards stale queries, and returns to the matching catalog row', async ({
+async function expectSiteShortcutsFree(target: Locator) {
+  const page = target.page();
+  await expect(target).toBeVisible();
+  await target.focus();
+  await expect(page.getByRole('button', { name: '快速跳转', exact: true })).toHaveCount(0);
+  // 可取消的事件能够直接验证默认快捷键未被应用拦截，且不会触发浏览器自身的搜索框。
+  const handledByBrowser = await target.evaluate((element) =>
+    [{ ctrlKey: true }, { metaKey: true }].map((modifier) =>
+      element.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'k',
+          code: 'KeyK',
+          bubbles: true,
+          cancelable: true,
+          ...modifier,
+        }),
+      ),
+    ),
+  );
+  expect(handledByBrowser).toEqual([true, true]);
+  await expect(page.getByRole('dialog', { name: '快速跳转' })).toHaveCount(0);
+  await expect(target).toBeFocused();
+}
+
+test('public navigation leaves both shortcuts alone from home to a problem and back', async ({
   page,
 }) => {
-  let adminReads = 0;
-  const paletteChunks: string[] = [];
+  const unexpectedRequests: string[] = [];
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname.startsWith('/api/admin/')) adminReads += 1;
-    if (/\/quick-navigation-content-[^/]+\.js$/.test(request.url())) {
-      paletteChunks.push(request.url());
+    const { pathname } = new URL(request.url());
+    if (
+      pathname.startsWith('/api/admin/') ||
+      /\/quick-navigation-content-[^/]+\.js$/.test(pathname)
+    ) {
+      unexpectedRequests.push(pathname);
     }
   });
   await page.route('**/api/auth/session', (route) => success(route, { authenticated: false }));
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.route('**/api/problems/range-sum', (route) => success(route, publicProblem));
   await page.route('**/api/problems/range-sum/languages', (route) =>
     success(route, { items: publicProblem.allowedLanguages }),
   );
-  let release = () => {};
-  const delayed = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route('**/api/problems?**', async (route) => {
-    const query = new URL(route.request().url()).searchParams.get('q');
-    if (query === 'range-sum') await delayed;
-    return success(
+  await page.route('**/api/problems?**', (route) =>
+    success(
       route,
       { items: [publicProblem] },
       { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
-    );
-  });
+    ),
+  );
 
   await page.goto('/');
   const from = page
     .getByRole('navigation', { name: '主导航' })
     .getByRole('link', { name: '题库', exact: true });
-  await from.focus();
-  expect(paletteChunks).toHaveLength(0);
-  await page.keyboard.press('ControlOrMeta+k');
-  const dialog = page.getByRole('dialog', { name: '快速跳转' });
-  const search = dialog.getByRole('combobox', { name: '搜索题目或页面' });
-  await expect(search).toBeFocused();
-  expect(paletteChunks).toHaveLength(1);
-  await expect(dialog.getByText('管理后台')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(from).toBeFocused();
-
-  await page.getByRole('button', { name: '快速跳转', exact: true }).click();
-  await expect(search).toBeFocused();
-  const searchTop = await search.evaluate((element) => element.getBoundingClientRect().top);
-  await search.fill('区间');
-  const result = dialog.getByRole('option', { name: /区间求和/ });
-  await expect(result).toBeVisible();
-  expect(await search.evaluate((element) => element.getBoundingClientRect().top)).toBe(searchTop);
-  const newSearch = page.waitForRequest(
-    (request) => new URL(request.url()).searchParams.get('q') === 'range-sum',
-  );
+  await expectSiteShortcutsFree(from);
+  await from.click();
+  const search = page.getByRole('searchbox', { name: '关键词' });
   await search.fill('range-sum');
-  await newSearch;
-  await expect(result).toHaveCount(0);
   await search.press('Enter');
-  await expect(dialog).toBeVisible();
-  release();
-  await expect(result).toBeVisible();
-  await search.press('ArrowDown');
-  await expect(search).toHaveAttribute(
-    'aria-activedescendant',
-    (await result.getAttribute('id')) ?? '',
-  );
-  await search.press('Enter');
+  const result = page.getByRole('link', { name: '区间求和', exact: true });
+  await expect(result).toHaveAttribute('href', /catalog=.*range-sum/);
+  await expectSiteShortcutsFree(result);
+  await result.click();
 
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === '/problems/range-sum' &&
-      Boolean(url.searchParams.get('catalog')?.includes('range-sum')),
-  );
-  await expect(dialog).toBeHidden();
-  const breadcrumb = page.getByRole('navigation', { name: '面包屑' });
-  await breadcrumb.getByRole('link', { name: '题库', exact: true }).click();
-  await expect(page.getByRole('link', { name: '区间求和', exact: true })).toBeFocused();
-  expect(adminReads).toBe(0);
+  const catalog = page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题库', exact: true });
+  await expectSiteShortcutsFree(catalog);
+  await catalog.click();
+  await expect(search).toHaveValue('range-sum');
+  await expect(result).toBeFocused();
+  expect(unexpectedRequests).toEqual([]);
 });
 
 test('admin quick navigation opens private work and tools by keyboard without stacking on another dialog', async ({
@@ -127,6 +118,13 @@ test('admin quick navigation opens private work and tools by keyboard without st
     rowVersion: 1,
   };
   await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const paletteChunks: string[] = [];
+  page.on('request', (request) => {
+    if (/\/quick-navigation-content-[^/]+\.js$/.test(request.url())) {
+      paletteChunks.push(request.url());
+    }
+  });
   await page.route('**/api/auth/session', (route) =>
     success(route, {
       authenticated: true,
@@ -143,13 +141,25 @@ test('admin quick navigation opens private work and tools by keyboard without st
     }),
   );
   await page.route('**/api/admin/judging/judge-nodes', (route) => success(route, { items: [] }));
-  await page.route('**/api/admin/problems?**', (route) =>
+  await page.route('**/api/problems?**', (route) =>
     success(
+      route,
+      { items: [] },
+      { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
+    ),
+  );
+  let release = () => {};
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/admin/problems?**', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('q') === '私有区间') await delayed;
+    return success(
       route,
       { items: [problem] },
       { pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 } },
-    ),
-  );
+    );
+  });
   await page.route(`**/api/admin/problems/${id}`, (route) => success(route, problem));
   await page.route(`**/api/admin/problems/${id}/limits`, (route) =>
     success(route, { languages: [] }),
@@ -164,12 +174,44 @@ test('admin quick navigation opens private work and tools by keyboard without st
 
   await page.goto('/admin');
   const trigger = page.getByRole('button', { name: '快速跳转', exact: true });
-  await trigger.click();
   const dialog = page.getByRole('dialog', { name: '快速跳转' });
   const search = dialog.getByRole('combobox', { name: '搜索题目或页面' });
+  await trigger.focus();
+  expect(paletteChunks).toHaveLength(0);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(search).toBeFocused();
+  expect(paletteChunks).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await dialog.getByRole('option', { name: '用户端题库' }).click();
+  await expect(page).toHaveURL((url) => url.pathname === '/problems');
+  await expectSiteShortcutsFree(page.getByRole('button', { name: '简单', exact: true }));
+  await page.goBack();
+  await trigger.click();
+  await expect(search).toBeFocused();
+  const searchTop = await search.evaluate((element) => element.getBoundingClientRect().top);
+  await search.fill('私有');
+  const result = dialog.getByRole('option', { name: /私有区间题.*私有/ });
+  await expect(result).toBeVisible();
+  expect(await search.evaluate((element) => element.getBoundingClientRect().top)).toBe(searchTop);
+  const newSearch = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('q') === '私有区间',
+  );
   await search.fill('私有区间');
-  await expect(dialog.getByRole('option', { name: /私有区间题.*私有/ })).toBeVisible();
+  await newSearch;
+  await expect(result).toHaveCount(0);
+  await search.press('Enter');
+  await expect(dialog).toBeVisible();
+  release();
+  await expect(result).toBeVisible();
   await search.press('ArrowDown');
+  await expect(search).toHaveAttribute(
+    'aria-activedescendant',
+    (await result.getAttribute('id')) ?? '',
+  );
   await search.press('Enter');
   await expect(page.getByLabel('题目标题')).toHaveValue('私有区间题');
 
@@ -204,6 +246,8 @@ test('admin quick navigation opens private work and tools by keyboard without st
   await search.press('Enter');
   const leave = page.getByRole('dialog', { name: '离开前确认未提交内容' });
   await expect(leave).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(dialog).toBeHidden();
   await leave.getByRole('button', { name: '留在工作台' }).click();
   await expect(title).toHaveValue('');
   await expect(page).toHaveURL((url) => url.pathname === `/admin/problems/${id}`);

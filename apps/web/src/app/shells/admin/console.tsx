@@ -45,7 +45,7 @@ export function Console() {
           )}
         </PhoneMenu>
         <AppBrand destination="admin" className="md:mx-5 md:min-h-14" />
-        <QuickNavigation scope="admin" className="console-quick" />
+        <QuickNavigation className="console-quick" />
         <nav aria-label="管理主导航" className="console-navigation">
           <AdminNavigation />
         </nav>

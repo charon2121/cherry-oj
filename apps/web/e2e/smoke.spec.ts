@@ -458,16 +458,41 @@ test('keeps the desktop admin navigation fixed and scrolls only the main content
   expect(geometry.windowScrollY).toBe(0);
 });
 
+test('a long account name fits on mobile and the menu returns keyboard focus', async ({ page }) => {
+  const username = 'a'.repeat(64);
+  await page.setViewportSize({ width: 320, height: 620 });
+  await mockSession(page, () => ({ authenticated: true, user: account({ username }) }));
+  await page.goto('/');
+  const trigger = page.getByRole('button', { name: `账号菜单，${username}` });
+  await trigger.press('Enter');
+  const identity = page.getByRole('group', { name: '当前账号' });
+  await expect(identity.getByText(username)).toBeInViewport({ ratio: 1 });
+  expect(await identity.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  const menu = page.getByRole('menu', { name: /账号菜单/ });
+  await expect(menu.getByRole('menuitem')).toHaveText(['修改密码', '退出登录']);
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.getByRole('menuitem', { name: '修改密码' }).click();
+  await expect(page).toHaveURL(/\/account\/password/);
+});
+
 test('keeps authenticated account actions in one recoverable menu', async ({ page }) => {
   const admin = account({ username: 'root-admin', role: 'ADMIN' });
   let session: Session = { authenticated: true, user: admin };
   let logoutCalls = 0;
+  let respond: () => void = () => {};
+  const pending = new Promise<void>((resolve) => {
+    respond = resolve;
+  });
   await mockSession(page, () => session);
   await mockCsrf(page);
   await page.route('**/api/auth/logout', async (route) => {
     logoutCalls += 1;
     expect(route.request().headers()['x-csrf-token']).toBe(csrfToken);
     if (logoutCalls === 1) {
+      await pending;
       await apiProblem(route, 503, 'SERVICE_UNAVAILABLE', '服务暂时不可用');
       return;
     }
@@ -480,13 +505,24 @@ test('keeps authenticated account actions in one recoverable menu', async ({ pag
   await expect(accountMenuTrigger).toBeVisible();
   await accountMenuTrigger.click();
   const accountMenu = page.getByRole('menu', { name: /账号菜单，root-admin/ });
-  await expect(accountMenu.getByText('root-admin')).toBeVisible();
+  const identity = page.getByRole('group', { name: '当前账号' });
+  await expect(identity.getByText('root-admin')).toBeVisible();
+  await expect(identity.getByText('管理员')).toBeVisible();
   await expect(accountMenu.getByRole('menuitem', { name: '修改密码' })).toBeVisible();
   await expect(accountMenu.getByRole('menuitem', { name: '管理中心' })).toBeVisible();
 
   await accountMenu.getByRole('menuitem', { name: '退出登录' }).click();
-  await expect.poll(() => logoutCalls).toBe(1);
+  try {
+    await expect.poll(() => logoutCalls).toBe(1);
+    await expect(accountMenu.getByRole('menuitem', { name: '退出中…' })).toBeDisabled();
+  } finally {
+    respond();
+  }
+  await expect(page.getByRole('alert')).toContainText('身份服务暂时不可用');
+  await expect(accountMenu.getByRole('menuitem', { name: '重试退出' })).toBeEnabled();
+  await page.keyboard.press('Escape');
   const failedTrigger = page.getByRole('button', { name: /上次退出失败/ });
+  await expect(failedTrigger).toBeFocused();
   await expect(failedTrigger).toContainText('退出失败');
   await failedTrigger.click();
   await expect(page.getByRole('alert')).toBeVisible();

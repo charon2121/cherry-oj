@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 
 import { modKey } from '@/lib/use-mod-enter';
 
-import type { QuickNavigationContent, Scope } from './quick-navigation-content';
+import type { QuickNavigationContent } from './quick-navigation-content';
 
-function QuickNavigation({ scope, className }: { scope: Scope; className?: string }) {
+function QuickNavigation({ className }: { className?: string }) {
   const [open, setOpen] = useState(false);
   const [Content, setContent] = useState<typeof QuickNavigationContent>();
   const [loadFailed, setLoadFailed] = useState(false);
@@ -69,15 +69,10 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
           className={cn('min-w-9 px-2', className)}
         >
           <Search aria-hidden="true" />
-          <span className={cn('hidden', scope === 'admin' ? 'lg:inline' : 'sm:inline')}>
-            快速跳转
-          </span>
+          <span className="hidden lg:inline">快速跳转</span>
           <Kbd
             aria-hidden="true"
-            className={cn(
-              'text-default-foreground/75 hidden px-1.5 font-mono',
-              scope === 'admin' ? 'xl:inline' : 'lg:inline',
-            )}
+            className="text-default-foreground/75 hidden px-1.5 font-mono xl:inline"
           >
             {modKey} K
           </Kbd>
@@ -92,7 +87,7 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
               <Modal.Heading>快速跳转</Modal.Heading>
             </Modal.Header>
             {Content ? (
-              <Content scope={scope} onChoose={() => setOpen(false)} />
+              <Content onChoose={() => setOpen(false)} />
             ) : loadFailed ? (
               <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                 <Typography type="body-sm" role="alert">

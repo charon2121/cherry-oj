@@ -1,15 +1,25 @@
-import { Button, buttonVariants, cn, Dropdown, Header, Spinner } from '@heroui/react';
+import {
+  Avatar,
+  Button,
+  buttonVariants,
+  Chip,
+  cn,
+  Dropdown,
+  Label,
+  Separator,
+  Spinner,
+} from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useRouter } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ChevronDown,
+  CircleAlert,
   KeyRound,
   LayoutDashboard,
   LogIn,
   LogOut,
   RotateCcw,
-  UserRound,
 } from 'lucide-react';
 
 import { logout } from '@/features/auth/api/auth-api';
@@ -27,8 +37,6 @@ type AccountMenuProps = Readonly<{
   compact?: boolean;
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
-  /** `account`（默认）展示当前用户名；`workspace` 展示品牌入口。 */
-  trigger?: 'account' | 'workspace';
 }>;
 
 type AccountMenuViewProps = Readonly<{
@@ -44,7 +52,6 @@ type AccountMenuViewProps = Readonly<{
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
   siteHref: string;
-  trigger?: 'account' | 'workspace';
   username: string;
 }>;
 
@@ -61,21 +68,16 @@ function AccountMenuView({
   showAdminEntry = false,
   showSiteEntry = false,
   siteHref,
-  trigger = 'account',
   username,
 }: AccountMenuViewProps) {
+  const pending = logoutState === 'pending';
   const hasLogoutError = logoutState === 'error';
-  const triggerStatus =
-    logoutState === 'pending'
-      ? '退出中…'
-      : hasLogoutError
-        ? '退出失败'
-        : passwordChangeRequired
-          ? '需改密'
-          : null;
+  const passwordLabel = passwordChangeRequired ? '请先修改密码' : '修改密码';
+  const logoutLabel = pending ? '退出中…' : hasLogoutError ? '重试退出' : '退出登录';
+  const initial = username.charAt(0).toUpperCase();
   const triggerLabel = [
     `账号菜单，${username}`,
-    logoutState === 'pending' ? '正在退出' : null,
+    pending ? '正在退出' : null,
     passwordChangeRequired ? '需要修改密码' : null,
     hasLogoutError ? '上次退出失败' : null,
   ]
@@ -83,103 +85,117 @@ function AccountMenuView({
     .join('，');
 
   return (
-    <div className={cn(trigger === 'account' && 'ml-auto shrink-0', 'min-w-0', className)}>
+    <div className={cn('ml-auto min-w-0 shrink-0', className)}>
       <Dropdown defaultOpen={defaultOpen}>
         <Button
           variant="ghost"
-          className={
-            trigger === 'workspace'
-              ? 'max-w-full justify-start px-2 font-semibold'
-              : 'max-w-full px-2'
-          }
+          className={cn(
+            'group max-w-full gap-2 pr-2 pl-1 max-sm:pr-1',
+            showSiteEntry && 'md:gap-1 md:pr-1',
+          )}
           aria-label={triggerLabel}
         >
-          {trigger === 'workspace' ? (
-            <>
-              <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
-              <span className="truncate">Cherry OJ</span>
-              {triggerStatus ? (
-                <span
-                  className={cn(
-                    'text-muted text-xs',
-                    hasLogoutError && 'text-danger-soft-foreground',
-                  )}
-                >
-                  {triggerStatus}
-                </span>
-              ) : null}
-              <ChevronDown aria-hidden="true" className="text-muted" />
-            </>
-          ) : (
-            <>
-              <UserRound
-                aria-hidden="true"
-                className={triggerStatus ? 'max-sm:hidden' : undefined}
-              />
-              {triggerStatus ? (
-                <span className={cn(hasLogoutError && 'text-danger-soft-foreground')}>
-                  {triggerStatus}
-                </span>
+          <Avatar
+            size="sm"
+            variant="soft"
+            color={hasLogoutError ? 'danger' : passwordChangeRequired ? 'warning' : 'accent'}
+            aria-hidden="true"
+          >
+            <Avatar.Fallback>
+              {pending ? (
+                <Spinner size="sm" color="current" />
+              ) : hasLogoutError ? (
+                <CircleAlert className="size-4" />
+              ) : passwordChangeRequired ? (
+                <KeyRound className="size-4" />
               ) : (
-                <span className="hidden max-w-28 truncate sm:inline" title={username}>
-                  {username}
-                </span>
+                initial
               )}
-              <ChevronDown aria-hidden="true" className="hidden sm:block" />
-            </>
-          )}
+            </Avatar.Fallback>
+          </Avatar>
+          <span
+            className={cn(
+              'hidden max-w-28 min-w-0 truncate sm:inline',
+              showSiteEntry && 'md:max-lg:hidden',
+              hasLogoutError && 'text-danger-soft-foreground',
+            )}
+            title={username}
+          >
+            {pending
+              ? '退出中…'
+              : hasLogoutError
+                ? '退出失败'
+                : passwordChangeRequired
+                  ? '需改密'
+                  : username}
+          </span>
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              'text-muted hidden transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none sm:block',
+              showSiteEntry && 'md:hidden',
+            )}
+          />
         </Button>
-        <Dropdown.Popover placement="bottom end" className="max-w-[min(18rem,90vw)] min-w-44">
-          <Dropdown.Menu aria-label={triggerLabel}>
-            <Dropdown.Section>
-              <Header>
-                <span
-                  className="text-foreground block max-w-48 truncate text-sm font-semibold"
-                  title={username}
-                >
-                  {username}
-                </span>
-                {logoutError && (
-                  <span
-                    role="alert"
-                    className="text-danger-soft-foreground block py-1 text-sm wrap-anywhere"
-                  >
-                    {logoutError}
-                  </span>
-                )}
-              </Header>
-              {showSiteEntry && (
-                <Dropdown.Item id="site" href={siteHref} textValue="返回用户端">
-                  <ArrowLeft aria-hidden />
-                  返回用户端
-                </Dropdown.Item>
-              )}
-              <Dropdown.Item
-                id="password"
-                href={passwordHref}
-                textValue={passwordChangeRequired ? '请先修改密码' : '修改密码'}
-              >
-                <KeyRound aria-hidden />
-                {passwordChangeRequired ? '请先修改密码' : '修改密码'}
+        <Dropdown.Popover placement="bottom end" className="w-64 max-w-[calc(100svw-2rem)]">
+          <div
+            role="group"
+            aria-label="当前账号"
+            className="flex min-w-0 items-center gap-2.5 px-3 py-3"
+          >
+            <Avatar variant="soft" color="accent" aria-hidden="true">
+              <Avatar.Fallback>{initial}</Avatar.Fallback>
+            </Avatar>
+            <span className="min-w-0 text-sm font-semibold wrap-anywhere">{username}</span>
+            {role === 'ADMIN' && (
+              <Chip size="sm" variant="soft" className="ml-auto shrink-0">
+                管理员
+              </Chip>
+            )}
+          </div>
+          <Separator />
+          <Dropdown.Menu aria-label={triggerLabel} className="p-1.5">
+            {showSiteEntry && (
+              <Dropdown.Item id="site" href={siteHref} textValue="返回用户端">
+                <ArrowLeft className="text-muted size-4" aria-hidden />
+                <Label>返回用户端</Label>
               </Dropdown.Item>
-              {showAdminEntry && role === 'ADMIN' && (
-                <Dropdown.Item id="admin" href={adminHref} textValue="管理中心">
-                  <LayoutDashboard aria-hidden />
-                  管理中心
-                </Dropdown.Item>
-              )}
-            </Dropdown.Section>
+            )}
+            {showAdminEntry && role === 'ADMIN' && (
+              <Dropdown.Item id="admin" href={adminHref} textValue="管理中心">
+                <LayoutDashboard className="text-muted size-4" aria-hidden />
+                <Label>管理中心</Label>
+              </Dropdown.Item>
+            )}
+            <Dropdown.Item id="password" href={passwordHref} textValue={passwordLabel}>
+              <KeyRound className="text-muted size-4" aria-hidden />
+              <Label>{passwordLabel}</Label>
+            </Dropdown.Item>
+            <Separator className="my-1" />
             <Dropdown.Item
               id="logout"
-              textValue={hasLogoutError ? '重试退出' : '退出登录'}
+              textValue={logoutLabel}
               variant="danger"
-              isDisabled={logoutState === 'pending'}
+              isDisabled={pending}
+              shouldCloseOnSelect={false}
               onAction={onLogout}
             >
-              <LogOut aria-hidden />
-              {logoutState === 'pending' ? '退出中…' : hasLogoutError ? '重试退出' : '退出登录'}
+              {pending ? (
+                <Spinner size="sm" color="current" aria-hidden />
+              ) : (
+                <LogOut className="text-danger-soft-foreground size-4" aria-hidden />
+              )}
+              <Label>{logoutLabel}</Label>
             </Dropdown.Item>
           </Dropdown.Menu>
+          {logoutError && (
+            <div
+              role="alert"
+              className="text-danger-soft-foreground px-3 pb-3 text-sm wrap-anywhere"
+            >
+              {logoutError}
+            </div>
+          )}
         </Dropdown.Popover>
       </Dropdown>
     </div>
@@ -191,7 +207,6 @@ function AccountMenu({
   compact = false,
   showAdminEntry = false,
   showSiteEntry = false,
-  trigger = 'account',
 }: AccountMenuProps) {
   const location = useLocation();
   const router = useRouter();
@@ -284,7 +299,6 @@ function AccountMenu({
       showAdminEntry={showAdminEntry}
       showSiteEntry={showSiteEntry}
       siteHref={router.buildLocation({ to: '/' }).href}
-      trigger={trigger}
       username={user.username}
     />
   );

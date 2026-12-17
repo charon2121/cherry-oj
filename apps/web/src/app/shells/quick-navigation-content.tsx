@@ -12,36 +12,29 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { type LinkOptions, useMatch, useRouter } from '@tanstack/react-router';
 import {
-  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   ClipboardCheck,
   FileArchive,
   Gauge,
-  House,
   LayoutDashboard,
   type LucideIcon,
   Search,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { siteNavigationItems } from '@/app/shells/site/site-navigation';
 import {
   adminNavigationEntries,
   isAdminNavigationGroup,
 } from '@/features/admin-navigation/admin-navigation-model';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
-import { listAdminProblems, listProblems, problemKeys } from '@/features/problems/api/problems-api';
+import { listAdminProblems, problemKeys } from '@/features/problems/api/problems-api';
 import {
   adminProblemListLink,
   defaultAdminProblemSearch,
 } from '@/features/problems/lib/admin-problem-search';
-import {
-  defaultProblemCatalogSearch,
-  problemCatalogRowAnchor,
-} from '@/features/problems/lib/problem-catalog-search';
+import { defaultProblemCatalogSearch } from '@/features/problems/lib/problem-catalog-search';
 
-export type Scope = 'site' | 'admin';
 type Destination = {
   id: string;
   title: string;
@@ -56,13 +49,7 @@ const problemTools = [
   { panel: 'publish', title: '打开公开检查', icon: ClipboardCheck },
 ] as const;
 
-export function QuickNavigationContent({
-  scope,
-  onChoose,
-}: {
-  scope: Scope;
-  onChoose: () => void;
-}) {
+export function QuickNavigationContent({ onChoose }: { onChoose: () => void }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -77,7 +64,6 @@ export function QuickNavigationContent({
   const user = session.data?.authenticated && !session.isError ? session.data.user : undefined;
   const admin = user?.role === 'ADMIN' && user.status === 'ACTIVE' && !user.passwordChangeRequired;
   const adminProblem = useMatch({ from: '/admin/problems/$problemId', shouldThrow: false });
-  const siteProblem = useMatch({ from: '/_site/problems/$slug', shouldThrow: false });
 
   useEffect(() => {
     if (composing || !term) return;
@@ -87,23 +73,15 @@ export function QuickNavigationContent({
 
   const searching = !composing && term.length > 0 && term === requested;
   const activeQuery = searching ? requested : '';
-  const publicSearch = { ...defaultProblemCatalogSearch, q: activeQuery, size: 8 };
-  const publicResults = useQuery({
-    queryKey: problemKeys.publicList(publicSearch),
-    queryFn: ({ signal }) => listProblems(publicSearch, signal),
-    enabled: scope === 'site' && searching,
-  });
-  const adminResults = useQuery({
+  const problemResults = useQuery({
     queryKey: [...problemKeys.admin, 'quick-navigation', user?.id, activeQuery],
     queryFn: ({ signal }) => listAdminProblems(activeQuery, 'ALL', 1, signal),
-    enabled: scope === 'admin' && admin && searching,
+    enabled: admin && searching,
     gcTime: 0,
   });
-  const allowedSearch = scope === 'site' || admin;
-  const problemResults = scope === 'admin' ? adminResults : publicResults;
 
   const context: Destination[] = [];
-  if (scope === 'admin' && admin && adminProblem) {
+  if (admin && adminProblem) {
     const { params, search } = adminProblem;
     for (const { panel, title, icon } of problemTools) {
       context.push({
@@ -119,113 +97,56 @@ export function QuickNavigationContent({
         },
       });
     }
-  } else if (siteProblem) {
-    context.push({
-      id: 'back-to-catalog',
-      title: '返回题库',
-      icon: ArrowLeft,
-      link: {
-        to: '/problems',
-        search: siteProblem.search.catalog ?? defaultProblemCatalogSearch,
-        hash: problemCatalogRowAnchor(siteProblem.params.slug),
-      },
-    });
   }
 
   const pages: Destination[] = [];
-  if (scope === 'admin') {
-    if (admin) {
-      for (const entry of adminNavigationEntries) {
-        for (const leaf of isAdminNavigationGroup(entry) ? entry.children : [entry]) {
-          pages.push({
-            id: `admin-${leaf.id}`,
-            title: leaf.to === '/admin/problems' ? '题目管理' : leaf.label,
-            icon: leaf.icon ?? LayoutDashboard,
-            link:
-              leaf.to === '/admin/problems'
-                ? adminProblemListLink(adminProblem)
-                : { to: leaf.to, search: {} },
-          });
-        }
+  if (admin) {
+    for (const entry of adminNavigationEntries) {
+      for (const leaf of isAdminNavigationGroup(entry) ? entry.children : [entry]) {
+        pages.push({
+          id: `admin-${leaf.id}`,
+          title: leaf.to === '/admin/problems' ? '题目管理' : leaf.label,
+          icon: leaf.icon ?? LayoutDashboard,
+          link:
+            leaf.to === '/admin/problems'
+              ? adminProblemListLink(adminProblem)
+              : { to: leaf.to, search: {} },
+        });
       }
     }
-    pages.push({
-      id: 'site-catalog',
-      title: '用户端题库',
-      icon: BookOpen,
-      link: { to: '/problems', search: defaultProblemCatalogSearch },
-    });
-  } else {
-    for (const item of siteNavigationItems) {
-      if (siteProblem && item.id === 'problems') continue;
-      pages.push({
-        id: `site-${item.id}`,
-        title: item.label,
-        icon: item.id === 'home' ? House : BookOpen,
+  }
+  pages.push({
+    id: 'site-catalog',
+    title: '用户端题库',
+    icon: BookOpen,
+    link: { to: '/problems', search: defaultProblemCatalogSearch },
+  });
+
+  const found: Destination[] = [];
+  if (admin && searching && problemResults.isSuccess) {
+    const list = { ...defaultAdminProblemSearch, q: requested };
+    for (const item of problemResults.data.items.slice(0, 8)) {
+      const status =
+        item.status === 'ARCHIVED' ? '已归档' : item.visibility === 'PRIVATE' ? '私有' : '公开';
+      found.push({
+        id: item.id,
+        title: item.title,
+        description: `${item.slug} · ${status}`,
+        icon: BookOpen,
         link: {
-          to: item.to,
-          search: item.id === 'problems' ? defaultProblemCatalogSearch : {},
+          to: '/admin/problems/$problemId',
+          params: { problemId: item.id },
+          search: { list },
         },
       });
     }
-    if (admin)
-      pages.push({
-        id: 'manage',
-        title: '管理后台',
-        icon: LayoutDashboard,
-        link: { to: '/admin' },
+    if (problemResults.data.pagination.totalElements > found.length) {
+      found.push({
+        id: 'more-results',
+        title: '查看全部匹配题目',
+        icon: Search,
+        link: { to: '/admin/problems', search: list },
       });
-  }
-
-  const found: Destination[] = [];
-  if (searching && allowedSearch && !problemResults.isError) {
-    if (scope === 'admin' && adminResults.data) {
-      const list = { ...defaultAdminProblemSearch, q: requested };
-      for (const item of adminResults.data.items.slice(0, 8)) {
-        const status =
-          item.status === 'ARCHIVED' ? '已归档' : item.visibility === 'PRIVATE' ? '私有' : '公开';
-        found.push({
-          id: item.id,
-          title: item.title,
-          description: `${item.slug} · ${status}`,
-          icon: BookOpen,
-          link: {
-            to: '/admin/problems/$problemId',
-            params: { problemId: item.id },
-            search: { list },
-          },
-        });
-      }
-      if (adminResults.data.pagination.totalElements > found.length) {
-        found.push({
-          id: 'more-results',
-          title: '查看全部匹配题目',
-          icon: Search,
-          link: { to: '/admin/problems', search: list },
-        });
-      }
-    } else if (scope === 'site' && publicResults.data) {
-      for (const item of publicResults.data.items) {
-        found.push({
-          id: item.problemId,
-          title: item.title,
-          description: item.slug,
-          icon: BookOpen,
-          link: {
-            to: '/problems/$slug',
-            params: { slug: item.slug },
-            search: { catalog: publicSearch },
-          },
-        });
-      }
-      if (publicResults.data.pagination.hasMore) {
-        found.push({
-          id: 'more-results',
-          title: '查看全部匹配题目',
-          icon: Search,
-          link: { to: '/problems', search: { ...defaultProblemCatalogSearch, q: requested } },
-        });
-      }
     }
   }
 
@@ -236,11 +157,9 @@ export function QuickNavigationContent({
     { label: '页面', items: pages.filter(matches) },
     { label: '匹配的题目', items: found },
   ].filter((group) => group.items.length > 0);
-  const loading =
-    allowedSearch && !composing && term !== '' && (!searching || problemResults.isPending);
-  const failed = allowedSearch && searching && problemResults.isError;
-  const empty = allowedSearch && searching && !loading && !failed && groups.length === 0;
-  const noPermission = scope === 'admin' && !admin;
+  const loading = admin && !composing && term !== '' && (!searching || problemResults.isPending);
+  const failed = admin && searching && problemResults.isError;
+  const empty = admin && searching && problemResults.isSuccess && groups.length === 0;
 
   return (
     <>
@@ -314,7 +233,7 @@ export function QuickNavigationContent({
               没有匹配的题目或页面。
             </Typography>
           ) : null}
-          {noPermission ? (
+          {!admin ? (
             <Typography type="body-sm" color="muted" className="px-2 py-3" role="status">
               管理权限暂时无法确认。
             </Typography>

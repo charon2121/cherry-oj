@@ -7,7 +7,6 @@ import { ProblemHeaderTarget } from '@/features/problems/components/problem-head
 import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
 import { PhoneMenu } from '../phone-menu';
-import { QuickNavigation } from '../quick-navigation';
 import { ThemePalette } from '../theme-palette';
 import { ThemeSwitcher } from '../theme-switcher';
 import { siteNavigationItems } from './site-navigation';
@@ -57,11 +56,11 @@ export function Portal({ children }: { children?: ReactNode }) {
       >
         跳到主要内容
       </a>
-      <header className="bg-background sticky top-0 z-40 shrink-0 border-b">
+      <header className={cn('bg-background sticky top-0 z-40 shrink-0', !study && 'border-b')}>
         <div
           className={cn(
             'mx-auto flex items-center gap-1.5 px-3 sm:gap-5 sm:px-6',
-            study ? 'h-12' : 'h-14 max-w-7xl',
+            study ? 'h-12 gap-1 px-2 sm:h-14 sm:gap-3 sm:px-4' : 'h-14 max-w-7xl',
           )}
         >
           <PhoneMenu name="主导航" className="sm:hidden">
@@ -72,19 +71,13 @@ export function Portal({ children }: { children?: ReactNode }) {
               </>
             )}
           </PhoneMenu>
-          <AppBrand />
-          <span aria-hidden className="bg-border hidden h-5 w-px rotate-12 sm:block" />
-          {study ? (
-            <div ref={setProblemHeader} className="hidden min-w-0 flex-1 lg:block" />
-          ) : (
-            <Destinations />
-          )}
+          <AppBrand className={cn(study && 'max-sm:hidden')} />
+          {study ? <div ref={setProblemHeader} className="min-w-0 flex-1" /> : <Destinations />}
 
           <div className="ml-auto flex min-w-0 items-center gap-0.5 sm:gap-2">
-            <QuickNavigation scope="site" />
             <ThemePalette className="max-sm:hidden" />
             <ThemeSwitcher />
-            <AccountMenu className="ml-0" showAdminEntry />
+            <AccountMenu className="ml-0" compact={study} showAdminEntry />
           </div>
         </div>
       </header>
