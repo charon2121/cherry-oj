@@ -345,7 +345,13 @@ test('an admin can recover a package under another slug and review its rebuilt f
   const comparison = workbench.getByRole('region', { name: '测试数据比对' });
   await expect(comparison.getByText('候选与当前数据有差异')).toBeVisible();
   await expect(comparison.getByText(/negative\.out 已变化/)).toBeVisible();
-  await comparison.getByText('查看数据指纹').click();
+  const fingerprints = comparison.getByRole('button', { name: '查看数据指纹' });
+  await expect(fingerprints).toHaveAttribute('aria-expanded', 'false');
+  await fingerprints.press('Enter');
+  await expect(fingerprints).toHaveAttribute('aria-expanded', 'true');
   await expect(comparison.getByText(testData.digest, { exact: true })).toBeVisible();
   await expect(comparison.getByText(actualDigest, { exact: true })).toBeVisible();
+  await fingerprints.press('Space');
+  await expect(comparison.getByText(actualDigest, { exact: true })).toBeHidden();
+  await expect(fingerprints).toBeFocused();
 });

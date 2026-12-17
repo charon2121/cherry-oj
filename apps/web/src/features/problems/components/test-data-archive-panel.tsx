@@ -1,4 +1,4 @@
-import { Button, cn, Input, Modal, Typography } from '@heroui/react';
+import { Button, cn, Disclosure, Input, ProgressBar, Typography } from '@heroui/react';
 import { FileArchive } from 'lucide-react';
 import { type DragEvent, type Ref, useRef, useState } from 'react';
 
@@ -105,10 +105,19 @@ export function TestDataArchivePanel({
             {' '}
             · {testData.testcaseCount} 组 · {formatBytes(testData.totalBytes)}
           </span>
-          <details className="text-muted mt-1 text-xs">
-            <summary className="cursor-pointer">指纹</summary>
-            <span className="font-mono wrap-anywhere">{testData.digest}</span>
-          </details>
+          <Disclosure className="mt-1">
+            <Disclosure.Heading level={3}>
+              <Button slot="trigger" variant="ghost" size="sm">
+                数据指纹
+                <Disclosure.Indicator />
+              </Button>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body className="text-muted font-mono text-xs wrap-anywhere">
+                {testData.digest}
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
         </div>
       ) : null}
 
@@ -131,7 +140,23 @@ export function TestDataArchivePanel({
           {blockedReason}
         </p>
       ) : null}
-      {isUploading ? <progress className="w-full" aria-label="测试数据正在上传并检查" /> : null}
+      {isUploading ? (
+        <div className="flex min-w-0 items-center gap-3">
+          <ProgressBar
+            isIndeterminate
+            aria-label="测试数据正在上传并检查"
+            size="sm"
+            className="min-w-0 flex-1"
+          >
+            <ProgressBar.Track>
+              <ProgressBar.Fill />
+            </ProgressBar.Track>
+          </ProgressBar>
+          <Button variant="outline" onPress={onCancelUpload} size="sm">
+            取消上传
+          </Button>
+        </div>
+      ) : null}
       {uploadMessage ? (
         <p role="status" aria-live="polite" className="min-w-0 text-sm">
           {uploadMessage}
@@ -139,20 +164,20 @@ export function TestDataArchivePanel({
       ) : null}
 
       {imported ? (
-        <details>
-          <summary className="text-default-foreground cursor-pointer text-sm">再次导入 ZIP</summary>
-          <div className="mt-3">{dropZone}</div>
-        </details>
+        <Disclosure className="min-w-0">
+          <Disclosure.Heading level={3}>
+            <Button slot="trigger" variant="ghost" size="sm">
+              再次导入 ZIP
+              <Disclosure.Indicator />
+            </Button>
+          </Disclosure.Heading>
+          <Disclosure.Content>
+            <Disclosure.Body>{dropZone}</Disclosure.Body>
+          </Disclosure.Content>
+        </Disclosure>
       ) : (
         dropZone
       )}
-      {isUploading ? (
-        <Modal.Footer>
-          <Button variant="outline" onPress={onCancelUpload} size="lg">
-            取消上传
-          </Button>
-        </Modal.Footer>
-      ) : null}
     </div>
   );
 }

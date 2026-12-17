@@ -1,6 +1,7 @@
 import {
   Button,
   cn,
+  Disclosure,
   Dropdown,
   Label,
   Popover,
@@ -626,29 +627,42 @@ export function ProblemLanguagesEditor({
           {problem.codeMode === 'CORE' ? (
             <section aria-label="前缀代码" className="col-span-full min-w-0">
               {prefix != null ? (
-                <details className="text-muted min-w-0 text-sm">
-                  <summary className="hover:text-foreground w-fit cursor-pointer">
-                    <span className="text-foreground font-medium">前缀代码</span> · 平台共用，只读
-                  </summary>
-                  {prefix.trim() ? (
-                    <pre className="bg-surface-secondary/50 text-foreground mt-2 overflow-x-auto rounded-lg p-3 font-mono">
-                      {prefix}
-                    </pre>
-                  ) : (
-                    <Typography type="body-sm" className="mt-1">
-                      平台已配置空白前缀。
-                    </Typography>
-                  )}
-                  <Link
-                    className="text-accent-soft-foreground mt-2 inline-flex underline underline-offset-4"
-                    to="/admin/languages/$languageId"
-                    params={{ languageId: current.id }}
-                    target="_blank"
-                    rel="noopener"
-                  >
-                    {displayName} 平台设置（新标签页）
-                  </Link>
-                </details>
+                <Disclosure className="min-w-0 text-sm">
+                  <Disclosure.Heading level={3}>
+                    <Button
+                      slot="trigger"
+                      variant="ghost"
+                      size="sm"
+                      className="text-start whitespace-normal"
+                    >
+                      <span>前缀代码</span>
+                      <span className="text-muted font-normal">平台共用，只读</span>
+                      <Disclosure.Indicator />
+                    </Button>
+                  </Disclosure.Heading>
+                  <Disclosure.Content>
+                    <Disclosure.Body>
+                      {prefix.trim() ? (
+                        <pre className="bg-surface-secondary text-surface-secondary-foreground overflow-x-auto rounded-lg p-3 font-mono">
+                          {prefix}
+                        </pre>
+                      ) : (
+                        <Typography type="body-sm" color="muted">
+                          平台已配置空白前缀。
+                        </Typography>
+                      )}
+                      <Link
+                        className="text-accent-soft-foreground mt-2 inline-flex underline underline-offset-4"
+                        to="/admin/languages/$languageId"
+                        params={{ languageId: current.id }}
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {displayName} 平台设置（新标签页）
+                      </Link>
+                    </Disclosure.Body>
+                  </Disclosure.Content>
+                </Disclosure>
               ) : catalog.isPending ? (
                 <Typography type="body-sm" color="muted">
                   正在读取平台前缀…

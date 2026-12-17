@@ -1,7 +1,17 @@
-import { Button, Input, Modal, Spinner, Tabs, Typography } from '@heroui/react';
+import {
+  Button,
+  Disclosure,
+  Input,
+  Label,
+  Modal,
+  Spinner,
+  Tabs,
+  TextField,
+  Typography,
+} from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { TextEditor } from '@/components/editors/text-editor';
@@ -119,7 +129,6 @@ export function ProblemAuthoringDialog({
   onMaterialsDirty: (value: boolean) => void;
 }) {
   const client = useQueryClient();
-  const knowledgeId = useId();
   const answersTab = useRef<HTMLDivElement>(null);
   const jobsTab = useRef<HTMLDivElement>(null);
   const buildTab = useRef<HTMLDivElement>(null);
@@ -647,17 +656,10 @@ export function ProblemAuthoringDialog({
 
       <Tabs.Panel id="proposal" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
         <div className="grid min-w-0 gap-3">
-          <div className="grid gap-2">
-            <label htmlFor={knowledgeId} className="text-default-foreground text-sm">
-              知识点
-            </label>
-            <Input
-              id={knowledgeId}
-              value={knowledgePoint}
-              maxLength={160}
-              onChange={(event) => setKnowledgePoint(event.target.value)}
-            />
-          </div>
+          <TextField value={knowledgePoint} maxLength={160} onChange={setKnowledgePoint} fullWidth>
+            <Label>知识点</Label>
+            <Input />
+          </TextField>
           <SelectField
             label="难度"
             value={difficulty}
@@ -838,10 +840,19 @@ export function ProblemAuthoringDialog({
                     </Typography>
                   )}
                   {result.testDataDigest ? (
-                    <details className="text-muted min-w-0 text-sm">
-                      <summary className="cursor-pointer">测试数据摘要</summary>
-                      <span className="font-mono wrap-anywhere">{result.testDataDigest}</span>
-                    </details>
+                    <Disclosure className="min-w-0">
+                      <Disclosure.Heading level={3}>
+                        <Button slot="trigger" variant="ghost" size="sm">
+                          测试数据摘要
+                          <Disclosure.Indicator />
+                        </Button>
+                      </Disclosure.Heading>
+                      <Disclosure.Content>
+                        <Disclosure.Body className="text-muted font-mono text-xs wrap-anywhere">
+                          {result.testDataDigest}
+                        </Disclosure.Body>
+                      </Disclosure.Content>
+                    </Disclosure>
                   ) : null}
                   {result.detail ? (
                     <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
@@ -943,20 +954,34 @@ export function ProblemAuthoringDialog({
                   {proposal.constraintsMarkdown ? (
                     <SafeMarkdown value={proposal.constraintsMarkdown} />
                   ) : null}
-                  <details>
-                    <summary>查看提案样例和语言配置</summary>
-                    <TextEditor
-                      aria-label="提案样例和语言配置"
-                      value={JSON.stringify(
-                        { samples: proposal.samples, languages: proposal.languages },
-                        null,
-                        2,
-                      )}
-                      onChange={() => {}}
-                      readOnly
-                      size="compact"
-                    />
-                  </details>
+                  <Disclosure className="min-w-0">
+                    <Disclosure.Heading level={3}>
+                      <Button
+                        slot="trigger"
+                        variant="ghost"
+                        size="sm"
+                        className="text-start whitespace-normal"
+                      >
+                        查看提案样例和语言配置
+                        <Disclosure.Indicator />
+                      </Button>
+                    </Disclosure.Heading>
+                    <Disclosure.Content>
+                      <Disclosure.Body>
+                        <TextEditor
+                          aria-label="提案样例和语言配置"
+                          value={JSON.stringify(
+                            { samples: proposal.samples, languages: proposal.languages },
+                            null,
+                            2,
+                          )}
+                          onChange={() => {}}
+                          readOnly
+                          size="compact"
+                        />
+                      </Disclosure.Body>
+                    </Disclosure.Content>
+                  </Disclosure>
                   <CodeBlockEditor
                     mode="code"
                     caption="提案构建计划"

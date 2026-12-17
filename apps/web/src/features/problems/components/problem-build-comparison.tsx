@@ -1,4 +1,4 @@
-import { Typography } from '@heroui/react';
+import { Button, Disclosure, Typography } from '@heroui/react';
 
 import type { ProblemPackageComparison } from '@/generated/api';
 
@@ -38,15 +38,24 @@ export function ProblemBuildComparison({ value }: { value: ProblemPackageCompari
           })}
         </ul>
       )}
-      <details>
-        <summary className="text-muted cursor-pointer text-xs">查看数据指纹</summary>
-        <dl className="mt-2 grid min-w-0 gap-1 text-xs">
-          <dt>原数据</dt>
-          <dd className="font-mono wrap-anywhere">{value.expectedDigest ?? '无'}</dd>
-          <dt>候选</dt>
-          <dd className="font-mono wrap-anywhere">{value.actualDigest}</dd>
-        </dl>
-      </details>
+      <Disclosure className="min-w-0">
+        <Disclosure.Heading level={3}>
+          <Button slot="trigger" variant="ghost" size="sm">
+            查看数据指纹
+            <Disclosure.Indicator />
+          </Button>
+        </Disclosure.Heading>
+        <Disclosure.Content>
+          <Disclosure.Body>
+            <dl className="grid min-w-0 gap-1 text-xs">
+              <dt>原数据</dt>
+              <dd className="font-mono wrap-anywhere">{value.expectedDigest ?? '无'}</dd>
+              <dt>候选</dt>
+              <dd className="font-mono wrap-anywhere">{value.actualDigest}</dd>
+            </dl>
+          </Disclosure.Body>
+        </Disclosure.Content>
+      </Disclosure>
     </section>
   );
 }

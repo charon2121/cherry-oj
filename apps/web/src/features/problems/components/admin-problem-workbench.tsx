@@ -1051,7 +1051,7 @@ function WorkbenchEditor({
 
         {split && (
           <aside aria-label="题面预览" className="studio-preview">
-            <LiveStatement data={deferredStatement} inDialog className="max-w-none px-0 sm:px-0" />
+            <LiveStatement data={deferredStatement} inDialog className="px-0 sm:px-0" />
           </aside>
         )}
       </div>

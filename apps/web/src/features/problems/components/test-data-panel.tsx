@@ -2,6 +2,8 @@ import {
   Button,
   Form,
   Input,
+  Kbd,
+  Label,
   Modal,
   Spinner,
   Tabs,
@@ -643,9 +645,13 @@ export function TestDataPanel({
                     >
                       {save.isPending && <Spinner size="sm" color="current" />}
                       保存修改
-                      <kbd aria-hidden="true" className="hidden font-mono text-xs lg:inline">
-                        {modKey === '⌘' ? '⌘ S' : 'Ctrl+S'}
-                      </kbd>
+                      <Kbd
+                        variant="light"
+                        aria-hidden="true"
+                        className="hidden text-inherit lg:inline-flex"
+                      >
+                        <Kbd.Content>{modKey === '⌘' ? '⌘ S' : 'Ctrl+S'}</Kbd.Content>
+                      </Kbd>
                     </Button>
                   )}
                 </div>
@@ -789,9 +795,9 @@ function TestcaseNameDialog({
               if (!error) onConfirm(name);
             }}
           >
-            <label htmlFor={id} className="text-default-foreground text-sm">
+            <Label htmlFor={id} isInvalid={attempted && Boolean(error)}>
               测试点名称
-            </label>
+            </Label>
             <Input
               ref={focusTestcaseName}
               id={id}

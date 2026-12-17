@@ -1,4 +1,14 @@
-import { Button, Form, Input, Modal, Spinner, Tabs, TextArea, Typography } from '@heroui/react';
+import {
+  Button,
+  Form,
+  Input,
+  Label,
+  Modal,
+  Spinner,
+  Tabs,
+  TextArea,
+  Typography,
+} from '@heroui/react';
 import { FileUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -166,9 +176,9 @@ function ImportForm({
                     </Tabs.List>
                   </Tabs.ListContainer>
                   <Tabs.Panel id="file" className="mt-0 grid min-h-0 min-w-0 gap-2 p-0 text-sm">
-                    <label htmlFor={inputId} className="text-sm">
+                    <Label htmlFor={inputId} isDisabled={pending}>
                       题包文件
-                    </label>
+                    </Label>
                     <Input
                       id={inputId}
                       type="file"

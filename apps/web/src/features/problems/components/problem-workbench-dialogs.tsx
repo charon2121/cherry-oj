@@ -1,11 +1,13 @@
 import {
   Button,
   cn,
+  Disclosure,
   Dropdown,
   Input,
   Label,
   Modal,
   Spinner,
+  TextField,
   Typography,
   typographyVariants,
 } from '@heroui/react';
@@ -69,18 +71,19 @@ function LimitInput({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="grid min-w-0 gap-1.5">
-      <span className="text-default-foreground text-sm">
+    <TextField
+      className="min-w-0"
+      fullWidth
+      inputMode="decimal"
+      value={value}
+      isDisabled={disabled}
+      onChange={onChange}
+    >
+      <Label>
         {label} <span className="text-muted">({unit})</span>
-      </span>
-      <Input
-        inputMode="decimal"
-        value={value}
-        disabled={disabled}
-        {...(placeholder ? { placeholder } : {})}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
+      </Label>
+      <Input {...(placeholder ? { placeholder } : {})} />
+    </TextField>
   );
 }
 
@@ -694,48 +697,58 @@ export function PublishPanel({
                     {label}
                   </span>
                 ) : (
-                  <details>
-                    <summary className="hover:bg-default focus-visible:outline-focus min-h-8 cursor-pointer rounded-lg px-2.5 py-2 focus-visible:outline-2">
-                      {label}
-                    </summary>
-                    <ul className="text-muted grid gap-1 px-3 pt-1 pb-2">
-                      {failures.map((item) => (
-                        <li key={item.code}>{item.message}</li>
-                      ))}
-                    </ul>
-                    {hasIssue ||
-                    (failures.some((item) => item.code === 'LANGUAGE') &&
-                      !failures.some((item) => item.code === 'ONLINE_JUDGE_NODE')) ? (
+                  <Disclosure>
+                    <Disclosure.Heading level={3}>
                       <Button
+                        slot="trigger"
+                        variant="ghost"
                         size="sm"
-                        variant="secondary"
-                        className="mb-2 ml-2"
-                        onPress={() => onRepairLanguage(id, 'configure')}
+                        fullWidth
+                        className="justify-between text-start whitespace-normal"
                       >
-                        配置 {name}
+                        {label}
+                        <Disclosure.Indicator />
                       </Button>
-                    ) : failures.some((item) => item.code === 'ONLINE_JUDGE_NODE') ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="mb-2 ml-2"
-                        onPress={() => onResolve('ONLINE_JUDGE_NODE')}
-                      >
-                        查看 {name} 判题节点
-                      </Button>
-                    ) : failures.some((item) => item.code === 'CALIBRATION') &&
-                      !waitsForTestData ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="mb-2 ml-2"
-                        isDisabled={calibrating}
-                        onPress={() => onRepairLanguage(id, 'calibrate')}
-                      >
-                        标定 {name}
-                      </Button>
-                    ) : null}
-                  </details>
+                    </Disclosure.Heading>
+                    <Disclosure.Content>
+                      <Disclosure.Body className="grid justify-items-start gap-2">
+                        <ul className="text-muted grid gap-1 wrap-anywhere">
+                          {failures.map((item) => (
+                            <li key={item.code}>{item.message}</li>
+                          ))}
+                        </ul>
+                        {hasIssue ||
+                        (failures.some((item) => item.code === 'LANGUAGE') &&
+                          !failures.some((item) => item.code === 'ONLINE_JUDGE_NODE')) ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => onRepairLanguage(id, 'configure')}
+                          >
+                            配置 {name}
+                          </Button>
+                        ) : failures.some((item) => item.code === 'ONLINE_JUDGE_NODE') ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => onResolve('ONLINE_JUDGE_NODE')}
+                          >
+                            查看 {name} 判题节点
+                          </Button>
+                        ) : failures.some((item) => item.code === 'CALIBRATION') &&
+                          !waitsForTestData ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            isDisabled={calibrating}
+                            onPress={() => onRepairLanguage(id, 'calibrate')}
+                          >
+                            标定 {name}
+                          </Button>
+                        ) : null}
+                      </Disclosure.Body>
+                    </Disclosure.Content>
+                  </Disclosure>
                 )}
               </li>
             ))}

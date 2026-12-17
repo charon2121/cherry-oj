@@ -1,4 +1,13 @@
-import { Button, Checkbox, Input, Spinner, Tabs, TextArea, Typography } from '@heroui/react';
+import {
+  Button,
+  Checkbox,
+  Disclosure,
+  Input,
+  Spinner,
+  Tabs,
+  TextArea,
+  Typography,
+} from '@heroui/react';
 import { useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
@@ -279,12 +288,26 @@ export function BuildPlanEditor({
       )}
       {panel === 'tools' && plan && (
         <div className="grid min-w-0 grid-cols-1 gap-3">
-          <details className="text-default-foreground text-sm">
-            <summary className="cursor-pointer">工具程序要求 · C++ 完整程序</summary>
-            <Typography type="body-sm" className="mt-2">
-              生成器读取各测试点参数并生成输入，校验器检查输入。标程计算答案，独立核对解复核答案。
-            </Typography>
-          </details>
+          <Disclosure>
+            <Disclosure.Heading level={3}>
+              <Button
+                slot="trigger"
+                variant="ghost"
+                size="sm"
+                className="text-start whitespace-normal"
+              >
+                工具程序要求 · C++ 完整程序
+                <Disclosure.Indicator />
+              </Button>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body>
+                <Typography type="body-sm">
+                  生成器读取各测试点参数并生成输入，校验器检查输入。标程计算答案，独立核对解复核答案。
+                </Typography>
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
           {(Object.keys(toolLabels) as (keyof typeof toolLabels)[]).map((field) => (
             <div key={field} data-plan-field={field}>
               <CodeBlockEditor
@@ -366,30 +389,42 @@ export function BuildPlanEditor({
                 </div>
               </div>
               {sample && (
-                <details className="text-default-foreground text-sm">
-                  <summary className="cursor-pointer">
-                    查看样例 {sample.ordinal} 的原始输入和输出
-                  </summary>
-                  <Typography type="body-sm" className="my-2">
-                    {current.expectedOutput === undefined
-                      ? '未另填预期输出，将核对样例输出。'
-                      : current.expectedOutput === sample.output
-                        ? '预期输出与样例一致。'
-                        : '预期输出与样例不同，请修正后再验题。'}
-                  </Typography>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {[sample.input, sample.output].map((text, i) => (
-                      <pre
-                        key={i === 0 ? 'input' : 'output'}
-                        className="bg-surface-secondary max-h-32 overflow-auto rounded-lg p-2"
-                      >
-                        {i === 0 ? '输入' : '输出'}
-                        {'\n'}
-                        {text || '（空）'}
-                      </pre>
-                    ))}
-                  </div>
-                </details>
+                <Disclosure className="min-w-0">
+                  <Disclosure.Heading level={3}>
+                    <Button
+                      slot="trigger"
+                      variant="ghost"
+                      size="sm"
+                      className="text-start whitespace-normal"
+                    >
+                      查看样例 {sample.ordinal} 的原始输入和输出
+                      <Disclosure.Indicator />
+                    </Button>
+                  </Disclosure.Heading>
+                  <Disclosure.Content>
+                    <Disclosure.Body>
+                      <Typography type="body-sm" className="mb-2">
+                        {current.expectedOutput === undefined
+                          ? '未另填预期输出，将核对样例输出。'
+                          : current.expectedOutput === sample.output
+                            ? '预期输出与样例一致。'
+                            : '预期输出与样例不同，请修正后再验题。'}
+                      </Typography>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {[sample.input, sample.output].map((text, i) => (
+                          <pre
+                            key={i === 0 ? 'input' : 'output'}
+                            className="bg-surface-secondary max-h-32 overflow-auto rounded-lg p-2"
+                          >
+                            {i === 0 ? '输入' : '输出'}
+                            {'\n'}
+                            {text || '（空）'}
+                          </pre>
+                        ))}
+                      </div>
+                    </Disclosure.Body>
+                  </Disclosure.Content>
+                </Disclosure>
               )}
               <FormField
                 data-plan-field={casePath + 'generatorInput'}
