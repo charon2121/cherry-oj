@@ -30,8 +30,8 @@ export function runPlan(samples: RunCase[], custom: string, caseKey: string, sco
   const label = onlyCurrent
     ? `仅${current.name}`
     : includeCustom
-      ? `${samples.length} 样例 + 自定义`
-      : `全部 ${samples.length} 样例`;
+      ? `样例 ${samples.length} 组 + 自定义`
+      : `全部样例 (${samples.length})`;
   const description = onlyCurrent
     ? `仅运行${sample?.name ?? (custom === '' ? '自定义空输入' : '自定义输入')}。`
     : !sample && !includeCustom

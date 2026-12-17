@@ -1,4 +1,4 @@
-import { Button, buttonVariants, cn, Tabs, Typography } from '@heroui/react';
+import { Button, buttonVariants, cn, Tabs, Tooltip, Typography } from '@heroui/react';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import {
@@ -10,8 +10,17 @@ import {
   FileCode2,
   History,
   Maximize2,
+  Terminal,
 } from 'lucide-react';
-import { type ReactNode, type Ref, useContext, useId, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useContext,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 
 import { EditorSplit } from '@/components/editors/editor-split';
@@ -106,14 +115,18 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const navigate = useNavigate({ from: '/problems/$slug' });
   const router = useRouter();
   // 题目没有版本：管理员改了题面，刷新后即可看到新题面；本机草稿按题目保存，不受影响。
-  const [pane, setPane] = useState<'statement' | 'code'>(() =>
-    historySearch.answerLanguage && historySearch.tab !== 'submissions' ? 'code' : 'statement',
-  );
+  const [pane, setPane] = useState<'statement' | 'code' | 'tests'>(() => {
+    if (historySearch.tab === 'submissions') return 'statement';
+    if (historySearch.submissionId) return 'tests';
+    return historySearch.answerLanguage ? 'code' : 'statement';
+  });
+  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const paneId = useId();
   const [focusEditing, setFocusEditing] = useState(false);
   const [selectedLanguageId, setSelectedLanguageId] = useState(historySearch.answerLanguage);
   const [previewStarter, setPreviewStarter] = useState(false);
   const wide = useWorkbenchMedia('(min-width: 1024px)');
+  const codePane = useRef<HTMLDivElement>(null);
   const draftEditor = useRef<DraftEditorHandle>(null);
   const historyTab = useRef<HTMLDivElement>(null);
   const tests = useRef<RunWorkbenchHandle>(null);
@@ -127,8 +140,6 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     !identity.data.user.passwordChangeRequired;
   function chooseSample(ordinal: number) {
     if (!tests.current) return;
-    setPane('code');
-    draftEditor.current?.showTests();
     tests.current.selectSample(ordinal);
   }
   const languages = useQuery(readyLanguagesQuery(data.slug));
@@ -154,7 +165,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   };
 
   const breadcrumb = (
-    <nav aria-label="面包屑" className="flex min-h-7 min-w-0 items-center gap-1.5 text-sm">
+    <nav
+      aria-label="面包屑"
+      className="flex min-h-7 min-w-0 flex-1 items-center gap-0.5 text-sm sm:gap-1.5"
+    >
       <Link
         to="/problems"
         search={historySearch.catalog ?? defaultProblemCatalogSearch}
@@ -175,26 +189,38 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   );
   const viewingHistory = historySearch.tab === 'submissions';
   const hasStarter = guest && !viewingHistory && !unavailable && !!language?.starterCode.trim();
+  function selectReadingTab(value: string) {
+    setPreviewStarter(value === 'starter');
+    if ((value === 'submissions') === viewingHistory) return;
+    void navigate({
+      search: (previous) => ({
+        ...previous,
+        tab: value === 'submissions' ? 'submissions' : 'statement',
+      }),
+      replace: true,
+    });
+  }
+  function showAnswer(target: 'code' | 'tests') {
+    setPane(target);
+    // 窄屏离开历史后取消直达历史的路由标记，保留筛选与记录 ID 供返回时使用。
+    // 否则后续提交链接刷新时会优先打开旧记录。
+    if (!wide && viewingHistory) selectReadingTab('statement');
+  }
   const statement = (
     <Tabs
       variant="secondary"
       selectedKey={
         viewingHistory ? 'submissions' : hasStarter && previewStarter ? 'starter' : 'statement'
       }
-      onSelectionChange={(value) => {
-        setPreviewStarter(value === 'starter');
-        if (value !== 'submissions' && !viewingHistory) return;
-        void navigate({
-          search: (previous) => ({
-            ...previous,
-            tab: value === 'submissions' ? 'submissions' : 'statement',
-          }),
-          replace: true,
-        });
-      }}
+      onSelectionChange={(value) => selectReadingTab(String(value))}
       className="min-h-0 min-w-0 flex-1 gap-0"
     >
-      <Tabs.ListContainer className="bg-surface-secondary min-h-12 shrink-0 px-3 pt-2 sm:px-4">
+      <Tabs.ListContainer
+        className={cn(
+          'border-separator shrink-0 border-b px-3 pt-1.5 sm:px-4',
+          (guest ? !hasStarter && !viewingHistory : !wide) && 'hidden',
+        )}
+      >
         <Tabs.List aria-label="题目内容" className="flex-nowrap justify-start">
           <Tabs.Tab id="statement" className={readingTabClass}>
             <BookOpen aria-hidden="true" />
@@ -209,7 +235,11 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
             </Tabs.Tab>
           ) : null}
           {!guest || viewingHistory ? (
-            <Tabs.Tab ref={historyTab} id="submissions" className={readingTabClass}>
+            <Tabs.Tab
+              ref={wide || guest ? historyTab : undefined}
+              id="submissions"
+              className={readingTabClass}
+            >
               <History aria-hidden="true" />
               提交记录
               <Tabs.Indicator />
@@ -220,7 +250,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       <Tabs.Panel
         shouldForceMount
         id="statement"
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-0 text-sm data-inert:hidden"
+        className="bg-surface text-surface-foreground min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-0 text-sm data-inert:hidden"
       >
         {unavailable ? (
           <Typography type="body-sm" color="muted" role="alert" className="p-4">
@@ -230,7 +260,6 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           <ProblemStatement
             data={data}
             languages={data.allowedLanguages}
-            {...(guest ? { className: 'max-w-3xl' } : {})}
             onChooseSample={canChooseSample && language ? chooseSample : undefined}
           />
         )}
@@ -274,18 +303,13 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     </Tabs>
   );
   if (guest) {
-    const guestHeader =
-      wide && headerTarget ? (
-        createPortal(breadcrumb, headerTarget)
-      ) : (
-        <div className="shrink-0 border-b px-3 py-1.5 sm:px-4">{breadcrumb}</div>
-      );
+    const guestHeader = headerTarget ? createPortal(breadcrumb, headerTarget) : null;
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col">
         <h1 className="sr-only">{data.title}</h1>
         {guestHeader}
-        <div className="bg-surface-secondary flex min-h-0 flex-1">
-          <Pane label="题目" className="bg-surface mx-auto max-w-3xl sm:border-x">
+        <div className="flex min-h-0 flex-1 sm:px-4 sm:pb-3">
+          <Pane label="题目" className="mx-auto max-w-5xl">
             {statement}
             {!viewingHistory && !unavailable ? (
               <div className="flex min-w-0 shrink-0 items-center gap-2 border-t px-3 py-2 sm:px-6 sm:py-3">
@@ -332,10 +356,12 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       </div>
     );
   }
+  const canTest = Boolean(canChooseSample && language);
   const code = (
     <ProblemCode
       key={data.problemId}
       data={data}
+      shortcutScope={codePane}
       draftRef={draftEditor}
       testsRef={tests}
       session={identity}
@@ -345,7 +371,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       languages={languages}
       onRequestLanguage={requestLanguage}
       onSelectLanguage={selectLanguage}
-      onShowCode={() => setPane('code')}
+      actionsTarget={actionsTarget}
+      testsVisible={pane === 'tests' && canTest}
+      onShowTests={() => showAnswer('tests')}
+      onShowCode={() => showAnswer('code')}
       onOpenHistory={(id) => {
         setFocusEditing(false);
         setPane('statement');
@@ -366,123 +395,145 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       : 'second';
   const showStatement = layout !== 'second';
   const showCode = layout !== 'first';
+  const mobileTab =
+    pane === 'statement' && viewingHistory
+      ? 'submissions'
+      : pane === 'tests' && !canTest
+        ? 'code'
+        : pane;
   const header = (
-    <div className="flex min-w-0 items-center justify-between gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       {breadcrumb}
-      {wide ? (
-        <Button
-          type="button"
-          variant="outline"
-          className="shrink-0"
-          onPress={() => setFocusEditing((focused) => !focused)}
-        >
-          {focusEditing ? <Columns2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-          {focusEditing ? '显示题面' : '专注编辑'}
-        </Button>
-      ) : (
-        <Tabs
-          variant="secondary"
-          selectedKey={pane}
-          onSelectionChange={(value) => setPane(value === 'code' ? 'code' : 'statement')}
-          className="shrink-0"
-        >
-          <Tabs.ListContainer>
-            <Tabs.List aria-label="答题区域" className="w-fit shrink-0 flex-nowrap gap-0 p-0">
-              <Tabs.Tab
-                id="statement"
-                render={(props) =>
-                  'href' in props ? (
-                    <a {...props}>{props.children}</a>
-                  ) : (
-                    <div {...props} aria-controls={paneId + '-statement'} />
-                  )
-                }
-                className={readingTabClass}
-              >
-                <BookOpen className="hidden min-[380px]:block" aria-hidden="true" />
-                题目
-                <Tabs.Indicator />
-              </Tabs.Tab>
-              <Tabs.Tab
-                id="code"
-                render={(props) =>
-                  'href' in props ? (
-                    <a {...props}>{props.children}</a>
-                  ) : (
-                    <div {...props} aria-controls={paneId + '-code'} />
-                  )
-                }
-                className={readingTabClass}
-              >
-                <Code2 className="hidden min-[380px]:block" aria-hidden="true" />
-                代码
-                <Tabs.Indicator />
-              </Tabs.Tab>
-            </Tabs.List>
-          </Tabs.ListContainer>
-        </Tabs>
+      {wide && (
+        <>
+          <div ref={setActionsTarget} className="flex shrink-0 items-center gap-2" />
+          <Tooltip delay={400}>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              aria-label={focusEditing ? '显示题面' : '专注编辑'}
+              onPress={() => {
+                if (!focusEditing) setPane('code');
+                setFocusEditing((focused) => !focused);
+              }}
+            >
+              {focusEditing ? <Columns2 aria-hidden /> : <Maximize2 aria-hidden />}
+            </Button>
+            <Tooltip.Content>{focusEditing ? '显示题面' : '专注编辑'}</Tooltip.Content>
+          </Tooltip>
+        </>
       )}
     </div>
   );
 
-  // 视口和专注模式只调整容器。编辑器、测试会话及题面滚动区保持挂载。
+  // 保留两侧的编辑会话与滚动位置。手机把历史移到主切换栏，免去题目内的第二层导航。
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className="bg-surface-secondary flex min-h-0 flex-1 flex-col">
-        <h1 className="sr-only">{data.title}</h1>
-        {wide && headerTarget ? (
-          createPortal(header, headerTarget)
-        ) : (
-          <div className="bg-background shrink-0 border-b px-3 py-1.5 sm:px-4">{header}</div>
-        )}
-        <div className="min-h-0 flex-1">
-          <div className="bg-background h-full min-h-0 min-w-0">
-            <EditorSplit
-              orientation="horizontal"
-              layout={layout}
-              label="调整题目与代码的宽度"
-              storageKey="cherry-oj.problem-split.columns"
-              defaultRatio={0.39}
-              className="h-full"
-              first={
+      <h1 className="sr-only">{data.title}</h1>
+      {headerTarget ? createPortal(header, headerTarget) : null}
+      {!wide && (
+        <Tabs
+          variant="secondary"
+          selectedKey={mobileTab}
+          onSelectionChange={(value) => {
+            if (value === 'code' || value === 'tests') {
+              showAnswer(value);
+              return;
+            }
+            setPane('statement');
+            selectReadingTab(value === 'submissions' ? 'submissions' : 'statement');
+          }}
+          className="bg-surface border-separator shrink-0 border-b"
+        >
+          <Tabs.ListContainer>
+            <Tabs.List aria-label="答题区域" className="w-full flex-nowrap justify-evenly">
+              {(
+                [
+                  ['statement', '题目', BookOpen],
+                  ['code', '代码', Code2],
+                  ['tests', '测试', Terminal],
+                  ['submissions', '提交记录', History],
+                ] as const
+              ).map(([key, label, Icon]) =>
+                key === 'tests' && !canTest ? null : (
+                  <Tabs.Tab
+                    key={key}
+                    id={key}
+                    ref={key === 'submissions' ? historyTab : undefined}
+                    render={(props) =>
+                      'href' in props ? (
+                        <a {...props}>{props.children}</a>
+                      ) : (
+                        <div
+                          {...props}
+                          aria-controls={
+                            paneId +
+                            (key === 'statement' || key === 'submissions' ? '-reading' : '-answer')
+                          }
+                        />
+                      )
+                    }
+                    className="flex-1 gap-1 px-1 whitespace-nowrap"
+                  >
+                    <Icon className="size-4 max-[380px]:hidden" aria-hidden />
+                    {label}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ),
+              )}
+            </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>
+      )}
+      <div className="min-h-0 flex-1 lg:px-2 lg:pb-2">
+        <EditorSplit
+          orientation="horizontal"
+          layout={layout}
+          label="调整题目与代码的宽度"
+          storageKey="cherry-oj.problem-split.columns"
+          defaultRatio={0.48}
+          className="h-full"
+          first={
+            <div
+              id={paneId + '-reading'}
+              aria-label={wide ? undefined : viewingHistory ? '提交记录' : '题目'}
+              hidden={!showStatement}
+              inert={!showStatement}
+              role={wide ? 'presentation' : 'tabpanel'}
+              tabIndex={wide ? -1 : 0}
+              onFocusCapture={() => {
+                if (wide) setPane('statement');
+              }}
+              className="flex min-h-0 min-w-0 flex-1 flex-col text-sm"
+            >
+              <Pane label="题目">{statement}</Pane>
+            </div>
+          }
+          second={
+            <div
+              id={paneId + '-answer'}
+              ref={codePane}
+              aria-label={wide ? undefined : mobileTab === 'tests' ? '测试' : '代码'}
+              hidden={!showCode}
+              inert={!showCode}
+              role={wide ? 'presentation' : 'tabpanel'}
+              tabIndex={wide ? -1 : 0}
+              onFocusCapture={(event) => {
+                if (wide) setPane(event.target.closest('[data-console]') ? 'tests' : 'code');
+              }}
+              className="flex min-h-0 min-w-0 flex-1 flex-col text-sm"
+            >
+              {code}
+              {!wide && (
                 <div
-                  id={paneId + '-statement'}
-                  aria-label={wide ? undefined : '题目'}
-                  hidden={!showStatement}
-                  inert={!showStatement}
-                  role={wide ? 'presentation' : 'tabpanel'}
-                  tabIndex={wide ? -1 : 0}
-                  onFocusCapture={() => {
-                    if (wide) setPane('statement');
-                  }}
-                  className="flex min-h-0 min-w-0 flex-1 flex-col text-sm"
-                >
-                  <Pane label="题目">{statement}</Pane>
-                </div>
-              }
-              second={
-                <div
-                  id={paneId + '-code'}
-                  aria-label={wide ? undefined : '代码'}
-                  hidden={!showCode}
-                  inert={!showCode}
-                  role={wide ? 'presentation' : 'tabpanel'}
-                  tabIndex={wide ? -1 : 0}
-                  onFocusCapture={() => {
-                    if (wide) setPane('code');
-                  }}
-                  className={cn(
-                    'min-h-0 min-w-0 text-sm',
-                    'flex flex-1 flex-col',
-                    !wide && 'bg-background overflow-y-auto overscroll-contain',
-                  )}
-                >
-                  {code}
-                </div>
-              }
-            />
-          </div>
-        </div>
+                  ref={setActionsTarget}
+                  className="bg-surface border-separator shrink-0 border-t px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] empty:hidden"
+                />
+              )}
+            </div>
+          }
+        />
       </div>
     </div>
   );
@@ -490,6 +541,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
 
 function ProblemCode({
   data,
+  shortcutScope,
   draftRef,
   testsRef,
   session,
@@ -500,9 +552,13 @@ function ProblemCode({
   onRequestLanguage,
   onSelectLanguage,
   onShowCode,
+  actionsTarget,
+  testsVisible,
+  onShowTests,
   onOpenHistory,
 }: {
   data: ProblemDetail;
+  shortcutScope: RefObject<HTMLElement | null>;
   draftRef: Ref<DraftEditorHandle>;
   testsRef: Ref<RunWorkbenchHandle>;
   session: UseQueryResult<AuthSessionData>;
@@ -513,8 +569,12 @@ function ProblemCode({
   onRequestLanguage: (languageId: string) => void;
   onSelectLanguage: (languageId: string) => void;
   onShowCode: () => void;
+  actionsTarget: HTMLDivElement | null;
+  testsVisible: boolean;
+  onShowTests: () => void;
   onOpenHistory: (id: string) => void;
 }) {
+  const [showingResult, setShowingResult] = useState(false);
   const [consoleCollapsed, setConsoleCollapsed] = useState(false);
   const { submissionId } = useSearch({ from: '/_site/problems/$slug' });
   const returnTo = useLocation({ select: (location) => location.href });
@@ -589,7 +649,7 @@ function ProblemCode({
 
   if (!(editableIdentity && language)) {
     return (
-      <Pane label="代码" className={cn(!wide && 'h-[clamp(15rem,52dvh,28rem)] flex-none')}>
+      <Pane label="代码">
         {language ? <PaneHeader start={header} /> : null}
         {noticeBar}
         {!session.isPending && language?.starterCode ? (
@@ -618,7 +678,6 @@ function ProblemCode({
       codeMode={data.codeMode}
       starterCode={language.starterCode}
       readOnly={session.isError || unavailable}
-      compact={!wide}
       ref={draftRef}
       onSelectLanguage={onSelectLanguage}
       onShowCode={onShowCode}
@@ -626,11 +685,15 @@ function ProblemCode({
       renderSubmission={(source) => (
         <CustomRunWorkbench
           ref={testsRef}
+          shortcutScope={shortcutScope}
           userId={user.id}
           problem={submissionProblem}
           source={source}
           disabled={disabled}
           wide={wide}
+          actionsTarget={actionsTarget}
+          onReveal={onShowTests}
+          onResultView={setShowingResult}
           {...(wide
             ? { dock: { collapsed: consoleCollapsed, onCollapsedChange: setConsoleCollapsed } }
             : {})}
@@ -640,7 +703,8 @@ function ProblemCode({
                 submissionId || loadRecovery(recoveryKey(user.id, data.problemId, language.id)),
               );
             } catch {
-              return true;
+              // 读取错误在提交按钮旁显示，仍可继续运行测试用例。
+              return false;
             }
           }}
           renderSubmission={(controls) => (
@@ -656,31 +720,27 @@ function ProblemCode({
           )}
         />
       )}
-      layout={(editor: ReactNode, submission: ReactNode, compactTests) => (
+      layout={(editor: ReactNode, submission: ReactNode) => (
         <EditorSplit
           orientation="vertical"
-          layout={wide ? (consoleCollapsed ? 'dock' : 'split') : compactTests ? 'second' : 'stack'}
+          layout={wide ? (consoleCollapsed ? 'dock' : 'split') : testsVisible ? 'second' : 'first'}
           label="调整代码与测试区的高度"
           storageKey="cherry-oj.problem-split.rows"
-          defaultRatio={0.59}
+          defaultRatio={showingResult ? 0.51 : 0.62}
           min={0.3}
           max={0.85}
-          className={wide ? 'flex-1' : 'shrink-0'}
+          className={cn('flex-1', wide && consoleCollapsed && 'gap-2')}
           first={
-            <Pane label="代码" className={cn(!wide && 'h-[clamp(15rem,52dvh,28rem)] flex-none')}>
+            <Pane label="代码">
               {noticeBar}
               {editor}
             </Pane>
           }
           second={
-            <Pane
-              label="测试"
-              className={cn(
-                (!wide || consoleCollapsed) && 'border-border border-t',
-                !wide && 'overflow-visible',
-              )}
-            >
-              {submission}
+            <Pane label="测试">
+              <div data-console className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {submission}
+              </div>
             </Pane>
           }
         />

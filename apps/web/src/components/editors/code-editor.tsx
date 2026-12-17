@@ -103,7 +103,7 @@ export function CodeEditor({
     <div
       data-slot="code-editor"
       data-state={status}
-      className={cn('bg-background relative flex h-full min-h-0 flex-col', className)}
+      className={cn('bg-surface relative flex h-full min-h-0 flex-col', className)}
     >
       {/* Monaco 会填满宿主，焦点线在编辑区内容上方绘制。 */}
       <div

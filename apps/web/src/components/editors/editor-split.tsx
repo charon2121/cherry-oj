@@ -28,7 +28,7 @@ export function EditorSplit({
 }: Tracks) {
   const row = orientation === 'horizontal';
   const both = layout === 'split';
-  const [ratio, resize] = useState(() => {
+  const [preference, resize] = useState<number | undefined>(() => {
     try {
       const stored = storageKey && localStorage.getItem(storageKey);
       const value = Number(stored);
@@ -36,8 +36,19 @@ export function EditorSplit({
     } catch {
       /* 偏好不可用时仍可调整。 */
     }
-    return defaultRatio;
+    return undefined;
   });
+  const ratio = preference ?? defaultRatio;
+  function reset() {
+    resize(undefined);
+    if (storageKey) {
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        /* 偏好不可用时，仍恢复本次会话的自适应布局。 */
+      }
+    }
+  }
   function set(value: number, persist = true) {
     const next = Math.max(min, Math.min(value, max));
     resize(next);
@@ -76,7 +87,7 @@ export function EditorSplit({
         aria-valuemax={Math.round(max * 100)}
         aria-valuemin={Math.round(min * 100)}
         className={cn(
-          'bg-surface-secondary hover:bg-border focus-visible:bg-focus after:bg-field relative z-10 shrink-0 touch-none after:absolute after:rounded-full',
+          'after:bg-muted/40 hover:after:bg-accent focus-visible:after:bg-focus focus-visible:outline-focus relative z-10 shrink-0 touch-none after:absolute after:rounded-full after:transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 motion-reduce:after:transition-none',
           row
             ? 'w-2 cursor-col-resize after:top-1/2 after:left-1/2 after:h-8 after:w-0.5 after:-translate-x-1/2 after:-translate-y-1/2'
             : 'h-2 cursor-row-resize after:top-1/2 after:left-1/2 after:h-0.5 after:w-8 after:-translate-x-1/2 after:-translate-y-1/2',
@@ -88,7 +99,7 @@ export function EditorSplit({
             set(value);
           }
         }}
-        onDoubleClick={() => set(defaultRatio)}
+        onDoubleClick={reset}
         onPointerDown={(e) => {
           if (e.isPrimary && e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
         }}

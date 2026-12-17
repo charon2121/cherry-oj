@@ -55,7 +55,7 @@ const result = {
   stderr: { text: 'debug\n', capturedBytes: 6, truncated: false },
   effectiveLimits: { cpuNs: 1000000000, memoryBytes: 268435456, clockNs: 3000000000 },
 };
-async function setup(page: Page) {
+async function setup(page: Page, data = problem()) {
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.route('**/api/auth/csrf', (route) =>
     success(route, { token: 'test-csrf-token-0123456789', headerName: 'X-CSRF-Token' }),
@@ -63,12 +63,17 @@ async function setup(page: Page) {
   await page.route('**/api/problems/workspace-sum/languages', (route) =>
     success(route, { items: problem().allowedLanguages }),
   );
-  await page.route('**/api/problems/workspace-sum', (route) => success(route, problem()));
+  await page.route('**/api/problems/workspace-sum', (route) => success(route, data));
   await page.goto('/problems/workspace-sum');
   await expect(page.getByRole('button', { name: '运行', exact: true })).toBeEnabled();
 }
 const input = (page: Page) => page.getByRole('textbox', { name: '自定义输入数据', exact: true });
 const customCase = (page: Page) => page.getByRole('button', { name: '自定义', exact: true });
+async function selectAll(page: Page) {
+  await page.getByRole('button', { name: /^运行范围/ }).click();
+  await page.getByRole('menuitemradio', { name: /^全部样例/ }).click();
+}
+
 test('runs every sample against its expected output; edits during execution never resubmit', async ({
   page,
 }) => {
@@ -91,6 +96,8 @@ test('runs every sample against its expected output; edits during execution neve
   });
   await setup(page);
   await customCase(page).click();
+  await expect(page.getByRole('button', { name: '运行范围，仅自定义' })).toBeVisible();
+  await selectAll(page);
   await expect(page.getByRole('button', { name: '运行', exact: true })).toHaveAccessibleDescription(
     '自定义输入为空，运行将执行全部样例。',
   );
@@ -120,7 +127,7 @@ test('runs every sample against its expected output; edits during execution neve
   await expect(page.getByRole('tab', { name: '运行结果', exact: true })).toBeVisible();
   await page.emulateMedia({ forcedColors: 'none' });
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await page.getByRole('tab', { name: '测试', exact: true }).click();
   const consoleBar = page.getByRole('tablist', { name: '测试与提交', exact: true });
   const runButton = page.getByRole('button', { name: '运行', exact: true });
   const submitButton = page.getByRole('button', { name: '提交', exact: true });
@@ -142,9 +149,10 @@ test('runs every sample against its expected output; edits during execution neve
     .toBeLessThanOrEqual(1);
   await page.screenshot({ path: '/tmp/cherry-custom-run-mobile.png' });
   await page.reload();
-  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await page.getByRole('tab', { name: '测试', exact: true }).click();
   await customCase(page).click();
-  await expect(input(page).locator('.cm-placeholder')).toBeVisible();
+  await expect(input(page)).toBeVisible();
+  await expect(input(page)).toHaveText(/^$/);
 });
 test('replace and clear require confirmation; errors show retry delay without automatic POST', async ({
   page,
@@ -208,16 +216,74 @@ test('switching accounts clears private input and discards a late result', async
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await customCase(page).click();
   await expect(input(page)).toBeVisible();
-  await expect(input(page).locator('.cm-placeholder')).toBeVisible();
+  await expect(input(page)).toHaveText(/^$/);
   release();
   await page.getByRole('tab', { name: '运行结果', exact: true }).click();
   await expect(page.getByText('尚未运行', { exact: true })).toBeVisible();
   await expect(page.getByText('样例全部通过', { exact: true })).toHaveCount(0);
 });
 
+test('selecting a sample from the article targets only that input until all is chosen', async ({
+  page,
+}) => {
+  const inputs: string[] = [];
+  await page.route('**/api/custom-runs', (route) => {
+    const { inputText } = route.request().postDataJSON() as { inputText: string };
+    inputs.push(inputText);
+    return success(route, result);
+  });
+  const data = problem();
+  await setup(page, {
+    ...data,
+    samples: [...data.samples, { ordinal: 2, input: '0 3', output: '3', explanationMarkdown: '' }],
+  });
+  await page.getByRole('button', { name: '在测试区查看样例 2' }).click();
+  const scope = page.getByRole('button', { name: /^运行范围/ });
+  await expect(scope).toContainText('仅样例 2');
+  expect(inputs).toEqual([]);
+  const run = page.getByRole('button', { name: '运行', exact: true });
+  await run.click();
+  await expect(page.getByText('样例 2 · 通过', { exact: true })).toBeVisible();
+  expect(inputs).toEqual(['0 3']);
+  await selectAll(page);
+  await run.click();
+  await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
+  expect(inputs).toEqual(['0 3', '1 2', '0 3']);
+});
+
+test('the first difference scrolls inside both outputs without pushing the summary away', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  const prefix = '1\n'.repeat(250);
+  const output = prefix + '42';
+  const text = prefix + '24';
+  await page.route('**/api/custom-runs', (route) =>
+    success(route, {
+      ...result,
+      stdout: { text, capturedBytes: text.length, truncated: false },
+    }),
+  );
+  const data = problem();
+  await setup(page, { ...data, samples: data.samples.map((sample) => ({ ...sample, output })) });
+  await page.getByRole('button', { name: '运行', exact: true }).click();
+  const panel = page.getByRole('tabpanel', { name: '运行结果' });
+  await expect(panel.getByText('第 251 项不同')).toBeInViewport();
+  for (const [name, token] of [
+    ['实际输出', '24'],
+    ['预期输出', '42'],
+  ] as const) {
+    const box = panel.getByRole('textbox', { name, exact: true });
+    await expect(box.getByText(token, { exact: true })).toBeInViewport();
+  }
+  await expect(panel.getByText('样例通过 0 / 1')).toBeInViewport();
+  expect(await panel.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
 test('a wrong sample is selected first and custom input runs after the samples', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
   const inputs: string[] = [];
   await page.route('**/api/custom-runs', async (route) => {
     const body = route.request().postDataJSON() as { inputText: string };
@@ -232,11 +298,13 @@ test('a wrong sample is selected first and custom input runs after the samples',
   await setup(page);
   await customCase(page).click();
   await input(page).fill('5 6');
+  await selectAll(page);
   await page.getByRole('button', { name: '运行', exact: true }).click();
   await expect(page.getByText('样例通过 0 / 1', { exact: true })).toBeVisible();
   expect(inputs).toEqual(['1 2', '5 6']);
   const report = page.getByRole('region', { name: '样例 1结果', exact: true });
-  await expect(report.getByText('WA · 答案错误', { exact: true })).toBeVisible();
+  await expect(report.getByText('WA · 答案错误', { exact: true })).toBeInViewport();
+  await expect(report.getByText('第 1 项不同', { exact: true })).toBeInViewport();
   await expect(report.getByRole('textbox', { name: '实际输出', exact: true })).toContainText('4');
   await expect(report.getByRole('textbox', { name: '预期输出', exact: true })).toContainText('3');
   await report.getByRole('button', { name: '查看测试用例', exact: true }).click();
@@ -270,6 +338,7 @@ test('completing a run keeps the case the student opened to inspect', async ({ p
   await customCase(page).click();
   await input(page).fill('5 6');
   await page.getByRole('button', { name: '样例 1', exact: true }).click();
+  await selectAll(page);
   await page.getByRole('button', { name: '运行', exact: true }).click();
 
   try {

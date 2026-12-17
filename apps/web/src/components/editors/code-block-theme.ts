@@ -74,7 +74,10 @@ const codeStyles = {
     outline: '1px solid var(--muted)',
     borderRadius: 'var(--radius)',
   },
-  '.cm-nonmatchingBracket': { color: 'var(--danger)', textDecoration: 'underline wavy' },
+  '.cm-nonmatchingBracket': {
+    color: 'var(--danger-soft-foreground)',
+    textDecoration: 'underline wavy',
+  },
 };
 
 export { codeHighlighting, codeStyles };

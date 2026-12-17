@@ -1,13 +1,12 @@
-import { Button, cn, Modal, Tooltip, Typography } from '@heroui/react';
+import { Button, cn, Dropdown, Modal, Typography } from '@heroui/react';
 import { useBlocker } from '@tanstack/react-router';
-import { ChevronDown, ChevronUp, Download, RotateCcw } from 'lucide-react';
+import { Download, Ellipsis, RotateCcw } from 'lucide-react';
 import {
   type ReactNode,
   type Ref,
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -79,16 +78,12 @@ export function PaneHeader({
   children?: ReactNode;
 }) {
   return (
-    <div className="border-border bg-surface-secondary @container/editor-bar flex min-h-12 shrink-0 items-center gap-1 border-b px-2.5 sm:gap-3 sm:px-4">
+    <div className="border-separator @container/editor-bar flex min-h-12 shrink-0 items-center gap-2 border-b px-3 sm:gap-3 sm:px-4">
       <div className="text-foreground/75 flex min-w-0 flex-1 items-center gap-2 text-xs">
         {start}
       </div>
       {status}
-      {children ? (
-        <div className="sm:border-border flex shrink-0 items-center gap-0.5 sm:gap-1 sm:border-l sm:pl-2">
-          {children}
-        </div>
-      ) : null}
+      {children ? <div className="flex shrink-0 items-center gap-0.5">{children}</div> : null}
     </div>
   );
 }
@@ -106,7 +101,7 @@ export function Pane({
     <section
       aria-label={label}
       className={cn(
-        'bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+        'bg-surface text-surface-foreground lg:shadow-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:rounded-xl',
         className,
       )}
     >
@@ -116,7 +111,6 @@ export function Pane({
 }
 
 export type DraftEditorHandle = {
-  showTests: () => void;
   requestLoad: (value: HistoryLoad) => void;
   requestLanguageChange: (languageId: string) => void;
 };
@@ -142,11 +136,10 @@ type DraftEditorProps = {
   codeMode: 'ACM' | 'CORE';
   starterCode: string;
   readOnly: boolean;
-  compact?: boolean;
   onUnsavedChange?: (unsaved: boolean) => void;
   renderSubmission?: (source: string) => ReactNode;
   /** 编辑区与运行区怎么摆由调用方决定（宽屏是可拖动的上下两栏）；默认上下堆叠。 */
-  layout?: (editor: ReactNode, submission: ReactNode, compactTests: boolean) => ReactNode;
+  layout?: (editor: ReactNode, submission: ReactNode) => ReactNode;
   /** 放在工具行左侧的内容（语言与编码模式），与右侧的代码操作同一行。 */
   toolbarStart?: ReactNode;
 };
@@ -161,7 +154,6 @@ export function DraftEditor({
   toolbarStart,
   languageName,
   codeMode,
-  compact = false,
   layout = (editor, submission) => (
     <>
       {editor}
@@ -172,19 +164,12 @@ export function DraftEditor({
 }: DraftEditorProps) {
   const draft = useCodeDraft(identity);
   const sourceEditor = useRef<HTMLDivElement>(null);
-  const testArea = useRef<HTMLDivElement>(null);
-  const backToCode = useRef<HTMLButtonElement>(null);
-  const compactFocusPending = useRef(false);
-  const [compactTests, setCompactTests] = useState(false);
   const focusSourceOnClose = useRef(false);
   const [pendingLoad, setPendingLoad] = useState<{ value: HistoryLoad; original: string } | null>(
     null,
   );
   const [pendingLanguageId, setPendingLanguageId] = useState<string>();
   useImperativeHandle(ref, () => ({
-    showTests() {
-      if (compact) setCompactTests(true);
-    },
     requestLoad(value) {
       if (
         readOnly ||
@@ -220,28 +205,8 @@ export function DraftEditor({
   }, []);
   const showCode = () => {
     focusSourceOnClose.current = true;
-    setCompactTests(false);
     onShowCode?.();
   };
-  const changeCompactView = (openTests: boolean) => {
-    if (compactTests === openTests) {
-      editorFocusTarget(sourceEditor.current)?.focus();
-      return;
-    }
-    compactFocusPending.current = true;
-    setCompactTests(openTests);
-  };
-  useLayoutEffect(() => {
-    if (!compactFocusPending.current) return;
-    compactFocusPending.current = false;
-    if (compactTests) {
-      testArea.current?.scrollIntoView({ block: 'start' });
-      backToCode.current?.focus({ preventScroll: true });
-    } else {
-      sourceEditor.current?.parentElement?.scrollIntoView({ block: 'start' });
-      editorFocusTarget(sourceEditor.current)?.focus({ preventScroll: true });
-    }
-  }, [compactTests]);
   useEffect(() => {
     onUnsavedChange?.(draft.hasUnsavedChanges);
     return () => onUnsavedChange?.(false);
@@ -255,6 +220,7 @@ export function DraftEditor({
     URL.revokeObjectURL(url);
   };
   const draftNeedsAttention = draft.status === 'error' || draft.status === 'conflict';
+  const emptyStarter = draft.status === 'clean' && !draft.value.trim();
   return (
     <>
       {layout(
@@ -262,10 +228,10 @@ export function DraftEditor({
           <PaneHeader
             start={toolbarStart}
             status={
-              !draftNeedsAttention ? (
+              !draftNeedsAttention && !emptyStarter ? (
                 <span
                   role="status"
-                  className="text-foreground/75 min-w-0 truncate text-xs @max-sm/editor-bar:sr-only"
+                  className="text-muted min-w-0 shrink truncate text-xs @max-2xs/editor-bar:sr-only"
                 >
                   {draft.message}
                 </span>
@@ -273,42 +239,28 @@ export function DraftEditor({
             }
           >
             <CopyButton compact value={draft.value} label="复制代码" />
-            <Tooltip delay={500} closeDelay={0}>
-              <Button
-                onPress={exportSource}
-                aria-label="下载代码"
-                variant="ghost"
-                isIconOnly
-                size="sm"
-              >
-                <Download aria-hidden="true" />
+            <Dropdown>
+              <Button aria-label="代码操作" variant="ghost" size="sm" isIconOnly>
+                <Ellipsis aria-hidden="true" />
               </Button>
-              <Tooltip.Content>下载代码</Tooltip.Content>
-            </Tooltip>
-            <Tooltip delay={500} closeDelay={0}>
-              <Button
-                isDisabled={readOnly}
-                onPress={() => setResetOpen(true)}
-                aria-label="恢复起始代码"
-                variant="ghost"
-                isIconOnly
-                size="sm"
-              >
-                <RotateCcw aria-hidden="true" />
-              </Button>
-              <Tooltip.Content>恢复起始代码</Tooltip.Content>
-            </Tooltip>
-            {compact && renderSubmission ? (
-              <Button
-                aria-label="转到测试区"
-                variant="outline"
-                size="sm"
-                onPress={() => changeCompactView(true)}
-              >
-                <ChevronDown aria-hidden="true" className="@max-xs/editor-bar:hidden" />
-                测试区
-              </Button>
-            ) : null}
+              <Dropdown.Popover placement="bottom end">
+                <Dropdown.Menu aria-label="代码操作">
+                  <Dropdown.Item id="download" textValue="下载代码" onAction={exportSource}>
+                    <Download aria-hidden="true" />
+                    下载代码
+                  </Dropdown.Item>
+                  <Dropdown.Item
+                    id="restore"
+                    textValue="恢复起始代码"
+                    isDisabled={readOnly}
+                    onAction={() => setResetOpen(true)}
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    恢复起始代码
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
           </PaneHeader>
           {draftNeedsAttention ? (
             <div className="border-border bg-surface-secondary flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3.5 py-1.5">
@@ -335,21 +287,7 @@ export function DraftEditor({
             readOnly={readOnly}
           />
         </>,
-        renderSubmission ? (
-          <div ref={testArea} className="flex min-h-0 flex-1 flex-col">
-            {compact ? (
-              <div className="border-border bg-background sticky top-0 z-10 flex min-h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
-                <span className="text-default-foreground text-sm font-semibold">测试与提交</span>
-                <Button ref={backToCode} variant="ghost" onPress={() => changeCompactView(false)}>
-                  <ChevronUp aria-hidden="true" />
-                  返回代码
-                </Button>
-              </div>
-            ) : null}
-            {renderSubmission(draft.value)}
-          </div>
-        ) : null,
-        compact && compactTests,
+        renderSubmission?.(draft.value),
       )}
       <Modal.Backdrop
         ref={dialogRef}

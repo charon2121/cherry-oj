@@ -3,6 +3,7 @@ import {
   ButtonGroup,
   Chip,
   cn,
+  Disclosure,
   Dropdown,
   Modal,
   Tabs,
@@ -28,6 +29,7 @@ import {
   type ComponentRef,
   type ReactNode,
   type Ref,
+  type RefObject,
   useEffect,
   useId,
   useImperativeHandle,
@@ -35,19 +37,21 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import { CopyButton } from '@/components/copy-button';
-import { TextEditor } from '@/components/editors/text-editor';
+import { TextEditor, type TextEditorProps } from '@/components/editors/text-editor';
 import { authKeys } from '@/features/auth/api/session-query';
 import { editorSyntax, problemLanguage } from '@/features/languages/language';
 import type { AuthSessionData, CustomRunData, ProblemDetail } from '@/generated/api';
+import { answerSourceError } from '@/lib/answer-source';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
 import { verdictLabels } from '@/lib/verdict-labels';
 
 import { createCustomRun } from './custom-run-api';
 import { CUSTOM, inputsChanged, type RunCase, runPlan, type RunScope } from './run-plan';
-import { type CaseVerdict, caseVerdict } from './sample-check';
+import { type CaseVerdict, caseVerdict, firstTokenDifference } from './sample-check';
 
 // 判定名称与正式提交同一套；只有自测才有的两种结论另起名字。
 const caseLabels: Record<CaseVerdict, string> = {
@@ -66,9 +70,9 @@ type Attempt = {
   /** 运行时用的语言显示名，结果头部照它标出。 */
   languageName: string;
 };
-const consoleTabClass = 'w-auto flex-none whitespace-nowrap';
+const consoleTabClass = 'whitespace-nowrap max-lg:flex-1 lg:w-auto lg:flex-none';
 const casePillClass =
-  'aria-pressed:bg-default aria-pressed:font-semibold forced-colors:aria-pressed:outline';
+  'aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground aria-pressed:font-semibold forced-colors:aria-pressed:outline';
 const comparisonClass =
   'border-border divide-border bg-surface-secondary rounded-md grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
 
@@ -77,16 +81,18 @@ function failed(verdict: CaseVerdict) {
 }
 
 type SubmissionControls = {
+  shortcutScope: RefObject<HTMLElement | null>;
   onSubmissionStart: () => void;
   runControl: ReactNode;
   className: string | undefined;
-  renderResults: (submission: ReactNode, actions: ReactNode) => ReactNode;
+  renderResults: (submission: ReactNode, actions: ReactNode, feedback: ReactNode) => ReactNode;
 };
 
 export type RunWorkbenchHandle = { selectSample: (ordinal: number) => void };
 
 export function CustomRunWorkbench({
   ref,
+  shortcutScope,
   userId,
   problem,
   source,
@@ -94,21 +100,30 @@ export function CustomRunWorkbench({
   showSubmissionFirst,
   renderSubmission,
   wide = false,
+  actionsTarget,
+  onReveal,
+  onResultView,
   dock,
 }: {
   ref?: Ref<RunWorkbenchHandle>;
+  shortcutScope: RefObject<HTMLElement | null>;
   userId: string;
   problem: ProblemDetail;
   source: string;
   disabled: boolean;
   showSubmissionFirst: () => boolean;
   renderSubmission: (controls: SubmissionControls) => ReactNode;
-  /** 宽屏内的结果独立滚动，窄屏跟随作答区滚动。 */
+  actionsTarget?: HTMLDivElement | null;
+  onReveal?: () => void;
+  onResultView?: (active: boolean) => void;
   wide?: boolean;
   dock?: { collapsed: boolean; onCollapsedChange: (collapsed: boolean) => void };
 }) {
   const client = useQueryClient();
   const [tab, setTab] = useState(() => (showSubmissionFirst() ? 'submission' : 'input'));
+  useEffect(() => {
+    onResultView?.(tab !== 'input');
+  }, [tab, onResultView]);
   const samples = useMemo<RunCase[]>(
     () =>
       problem.samples.map((sample) => ({
@@ -160,9 +175,8 @@ export function CustomRunWorkbench({
   // 快速切换时旧面板可能还在等待入场动画结束。立即隐藏它，避免同时读到两份预期输出。
   const body = cn(
     'px-3 pb-3 data-exiting:hidden @md/console:px-4',
-    wide && 'min-h-0 flex-1 overflow-y-auto',
+    'min-h-0 flex-1 overflow-y-auto',
   );
-  const invalidSource = !source.trim() || new TextEncoder().encode(source).length > 262144;
   const plan = useMemo(
     () => runPlan(samples, custom, caseKey, scope),
     [samples, custom, caseKey, scope],
@@ -176,6 +190,7 @@ export function CustomRunWorkbench({
     target?.focus();
   }, [tab, selectedCaseKey]);
   function expandConsole() {
+    onReveal?.();
     if (collapsed) dock?.onCollapsedChange(false);
   }
   const sameUser = () => {
@@ -259,19 +274,22 @@ export function CustomRunWorkbench({
   }
   const blocked = disabled
     ? '当前题目或登录状态尚不可运行。'
-    : invalidSource
-      ? '请输入非空代码，最多 256 KiB。'
-      : plan.tooLarge
-        ? `${plan.tooLarge.name}输入超过 64 KiB，请缩减或切换运行范围。`
-        : undefined;
+    : plan.tooLarge
+      ? `${plan.tooLarge.name}输入超过 64 KiB，请缩减或切换运行范围。`
+      : answerSourceError(source);
+  const showRunError = Boolean(blocked && (disabled || plan.tooLarge || source));
   const runDisabled = busy || blocked !== undefined;
   // ⌘/Ctrl + Enter 运行：在代码编辑器里也能直接按，不用把手离开键盘。
-  useModEnter(false, () => {
+  useModEnter(shortcutScope, false, () => {
     if (!runDisabled) void run();
   });
+  function chooseCase(key: string) {
+    setCaseKey(key);
+    setScope('current');
+  }
   function showInput(key: string) {
     focusInputAfterSwitch.current = tab !== 'input' || key !== selectedCaseKey;
-    setCaseKey(key);
+    chooseCase(key);
     setTab('input');
   }
 
@@ -297,18 +315,29 @@ export function CustomRunWorkbench({
       showInput(CUSTOM);
     }
   }
+  const runStatus = (
+    <Typography
+      type="body-xs"
+      color="default"
+      id={runHelp}
+      className={cn('shrink-0 px-3 py-1', !showRunError && 'sr-only')}
+    >
+      {blocked ?? plan.description}
+    </Typography>
+  );
   return renderSubmission({
+    shortcutScope,
     onSubmissionStart: () => {
       setTab('submission');
       expandConsole();
     },
     runControl: (
-      <ButtonGroup variant="outline" aria-label="自测" className="@max-sm/console:mr-auto">
+      <ButtonGroup variant="outline" aria-label="自测" className="min-w-0">
         <Tooltip delay={500} closeDelay={0}>
           <Button
             variant="outline"
             size="sm"
-            className="@max-sm/console:[&_svg]:hidden"
+            className="max-[360px]:[&_svg]:hidden"
             isDisabled={runDisabled}
             onPress={() => void run()}
             aria-label={busy && !disabled ? '正在运行…' : '运行'}
@@ -375,74 +404,82 @@ export function CustomRunWorkbench({
         ) : null}
       </ButtonGroup>
     ),
-    className: wide
-      ? 'flex max-h-none min-h-0 flex-1 flex-col overflow-hidden p-0'
-      : 'max-h-none overflow-visible p-0',
-    renderResults: (submission, actions) => (
+    className: 'flex max-h-none min-h-0 flex-1 flex-col overflow-hidden p-0',
+    renderResults: (submission, actions, feedback) => (
       <>
+        {actionsTarget &&
+          createPortal(
+            <>
+              {!wide && (
+                <>
+                  {feedback}
+                  {runStatus}
+                </>
+              )}
+              <div className="flex min-w-0 items-center justify-between gap-2">{actions}</div>
+            </>,
+            actionsTarget,
+          )}
+        {actionsTarget === undefined && <div className="flex items-center gap-2">{actions}</div>}
         <Tabs
+          variant={wide ? 'secondary' : 'primary'}
           selectedKey={tab}
           onSelectionChange={(value) => {
             setTab(String(value));
             expandConsole();
           }}
-          className={cn('min-w-0', '@container/console gap-0', wide && 'min-h-0 flex-1')}
+          className="@container/console relative min-h-0 min-w-0 flex-1 gap-0"
         >
-          <div className="border-border bg-surface-secondary flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b px-2 py-0.5 @md/console:gap-x-2 @md/console:px-3">
-            <Tabs.ListContainer className="max-w-full shrink-0">
-              <Tabs.List aria-label="测试与提交" className="flex-nowrap justify-start">
-                <Tabs.Tab id="input" onPress={expandConsole} className={consoleTabClass}>
-                  测试用例
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-                <Tabs.Tab id="run" onPress={expandConsole} className={consoleTabClass}>
-                  运行结果
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-                <Tabs.Tab id="submission" onPress={expandConsole} className={consoleTabClass}>
-                  提交结果
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-              </Tabs.List>
-            </Tabs.ListContainer>
-            <div className="ml-auto flex min-w-0 items-center gap-1 @max-sm/console:w-full @max-sm/console:pb-1 @md/console:gap-2">
-              {actions}
-              {dock ? (
-                <Tooltip delay={500} closeDelay={0}>
-                  <Button
-                    aria-expanded={!collapsed}
-                    aria-controls={consoleBody}
-                    onPress={() => dock.onCollapsedChange(!collapsed)}
-                    aria-label={collapsed ? '展开测试区' : '收起测试区'}
-                    variant="ghost"
-                    isIconOnly
-                    size="sm"
-                  >
-                    {collapsed ? (
-                      <ChevronUp aria-hidden="true" />
-                    ) : (
-                      <ChevronDown aria-hidden="true" />
-                    )}
-                  </Button>
-                  <Tooltip.Content>{collapsed ? '展开测试区' : '收起测试区'}</Tooltip.Content>
-                </Tooltip>
-              ) : null}
-            </div>
-          </div>
+          <Tabs.ListContainer
+            className={cn(
+              'min-w-0 shrink-0',
+              wide ? 'border-separator pt-1.5 pr-12 pl-3' : 'mx-3 mt-2',
+            )}
+          >
+            <Tabs.List aria-label="测试与提交" className="flex-nowrap justify-start max-lg:w-full">
+              <Tabs.Tab id="input" onPress={expandConsole} className={consoleTabClass}>
+                测试用例
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="run" onPress={expandConsole} className={consoleTabClass}>
+                运行结果
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="submission" onPress={expandConsole} className={consoleTabClass}>
+                提交结果
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+          {dock ? (
+            <Tooltip delay={500} closeDelay={0}>
+              <Button
+                className="absolute top-1 right-2"
+                aria-expanded={!collapsed}
+                aria-controls={consoleBody}
+                onPress={() => dock.onCollapsedChange(!collapsed)}
+                aria-label={collapsed ? '展开测试区' : '收起测试区'}
+                variant="ghost"
+                isIconOnly
+                size="sm"
+              >
+                {collapsed ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+              </Button>
+              <Tooltip.Content>{collapsed ? '展开测试区' : '收起测试区'}</Tooltip.Content>
+            </Tooltip>
+          ) : null}
+          {(wide || !actionsTarget) && (
+            <>
+              {feedback}
+              {runStatus}
+            </>
+          )}
           <div
             id={consoleBody}
             hidden={collapsed}
             inert={collapsed}
-            className={collapsed ? 'hidden' : wide ? 'flex min-h-0 flex-1 flex-col' : undefined}
+            className={collapsed ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}
           >
-            <Typography
-              type="body-xs"
-              color={blocked ? 'default' : 'muted'}
-              id={runHelp}
-              className={cn('px-3 pt-2 @md/console:px-4', !blocked && 'sr-only')}
-            >
-              {blocked ?? plan.description}
-            </Typography>
             <Tabs.Panel
               id="input"
               className={cn('min-h-0 min-w-0 text-sm', 'space-y-2.5 pt-3', body)}
@@ -457,7 +494,7 @@ export function CustomRunWorkbench({
                     <Button
                       key={item.key}
                       ref={selectedCaseKey === item.key ? selectedCase : undefined}
-                      onPress={() => setCaseKey(item.key)}
+                      onPress={() => chooseCase(item.key)}
                       aria-pressed={selectedCaseKey === item.key}
                       variant="ghost"
                       size="sm"
@@ -467,7 +504,7 @@ export function CustomRunWorkbench({
                     </Button>
                   ))}
                   <Button
-                    onPress={() => setCaseKey(CUSTOM)}
+                    onPress={() => chooseCase(CUSTOM)}
                     aria-pressed={selectedCaseKey === CUSTOM}
                     variant="ghost"
                     size="sm"
@@ -516,13 +553,19 @@ export function CustomRunWorkbench({
                     language="plain"
                     size="auto"
                     appearance="bare"
-                    placeholder="输入要传给程序的内容"
                     aria-label="自定义输入数据"
                   />
                 </section>
               )}
             </Tabs.Panel>
-            <Tabs.Panel id="run" className={cn('min-h-0 min-w-0 text-sm', 'space-y-3 pt-3', body)}>
+            <Tabs.Panel
+              id="run"
+              className={cn(
+                '[container-type:size] min-h-0 min-w-0 text-sm',
+                'space-y-3 pt-3',
+                body,
+              )}
+            >
               {disabled ? (
                 <Typography type="body-sm" color="muted">
                   登录或题目状态暂时无法确认，运行结果已隐藏。
@@ -626,6 +669,17 @@ function RunReport({
   const done = attempt.cases.filter((item) => outcomes[item.key]).length;
   const anyFailed = Object.values(outcomes).some((outcome) => failed(outcome.verdict));
   const current = attempt.cases.find((item) => item.key === selected) ?? attempt.cases[0];
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // 运行结束可能自动选到很靠后的错误样例。只移动用例栏，不抢焦点或滚动外层页面。
+    const button = selectedButton.current;
+    const strip = button?.parentElement;
+    if (!button || !strip) return;
+    const { left, right } = button.getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    if (left < bounds.left) strip.scrollLeft += left - bounds.left;
+    else if (right > bounds.right) strip.scrollLeft += right - bounds.right;
+  }, [current?.key]);
   const firstVerdict = outcomes[attempt.cases[0]?.key ?? '']?.verdict;
   const customVerdict = outcomes[CUSTOM]?.verdict;
   const running = busy ? attempt.cases[done] : undefined;
@@ -652,8 +706,8 @@ function RunReport({
         ? Check
         : CircleDot;
   return (
-    <section aria-label="自定义运行结果" className="space-y-2.5">
-      <div className="bg-surface-secondary flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
+    <section aria-label="自定义运行结果" className="@container/report min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Typography
           type="body-sm"
           weight="semibold"
@@ -687,13 +741,14 @@ function RunReport({
             自定义 · {caseLabels[customVerdict]}
           </span>
         ) : null}
-        <span className="text-foreground/75 ml-auto min-w-0 text-xs wrap-anywhere tabular-nums">
-          {attempt.scopeLabel} · {attempt.languageName} · {attempt.started}
+        <span className="text-muted ml-auto min-w-0 text-xs wrap-anywhere tabular-nums">
+          <span className="hidden @lg/report:inline">{attempt.scopeLabel} · </span>
+          {attempt.languageName} · {attempt.started}
         </span>
         <Modal>
-          <Button size="sm" variant="ghost">
+          <Button size="sm" variant="ghost" aria-label="查看运行代码">
             <FileCode2 aria-hidden="true" />
-            查看运行代码
+            <span className="hidden @md/report:inline">查看运行代码</span>
           </Button>
           <Modal.Backdrop>
             <Modal.Container>
@@ -702,7 +757,7 @@ function RunReport({
                 <Modal.Header>
                   <Modal.Heading>本次运行代码</Modal.Heading>
                   <span className="text-muted text-sm">
-                    {attempt.languageName} · {attempt.started} · 只读
+                    {attempt.scopeLabel} · {attempt.languageName} · {attempt.started} · 只读
                   </span>
                 </Modal.Header>
                 <Modal.Body>
@@ -724,7 +779,11 @@ function RunReport({
         </Modal>
       </div>
       {error ? (
-        <Typography type="body-sm" role="alert" className="wrap-anywhere">
+        <Typography
+          type="body-sm"
+          role="alert"
+          className="text-danger-soft-foreground wrap-anywhere"
+        >
           {error}
         </Typography>
       ) : null}
@@ -735,13 +794,18 @@ function RunReport({
       ) : null}
       {compile ? (
         <OutputView label="编译诊断" text={compile.value.compileDiagnostic ?? ''} />
-      ) : (
-        <>
+      ) : current ? (
+        <CaseResult
+          item={current}
+          outcome={outcomes[current.key]}
+          running={running?.key === current.key}
+          onShowInput={() => onShowInput(current.key)}
+        >
           {attempt.cases.length > 1 ? (
             <div
               role="group"
               aria-label="按用例查看结果"
-              className="flex flex-wrap items-center gap-1.5"
+              className="scrollbar flex min-w-[min(100%,10rem)] flex-1 items-center gap-1 overflow-x-auto"
             >
               {attempt.cases.map((item) => {
                 const outcome = outcomes[item.key];
@@ -760,11 +824,12 @@ function RunReport({
                 return (
                   <Button
                     key={item.key}
+                    ref={current.key === item.key ? selectedButton : undefined}
                     onPress={() => onSelect(item.key)}
-                    aria-pressed={current?.key === item.key}
+                    aria-pressed={current.key === item.key}
                     variant="ghost"
                     size="sm"
-                    className={casePillClass}
+                    className={cn(casePillClass, 'shrink-0 focus-visible:outline-offset-[-2px]')}
                   >
                     <span className="flex items-center gap-1.5">
                       <Icon
@@ -788,16 +853,8 @@ function RunReport({
               })}
             </div>
           ) : null}
-          {current ? (
-            <CaseResult
-              item={current}
-              outcome={outcomes[current.key]}
-              running={running?.key === current.key}
-              onShowInput={() => onShowInput(current.key)}
-            />
-          ) : null}
-        </>
-      )}
+        </CaseResult>
+      ) : null}
     </section>
   );
 }
@@ -807,24 +864,37 @@ function CaseResult({
   outcome,
   running,
   onShowInput,
+  children,
 }: {
   item: RunCase;
   outcome: Outcome | undefined;
   running: boolean;
   onShowInput: () => void;
+  children: ReactNode;
 }) {
-  if (!outcome) {
-    return (
-      <Typography type="body-sm" color="muted">
-        {running ? '等待程序输出…' : `${item.name}尚未运行。`}
-      </Typography>
-    );
-  }
-  const { value, verdict } = outcome;
+  const verdict = outcome?.verdict;
+  const value = outcome?.value;
+  const differenceId = useId();
+  // 只标出公开样例的真实差异。自定义输入没有标准输出，截断或执行失败时也不推断差异。
+  const difference = useMemo(
+    () =>
+      verdict === 'WA' && item.expected !== undefined
+        ? firstTokenDifference(value?.stdout?.text ?? '', item.expected)
+        : undefined,
+    [item.expected, value, verdict],
+  );
+  const description = difference
+    ? !difference.actual
+      ? `缺少第 ${difference.ordinal} 项`
+      : !difference.expected
+        ? `多出第 ${difference.ordinal} 项`
+        : `第 ${difference.ordinal} 项不同`
+    : undefined;
   return (
-    <section aria-label={`${item.name}结果`} className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <section aria-label={`${item.name}结果`} className="min-w-0 space-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+        {children}
+        {verdict && (children || failed(verdict)) ? (
           <Chip
             size="sm"
             variant="soft"
@@ -842,44 +912,91 @@ function CaseResult({
               ? caseLabels[verdict]
               : `${verdict} · ${caseLabels[verdict]}`}
           </Chip>
-          <Typography type="body-xs" color="muted" className="tabular-nums">
-            {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
-              <span className="text-default-foreground">
-                CPU {value.cpuNs / 1000000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
-              </span>
-            ) : null}
-            （限制 {value.effectiveLimits.cpuNs / 1000000} ms ·{' '}
-            {value.effectiveLimits.memoryBytes / 1048576} MiB）
-          </Typography>
-        </div>
-        <Button variant="ghost" onPress={onShowInput}>
-          <ArrowLeft aria-hidden="true" />
-          {item.key === CUSTOM ? '编辑自定义输入' : '查看测试用例'}
-        </Button>
+        ) : null}
+        {description ? (
+          <span id={differenceId} className="text-danger-soft-foreground text-xs tabular-nums">
+            {description}
+          </span>
+        ) : null}
       </div>
-      <div className={comparisonClass}>
-        <OutputView
-          label="实际输出"
-          text={value.stdout?.text ?? ''}
-          truncated={value.stdout?.truncated}
-        />
-        {item.expected !== undefined ? (
-          <OutputView label="预期输出" text={item.expected} />
-        ) : (
-          <OutputView label="输入" text={item.input} />
-        )}
-      </div>
-      {item.expected !== undefined ? (
-        <details className="border-border border-t pt-2">
-          <summary className="text-muted focus-visible:outline-focus my-1 w-fit cursor-pointer rounded-md text-xs focus-visible:outline-2">
-            本次运行的输入
-          </summary>
-          <OutputView label="输入" text={item.input} />
-        </details>
-      ) : null}
-      {value.stderr?.text || value.stderr?.truncated ? (
-        <OutputView label="错误输出" text={value.stderr.text} truncated={value.stderr.truncated} />
-      ) : null}
+      {value ? (
+        <>
+          <div className="grid min-w-0 grid-cols-2 gap-2" key={item.key}>
+            <OutputView
+              label="实际输出"
+              text={value.stdout?.text ?? ''}
+              truncated={value.stdout?.truncated}
+              size="output"
+              describedBy={difference ? differenceId : undefined}
+              emphasis={
+                difference?.actual && {
+                  ...difference.actual,
+                  className:
+                    'bg-danger-soft text-danger-soft-foreground font-semibold underline decoration-2 underline-offset-2',
+                }
+              }
+            />
+            {item.expected !== undefined ? (
+              <OutputView
+                label="预期输出"
+                text={item.expected}
+                size="output"
+                describedBy={difference ? differenceId : undefined}
+                emphasis={
+                  difference?.expected && {
+                    ...difference.expected,
+                    className:
+                      'bg-success-soft text-success-soft-foreground font-semibold underline decoration-2 underline-offset-2',
+                  }
+                }
+              />
+            ) : (
+              <OutputView label="输入" text={item.input} size="output" />
+            )}
+          </div>
+          {value.stderr?.text || value.stderr?.truncated ? (
+            <OutputView
+              label="错误输出"
+              text={value.stderr.text}
+              truncated={value.stderr.truncated}
+            />
+          ) : null}
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            <Typography type="body-xs" color="muted" className="min-w-0 tabular-nums">
+              {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
+                <span className="text-surface-foreground">
+                  CPU {value.cpuNs / 1_000_000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
+                </span>
+              ) : null}
+              （限制 {value.effectiveLimits.cpuNs / 1_000_000} ms ·{' '}
+              {value.effectiveLimits.memoryBytes / 1_048_576} MiB）
+            </Typography>
+            <Button variant="ghost" size="sm" onPress={onShowInput}>
+              <ArrowLeft aria-hidden="true" />
+              {item.key === CUSTOM ? '编辑自定义输入' : '查看测试用例'}
+            </Button>
+          </div>
+          {item.expected !== undefined ? (
+            <Disclosure>
+              <Disclosure.Heading>
+                <Button slot="trigger" variant="ghost" size="sm">
+                  本次运行的输入
+                  <Disclosure.Indicator />
+                </Button>
+              </Disclosure.Heading>
+              <Disclosure.Content>
+                <Disclosure.Body>
+                  <OutputView label="输入" text={item.input} />
+                </Disclosure.Body>
+              </Disclosure.Content>
+            </Disclosure>
+          ) : null}
+        </>
+      ) : (
+        <Typography type="body-sm" color="muted">
+          {running ? '等待程序输出…' : `${item.name}尚未运行。`}
+        </Typography>
+      )}
     </section>
   );
 }
@@ -889,19 +1006,31 @@ function OutputView({
   editorLabel = label,
   text,
   truncated,
+  size = 'auto',
+  describedBy,
+  emphasis,
 }: {
   label: string;
   editorLabel?: string;
   text: string;
   truncated?: boolean | undefined;
+  size?: 'auto' | 'output';
+  describedBy?: string | undefined;
+  emphasis?: TextEditorProps['emphasis'];
 }) {
+  const whitespaceOnly = text !== '' && !text.trim();
   return (
-    <section aria-label={label} className="bg-surface-secondary min-w-0 overflow-hidden rounded-md">
-      <div className="flex min-h-8 flex-wrap items-center gap-1 px-3 py-0.5">
-        <span className="text-default-foreground min-w-0 text-xs font-semibold wrap-anywhere">
-          {label}
-        </span>
-        {truncated ? <span className="text-foreground/75 text-xs">已截断</span> : null}
+    <section
+      aria-label={label}
+      className="bg-surface-secondary text-surface-secondary-foreground min-w-0 overflow-hidden rounded-lg"
+    >
+      <div className="flex min-h-8 flex-wrap items-center gap-1 py-0.5 pr-1 pl-3 @xs/report:pl-4">
+        <span className="min-w-0 text-xs font-medium wrap-anywhere">{label}</span>
+        {truncated ? (
+          <span className="text-warning-soft-foreground text-xs">已截断</span>
+        ) : whitespaceOnly ? (
+          <span className="text-muted text-xs">仅空白</span>
+        ) : null}
         {text ? (
           <div className="ml-auto">
             <CopyButton compact value={text} label={`复制${editorLabel}`} />
@@ -914,12 +1043,15 @@ function OutputView({
           onChange={() => undefined}
           readOnly
           language="plain"
-          size="auto"
+          size={size}
           appearance="bare"
           aria-label={editorLabel}
+          {...(describedBy ? { 'aria-describedby': describedBy } : {})}
+          showWhitespace={whitespaceOnly}
+          emphasis={emphasis}
         />
       ) : (
-        <Typography type="body-xs" color="muted" className="px-3 pb-3">
+        <Typography type="body-xs" color="muted" className="px-3 pb-3 @xs/report:px-4">
           无{label}
         </Typography>
       )}

@@ -37,6 +37,35 @@ function renderEditor(onChange = vi.fn()) {
 }
 
 describe('TextEditor', () => {
+  it('marks the differing output without changing the selection or original text', () => {
+    const onChange = vi.fn();
+    const output = (value: string, from: number) => (
+      <ThemeProvider>
+        <TextEditor
+          size="output"
+          value={value}
+          readOnly
+          onChange={onChange}
+          emphasis={{ from, to: from + 1, className: 'difference' }}
+          aria-label="实际输出"
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(output('1\r\n2', 2));
+    const editor = screen.getByRole('textbox', { name: '实际输出' });
+    const view = EditorView.findFromDOM(editor);
+    if (!view) throw new Error('CodeMirror view was not mounted');
+    expect(editor.querySelector('.difference')).toHaveTextContent('2');
+    expect(view.state.doc.toString()).toBe('1\n2');
+    expect(view.state.selection.main.head).toBe(0);
+    expect(editor).not.toHaveFocus();
+
+    rerender(output('1 2 3 4', 6));
+    expect(editor.querySelector('.difference')).toHaveTextContent('4');
+    expect(view.state.doc.toString()).toBe('1 2 3 4');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it.each(['compact', 'expanded'] as const)(
     'indents C and C++ blocks by four spaces in the %s admin editor',
     (size) => {

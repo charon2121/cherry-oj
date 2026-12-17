@@ -1,35 +1,37 @@
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useEffectEvent } from 'react';
 
 const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** 界面上显示的修饰键：Mac 是 ⌘，其他系统是 Ctrl。 */
 export const modKey = mac ? '⌘' : 'Ctrl';
 
-/**
- * 页面级快捷键 ⌘/Ctrl + Enter（shift 决定是否要同时按住 Shift）。在捕获阶段处理，焦点在代码编辑器里时
- * 也生效，并且不会让编辑器插入换行；对话框打开时不响应。
- */
-export function useModEnter(shift: boolean, handler: () => void) {
-  const latest = useRef(handler);
+/** 在作答区捕获快捷键，先于编辑器的换行命令处理。题面与挂在外部的浮层有自己的键盘操作。 */
+export function useModEnter(
+  scope: RefObject<HTMLElement | null>,
+  shift: boolean,
+  handler: () => void,
+) {
+  const trigger = useEffectEvent(handler);
   useEffect(() => {
-    latest.current = handler;
-  });
-  useEffect(() => {
+    const pane = scope.current;
+    if (!pane) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key !== 'Enter' ||
+        event.defaultPrevented ||
         event.isComposing ||
         event.altKey ||
         !(event.metaKey || event.ctrlKey) ||
-        event.shiftKey !== shift
+        event.shiftKey !== shift ||
+        !(event.target instanceof Element) ||
+        event.target.closest('[hidden], [inert], [role="dialog"], [role="alertdialog"], input')
       )
         return;
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
       event.preventDefault();
       event.stopPropagation();
-      latest.current();
+      if (!event.repeat) trigger();
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [shift]);
+    pane.addEventListener('keydown', onKeyDown, true);
+    return () => pane.removeEventListener('keydown', onKeyDown, true);
+  }, [scope, shift]);
 }

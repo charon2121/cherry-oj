@@ -280,6 +280,27 @@ async function choose(page: Page, label: string, name: string) {
   await page.getByRole('option', { name, exact: true }).click();
 }
 
+async function downloadCode(page: Page, fileName: string) {
+  await page.getByRole('button', { name: '代码操作', exact: true }).click();
+  const menu = page.getByRole('menu', { name: '代码操作' });
+  await expect(menu.getByRole('menuitem', { name: '恢复起始代码' })).toBeEnabled();
+  const download = page.waitForEvent('download');
+  await menu.getByRole('menuitem', { name: '下载代码', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe(fileName);
+  await expect(menu).toBeHidden();
+}
+
+async function returnFromMobileRun(page: Page) {
+  const panes = page.getByRole('tablist', { name: '答题区域' });
+  await expect(panes.getByRole('tab', { name: '测试' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: '运行结果', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
+  await panes.getByRole('tab', { name: '代码' }).click();
+}
+
 function stageButton(page: Page, name: '基础信息' | '语言配置') {
   return page.getByRole('toolbar', { name: '出题步骤' }).getByRole('button', { name, exact: true });
 }
@@ -1092,9 +1113,7 @@ test('PyPy has Python syntax, independent drafts and selected-language run and s
   const source = 'class Solution:\n    def add(self, a, b):\n        return a + b\n';
   await replaceCode(page, pypy.displayName, source);
   await expect(page.locator('.monaco-editor .view-lines')).toContainText('class');
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下载代码', exact: true }).click();
-  expect((await download).suggestedFilename()).toBe('Main.py');
+  await downloadCode(page, 'Main.py');
   await page.getByRole('button', { name: '运行', exact: true }).click();
   await expect.poll(() => state.runs[0]).toMatchObject({ languageId: 'pypy', source });
   await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
@@ -1130,6 +1149,10 @@ test('PyPy has Python syntax, independent drafts and selected-language run and s
   const copyBox = await page.getByRole('button', { name: '复制代码', exact: true }).boundingBox();
   if (!copyBox) throw new Error('Copy button is not visible.');
   expect(languageBox.x + languageBox.width).toBeLessThanOrEqual(copyBox.x);
+  const menuBox = await page.getByRole('button', { name: '代码操作', exact: true }).boundingBox();
+  if (!menuBox) throw new Error('Code menu is not visible.');
+  expect(copyBox.x + copyBox.width).toBeLessThanOrEqual(menuBox.x);
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(320);
   await page.screenshot({ path: '/tmp/cherry-pypy-student-320-forced.png' });
 });
 
@@ -1160,7 +1183,8 @@ test('PyPy remains editable with Python indentation on a touch screen', async ({
     await expect
       .poll(() => state.runs[0])
       .toMatchObject({ languageId: 'pypy', source: 'class Solution:\n    pass' });
-    await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
+    await returnFromMobileRun(page);
+    await expect(editor).toContainText('pass');
     await editor.focus();
     await editor.press('Tab');
     await expect(editor).not.toBeFocused();
@@ -1193,9 +1217,7 @@ test('Java syntax, drafts, file names and selected-language requests survive lay
     .filter({ hasText: /^public$/ })
     .first();
   await expect(keyword).toBeVisible();
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下载代码', exact: true }).click();
-  expect((await download).suggestedFilename()).toBe('Main.java');
+  await downloadCode(page, 'Main.java');
   await page.getByRole('button', { name: '运行', exact: true }).click();
   await expect.poll(() => state.runs[0]).toMatchObject({ languageId: 'java', source });
   await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
@@ -1255,13 +1277,13 @@ test('Java uses the official grammar and four-space indentation on touch screens
     await editor.fill('class Solution {');
     await editor.press('Enter');
     await page.keyboard.insertText('int value;');
-    const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: '下载代码', exact: true }).click();
-    expect((await download).suggestedFilename()).toBe('Solution.java');
+    await downloadCode(page, 'Solution.java');
     await page.getByRole('button', { name: '运行', exact: true }).click();
     await expect
       .poll(() => state.runs[0])
       .toMatchObject({ languageId: 'java', source: 'class Solution {\n    int value;' });
+    await returnFromMobileRun(page);
+    await expect(editor).toContainText('int value;');
     await editor.focus();
     await editor.press('Tab');
     await expect(editor).not.toBeFocused();

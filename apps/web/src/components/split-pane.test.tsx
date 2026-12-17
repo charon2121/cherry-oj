@@ -9,6 +9,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
   });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -49,3 +50,65 @@ test('the separator is keyboard adjustable within its bounds and remembers the r
     '75',
   );
 });
+
+function workspace(showingResult: boolean) {
+  return (
+    <EditorSplit
+      orientation="vertical"
+      label="调整代码与测试区的高度"
+      storageKey="split-rows"
+      defaultRatio={showingResult ? 0.51 : 0.62}
+      min={0.3}
+      max={0.85}
+      first={<p>代码</p>}
+      second={<p>{showingResult ? '运行结果' : '测试输入'}</p>}
+    />
+  );
+}
+
+function dragSeparator(separator: HTMLElement) {
+  // jsdom 没有布局或指针捕获，模拟从容器顶部向下拖到 70% 后松手。
+  const container = separator.parentElement;
+  if (!container) throw new Error('找不到分栏容器');
+  container.getBoundingClientRect = () => new DOMRect(0, 100, 600, 500);
+  let captured: number | undefined;
+  separator.setPointerCapture = (id) => {
+    captured = id;
+  };
+  separator.hasPointerCapture = (id) => captured === id;
+  fireEvent.pointerDown(separator, { pointerId: 1, button: 0, isPrimary: true });
+  fireEvent.pointerMove(separator, { pointerId: 1, clientY: 450 });
+  captured = undefined;
+  fireEvent.lostPointerCapture(separator, { pointerId: 1 });
+}
+
+test.each([
+  { method: 'keyboard', expected: '53' },
+  { method: 'drag', expected: '70' },
+])(
+  'result changes respect a $method resize until double-click resets it',
+  ({ method, expected }) => {
+    const { rerender, unmount } = render(workspace(false));
+    const separator = screen.getByRole('separator');
+    expect(separator).toHaveAttribute('aria-valuenow', '62');
+    rerender(workspace(true));
+    expect(separator).toHaveAttribute('aria-valuenow', '51');
+    expect(localStorage.getItem('split-rows')).toBeNull();
+
+    if (method === 'drag') dragSeparator(separator);
+    else fireEvent.keyDown(separator, { key: 'ArrowDown' });
+    expect(separator).toHaveAttribute('aria-valuenow', expected);
+    rerender(workspace(false));
+    expect(separator).toHaveAttribute('aria-valuenow', expected);
+    unmount();
+
+    const restored = render(workspace(true));
+    const saved = screen.getByRole('separator');
+    expect(saved).toHaveAttribute('aria-valuenow', expected);
+    fireEvent.doubleClick(saved);
+    expect(saved).toHaveAttribute('aria-valuenow', '51');
+    expect(localStorage.getItem('split-rows')).toBeNull();
+    restored.rerender(workspace(false));
+    expect(saved).toHaveAttribute('aria-valuenow', '62');
+  },
+);

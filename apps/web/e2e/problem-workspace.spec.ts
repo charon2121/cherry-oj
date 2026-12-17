@@ -182,6 +182,7 @@ test('a guest reads first, can preview the starter and resumes in the selected l
   await expect(page.getByRole('heading', { name: '题意' })).toBeVisible();
   const starterTab = page.getByRole('tab', { name: '起始代码' });
   await expect(starterTab).toBeVisible();
+  expect(await page.getByRole('article').evaluate((el) => el.clientWidth)).toBeGreaterThan(800);
   await expect(editor(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: '提交', exact: true })).toHaveCount(0);
   await starterTab.press('Enter');
@@ -299,13 +300,81 @@ test('theme, search, undo and narrow-pane switching preserve the same code', asy
   await expect(page.getByRole('button', { name: '运行', exact: true })).toBeVisible();
 });
 
+test('reading uses the full pane with stacked descriptions and sample data', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockProblem(page);
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.goto('/problems/workspace-sum');
+  const article = page.getByRole('article');
+  const divider = page.getByRole('separator', { name: '调整题目与代码的宽度' });
+  await expect(divider).toHaveAttribute('aria-valuenow', '48');
+  await expect(article.getByRole('heading', { name: '输入说明' })).toBeVisible();
+  await expect(article.getByRole('navigation')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '快速跳转', exact: true })).toHaveCount(0);
+  const sample = article.getByRole('region', { name: '样例 1', exact: true });
+  const bounds = (element: Element) => {
+    const { top, bottom, left, width } = element.getBoundingClientRect();
+    return { top, bottom, left, width };
+  };
+  const description = await article.getByText('输入两个整数 a 和 b。').evaluate(bounds);
+  const output = await article.getByText('输出 a 与 b 的和。').evaluate(bounds);
+  const sampleInput = await sample.getByText('1 2', { exact: true }).evaluate(bounds);
+  const sampleOutput = await sample.getByText('3', { exact: true }).evaluate(bounds);
+  for (const [above, below] of [
+    [description, output],
+    [sampleInput, sampleOutput],
+  ] as const) {
+    expect(below.top).toBeGreaterThan(above.bottom);
+    expect(below.left).toBeCloseTo(above.left, 0);
+  }
+  expect(description.width).toBeGreaterThan(600);
+  await divider.press('ArrowRight');
+  await expect(divider).toHaveAttribute('aria-valuenow', '50');
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', '50');
+  await expect
+    .poll(() => article.getByText('输入两个整数 a 和 b。').evaluate((el) => el.clientWidth))
+    .toBeGreaterThan(description.width);
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', '48');
+});
+
+test('an empty starter keeps results readable and explains disabled actions without moving cases', async ({
+  page,
+}) => {
+  const empty = problem('');
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.route('**/api/problems/workspace-sum', (route) => success(route, empty));
+  await page.route('**/api/problems/workspace-sum/languages', (route) =>
+    success(route, { items: empty.allowedLanguages }),
+  );
+  await page.goto('/problems/workspace-sum');
+  await expect(editor(page)).toBeVisible();
+  await expect(page.getByText('起始代码', { exact: true })).toHaveCount(0);
+  const run = page.getByRole('button', { name: '运行', exact: true });
+  const submit = page.getByRole('button', { name: '提交', exact: true });
+  for (const action of [run, submit]) {
+    await expect(action).toBeDisabled();
+    await expect(action).toHaveAccessibleDescription('请先编写代码。');
+  }
+  const cases = page.getByRole('group', { name: '选择测试用例' });
+  const top = () => cases.evaluate((group) => group.getBoundingClientRect().top);
+  const initialTop = await top();
+  await replaceCode(page, 'int main() {}');
+  await expect(run).toBeEnabled();
+  await expect(submit).toBeEnabled();
+  await expect.poll(top).toBe(initialTop);
+  await replaceCode(page, '');
+  await expect(submit).toBeDisabled();
+  await page.getByRole('tab', { name: '提交结果' }).click();
+  await expect(page.getByText('暂无提交结果')).toBeVisible();
+});
+
 test('focus mode and phone layout preserve the editor and current test input', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.goto('/problems/workspace-sum');
-  await page.getByRole('button', { name: '查看样例', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '样例', exact: true })).toBeFocused();
   await replaceCode(page, 'int stillEditing = 24;');
   const editorHost = page.locator('[data-slot="code-editor-host"]');
   await editorHost.evaluate((element) => element.setAttribute('data-test-session', 'original'));
@@ -322,14 +391,16 @@ test('focus mode and phone layout preserve the editor and current test input', a
 
   await page.setViewportSize({ width: 320, height: 720 });
   await page.getByRole('tab', { name: '代码', exact: true }).click();
-  await page.getByRole('button', { name: '转到测试区', exact: true }).press('Enter');
-  const returnToCode = page.getByRole('button', { name: '返回代码', exact: true });
-  await expect(returnToCode).toBeFocused();
+  const testTab = page.getByRole('tab', { name: '测试', exact: true });
+  await testTab.press('Enter');
+  await expect(testTab).toHaveAttribute('aria-selected', 'true');
+  const returnToCode = page.getByRole('tab', { name: '代码', exact: true });
   await expect(editor(page)).toBeHidden();
   await expect(input).toBeInViewport();
   await expect(input).toHaveText('4 -2');
   await returnToCode.press('Enter');
-  await expect(editor(page)).toBeFocused();
+  await expect(returnToCode).toBeFocused();
+  await expect(editor(page)).toBeVisible();
   await expect(editorHost).toHaveAttribute('data-test-session', 'original');
   await expectCode(page, 'int stillEditing = 24;');
 });
@@ -365,6 +436,8 @@ test('a collapsed desktop console gives space to code and reopens when run from 
   await page.getByRole('button', { name: '自定义', exact: true }).click();
   const input = page.getByRole('textbox', { name: '自定义输入数据', exact: true });
   await input.fill('4 -1');
+  await page.getByRole('button', { name: /^运行范围/ }).click();
+  await page.getByRole('menuitemradio', { name: /^全部样例/ }).click();
 
   await page.getByRole('button', { name: '收起测试区', exact: true }).press('Enter');
   await expect(page.getByRole('button', { name: '展开测试区', exact: true })).toBeFocused();
@@ -532,12 +605,14 @@ test('restoring starter code requires a decision and preserves the draft when ca
   const source = 'int keepUntilConfirmed = 99;';
   await replaceCode(page, source);
   await expectSaved(page, source);
-  await page.getByRole('button', { name: '恢复起始代码', exact: true }).click();
+  await page.getByRole('button', { name: '代码操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '恢复起始代码', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '恢复起始代码？' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await expectCode(page, source);
-  await page.getByRole('button', { name: '恢复起始代码', exact: true }).click();
+  await page.getByRole('button', { name: '代码操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '恢复起始代码', exact: true }).click();
   await dialog.getByRole('button', { name: '确认恢复', exact: true }).click();
   await expectCode(page, starterCode);
   await expectSaved(page, starterCode);
@@ -545,19 +620,23 @@ test('restoring starter code requires a decision and preserves the draft when ca
   await expectCode(page, starterCode);
 });
 
-test('storage failure leaves code available and protects navigation until it is saved', async ({
-  page,
-}) => {
+async function blockStorageWrites(page: Page, keyPrefix: string) {
   await page.addInitScript((prefix) => {
     // The fault injector restores the original Storage receiver with call(this, ...).
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const originalWrite = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key: string, value: string) {
-      if (key.startsWith(prefix))
+      if (key.startsWith(prefix) && !sessionStorage.getItem('storage-restored'))
         throw new DOMException('Storage quota test', 'QuotaExceededError');
       originalWrite.call(this, key, value);
     };
-  }, draftPrefix);
+  }, keyPrefix);
+}
+
+test('storage failure leaves code available and protects navigation until it is saved', async ({
+  page,
+}) => {
+  await blockStorageWrites(page, draftPrefix);
   await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.goto('/problems/workspace-sum');
@@ -574,7 +653,8 @@ test('storage failure leaves code available and protects navigation until it is 
   await expect(page).toHaveURL(/\/problems\/workspace-sum$/);
   await expectCode(page, source);
   await expect(page.getByRole('button', { name: '复制代码', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '下载代码', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '代码操作', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: '下载代码', exact: true })).toBeVisible();
 });
 
 test('the public library does not request Monaco before opening a coding workspace', async ({
@@ -714,6 +794,145 @@ async function submissionSetup(page: Page) {
   await page.route('**/api/submission-requests/*', missingSubmission);
 }
 
+test('reading the statement never runs or submits the mounted editor, even with a valid draft', async ({
+  page,
+}) => {
+  await submissionSetup(page);
+  const posts: string[] = [];
+  await page.route('**/api/custom-runs', (route) => {
+    posts.push('run');
+    return route.abort();
+  });
+  await page.route('**/api/submissions', (route) => {
+    posts.push('submit');
+    return success(route, submission('PENDING'));
+  });
+  await page.route(`**/api/submissions/${submissionId}`, (route) => success(route, submission()));
+  await page.goto('/problems/workspace-sum');
+  await expectCode(page, starterCode);
+
+  const reading = page.getByRole('tab', { name: '题目描述', exact: true });
+  const submit = page.getByRole('button', { name: '提交', exact: true });
+  await expect(submit).toBeEnabled();
+  await reading.press('Control+Enter');
+  await reading.press('Control+Shift+Enter');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(submit).toBeHidden();
+  const phoneReading = page.getByRole('tab', { name: '题目', exact: true });
+  await phoneReading.press('Meta+Enter');
+  await phoneReading.press('Meta+Shift+Enter');
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expect(page.getByRole('tab', { name: '测试用例' })).toBeHidden();
+  await expect(submit).toBeEnabled();
+  expect(posts).toEqual([]);
+
+  await pressEditorShortcut(page, 'Shift+Enter');
+  await expect(page.getByText('WA · 答案错误', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '测试', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expectCode(page, starterCode);
+  expect(posts).toEqual(['submit']);
+});
+
+test('a failed recovery write is announced beside submit, even when collapsed, and retry sends once', async ({
+  page,
+}) => {
+  await submissionSetup(page);
+  await blockStorageWrites(page, 'cherry-oj.submission.v2:');
+  const posts: unknown[] = [];
+  await page.route('**/api/submissions', (route) => {
+    posts.push(route.request().postDataJSON());
+    return success(route, submission('PENDING'));
+  });
+  await page.route(`**/api/submissions/${submissionId}`, (route) => success(route, submission()));
+  await page.goto('/problems/workspace-sum');
+  const source = 'int answer = 3;';
+  await replaceCode(page, source);
+  await page.getByRole('button', { name: '自定义', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '自定义输入数据' });
+  await input.fill('4 -1');
+  const submit = page.getByRole('button', { name: '提交', exact: true });
+  const error = page.getByRole('status').filter({ hasText: '无法保存提交恢复记录，尚未发送' });
+  await submit.click();
+  await expect(error).toBeInViewport();
+  await expect(submit).toHaveAccessibleDescription(/尚未发送/);
+  await expect(input).toHaveText('4 -1');
+  await page.getByRole('button', { name: '收起测试区', exact: true }).click();
+  await expect(input).toBeHidden();
+  await expect(error).toBeInViewport();
+  expect(posts).toEqual([]);
+
+  await page.evaluate(() => sessionStorage.setItem('storage-restored', 'true'));
+  await pressEditorShortcut(page, 'Shift+Enter');
+  await expect(error).toHaveCount(0);
+  await expect(page.getByText('WA · 答案错误', { exact: true })).toBeVisible();
+  expect(posts).toEqual([{ problemId, languageId: 'cpp', source }]);
+  await page.getByRole('tab', { name: '测试用例', exact: true }).click();
+  await expect(input).toHaveText('4 -1');
+});
+
+test('an unreadable recovery record blocks only submission and explains why in every tab', async ({
+  page,
+}) => {
+  await submissionSetup(page);
+  const key = `cherry-oj.submission.v2:${userId}:${problemId}:cpp`;
+  await page.goto('/problems/workspace-sum');
+  await page.evaluate((key) => localStorage.setItem(key, '{}'), key);
+  await page.reload();
+  const submit = page.getByRole('button', { name: '提交', exact: true });
+  const error = page.getByRole('status').filter({ hasText: '无法读取本机提交恢复记录' });
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription(/无法读取本机提交恢复记录/);
+  await expect(page.getByRole('button', { name: '运行', exact: true })).toBeEnabled();
+  for (const name of ['测试用例', '运行结果', '提交结果']) {
+    await page.getByRole('tab', { name, exact: true }).click();
+    await expect(error).toBeInViewport();
+  }
+  await page.evaluate((key) => localStorage.removeItem(key), key);
+  await page.reload();
+  await expect(submit).toBeEnabled();
+  await expect(error).toHaveCount(0);
+});
+
+test('submitting after leaving mobile history restores the new result on refresh', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await submissionSetup(page);
+  let sent = 0;
+  await page.route('**/api/submissions?**', (route) =>
+    success(route, [], {
+      pagination: { kind: 'page', page: 1, size: 20, totalElements: 0, totalPages: 0 },
+    }),
+  );
+  await page.route('**/api/submissions', (route) => {
+    sent++;
+    return success(route, submission('PENDING'));
+  });
+  await page.route(`**/api/submissions/${submissionId}`, (route) => success(route, submission()));
+  await page.goto('/problems/workspace-sum?tab=submissions&historyVerdict=AC');
+  const history = page.getByRole('tab', { name: '提交记录', exact: true });
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await expectCode(page, starterCode);
+  await page.getByRole('button', { name: '提交', exact: true }).click();
+  const result = page.getByRole('region', { name: '本次提交结果' });
+  await expect(result).toContainText('WA · 答案错误');
+  await page.reload();
+  await expect(result).toBeInViewport();
+  await expect(page.getByRole('tab', { name: '测试', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await history.click();
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  expect(new URL(page.url()).searchParams.get('historyVerdict')).toBe('AC');
+  expect(sent).toBe(1);
+});
+
 test('formal submission freezes code, restores a result on refresh, and stops at DONE', async ({
   page,
 }) => {
@@ -764,8 +983,12 @@ test('formal submission freezes code, restores a result on refresh, and stops at
     await page.getByRole('button', { name: /^切换到/ }).click();
   }
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.getByRole('tab', { name: '代码', exact: true }).click();
-  await page.getByRole('region', { name: '本次提交结果' }).scrollIntoViewIfNeeded();
+  await page.getByRole('tab', { name: '测试', exact: true }).click();
+  await expect(page.getByRole('tab', { name: '提交结果', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('region', { name: '本次提交结果' })).toBeInViewport();
   await expect(page.getByText('WA · 答案错误', { exact: true })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
@@ -874,10 +1097,10 @@ test('CSRF refresh keeps the editor owner precondition after another tab switche
   await expect(page).not.toHaveURL(/submissionId=/);
 });
 
-test('the phone statement opens sections in place and copies sample whitespace exactly', async ({
+test('the phone statement scrolls without chapter buttons and copies sample whitespace exactly', async ({
   page,
 }) => {
-  const input = '0  \t\n';
+  const input = '10 '.repeat(80) + '0  \t\n';
   const loggedOut = { authenticated: false };
   await page.setViewportSize({ width: 320, height: 720 });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -893,23 +1116,38 @@ test('the phone statement opens sections in place and copies sample whitespace e
     }),
   );
   await page.goto('/problems/workspace-sum');
-  const navigation = page.getByRole('navigation', { name: '题面章节' });
   const statementTab = page.getByRole('tab', { name: '题目描述', exact: true });
-  const initialScroll = await page.evaluate(() => window.scrollY);
-  await navigation.getByRole('button', { name: '输入输出', exact: true }).press('Enter');
-  await expect(page.getByRole('heading', { name: '输入说明', exact: true })).toBeFocused();
-  await navigation.getByRole('button', { name: '数据范围', exact: true }).press('Enter');
-  await expect(page.getByRole('heading', { name: '数据范围', exact: true })).toBeFocused();
-  await navigation.getByRole('button', { name: '查看样例', exact: true }).press('Enter');
-  await expect(page.getByRole('heading', { name: '样例', exact: true })).toBeFocused();
   await expect(statementTab).toBeInViewport();
-  expect(await page.evaluate(() => window.scrollY)).toBe(initialScroll);
-
+  await expect(page.getByRole('navigation', { name: '题面章节' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '快速跳转', exact: true })).toHaveCount(0);
+  const initialScroll = await page.evaluate(() => window.scrollY);
   const emptySample = page.getByRole('region', { name: '样例 1', exact: true });
   await expect(emptySample.getByText('空输入', { exact: true })).toBeVisible();
   await expect(emptySample.getByText('本例没有输入。')).toBeVisible();
-  await page.getByRole('button', { name: '复制样例 2 输入', exact: true }).press('Enter');
+  const second = page.getByRole('region', { name: '样例 2', exact: true });
+  await second.scrollIntoViewIfNeeded();
+  expect(
+    await second
+      .locator('pre')
+      .first()
+      .evaluate((el) => el.scrollWidth > el.clientWidth),
+  ).toBe(true);
+  const panel = page.getByRole('tabpanel', { name: '题目描述' });
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+  const copyInput = page.getByRole('button', { name: '复制样例 2 输入', exact: true });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+  await copyInput.click();
+  await expect(page.getByRole('tooltip')).toHaveText('复制失败，请手动选择复制');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toBeHidden();
+  await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'));
+  await copyInput.press('Enter');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(input);
+  await expect(statementTab).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(initialScroll);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
@@ -943,14 +1181,19 @@ test('reading a sample brings its test into view without running code or losing 
   const second = page.getByRole('button', { name: '样例 2', exact: true });
   await expect(second).toBeFocused();
   await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '运行范围，仅样例 2' })).toBeVisible();
   await page.setViewportSize({ width: 320, height: 720 });
   await page.getByRole('tab', { name: '题目', exact: true }).click();
   await page.getByRole('button', { name: '在测试区查看样例 1' }).click();
   await expect(page.getByRole('button', { name: '样例 1', exact: true })).toBeFocused();
-  await expect(page.getByRole('button', { name: '返回代码' })).toBeInViewport();
+  await expect(page.getByRole('tab', { name: '测试', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('button', { name: '运行范围，仅样例 1' })).toBeInViewport();
   await page.getByRole('button', { name: '自定义', exact: true }).click();
   await expect(input).toHaveText('8 9');
-  await page.getByRole('button', { name: '返回代码' }).click();
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
   await expectCode(page, starterCode);
   expect(writes).toEqual([]);
 });

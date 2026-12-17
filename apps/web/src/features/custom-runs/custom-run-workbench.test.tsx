@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { createRef } from 'react';
 import { expect, test } from 'vitest';
 
 import { authKeys } from '@/features/auth/api/session-query';
@@ -65,17 +66,23 @@ test('keyboard selection is reversible and the shortcut runs only the chosen sam
     }),
   );
   const user = userEvent.setup();
+  const pane = createRef<HTMLDivElement>();
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider>
-        <CustomRunWorkbench
-          userId={userId}
-          problem={problem}
-          source="int main() {}"
-          disabled={false}
-          showSubmissionFirst={() => false}
-          renderSubmission={({ runControl, renderResults }) => renderResults(null, runControl)}
-        />
+        <div ref={pane}>
+          <CustomRunWorkbench
+            shortcutScope={pane}
+            userId={userId}
+            problem={problem}
+            source="int main() {}"
+            disabled={false}
+            showSubmissionFirst={() => false}
+            renderSubmission={({ runControl, renderResults }) =>
+              renderResults(null, runControl, null)
+            }
+          />
+        </div>
       </ThemeProvider>
     </QueryClientProvider>,
   );
@@ -83,7 +90,7 @@ test('keyboard selection is reversible and the shortcut runs only the chosen sam
   scope.focus();
   await user.keyboard('{Enter}{ArrowDown}{Escape}');
   await waitFor(() => expect(scope).toHaveFocus());
-  expect(scope).toHaveTextContent('全部 2 样例');
+  expect(scope).toHaveTextContent('全部样例 (2)');
   await user.keyboard('{Enter}{ArrowDown}{ArrowDown}');
   expect(screen.getByRole('menuitemradio', { name: '仅样例 2' })).toHaveFocus();
   await user.keyboard('{Enter}');
@@ -95,5 +102,13 @@ test('keyboard selection is reversible and the shortcut runs only the chosen sam
   expect(requests).toEqual([
     { problemId: problem.problemId, languageId: 'cpp', source: 'int main() {}', inputText: '2 3' },
   ]);
+  const disclosure = screen.getByRole('button', { name: '本次运行的输入' });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  disclosure.focus();
+  await user.keyboard('{Enter}');
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(await screen.findByRole('textbox', { name: '输入' })).toHaveTextContent('2 3');
+  await user.keyboard(' ');
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   client.clear();
 });

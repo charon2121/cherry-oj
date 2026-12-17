@@ -48,7 +48,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
   const color = (token: string, system = 'CanvasText') =>
     readColor(context, host, token, forced ? system : undefined);
   const foreground = color('--foreground');
-  const background = color('--background', 'Canvas');
+  const background = color('--surface', 'Canvas');
   const muted = color('--muted', 'GrayText');
   const panel = color('--surface-secondary', 'Canvas');
   const surface = color('--overlay', 'Canvas');
@@ -56,6 +56,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
   const focus = color('--focus', 'Highlight');
   const selection = color('--default', 'Highlight');
   const selectedText = color('--default-foreground', 'HighlightText');
+  const errorText = color('--danger-soft-foreground');
   const secondary = color('--foreground');
 
   const theme: editor.IStandaloneThemeData = {
@@ -86,7 +87,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       },
       { token: 'metatag', foreground: muted },
       { token: 'delimiter', foreground: secondary },
-      { token: 'invalid', foreground: color('--danger') },
+      { token: 'invalid', foreground: errorText },
     ],
     colors: {
       focusBorder: focus,
@@ -132,7 +133,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       'inputOption.activeForeground': selectedText,
       'inputOption.activeBorder': focus,
       'inputValidation.errorBackground': color('--background', 'Canvas'),
-      'inputValidation.errorForeground': color('--danger'),
+      'inputValidation.errorForeground': errorText,
       'inputValidation.errorBorder': color('--danger'),
       'button.background': color('--accent', 'ButtonFace'),
       'button.foreground': color('--accent-foreground', 'ButtonText'),

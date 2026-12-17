@@ -1,11 +1,21 @@
-import { Button, cn, Tooltip, Typography } from '@heroui/react';
+import { Button, cn, ProgressBar, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { FileCode2, LoaderCircle, Play, Upload } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  CircleCheck,
+  CircleX,
+  FileCode2,
+  LoaderCircle,
+  Play,
+  TriangleAlert,
+  Upload,
+} from 'lucide-react';
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { languageName, problemLanguage } from '@/features/languages/language';
+import { catalogProgressKeys } from '@/features/problems/api/catalog-progress';
 import type { ProblemDetail, SubmissionData } from '@/generated/api';
+import { answerSourceError } from '@/lib/answer-source';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
 import { verdictLabels } from '@/lib/verdict-labels';
@@ -29,6 +39,7 @@ export function SubmissionPanel({
   resultLanguages = problem.allowedLanguages,
   source,
   disabled,
+  shortcutScope,
   runControl,
   renderResults,
   onSubmissionStart,
@@ -40,9 +51,10 @@ export function SubmissionPanel({
   resultLanguages?: ProblemDetail['allowedLanguages'];
   source: string;
   disabled: boolean;
+  shortcutScope: RefObject<HTMLElement | null>;
   runControl?: ReactNode;
-  /** 自己排版结果区；actions 是运行与提交按钮，放在哪一行由调用方决定。 */
-  renderResults?: (results: ReactNode, actions: ReactNode) => ReactNode;
+  /** 即使结果标签未激活，提交前的反馈也应紧邻操作栏。 */
+  renderResults?: (results: ReactNode, actions: ReactNode, feedback: ReactNode) => ReactNode;
   onSubmissionStart?: () => void;
   onOpenHistory?: (id: string) => void;
   /** 自己排版结果区时，外层容器的样式。 */
@@ -60,12 +72,14 @@ export function SubmissionPanel({
     } catch {
       return {
         recovery: undefined,
-        error: '无法读取本机提交恢复记录。请保留代码，恢复浏览器存储后重试。',
+        error: '无法读取本机提交恢复记录。请先备份代码，恢复浏览器存储后刷新页面。',
       };
     }
   });
   const [recovery, setRecovery] = useState(initial.recovery);
-  const [notice, setNotice] = useState(initial.error);
+  const [storageError, setStorageError] = useState(initial.error);
+  const [notice, setNotice] = useState('');
+  const submitHelp = useId();
   const locked = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -81,13 +95,14 @@ export function SubmissionPanel({
     retry: false,
     onSuccess: (value, original) => {
       if (!alive.current) return;
+      void queryClient.invalidateQueries({ queryKey: catalogProgressKeys.all(userId) });
       void queryClient.invalidateQueries({
         queryKey: ['submission-history', userId, problem.problemId],
       });
       try {
         save({ ...original, submissionId: value.id });
       } catch {
-        setNotice('已受理。恢复记录未保存到本机，请保留当前页面链接。');
+        setStorageError('已受理。恢复记录未保存到本机，请保留当前页面链接。');
       }
       void navigate({
         search: (previous) => ({ ...previous, submissionId: value.id }),
@@ -140,6 +155,13 @@ export function SubmissionPanel({
   });
   const shown = result.data;
   useEffect(() => {
+    if (shown?.status !== 'DONE') return;
+    void queryClient.invalidateQueries({ queryKey: catalogProgressKeys.all(userId) });
+    void queryClient.invalidateQueries({
+      queryKey: ['submission-history', userId, problem.problemId],
+    });
+  }, [shown?.status, shown?.id, queryClient, userId, problem.problemId]);
+  useEffect(() => {
     if (!shown || search.submissionId === shown.id) return;
     void navigate({
       search: (previous) => ({ ...previous, submissionId: shown.id }),
@@ -157,7 +179,7 @@ export function SubmissionPanel({
   const notAccepted =
     unknown && !submit.isPending && result.error instanceof ApiError && result.error.status === 404;
   const busy = submit.isPending || (shown !== undefined && shown.status !== 'DONE');
-  const invalidSource = !source.trim() || new TextEncoder().encode(source).length > 262144;
+  const sourceError = answerSourceError(source);
   function send(original?: SubmissionRecovery) {
     const language = problemLanguage(problem);
     if (locked.current || disabled || !language) return;
@@ -185,9 +207,10 @@ export function SubmissionPanel({
       save(next);
     } catch {
       locked.current = false;
-      setNotice('无法保存提交恢复记录，尚未发送。请恢复浏览器存储后重试。');
+      setStorageError('无法保存提交恢复记录，尚未发送。请恢复浏览器存储后重试。');
       return;
     }
+    setStorageError('');
     setNotice('');
     void navigate({
       search: (previous) => ({ ...previous, submissionId: undefined }),
@@ -204,7 +227,8 @@ export function SubmissionPanel({
       : result.error instanceof Error
         ? result.error.message
         : null;
-  const idle = !shown && !id && !requestKey && !notice && !submit.isPending && !disabled;
+  const idle =
+    !shown && !id && !requestKey && !notice && !storageError && !submit.isPending && !disabled;
   // 链接可能指向别次提交。只有与本机冻结请求完全对应，才能判断编辑器是否又改过。
   const original =
     shown &&
@@ -222,17 +246,10 @@ export function SubmissionPanel({
   const results = (
     <>
       <div
-        id="submission-notice"
-        className="text-default-foreground space-y-2 text-xs"
+        className="text-surface-foreground space-y-2 empty:hidden"
         role="status"
         aria-live="polite"
       >
-        {disabled ? (
-          <Typography type="body-sm">登录状态暂时无法确认，提交与查询已暂停。</Typography>
-        ) : null}
-        {invalidSource ? (
-          <Typography type="body-sm">请输入非空源码，最多 256 KiB。</Typography>
-        ) : null}
         {notice ? (
           <Typography type="body-sm" className="break-words">
             {notice}
@@ -246,25 +263,28 @@ export function SubmissionPanel({
         {!shown && (id || requestKey) && result.isFetching ? (
           <Typography type="body-sm">正在确认提交结果…</Typography>
         ) : null}
-        {shown && !disabled && !submit.isPending ? (
+      </div>
+      {shown && !disabled && !submit.isPending ? (
+        <div className="space-y-2">
+          {difference ? (
+            <Typography type="body-sm" role="status" className="text-warning-soft-foreground">
+              {difference}
+            </Typography>
+          ) : null}
           <SubmissionResult
             value={shown}
             language={languageName({ allowedLanguages: resultLanguages }, shown.languageId)}
-          />
-        ) : null}
-      </div>
-      {shown && !disabled && !submit.isPending && onOpenHistory ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {difference ? (
-            <span className="text-warning-soft-foreground text-sm">{difference}</span>
-          ) : null}
-          <Button size="sm" variant="secondary" onPress={() => onOpenHistory(shown.id)}>
-            <FileCode2 aria-hidden="true" />
-            查看提交代码
-          </Button>
+          >
+            {onOpenHistory ? (
+              <Button size="sm" variant="ghost" onPress={() => onOpenHistory(shown.id)}>
+                <FileCode2 aria-hidden="true" />
+                查看提交代码
+              </Button>
+            ) : null}
+          </SubmissionResult>
         </div>
       ) : null}
-      {idle && !invalidSource ? (
+      {idle ? (
         <Typography type="body-sm" color="muted">
           暂无提交结果
         </Typography>
@@ -290,11 +310,32 @@ export function SubmissionPanel({
       ) : null}
     </>
   );
-  const submitDisabled =
-    disabled || busy || (unknown && !notAccepted) || invalidSource || Boolean(initial.error);
+  const blocked =
+    initial.error ||
+    (disabled
+      ? '登录状态或题目状态暂时无法确认，提交与查询已暂停。'
+      : (sourceError ??
+        (busy
+          ? '正在处理上次提交。'
+          : unknown && !notAccepted
+            ? '请先在提交结果中确认原请求。'
+            : '')));
+  const feedback = (
+    <div
+      id={submitHelp}
+      role="status"
+      className={
+        storageError
+          ? 'text-danger-soft-foreground shrink-0 px-3 py-2 text-sm wrap-anywhere @md/console:px-4'
+          : 'sr-only'
+      }
+    >
+      {storageError || blocked}
+    </div>
+  );
   // ⌘/Ctrl + Shift + Enter 提交：比运行多按一个 Shift，提交会留下记录，不该误触。
-  useModEnter(true, () => {
-    if (!submitDisabled) send();
+  useModEnter(shortcutScope, true, () => {
+    if (!blocked) send();
   });
   const actions = (
     <>
@@ -307,12 +348,12 @@ export function SubmissionPanel({
       <Tooltip delay={500} closeDelay={0}>
         <Button
           size="sm"
-          className="@max-sm/console:[&_svg]:hidden"
-          isDisabled={submitDisabled}
+          className="max-[360px]:[&_svg]:hidden"
+          isDisabled={Boolean(blocked)}
           onPress={() => send()}
           aria-label={submit.isPending ? '正在提交…' : '提交'}
           isPending={submit.isPending}
-          aria-describedby="submission-notice"
+          {...(storageError || blocked ? { 'aria-describedby': submitHelp } : {})}
           aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
         >
           {submit.isPending ? (
@@ -329,13 +370,14 @@ export function SubmissionPanel({
   if (renderResults) {
     return (
       <div className={cn('max-h-1/2 shrink-0 overflow-y-auto px-4 py-2', className)}>
-        {renderResults(results, actions)}
+        {renderResults(results, actions, feedback)}
       </div>
     );
   }
   return (
     <div className="max-h-1/2 shrink-0 space-y-3 overflow-y-auto px-4 py-3">
       <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
+      {feedback}
       {!runControl ? (
         <Typography type="body-xs" color="muted" id="run-unavailable">
           自定义运行暂未开放。
@@ -346,69 +388,99 @@ export function SubmissionPanel({
   );
 }
 
-export function SubmissionResult({ value, language }: { value: SubmissionData; language: string }) {
+export function SubmissionResult({
+  value,
+  language,
+  children,
+}: {
+  value: SubmissionData;
+  language: string;
+  children?: ReactNode;
+}) {
   const finished = value.status === 'DONE';
   const accepted = finished && value.verdict === 'AC';
+  const platformError = finished && value.verdict === 'SE';
+  const Icon = !finished
+    ? LoaderCircle
+    : accepted
+      ? CircleCheck
+      : platformError
+        ? TriangleAlert
+        : CircleX;
+  const judging = value.status === 'JUDGING';
+  const progress =
+    judging && value.executedTestcaseCount !== undefined && value.testcaseCount !== undefined
+      ? { value: value.executedTestcaseCount, maxValue: value.testcaseCount }
+      : undefined;
+  const label =
+    finished && value.verdict
+      ? `${value.verdict} · ${verdictLabels[value.verdict]}`
+      : progress
+        ? `正在判题 ${progress.value} / ${progress.maxValue}`
+        : judging
+          ? '正在判题'
+          : '等待判题';
   return (
-    <section aria-label="本次提交结果" className="space-y-2">
-      {/* 判定同时展示缩写与中文名称，并配形状点与有序生命周期阶段，不只靠颜色传达。 */}
-      <div className="bg-surface-secondary flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
-        <Typography
-          type="body-sm"
-          weight="semibold"
-          className={cn(
-            'flex min-w-0 items-center gap-2',
-            !finished
-              ? 'text-default-foreground'
-              : accepted
-                ? 'text-success-soft-foreground'
-                : 'text-danger-soft-foreground',
-          )}
-        >
-          <span
-            aria-hidden="true"
+    <section aria-label="本次提交结果" className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <Typography
+            type="body"
+            weight="semibold"
             className={cn(
-              'size-2 shrink-0',
+              'flex min-w-0 items-center gap-2 tabular-nums',
               !finished
-                ? 'border-warning rounded-full border bg-transparent'
+                ? 'text-surface-foreground'
                 : accepted
-                  ? 'bg-success rounded-full'
-                  : 'bg-danger rounded-xs',
+                  ? 'text-success-soft-foreground'
+                  : platformError
+                    ? 'text-warning-soft-foreground'
+                    : 'text-danger-soft-foreground',
             )}
-          />
-          {finished && value.verdict
-            ? `${value.verdict} · ${verdictLabels[value.verdict]}`
-            : value.status === 'JUDGING'
-              ? value.executedTestcaseCount !== undefined && value.testcaseCount !== undefined
-                ? `正在判题 ${value.executedTestcaseCount} / ${value.testcaseCount}`
-                : '正在判题'
-              : '等待判题'}
-        </Typography>
-        <div className="text-muted ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
-          <span className="wrap-anywhere">{language}</span>
-          <span>
-            提交于{' '}
-            <time dateTime={value.createdAt}>
-              {submissionTimeFormat.format(new Date(value.createdAt))}
-            </time>
-          </span>
+          >
+            <Icon
+              aria-hidden="true"
+              className={cn('size-5 shrink-0', !finished && 'motion-safe:animate-spin')}
+            />
+            {label}
+          </Typography>
+          {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
+            <span className="text-surface-foreground text-sm tabular-nums">
+              通过 {value.passedTestcaseCount} / {value.testcaseCount}
+            </span>
+          ) : null}
         </div>
+        {children ? <div className="ml-auto">{children}</div> : null}
       </div>
-      <div className="text-muted flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
-        <span title={value.id}>#{value.id.slice(-8)}</span>
-        {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
-          <span>
-            通过 {value.passedTestcaseCount} / {value.testcaseCount}
-          </span>
-        ) : null}
-        {value.cpuNs !== undefined ? <span>CPU {value.cpuNs / 1_000_000} ms</span> : null}
-        {value.memoryBytes !== undefined ? <span>内存 {value.memoryBytes / 1024} KiB</span> : null}
-      </div>
+      {!finished ? (
+        <ProgressBar size="sm" aria-label="判题进度" {...(progress ?? { isIndeterminate: true })}>
+          <ProgressBar.Track>
+            <ProgressBar.Fill />
+          </ProgressBar.Track>
+        </ProgressBar>
+      ) : null}
       {value.message && (value.verdict === 'CE' || value.verdict === 'SE') ? (
-        <pre className="border-border bg-surface-secondary max-h-40 overflow-auto rounded-md border p-3 font-mono text-xs break-words whitespace-pre-wrap">
+        <pre className="bg-surface-secondary text-surface-secondary-foreground scrollbar max-h-48 overflow-auto rounded-lg p-3 font-mono text-sm wrap-anywhere whitespace-pre-wrap">
           {value.message}
         </pre>
       ) : null}
+      {value.cpuNs !== undefined || value.memoryBytes !== undefined ? (
+        <div className="text-surface-foreground flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+          {value.cpuNs !== undefined ? <span>CPU {value.cpuNs / 1_000_000} ms</span> : null}
+          {value.memoryBytes !== undefined ? (
+            <span>内存 {value.memoryBytes / 1024} KiB</span>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="text-muted flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-xs tabular-nums">
+        <span className="wrap-anywhere">{language}</span>
+        <time dateTime={value.createdAt}>
+          {submissionTimeFormat.format(new Date(value.createdAt))}
+        </time>
+        <span title={value.id} className="font-mono">
+          #{value.id.slice(-8)}
+        </span>
+      </div>
     </section>
   );
 }

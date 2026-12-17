@@ -215,12 +215,13 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
               onPress={() => void list.refetch()}
               aria-label="刷新"
               variant="ghost"
-              isIconOnly
+              isIconOnly={!list.isError}
             >
               <RefreshCw
                 aria-hidden="true"
                 className={list.isFetching ? 'motion-safe:animate-spin' : undefined}
               />
+              {list.isError ? '刷新' : null}
             </Button>
             <Tooltip.Content>刷新</Tooltip.Content>
           </Tooltip>
@@ -233,7 +234,7 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
       ) : null}
       {list.isError ? (
         <Typography type="body-sm" className="p-4" role="alert">
-          {list.error.message} 可点击刷新重试。
+          {list.error.message}
         </Typography>
       ) : null}
       {shown?.items.length === 0 ? (
@@ -241,7 +242,7 @@ function OwnedHistory({ userId, ...props }: Props & { userId: string }) {
           variant="empty"
           title={
             shown.pagination.totalElements > 0
-              ? '本页没有记录，请返回第一页。'
+              ? '本页没有记录。'
               : search.historyVerdict
                 ? '没有符合条件的提交。'
                 : '本题还没有提交记录。'

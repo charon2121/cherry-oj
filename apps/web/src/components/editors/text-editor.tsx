@@ -28,6 +28,7 @@ import {
 } from '@codemirror/state';
 import {
   crosshairCursor,
+  Decoration,
   dropCursor,
   EditorView,
   highlightActiveLine,
@@ -60,7 +61,7 @@ import type { EditorSession } from './editor-sessions';
 import { editorSearch } from './text-editor-search';
 
 type TextEditorLanguage = 'plain' | 'markdown' | 'cpp' | 'python' | 'java';
-type TextEditorSize = 'compact' | 'default' | 'code' | 'fill' | 'auto' | 'expanded';
+type TextEditorSize = 'compact' | 'default' | 'code' | 'fill' | 'auto' | 'expanded' | 'output';
 type TextEditorAppearance = 'boxed' | 'bare';
 type TextEditorMode = 'default' | 'sample' | 'code' | 'test-data';
 
@@ -78,6 +79,7 @@ const editorHeights: Record<TextEditorSize, string> = {
   expanded: '100%',
   // 随内容增高：至少两行，超过约 24 行后在编辑器内滚动。
   auto: 'auto',
+  output: 'auto',
 };
 
 const dismissSearch = Prec.high(
@@ -131,7 +133,7 @@ const syntaxTheme = syntaxHighlighting(
       color: 'light-dark(var(--color-sky-700), var(--color-sky-400))',
     },
     { tag: [tags.comment, tags.meta], color: 'var(--muted)', fontStyle: 'italic' },
-    { tag: [tags.invalid, tags.deleted], color: 'var(--danger)' },
+    { tag: [tags.invalid, tags.deleted], color: 'var(--danger-soft-foreground)' },
     {
       tag: [tags.link, tags.url],
       color: 'var(--accent-soft-foreground)',
@@ -155,7 +157,7 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
   const key = `${size}:${bare}:${mode}`;
   const cached = themes.get(key);
   if (cached) return cached;
-  const auto = size === 'auto';
+  const auto = size === 'auto' || size === 'output';
   const expanded = size === 'expanded';
   const sample = mode === 'sample';
   const defaultPadding = bare && !expanded ? '0 0.75rem' : '0.75rem';
@@ -172,6 +174,8 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
       ...(auto
         ? { minHeight: '52px', maxHeight: mode === 'code' ? 'min(22rem, 45svh)' : '504px' }
         : {}),
+      // 结果页保留判定、用例切换与标题的空间，两侧输出各自滚动。
+      ...(size === 'output' ? { maxHeight: 'clamp(6rem, 100cqh - 10.5rem, 24rem)' } : {}),
       ...(auto && sample ? { flex: '1 1 auto', height: 'auto' } : {}),
       fontFamily: 'var(--font-mono)',
       lineHeight: '1.5rem',
@@ -299,6 +303,8 @@ type TextEditorProps = Readonly<{
   ref?: Ref<TextEditorHandle>;
   session?: EditorSession | undefined;
   placeholder?: string;
+  /** 只读文档的临时标记，按编辑器坐标定位，不改变原文、选区或复制内容。 */
+  emphasis?: { from: number; to: number; className: string } | undefined;
   className?: string;
   id?: string;
   disabled?: boolean;
@@ -324,6 +330,7 @@ function TextEditor({
   session,
   appearance = 'boxed',
   placeholder,
+  emphasis,
   className,
   id,
   disabled = false,
@@ -348,6 +355,9 @@ function TextEditor({
   const settings = useRef(new Compartment());
   const scrollAfterResize = useRef<ReturnType<typeof captureCodeScroll> | undefined>(undefined);
   const { colorScheme } = useTheme();
+  const markFrom = emphasis?.from;
+  const markTo = emphasis?.to;
+  const markClass = emphasis?.className;
 
   useImperativeHandle(
     ref,
@@ -417,6 +427,43 @@ function TextEditor({
     if (wrap) extensions.push(EditorView.lineWrapping);
     if (showWhitespace) extensions.push(highlightWhitespace());
     if (placeholder) extensions.push(placeholderExtension(placeholder));
+    if (
+      readOnly &&
+      markClass &&
+      markFrom !== undefined &&
+      markTo !== undefined &&
+      markTo > markFrom
+    ) {
+      const mark = Decoration.mark({ class: markClass }).range(markFrom, markTo);
+      extensions.push(
+        EditorView.decorations.of((view) =>
+          mark.to <= view.state.doc.length ? Decoration.set(mark) : Decoration.none,
+        ),
+        // CodeMirror 默认也会滚动所有外层容器，自动定位不应把结果标题或操作栏推走。
+        EditorView.scrollHandler.of((view, range, options) => {
+          if (options.y !== 'start' || range.head !== markFrom) return false;
+          // 布局读取必须等当前更新结束。滚动目标可能还在虚拟视口外。
+          view.requestMeasure({
+            read(editor) {
+              if (markFrom > editor.state.doc.length) return;
+              const position = editor.coordsAtPos(markFrom);
+              const bounds = editor.scrollDOM.getBoundingClientRect();
+              const top = position?.top ?? editor.documentTop + editor.lineBlockAt(markFrom).top;
+              return {
+                top: editor.scrollDOM.scrollTop + top - bounds.top,
+                left: position ? editor.scrollDOM.scrollLeft + position.left - bounds.left - 24 : 0,
+              };
+            },
+            write(offset, editor) {
+              if (!offset) return;
+              editor.scrollDOM.scrollTop = offset.top;
+              editor.scrollDOM.scrollLeft = Math.max(0, offset.left);
+            },
+          });
+          return true;
+        }),
+      );
+    }
     return extensions;
   }, [
     appearance,
@@ -427,6 +474,9 @@ function TextEditor({
     contentId,
     disabled,
     language,
+    markClass,
+    markFrom,
+    markTo,
     mode,
     placeholder,
     readOnly,
@@ -547,6 +597,12 @@ function TextEditor({
       applyingExternalValue.current = false;
     }
   }, [mode, value]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !readOnly || markFrom === undefined || markFrom > view.state.doc.length) return;
+    view.dispatch({ effects: EditorView.scrollIntoView(markFrom, { y: 'start' }) });
+  }, [readOnly, markFrom, value]);
 
   return (
     <div

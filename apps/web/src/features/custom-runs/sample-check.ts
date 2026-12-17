@@ -6,11 +6,37 @@ import type { CustomRunData, SubmissionData } from '@/generated/api';
  */
 export type CaseVerdict = NonNullable<SubmissionData['verdict']> | 'RAN' | 'UNCHECKED';
 
-/** 按空白切词逐个比对，与判题机的默认规则（strictWhitespace=false）一致：只看词，不看空格和换行怎么排。 */
+type TokenRange = { from: number; to: number };
+type TokenDifference = {
+  ordinal: number;
+  actual: TokenRange | undefined;
+  expected: TokenRange | undefined;
+};
+
+function tokenRange(match: RegExpExecArray | undefined): TokenRange | undefined {
+  if (!match) return undefined;
+  return { from: match.index, to: match.index + match[0].length };
+}
+
+/** 与默认判题规则一样按空白分词。编辑器把 CRLF 存为一个换行，因此先统一定位坐标。 */
+export function firstTokenDifference(
+  actual: string,
+  expected: string,
+): TokenDifference | undefined {
+  const got = actual.replace(/\r\n/g, '\n').matchAll(/\S+/gu);
+  const want = expected.replace(/\r\n/g, '\n').matchAll(/\S+/gu);
+  for (let ordinal = 1; ; ordinal++) {
+    const a = got.next().value;
+    const b = want.next().value;
+    if (!a && !b) return undefined;
+    if (a?.[0] !== b?.[0]) {
+      return { ordinal, actual: tokenRange(a), expected: tokenRange(b) };
+    }
+  }
+}
+
 export function sameTokens(actual: string, expected: string) {
-  const got = actual.split(/\s+/).filter(Boolean);
-  const want = expected.split(/\s+/).filter(Boolean);
-  return got.length === want.length && got.every((token, index) => token === want[index]);
+  return firstTokenDifference(actual, expected) === undefined;
 }
 
 export function caseVerdict(value: CustomRunData, expected: string | undefined): CaseVerdict {
