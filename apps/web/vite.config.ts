@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
@@ -22,6 +23,20 @@ const ports = readPorts();
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
+    {
+      name: 'cherry-refresh-dependencies',
+      configureServer(server) {
+        if (server.config.server.middlewareMode) return;
+        const lockfile = resolve(server.config.root, 'package-lock.json');
+        // 依赖被替换后，增量预打包仍会读取已卸载的模块，使新入口持续返回 504。
+        server.watcher.on('change', (file) => {
+          if (resolve(file) !== lockfile) return;
+          void server.restart(true).catch((error: unknown) => {
+            server.config.logger.error(`刷新开发依赖失败，${String(error)}`);
+          });
+        });
+      },
+    },
     {
       name: 'cherry-local-origin',
       configureServer(server) {
