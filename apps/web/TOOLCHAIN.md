@@ -47,11 +47,6 @@ Vite 整合 Router、React、Tailwind 并生成 dist/
 驱动代码由语言配置编辑器持有；服务端题目数据仍由 Query 管理，逐语言的参考程序源码只保存在工作台组件
 内存中，离开或对应语言标定成功即清空。
 
-### `@tanstack/react-table`
-
-负责 ADMIN 题目管理表的列定义、行模型和语义表格渲染。它是 headless table，分页与筛选仍归 Router 和
-服务端 API，表格沿用 HeroUI 主题。
-
 ### `codemirror`、`@codemirror/*` 与 `@lezer/highlight`
 
 为后台的起始代码、参考程序、样例和用户端的自测输入提供可访问的编辑区域。代码编辑支持行号、撤销和语法高亮。
@@ -100,6 +95,8 @@ ProseMirror；`@tiptap/markdown` 负责 Markdown 与文档之间的双向转换�
 ### `@heroui/react`
 
 HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria 实现焦点管理、键盘操作和无障碍语义。项目从 `@heroui/react` 导入 `RouterProvider` 对接 TanStack Router。npm 按 HeroUI 的 peer 依赖安装 `react-aria-components`。升级组件包时同步核对样式包、同版文档和类型，并复测键盘、表单、浮层及路由跳转。
+
+账号表使用 `Table` 的复合组件。题目管理表保留每行多个独立的链接和操作，通过 `Table.ScrollContainer` 和 `tableVariants` 组合原生表格。验收时检查 Tab 逐项访问、方向键浏览、筛选期间的禁用状态和返回定位。
 
 ### `lucide-react`
 

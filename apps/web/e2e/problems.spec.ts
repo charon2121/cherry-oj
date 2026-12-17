@@ -87,10 +87,91 @@ const summary = {
   storageRef: canary,
 };
 
+test('the catalog batches private progress, retries it independently and switches accounts', async ({
+  page,
+}) => {
+  const firstUser = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
+  const secondUser = 'd0e35399-6487-4ac8-8138-8d5bd60eb004';
+  let owner = firstUser;
+  await page.route('**/api/auth/session', (route) =>
+    success(route, {
+      authenticated: true,
+      user: {
+        id: owner,
+        username: 'catalog-user',
+        role: 'USER',
+        status: 'ACTIVE',
+        passwordChangeRequired: false,
+        createdAt: '2026-09-07T01:00:00Z',
+        updatedAt: '2026-09-07T01:00:00Z',
+        rowVersion: 0,
+      },
+    }),
+  );
+  const items = [
+    summary,
+    { ...summary, problemId: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65773', slug: 'sum', title: '求和' },
+    { ...summary, problemId: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65774', slug: 'max', title: '最大值' },
+  ];
+  const ids = items.map((item) => item.problemId);
+  await page.route('**/api/problems?**', (route) =>
+    success(route, { items }, { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } }),
+  );
+  const requests: { owner: string | undefined; ids: string[] }[] = [];
+  let incomplete = true;
+  await page.route('**/api/submissions/progress?**', (route) => {
+    const request = route.request();
+    const expectedUser = request.headers()['x-expected-user-id'];
+    requests.push({
+      owner: expectedUser,
+      ids: new URL(request.url()).searchParams.getAll('problemId'),
+    });
+    const statuses = ['SOLVED', 'ATTEMPTED', 'UNATTEMPTED'];
+    const progress = ids.map((id, index) => ({
+      problemId: id,
+      status: expectedUser === firstUser ? statuses[index] : 'UNATTEMPTED',
+    }));
+    return success(route, { items: incomplete ? progress.slice(1) : progress });
+  });
+
+  await page.goto('/problems');
+  const catalog = page.getByRole('region', { name: '题目列表' });
+  const first = catalog.getByRole('link', { name: summary.title });
+  await expect(catalog.getByRole('alert')).toHaveText('暂时无法获取作答进度');
+  await expect(first).toHaveAttribute('href', '/problems/two-sum');
+  await expect(catalog.getByText('未作答')).toHaveCount(0);
+  incomplete = false;
+  await catalog.getByRole('button', { name: '重试' }).click();
+  await expect(first).toHaveAccessibleDescription('已通过');
+  await expect(catalog.getByRole('link', { name: '求和' })).toHaveAccessibleDescription('已尝试');
+  await expect(catalog.getByRole('link', { name: '最大值' })).toHaveAccessibleDescription('未作答');
+  expect(requests).toEqual([
+    { owner: firstUser, ids },
+    { owner: firstUser, ids },
+  ]);
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(catalog.getByText('已通过')).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
+  owner = secondUser;
+  await page.clock.setFixedTime(Date.now() + 60_000);
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(first).toHaveAccessibleDescription('未作答');
+  await expect(catalog.getByText('未作答')).toHaveCount(3);
+  expect(requests).toContainEqual({ owner: secondUser, ids });
+});
+
 test('anonymous URL filters restore and a real detail link stays safe at 320px', async ({
   page,
 }) => {
   await anonymous(page);
+  const progressRequests: string[] = [];
+  await page.route('**/api/submissions/progress?**', (route) => {
+    progressRequests.push(route.request().url());
+    return route.abort();
+  });
   await page.route('**/api/problems?**', (route) =>
     success(
       route,
@@ -174,6 +255,7 @@ test('anonymous URL filters restore and a real detail link stays safe at 320px',
   await expect(page).toHaveURL(/cursor=next-batch/);
   await expect(page).toHaveURL(/#problem-two-sum$/);
   await expect(page.getByRole('link', { name: /两数之和/ })).toBeFocused();
+  expect(progressRequests).toEqual([]);
 
   await page.getByRole('button', { name: '更多筛选', exact: true }).press('Enter');
   await expect(page.getByRole('searchbox', { name: '标签' })).toHaveValue('数组');
@@ -1627,9 +1709,16 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await expect(driverSection).toBeVisible();
   // 前缀代码只读展示，写驱动代码时能看到用户文件里已有哪些库。
   const prefixSection = page.getByRole('region', { name: '前缀代码' });
-  await prefixSection.getByText('前缀代码', { exact: true }).click();
-  await expect(prefixSection.getByText(/#include <bits\/stdc\+\+\.h>/)).toBeVisible();
-  await expect(prefixSection.getByRole('button')).toHaveCount(0);
+  const prefixToggle = prefixSection.getByRole('button', { name: /前缀代码/ });
+  const prefixCode = prefixSection.getByText(/#include <bits\/stdc\+\+\.h>/);
+  await expect(prefixToggle).toHaveAttribute('aria-expanded', 'false');
+  await prefixToggle.press('Enter');
+  await expect(prefixToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(prefixCode).toBeVisible();
+  await expect(prefixSection.getByRole('button')).toHaveCount(1);
+  await expect(prefixSection.getByRole('textbox')).toHaveCount(0);
+  await prefixToggle.press('Space');
+  await expect(prefixCode).toBeHidden();
 
   // 驱动骨架仍需补全，没有测试数据时直接引导到准备数据。
   await driverSection.getByRole('button', { name: '填入骨架' }).click();
@@ -2126,8 +2215,12 @@ test('browse several previews without loading the editor and return to the selec
     )
     .toBeLessThanOrEqual(1);
   const width = await preview.evaluate((element) => element.getBoundingClientRect().width);
-  expect(width).toBeGreaterThanOrEqual(560);
-  expect(width).toBeLessThanOrEqual(640);
+  expect(width).toBeGreaterThanOrEqual(720);
+  expect(width).toBeLessThanOrEqual(768);
+  expect(
+    await preview.getByRole('article').evaluate((el) => el.clientWidth),
+  ).toBeGreaterThanOrEqual(700);
+  await expect(preview.getByRole('navigation', { name: '题面章节' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(first).toBeFocused();
   await page.setViewportSize({ width: 320, height: 720 });
@@ -2151,10 +2244,9 @@ test('browse several previews without loading the editor and return to the selec
   );
 });
 
-test('catalog language summary opens the complete list by keyboard and restores focus', async ({
-  page,
-}) => {
+test('catalog tag and language counts open their own lists and restore focus', async ({ page }) => {
   await anonymous(page);
+  const tags = ['数组', '哈希表', '排序', '图论', '枚举'];
   const languages = [
     { id: 'cpp', displayName: 'C++' },
     { id: 'java', displayName: 'Java' },
@@ -2164,13 +2256,22 @@ test('catalog language summary opens the complete list by keyboard and restores 
   await page.route('**/api/problems?**', (route) =>
     success(
       route,
-      { items: [{ ...summary, allowedLanguages: languages }] },
+      { items: [{ ...summary, tags, allowedLanguages: languages }] },
       { pagination: { kind: 'cursor', nextCursor: null, hasMore: false } },
     ),
   );
   await page.goto('/problems');
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 720 });
+    const tagTrigger = page.getByRole('button', { name: '查看全部 5 个标签' });
+    await expect(tagTrigger).toHaveText('+2');
+    if (width === 320) await tagTrigger.click();
+    else await tagTrigger.press('Enter');
+    const tagList = page.getByRole('dialog', { name: '题目标签' });
+    await expect(tagList.getByRole('listitem')).toHaveText(tags);
+    await page.keyboard.press('Escape');
+    await expect(tagTrigger).toBeFocused();
+    await expect(page).toHaveURL(/\/problems(?:\?|$)/);
     const trigger = page.getByRole('button', { name: '查看全部 4 门配置语言' });
     await expect(trigger).toHaveText('+2');
     await trigger.press('Enter');

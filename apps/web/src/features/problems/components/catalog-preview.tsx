@@ -59,17 +59,17 @@ export function CatalogPreview({
       <Button
         variant="ghost"
         size="sm"
-        className="relative z-10 shrink-0 md:absolute md:top-1/2 md:right-3 md:-translate-y-1/2"
+        isIconOnly
+        className="text-muted relative z-10 justify-self-end max-lg:col-start-2 max-lg:row-start-1"
         aria-label={'预览题面 · ' + problem.title}
       >
         <Eye aria-hidden="true" />
-        <span className="hidden md:inline">预览</span>
       </Button>
       <Drawer.Backdrop>
         <Drawer.Content placement="right">
-          <Drawer.Dialog className="w-full max-w-full gap-0 p-0 sm:w-[min(100vw,40rem)]">
+          <Drawer.Dialog className="w-full max-w-3xl gap-0 p-0">
             <Drawer.CloseTrigger aria-label="关闭题面预览" />
-            <div className="flex min-h-14 items-center gap-2 border-b px-4 pr-14">
+            <div className="border-separator flex min-h-14 items-center gap-2 border-b px-4 pr-14">
               <Drawer.Heading>题面预览</Drawer.Heading>
               <span className="text-muted ml-auto text-xs tabular-nums">
                 {index + 1} / {items.length}
@@ -101,7 +101,7 @@ export function CatalogPreview({
             >
               <PreviewBody slug={current.slug} />
             </div>
-            <div className="flex items-center justify-between gap-3 border-t p-4">
+            <div className="border-separator flex items-center justify-between gap-3 border-t px-4 py-3 sm:px-6">
               <span aria-live="polite" className="text-muted min-w-0 truncate">
                 {current.title}
               </span>

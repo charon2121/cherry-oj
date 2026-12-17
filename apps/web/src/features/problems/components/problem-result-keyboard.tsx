@@ -1,4 +1,3 @@
-import { cn } from '@heroui/react';
 import type { KeyboardEvent } from 'react';
 
 function moveResultFocus(event: KeyboardEvent<HTMLAnchorElement>) {
@@ -35,21 +34,3 @@ export const problemResultKeyboardProps = {
   'data-problem-result': '',
   onKeyDown: moveResultFocus,
 };
-
-export function ProblemResultKeyboardHint({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        'text-muted min-w-0 text-xs',
-        'hidden items-center gap-1.5 whitespace-nowrap sm:inline-flex',
-        className,
-      )}
-    >
-      <span aria-hidden="true" className="font-mono">
-        ↑ ↓
-      </span>
-      <span className="sr-only">上下方向键</span>
-      浏览 · 回车打开
-    </span>
-  );
-}
