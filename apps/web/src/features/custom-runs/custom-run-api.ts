@@ -81,7 +81,7 @@ export async function createCustomRun(
     csrfToken: csrf.data.token,
     signal,
   });
-  if (data.problemId !== body.problemId)
-    throw new ApiError('运行结果与当前请求的题目不一致。', { kind: 'contract' });
+  if (data.problemId !== body.problemId || data.languageId !== body.languageId)
+    throw new ApiError('运行结果与当前请求的题目或语言不一致。', { kind: 'contract' });
   return data;
 }
