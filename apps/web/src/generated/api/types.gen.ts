@@ -1245,8 +1245,28 @@ export type ListProblemSubmissionsData = {
         'X-Expected-User-Id': string;
     };
     path?: never;
-    query: {
-        problemId: string;
+    query?: {
+        /**
+         * 仅查指定题目，与 scope 互斥。
+         */
+        problemId?: string;
+        /**
+         * 查询本人所有题目的正式提交，与 problemId 互斥。
+         */
+        scope?: 'ALL';
+        /**
+         * 提交时的题名包含给定文本，% 和 _ 按字面匹配。
+         */
+        q?: string;
+        languageId?: LanguageId;
+        /**
+         * 提交时间下限（含），UTC 时间戳。
+         */
+        createdFrom?: string;
+        /**
+         * 提交时间上限（不含），UTC 时间戳。
+         */
+        createdBefore?: string;
         page?: number;
         size?: number;
         verdict?: 'AC' | 'WA' | 'PE' | 'CE' | 'RE' | 'TLE' | 'MLE' | 'OLE' | 'SE';
@@ -1433,6 +1453,10 @@ export type ListProblemsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * 按题目 ID 精确匹配，与其他条件取交集。未公开、已归档或不存在均返回空列表。
+         */
+        problemId?: string;
         q?: string;
         difficulty?: ProblemDifficulty;
         tag?: Array<ProblemTag>;

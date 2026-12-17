@@ -72,6 +72,8 @@
     "/api/submissions": {
       "get": {
         "operationId": "listProblemSubmissions",
+        "summary": "查询本人的正式提交",
+        "description": "problemId 与 scope=ALL 必须且只能提供一个。所有筛选条件取交集后，按提交时间、提交 ID 降序分页。时间区间左闭右开，同时指定时 createdFrom 必须早于 createdBefore。查询只读取本人的历史记录，题目更名或下线不改变当时的题名。",
         "security": [
           {
             "cookieAuth": []
@@ -91,10 +93,59 @@
           {
             "name": "problemId",
             "in": "query",
-            "required": true,
+            "required": false,
+            "description": "仅查指定题目，与 scope 互斥。",
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "查询本人所有题目的正式提交，与 problemId 互斥。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "提交时的题名包含给定文本，% 和 _ 按字面匹配。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "languageId",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/LanguageId"
+            }
+          },
+          {
+            "name": "createdFrom",
+            "in": "query",
+            "description": "提交时间下限（含），UTC 时间戳。",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          {
+            "name": "createdBefore",
+            "in": "query",
+            "description": "提交时间上限（不含），UTC 时间戳。",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
             }
           },
           {
@@ -478,6 +529,15 @@
         "summary": "浏览公开题库",
         "security": [],
         "parameters": [
+          {
+            "name": "problemId",
+            "in": "query",
+            "description": "按题目 ID 精确匹配，与其他条件取交集。未公开、已归档或不存在均返回空列表。",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           {
             "name": "q",
             "in": "query",
