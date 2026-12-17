@@ -20,6 +20,8 @@ import type {
 import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 
+import type { AdminProblemSearch } from '../lib/admin-problem-search';
+
 const id = z.string().uuid();
 const date = z.string().min(1);
 const sampleSchema = z
@@ -262,6 +264,14 @@ export async function listAdminProblems(
   if (response.meta.pagination?.kind !== 'page') throw new Error('管理列表缺少分页。');
   return { items: response.data.items, pagination: response.meta.pagination };
 }
+
+export function adminProblemListQuery({ q, status, page, visibility }: AdminProblemSearch) {
+  return queryOptions({
+    queryKey: problemKeys.adminList(q, status, page, visibility),
+    queryFn: ({ signal }) => listAdminProblems(q, status, page, signal, visibility),
+  });
+}
+
 export async function createProblem(request: CreateProblemRequest) {
   return withCsrf(
     async (csrfToken) =>

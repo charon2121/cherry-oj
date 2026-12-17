@@ -1,11 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
 
+import { adminProblemListQuery } from '@/features/problems/api/problems-api';
 import {
   AdminProblemWorkbench,
   type ProblemWorkbenchPanel,
 } from '@/features/problems/components/admin-problem-workbench';
-import { adminProblemSearchSchema } from '@/features/problems/lib/admin-problem-search';
+import {
+  adminProblemSearchSchema,
+  defaultAdminProblemSearch,
+} from '@/features/problems/lib/admin-problem-search';
 
 const searchSchema = z.object({
   panel: z
@@ -22,7 +27,13 @@ export const Route = createFileRoute('/admin/problems/$problemId')({
 
 function ProblemWorkbenchRoute() {
   const { problemId } = Route.useParams();
-  const { panel } = Route.useSearch();
+  const { list, panel } = Route.useSearch();
+  // 长时间编辑也只保留来源页的缓存。保存使列表失效，回到列表再刷新。
+  useQuery({
+    ...adminProblemListQuery(list ?? defaultAdminProblemSearch),
+    enabled: false,
+    notifyOnChangeProps: [],
+  });
   const navigate = Route.useNavigate();
   return (
     <AdminProblemWorkbench
