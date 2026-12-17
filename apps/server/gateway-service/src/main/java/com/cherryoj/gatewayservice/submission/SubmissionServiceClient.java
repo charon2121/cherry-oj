@@ -65,15 +65,19 @@ final class SubmissionServiceClient {
                 .onErrorMap(SubmissionServiceClient::map);
     }
 
-    Mono<SubmissionController.HistoryPage> history(
-            ActingUser identity, UUID problemId, int page, int size, String verdict) {
+    Mono<SubmissionController.HistoryPage> history(ActingUser identity, SubmissionController.HistoryQuery query) {
         var request = client.get().uri(builder -> {
-            builder.path("/api/submissions")
-                    .queryParam("problemId", problemId)
-                    .queryParam("page", page)
-                    .queryParam("size", size);
-            if (verdict != null) builder.queryParam("verdict", verdict);
-            return builder.build();
+            builder.path("/api/submissions").queryParam("page", query.page()).queryParam("size", query.size());
+            if (query.problemId() != null) builder.queryParam("problemId", query.problemId());
+            if (query.scope() != null) builder.queryParam("scope", query.scope());
+            if (query.verdict() != null) builder.queryParam("verdict", query.verdict());
+            if (query.languageId() != null) builder.queryParam("languageId", query.languageId());
+            if (query.createdFrom() != null) builder.queryParam("createdFrom", query.createdFrom());
+            if (query.createdBefore() != null) builder.queryParam("createdBefore", query.createdBefore());
+            // 作为模板变量编码题名，避免 A+B、花括号等被解释为表单空格或占位符。
+            return query.q() == null
+                    ? builder.build()
+                    : builder.queryParam("q", "{q}").build(query.q());
         });
         return requests.authenticated(request, identity)
                 .exchangeToMono(response -> {
@@ -81,14 +85,21 @@ final class SubmissionServiceClient {
                     return response.bodyToMono(SubmissionController.HistoryPage.class)
                             .map(result -> {
                                 if (result.items() == null
-                                        || result.items().size() > size
-                                        || result.page() != page
-                                        || result.size() != size
+                                        || result.items().size() > query.size()
+                                        || result.page() != query.page()
+                                        || result.size() != query.size()
                                         || result.totalElements() < 0
                                         || result.totalPages() < 0) throw unavailable();
                                 result.items().forEach(view -> {
                                     validate(view);
-                                    if (!problemId.equals(view.problemId())) throw unavailable();
+                                    if ((query.problemId() != null
+                                                    && !query.problemId()
+                                                            .equalsIgnoreCase(view.problemId()
+                                                                    .toString()))
+                                            || (query.languageId() != null
+                                                    && !query.languageId().equals(view.languageId()))
+                                            || (query.verdict() != null
+                                                    && !query.verdict().equals(view.verdict()))) throw unavailable();
                                 });
                                 return result;
                             });
@@ -181,6 +192,7 @@ final class SubmissionServiceClient {
                         return Mono.error(DownstreamCallRejection.unavailable());
                     }
                     String detail = switch (code == null ? "" : code) {
+                        case "INVALID_HISTORY_QUERY" -> "请检查提交记录查询条件。";
                         case "PROBLEM_NOT_AVAILABLE" -> "题目当前不可提交，请返回题库确认公开状态。";
                         case "IDEMPOTENCY_CONFLICT" -> "此请求对应的代码不同，请先恢复原提交结果。";
                         case "SOURCE_TOO_LARGE" -> "源码超过 256 KiB，请缩减后提交。";

@@ -10,6 +10,8 @@ import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
@@ -69,7 +71,8 @@ public class SubmissionService {
         validateProblemJudgeSnapshot(snapshot, request);
         ExecutionProfile executionProfile = prerequisites.resolveExecutionProfile(snapshot);
         validateExecutionProfile(executionProfile, snapshot);
-        Instant now = Instant.now();
+        // 读模型与用来筛选、排序的 DATETIME(6) 保持同一精度。
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         String id = uuid7(), event = uuid7();
         var view = new View(
                 id,
@@ -160,20 +163,65 @@ public class SubmissionService {
     @org.springframework.transaction.annotation.Transactional(
             readOnly = true,
             isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
-    public HistoryPage history(String user, String problemId, int page, int size, String verdict) {
+    public HistoryPage history(String user, HistoryQuery query) {
+        String problemId = query.problemId();
+        if (problemId == null
+                ? !"ALL".equals(query.scope())
+                : (query.scope() != null || !UUID_FORMAT.matcher(problemId).matches())) {
+            throw invalidHistoryQuery();
+        }
+        int page = query.page();
+        int size = query.size();
+        String verdict = query.verdict();
+        String q = query.q();
         if (page < 1
                 || size < 1
                 || size > 100
+                || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
+                || (query.languageId() != null && !query.languageId().matches("[a-z][a-z0-9-]{0,31}"))
                 || (verdict != null
                         && !java.util.Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
                                 .contains(verdict))) {
-            throw problem(HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "提交记录查询条件不合法。");
+            throw invalidHistoryQuery();
         }
-        long total = store.historyCount(user, problemId, verdict);
-        var items = store.history(user, problemId, verdict, size, ((long) page - 1) * size).stream()
+        var from = historyTime(query.createdFrom());
+        var before = historyTime(query.createdBefore());
+        if (from != null && before != null && !from.isBefore(before)) throw invalidHistoryQuery();
+        var filter = new SubmissionMapper.HistoryFilter(
+                problemId == null ? null : problemId.toLowerCase(Locale.ROOT),
+                q,
+                query.languageId(),
+                microsecondCeiling(from),
+                microsecondCeiling(before),
+                verdict);
+        long total = store.historyCount(user, filter);
+        var items = store.history(user, filter, size, ((long) page - 1) * size).stream()
                 .map(model -> json.readValue(model, View.class))
                 .toList();
         return new HistoryPage(items, page, size, total, (int) Math.min(Integer.MAX_VALUE, (total + size - 1) / size));
+    }
+
+    private static LocalDateTime historyTime(String value) {
+        if (value == null) return null;
+        if (!value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z")) {
+            throw invalidHistoryQuery();
+        }
+        try {
+            return OffsetDateTime.parse(value).toLocalDateTime();
+        } catch (DateTimeParseException e) {
+            throw invalidHistoryQuery();
+        }
+    }
+
+    private static LocalDateTime microsecondCeiling(LocalDateTime time) {
+        if (time == null) return null;
+        // 左闭右开区间的两个边界都向上取到下一微秒，避免 JDBC 四舍五入改变临界记录的归属。
+        int remainder = time.getNano() % 1000;
+        return remainder == 0 ? time : time.plusNanos(1000 - remainder);
+    }
+
+    private static SubmissionException invalidHistoryQuery() {
+        return problem(HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "提交记录查询条件不合法。");
     }
 
     public Progress progress(String user, List<String> ids) {

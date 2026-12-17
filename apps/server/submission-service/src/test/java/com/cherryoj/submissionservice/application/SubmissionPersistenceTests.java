@@ -390,6 +390,122 @@ class SubmissionPersistenceTests {
     }
 
     @Test
+    void allProblemsIntersectOwnerFrozenTitleLanguageVerdictAndHalfOpenUtcWindowBeforePaging(
+            @Autowired WebApplicationContext context) throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+        var owner = new CallUser(user, CallUser.USER);
+        var start = Instant.parse("2026-10-04T00:00:00.123456Z");
+        var end = start.plusSeconds(1);
+        String otherProblem = UUID.randomUUID().toString();
+        String title = "前缀A+B%_后缀";
+        String first = putHistory(user, problem.toString(), title, "cpp", start, "WA");
+        String second = putHistory(user, otherProblem, title, "cpp", start.plusNanos(1000), "WA");
+        putHistory(user, otherProblem, title, "cpp", end, "WA");
+        putHistory(user, otherProblem, title, "cpp", start.minusNanos(1000), "WA");
+        putHistory(user, otherProblem, title, "cpp", start, "AC");
+        putHistory(user, otherProblem, title, "java", start, "WA");
+        putHistory(user, otherProblem, "前缀A+Bxyz后缀", "cpp", start, "WA");
+        putHistory(UUID.randomUUID().toString(), otherProblem, title, "cpp", start, "WA");
+        reset(prerequisites);
+        int page = 1;
+        for (String id : List.of(second, first)) {
+            mvc.perform(get("/api/submissions")
+                            .param("scope", "ALL")
+                            .param("q", "A+B%_")
+                            .param("languageId", "cpp")
+                            .param("verdict", "WA")
+                            .param("createdFrom", start.toString())
+                            .param("createdBefore", end.toString())
+                            .param("page", Integer.toString(page++))
+                            .param("size", "1")
+                            .header("Authorization", authorization(GATEWAY, SUBMISSION, owner)))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.items.length()").value(1))
+                    .andExpect(jsonPath("$.items[0].id").value(id))
+                    .andExpect(jsonPath("$.items[0].source").doesNotExist())
+                    .andExpect(jsonPath("$.totalElements").value(2))
+                    .andExpect(jsonPath("$.totalPages").value(2));
+        }
+        // 用非整微秒的时间界限验证 JDBC 不会把两端向下舍入。
+        var query = new HistoryQuery(
+                otherProblem,
+                null,
+                "A+B%_",
+                "cpp",
+                start.plusNanos(1).toString(),
+                start.plusNanos(1001).toString(),
+                "WA",
+                1,
+                20);
+        assertEquals(
+                List.of(second),
+                readService.history(user, query).items().stream().map(View::id).toList());
+        var singleProblem = new HistoryQuery(
+                problem.toString(), null, "A+B%_", "cpp", start.toString(), end.toString(), "WA", 1, 20);
+        assertEquals(
+                List.of(first),
+                readService.history(user, singleProblem).items().stream()
+                        .map(View::id)
+                        .toList());
+        verifyNoInteractions(prerequisites);
+    }
+
+    private String putHistory(
+            String account, String problemId, String title, String language, Instant at, String verdict) {
+        String id = UUID.randomUUID().toString();
+        var view =
+                new View(id, problemId, title, language, "DONE", at, verdict, null, null, null, null, null, null, at);
+        jdbc.update(
+                """
+                INSERT INTO submission(id,user_id,problem_id,status,read_model,source,created_at)
+                VALUES(?,?,?,'DONE',?,'private',?)
+                """,
+                id,
+                account,
+                problemId,
+                json.writeValueAsString(view),
+                java.time.LocalDateTime.ofInstant(at, java.time.ZoneOffset.UTC));
+        return id;
+    }
+
+    @Test
+    void historyRequiresExplicitScopeAndValidFiltersEvenWithServiceIdentity(@Autowired WebApplicationContext context)
+            throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+        var owner = new CallUser(user, CallUser.USER);
+        for (String query : List.of(
+                "",
+                "scope=ALL&problemId=" + problem,
+                "scope=ALL&scope=ALL",
+                "scope=other",
+                "problemId=1-2-3-4-5",
+                "scope=ALL&languageId=Cpp",
+                "scope=ALL&q=",
+                "scope=ALL&q=" + "x".repeat(101),
+                "scope=ALL&createdFrom=noZ",
+                "scope=ALL&createdFrom=2026-09-07T00:00:00",
+                "scope=ALL&createdFrom=2026-09-07T00:00Z",
+                "scope=ALL&createdFrom=2026-09-07T00:00:00Z&createdBefore=2026-09-07T00:00:00Z")) {
+            mvc.perform(get("/api/submissions?" + query)
+                            .header("Authorization", authorization(GATEWAY, SUBMISSION, owner)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_HISTORY_QUERY"));
+        }
+        mvc.perform(get("/api/submissions?scope=ALL").header("Authorization", authorization(GATEWAY, SUBMISSION, null)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private HistoryPage problemHistory(String userId, String problemId, int page, int size, String verdict) {
+        return readService.history(
+                userId, new HistoryQuery(problemId, null, null, null, null, null, verdict, page, size));
+    }
+
+    @Test
     void historyIsOwnerAndProblemScopedStableAndNeverIncludesSource() {
         String first = service.create(user, UUID.randomUUID().toString(), request("// first original\nint main() {} "))
                 .view()
@@ -427,29 +543,23 @@ class SubmissionPersistenceTests {
         var expected = java.util.stream.Stream.of(first, second)
                 .sorted(Comparator.reverseOrder())
                 .toList();
-        var page = readService.history(user, problem.toString(), 1, 1, null);
+        var page = problemHistory(user, problem.toString(), 1, 1, null);
         assertEquals(2, page.totalElements());
         assertEquals(2, page.totalPages());
         assertEquals(expected.get(0), page.items().getFirst().id());
         assertEquals(
                 expected.get(1),
-                readService
-                        .history(user, problem.toString(), 2, 1, null)
+                problemHistory(user, problem.toString(), 2, 1, null)
                         .items()
                         .getFirst()
                         .id());
-        assertTrue(readService
-                .history(user, problem.toString(), 3, 1, null)
-                .items()
-                .isEmpty());
+        assertTrue(problemHistory(user, problem.toString(), 3, 1, null).items().isEmpty());
         assertFalse(json.writeValueAsString(page).contains("original"));
-        assertEquals(
-                0, readService.history(user, problem.toString(), 1, 20, "AC").totalElements());
+        assertEquals(0, problemHistory(user, problem.toString(), 1, 20, "AC").totalElements());
         complete(first, "AC", 3);
         assertEquals(
                 first,
-                readService
-                        .history(user, problem.toString(), 1, 20, "AC")
+                problemHistory(user, problem.toString(), 1, 20, "AC")
                         .items()
                         .getFirst()
                         .id());
@@ -466,13 +576,12 @@ class SubmissionPersistenceTests {
                 SubmissionException.class,
                 () -> readService.source(otherUser, UUID.randomUUID().toString()));
         assertEquals(denied.getMessage(), missing.getMessage());
-        assertTrue(readService
-                .history(UUID.randomUUID().toString(), problem.toString(), 1, 20, null)
+        assertTrue(problemHistory(UUID.randomUUID().toString(), problem.toString(), 1, 20, null)
                 .items()
                 .isEmpty());
-        assertThrows(SubmissionException.class, () -> readService.history(user, problem.toString(), 0, 20, null));
-        assertThrows(SubmissionException.class, () -> readService.history(user, problem.toString(), 1, 101, null));
-        assertThrows(SubmissionException.class, () -> readService.history(user, problem.toString(), 1, 20, "anything"));
+        assertThrows(SubmissionException.class, () -> problemHistory(user, problem.toString(), 0, 20, null));
+        assertThrows(SubmissionException.class, () -> problemHistory(user, problem.toString(), 1, 101, null));
+        assertThrows(SubmissionException.class, () -> problemHistory(user, problem.toString(), 1, 20, "anything"));
         verifyNoInteractions(prerequisites);
         var plan = jdbc.queryForList(
                 "EXPLAIN SELECT read_model FROM submission WHERE user_id=? AND problem_id=? ORDER BY created_at DESC,id DESC LIMIT 20",

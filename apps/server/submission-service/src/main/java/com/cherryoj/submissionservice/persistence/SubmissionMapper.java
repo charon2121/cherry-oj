@@ -16,20 +16,37 @@ public interface SubmissionMapper {
             return "SourceRow[id=" + id + ", source=<redacted>]";
         }
     }
-    // Query only the owner's selected problem; source is never projected into a history page.
-    String HISTORY_WHERE = " FROM submission WHERE user_id=#{user} AND problem_id=#{problem} "
-            + "AND (#{verdict} IS NULL OR JSON_UNQUOTE(JSON_EXTRACT(read_model,'$.verdict'))=#{verdict}) ";
 
-    @Select("SELECT read_model" + HISTORY_WHERE + "ORDER BY created_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
+    record HistoryFilter(
+            String problemId,
+            String q,
+            String languageId,
+            LocalDateTime createdFrom,
+            LocalDateTime createdBefore,
+            String verdict) {}
+
+    // 两个查询共用同一组条件。账号始终来自调用身份，题名、语言和判定均按该次提交读取。
+    String HISTORY_WHERE = """
+             FROM submission
+             WHERE user_id = #{user}
+             <if test="filter.problemId != null">AND problem_id = #{filter.problemId}</if>
+             <if test="filter.createdFrom != null">AND created_at &gt;= #{filter.createdFrom}</if>
+             <if test="filter.createdBefore != null">AND created_at &lt; #{filter.createdBefore}</if>
+             <if test="filter.verdict != null">AND read_model->>'$.verdict' = #{filter.verdict}</if>
+             <if test="filter.languageId != null">AND read_model->>'$.languageId' = #{filter.languageId}</if>
+             <if test="filter.q != null">AND LOCATE(#{filter.q}, read_model->>'$.problemTitle') &gt; 0</if>
+            """;
+
+    @Select("<script>SELECT read_model " + HISTORY_WHERE
+            + "ORDER BY created_at DESC, id DESC LIMIT #{size} OFFSET #{offset}</script>")
     List<String> history(
             @Param("user") String user,
-            @Param("problem") String problem,
-            @Param("verdict") String verdict,
+            @Param("filter") HistoryFilter filter,
             @Param("size") int size,
             @Param("offset") long offset);
 
-    @Select("SELECT COUNT(*)" + HISTORY_WHERE)
-    long historyCount(@Param("user") String user, @Param("problem") String problem, @Param("verdict") String verdict);
+    @Select("<script>SELECT COUNT(*) " + HISTORY_WHERE + "</script>")
+    long historyCount(@Param("user") String user, @Param("filter") HistoryFilter filter);
 
     @Select("SELECT id,problem_id,read_model,source FROM submission WHERE id=#{id} AND user_id=#{user}")
     SourceRow source(@Param("user") String user, @Param("id") String id);

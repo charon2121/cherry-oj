@@ -7,6 +7,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.net.URI;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -49,24 +51,30 @@ public final class SubmissionController {
 
     @GetMapping("/api/submissions")
     Mono<ResponseEntity<ApiSuccess<List<View>>>> history(
-            @RequestParam UUID problemId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(required = false) String verdict,
-            @RequestHeader("X-Expected-User-Id") UUID expectedUserId,
+            @RequestHeader("X-Expected-User-Id") String expectedUserId,
             ServerWebExchange exchange) {
-        if (page < 1
-                || size < 1
-                || size > 100
-                || (verdict != null
-                        && !Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
-                                .contains(verdict))) {
-            return Mono.error(new ApiProblemException(
-                    HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "查询条件不合法", "请检查提交记录查询条件。"));
+        if (!UUID_FORMAT.matcher(expectedUserId).matches()) {
+            return Mono.error(new ServerWebInputException("Invalid X-Expected-User-Id"));
         }
+        var params = exchange.getRequest().getQueryParams();
+        if (params.values().stream().anyMatch(values -> values.size() != 1 || values.getFirst() == null)) {
+            return Mono.error(invalidHistoryQuery());
+        }
+        var query = new HistoryQuery(
+                params.getFirst("problemId"),
+                params.getFirst("scope"),
+                params.getFirst("q"),
+                params.getFirst("languageId"),
+                params.getFirst("createdFrom"),
+                params.getFirst("createdBefore"),
+                params.getFirst("verdict"),
+                page,
+                size);
         String requestId = ApiRequestContext.requestId(exchange);
-        return access.identity(exchange, requestId, expectedUserId)
-                .flatMap(identity -> client.history(identity, problemId, page, size, verdict))
+        return access.identity(exchange, requestId, UUID.fromString(expectedUserId))
+                .flatMap(identity -> client.history(identity, query))
                 .map(result -> ResponseEntity.ok()
                         .header("Cache-Control", "no-store")
                         .body(ApiSuccess.of(
@@ -136,6 +144,54 @@ public final class SubmissionController {
     public record Progress(List<ProblemProgress> items) {}
 
     public record ProblemProgress(UUID problemId, String status) {}
+
+    record HistoryQuery(
+            String problemId,
+            String scope,
+            String q,
+            String languageId,
+            String createdFrom,
+            String createdBefore,
+            String verdict,
+            int page,
+            int size) {
+        HistoryQuery {
+            if (problemId == null
+                    ? !"ALL".equals(scope)
+                    : (scope != null || !UUID_FORMAT.matcher(problemId).matches())) {
+                throw invalidHistoryQuery();
+            }
+            if (page < 1
+                    || size < 1
+                    || size > 100
+                    || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
+                    || (languageId != null && !languageId.matches("[a-z][a-z0-9-]{0,31}"))
+                    || (verdict != null
+                            && !Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
+                                    .contains(verdict))) {
+                throw invalidHistoryQuery();
+            }
+            var from = time(createdFrom);
+            var before = time(createdBefore);
+            if (from != null && before != null && !from.isBefore(before)) throw invalidHistoryQuery();
+        }
+
+        private static Instant time(String value) {
+            if (value == null) return null;
+            if (!value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z")) {
+                throw invalidHistoryQuery();
+            }
+            try {
+                return OffsetDateTime.parse(value).toInstant();
+            } catch (DateTimeParseException e) {
+                throw invalidHistoryQuery();
+            }
+        }
+    }
+
+    private static ApiProblemException invalidHistoryQuery() {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "查询条件不合法", "请检查提交记录查询条件。");
+    }
 
     public record HistoryPage(List<View> items, int page, int size, long totalElements, int totalPages) {}
 

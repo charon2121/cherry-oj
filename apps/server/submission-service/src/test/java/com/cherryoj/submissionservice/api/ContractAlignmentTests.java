@@ -9,14 +9,30 @@ import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 提交服务使用的内部判题模型必须与 contracts/ 中的字段一一对应。 */
+/** 提交服务使用的请求参数和内部判题模型必须与 contracts/ 中的字段一一对应。 */
 class ContractAlignmentTests {
+
+    @Test
+    void historyQueryHasExactlyThePublicQueryParameters() throws Exception {
+        JsonNode parameters = schema("web-api.openapi.json")
+                .get("paths")
+                .get("/api/submissions")
+                .get("get")
+                .get("parameters");
+        var names = new HashSet<String>();
+        for (JsonNode parameter : parameters) {
+            if ("query".equals(parameter.get("in").asString()))
+                names.add(parameter.get("name").asString());
+        }
+        assertThat(components(SubmissionDtos.HistoryQuery.class)).isEqualTo(names);
+    }
 
     @Test
     void judgingModelsHaveExactlyTheContractFields() throws Exception {

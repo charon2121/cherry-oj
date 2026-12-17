@@ -5,6 +5,7 @@ import com.cherryoj.submissionservice.application.SubmissionService;
 import com.cherryoj.submissionservice.judging.JudgeInput;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
@@ -28,13 +29,23 @@ public class SubmissionController {
 
     @GetMapping("/api/submissions")
     public ResponseEntity<SubmissionDtos.HistoryPage> history(
-            @RequestParam UUID problemId,
+            @RequestParam MultiValueMap<String, String> params,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @RequestParam(required = false) String verdict) {
-        return ResponseEntity.ok()
-                .header("Cache-Control", "no-store")
-                .body(service.history(userId(), problemId.toString(), page, size, verdict));
+            @RequestParam(defaultValue = "20") int size) {
+        if (params.values().stream().anyMatch(values -> values.size() != 1)) {
+            throw new SubmissionException(HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "提交记录查询条件不合法。");
+        }
+        var query = new SubmissionDtos.HistoryQuery(
+                params.getFirst("problemId"),
+                params.getFirst("scope"),
+                params.getFirst("q"),
+                params.getFirst("languageId"),
+                params.getFirst("createdFrom"),
+                params.getFirst("createdBefore"),
+                params.getFirst("verdict"),
+                page,
+                size);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(service.history(userId(), query));
     }
 
     @GetMapping("/api/submissions/progress")

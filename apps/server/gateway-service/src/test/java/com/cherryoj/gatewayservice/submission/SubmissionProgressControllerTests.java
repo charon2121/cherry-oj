@@ -45,6 +45,77 @@ class SubmissionProgressControllerTests {
     }
 
     @Test
+    void historyUsesExpectedAccountAndOnlyExplicitScopeAcrossProblems() {
+        var identity = new ActingUser(USER, "req_" + "a".repeat(32));
+        when(access.identity(any(), anyString(), eq(UUID.fromString(USER.id()))))
+                .thenReturn(Mono.just(identity));
+        var query = new SubmissionController.HistoryQuery(
+                null, "ALL", "A+B %_题", "cpp", "2026-10-01T00:00:00Z", "2026-10-05T00:00:00Z", "WA", 2, 20);
+        when(submissions.history(identity, query))
+                .thenReturn(Mono.just(new SubmissionController.HistoryPage(List.of(), 2, 20, 6, 1)));
+        browser.get()
+                .uri(uri -> uri.path("/api/submissions")
+                        .queryParam("scope", "ALL")
+                        .queryParam("q", "{q}")
+                        .queryParam("languageId", query.languageId())
+                        .queryParam("createdFrom", query.createdFrom())
+                        .queryParam("createdBefore", query.createdBefore())
+                        .queryParam("verdict", "WA")
+                        .queryParam("page", 2)
+                        .build(query.q()))
+                .header(EXPECTED_USER, USER.id())
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.data.length()")
+                .isEqualTo(0)
+                .jsonPath("$.meta.pagination.totalElements")
+                .isEqualTo(6)
+                .jsonPath("$.meta.pagination.page")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void historyRejectsAmbiguousScopesAndInvalidFiltersBeforeResolvingAccount() {
+        String path = "/api/submissions?";
+        browser.get().uri(path + "scope=ALL").exchange().expectStatus().isBadRequest();
+        browser.get()
+                .uri(path + "scope=ALL")
+                .header(EXPECTED_USER, UNEVEN_UUID)
+                .exchange()
+                .expectStatus()
+                .isBadRequest();
+        for (String query : List.of(
+                "",
+                "problemId=" + UNEVEN_UUID,
+                "scope=ALL&problemId=" + IDS.getFirst(),
+                "scope=ALL&problemId=",
+                "scope=ALL&scope=ALL",
+                "scope=all",
+                "scope=ALL&languageId=C++",
+                "scope=ALL&q=",
+                "scope=ALL&q=" + "x".repeat(101),
+                "scope=ALL&createdFrom=2026-02-30T00:00:00Z",
+                "scope=ALL&createdBefore=2026-01-01T12:12:12",
+                "scope=ALL&createdFrom=2026-01-01T12:12Z",
+                "scope=ALL&createdFrom=2026-01-01T00:00:00Z&createdBefore=2026-01-01T00:00:00Z")) {
+            browser.get()
+                    .uri(path + query)
+                    .header(EXPECTED_USER, USER.id())
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest()
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo("INVALID_HISTORY_QUERY");
+        }
+        verifyNoInteractions(access, submissions);
+    }
+
+    @Test
     void fullPageFitsTheNettyRequestLineAndReturnsOnlyAccountScopedProgress() {
         var ids = IDS.subList(0, 100);
         var identity = new ActingUser(USER, "req_" + "a".repeat(32));

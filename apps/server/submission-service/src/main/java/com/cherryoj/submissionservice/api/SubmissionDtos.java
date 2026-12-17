@@ -42,6 +42,17 @@ public final class SubmissionDtos {
 
     public record ProblemProgress(UUID problemId, String status) {}
 
+    public record HistoryQuery(
+            String problemId,
+            String scope,
+            String q,
+            String languageId,
+            String createdFrom,
+            String createdBefore,
+            String verdict,
+            int page,
+            int size) {}
+
     public record HistoryPage(List<View> items, int page, int size, long totalElements, int totalPages) {}
 
     public record SubmissionSource(String submissionId, String problemId, String languageId, String source) {

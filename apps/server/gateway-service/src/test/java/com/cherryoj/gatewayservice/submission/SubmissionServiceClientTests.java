@@ -115,10 +115,89 @@ class SubmissionServiceClientTests {
             var identity = new ActingUser(TestCallTokens.ADMIN, "req_" + "a".repeat(32));
             assertEquals(source, client.source(identity, id).block().source());
             assertEquals(
-                    0, client.history(identity, problem, 1, 20, "AC").block().totalElements());
+                    0,
+                    client.history(
+                                    identity,
+                                    new SubmissionController.HistoryQuery(
+                                            problem.toString(), null, null, null, null, null, "AC", 1, 20))
+                            .block()
+                            .totalElements());
             wrongId.set(true);
             assertThrows(
                     ApiProblemException.class, () -> client.source(identity, id).block());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void historyPassesLiteralTitleAndAllFiltersOnlyWithDelegatedAccount() throws Exception {
+        var identity = new ActingUser(TestCallTokens.USER, "req_" + "a".repeat(32));
+        String title = "A+B %_题{1}&q=other";
+        var query = new SubmissionController.HistoryQuery(
+                null, "ALL", title, "cpp", "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z", "WA", 1, 20);
+        var json = new ObjectMapper();
+        var row = new SubmissionController.View(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                title,
+                "cpp",
+                "DONE",
+                Instant.parse("2026-10-15T12:00:00Z"),
+                "WA",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
+        var bytes = json.writeValueAsBytes(new SubmissionController.HistoryPage(List.of(row), 1, 20, 1, 1));
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/submissions", exchange -> {
+            assertEquals(
+                    TestCallTokens.USER,
+                    TestCalls.verify(exchange.getRequestHeaders().getFirst("Authorization"), ServiceNames.SUBMISSION)
+                            .user()
+                            .orElseThrow());
+            var params = new java.util.HashMap<String, String>();
+            for (String pair : exchange.getRequestURI().getRawQuery().split("&")) {
+                var fields = pair.split("=", 2);
+                assertNull(params.put(
+                        fields[0], java.net.URLDecoder.decode(fields[1], java.nio.charset.StandardCharsets.UTF_8)));
+            }
+            assertEquals(
+                    java.util.Map.of(
+                            "scope",
+                            "ALL",
+                            "q",
+                            title,
+                            "languageId",
+                            "cpp",
+                            "verdict",
+                            "WA",
+                            "createdFrom",
+                            query.createdFrom(),
+                            "createdBefore",
+                            query.createdBefore(),
+                            "page",
+                            "1",
+                            "size",
+                            "20"),
+                    params);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+        server.start();
+        try {
+            var client = new SubmissionServiceClient(
+                    WebClient.builder(),
+                    TestCalls.SIGNER,
+                    "http://127.0.0.1:" + server.getAddress().getPort());
+            assertEquals(List.of(row), client.history(identity, query).block().items());
         } finally {
             server.stop(0);
         }
@@ -162,7 +241,10 @@ class SubmissionServiceClientTests {
             var identity = new ActingUser(TestCallTokens.ADMIN, "req_" + "a".repeat(32));
             assertEquals(
                     100,
-                    client.history(identity, problem, 1, 100, null)
+                    client.history(
+                                    identity,
+                                    new SubmissionController.HistoryQuery(
+                                            problem.toString(), null, null, null, null, null, null, 1, 100))
                             .block()
                             .items()
                             .size());
