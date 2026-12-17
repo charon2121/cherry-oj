@@ -69,7 +69,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 |---|---|---|
 | `checks` | 契约结构与引用、工具测试、文档链接、Flyway 历史 | 共享契约有效，文档可查，已合入的迁移可重复校验 |
 | `go` | gofmt、依赖同步、vet、build、`test -race -count=1 -p=1 ./...` | 判题机能编译，基础行为与并发安全不退化 |
-| `web` | `npm ci`、`npm run check`、`npm run build` 和 `e2e/design-system.spec.ts` | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查主题、键盘、窄屏、代表页截图与无障碍 |
+| `web` | `npm ci`、`npm run check`、`npm run build`，以及 `e2e/development-origin.spec.ts` 和 `e2e/design-system.spec.ts` | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查开发入口、依赖更新后的首屏、主题、键盘、窄屏、代表页截图与无障碍 |
 | `java` | JDK 21 与根 Maven wrapper 的 `clean verify` | 所有 Java 模块能编译、测试并打包，不以跳过测试代替验证 |
 | `sandbox` | 安装 libseccomp 编译依赖、`make -C apps/sandbox` | C 执行器能在目标 Linux 平台编译，保留 `-Werror` |
 
