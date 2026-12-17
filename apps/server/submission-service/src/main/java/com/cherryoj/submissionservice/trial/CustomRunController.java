@@ -110,13 +110,18 @@ public class CustomRunController {
             task = executor.submit(() -> {
                 if (!started.compareAndSet(0, 1)) return;
                 try {
-                    resultFuture.complete(execute(r, userSource, deadline, trace));
+                    ResponseEntity<JsonNode> response;
+                    try {
+                        response = execute(r, userSource, deadline, trace);
+                    } finally {
+                        // 完成通知可能同步发起下一次自测。执行结束后先归还槽位，再通知调用方。
+                        release.run();
+                    }
+                    resultFuture.complete(response);
                 } catch (SubmissionException known) {
                     resultFuture.completeExceptionally(known);
                 } catch (Throwable error) {
                     resultFuture.completeExceptionally(unavailable());
-                } finally {
-                    release.run();
                 }
             });
         } catch (RejectedExecutionException stopped) {
