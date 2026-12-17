@@ -1,10 +1,14 @@
+import {
+  Button,
+  Description,
+  FieldError,
+  InputGroup,
+  Label,
+  TextField,
+  Tooltip,
+} from '@heroui/react';
 import { Eye, EyeOff } from 'lucide-react';
 import { type Ref, useState } from 'react';
-
-import { Button } from '@/components/ui/button';
-import { FieldDescription } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 
 type PasswordFieldProps = {
   id: string;
@@ -13,8 +17,7 @@ type PasswordFieldProps = {
   onChange: (value: string) => void;
   autoComplete: 'current-password' | 'new-password';
   minLength?: number;
-  invalid?: boolean;
-  errorDescriptionId?: string;
+  error?: string | undefined;
   inputRef?: Ref<HTMLInputElement>;
 };
 
@@ -25,61 +28,56 @@ export function PasswordField({
   onChange,
   autoComplete,
   minLength = 1,
-  invalid = false,
-  errorDescriptionId,
+  error,
   inputRef,
 }: PasswordFieldProps) {
   const [visible, setVisible] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
-  const capsLockId = `${id}-caps-lock`;
-  const describedBy = [invalid ? errorDescriptionId : undefined, capsLock ? capsLockId : undefined]
-    .filter(Boolean)
-    .join(' ');
+  const toggleLabel = visible ? '隐藏密码' : '显示密码';
 
   return (
-    <div className="grid min-w-0 gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="relative">
-        <Input
-          ref={inputRef}
-          id={id}
-          name={id}
-          type={visible ? 'text' : 'password'}
-          autoComplete={autoComplete}
-          required
-          minLength={minLength}
-          maxLength={128}
-          aria-invalid={invalid}
-          aria-describedby={describedBy || undefined}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyUp={(event) => setCapsLock(event.getModifierState('CapsLock'))}
-          onKeyDown={(event) => setCapsLock(event.getModifierState('CapsLock'))}
-          onBlur={() => setCapsLock(false)}
-          className="pr-12"
-        />
-        <Button
-          aria-pressed={visible}
-          className="absolute top-1 right-1"
-          type="button"
-          variant="ghost"
-          onClick={() => setVisible((current) => !current)}
-          aria-label={visible ? '隐藏密码' : '显示密码'}
-          title={visible ? '隐藏密码' : '显示密码'}
-          size="icon"
-        >
-          {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-        </Button>
-      </div>
-      {capsLock ? (
-        <FieldDescription
-          id={capsLockId}
-          role="status"
-          className="text-amber-800 dark:text-amber-400"
-        >
+    <TextField
+      id={id}
+      name={id}
+      type={visible ? 'text' : 'password'}
+      autoComplete={autoComplete}
+      isRequired
+      minLength={minLength}
+      maxLength={128}
+      isInvalid={Boolean(error)}
+      value={value}
+      onChange={onChange}
+      onKeyUp={(event) => setCapsLock(event.getModifierState('CapsLock'))}
+      onKeyDown={(event) => setCapsLock(event.getModifierState('CapsLock'))}
+      onBlur={() => setCapsLock(false)}
+      fullWidth
+    >
+      <Label>{label}</Label>
+      <InputGroup fullWidth>
+        <InputGroup.Input ref={inputRef} />
+        <InputGroup.Suffix className="pr-1">
+          <Tooltip>
+            <Button
+              aria-pressed={visible}
+              type="button"
+              variant="ghost"
+              onPress={() => setVisible((current) => !current)}
+              aria-label={toggleLabel}
+              isIconOnly
+              size="sm"
+            >
+              {visible ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+            </Button>
+            <Tooltip.Content>{toggleLabel}</Tooltip.Content>
+          </Tooltip>
+        </InputGroup.Suffix>
+      </InputGroup>
+      {capsLock && (
+        <Description role="status" className="text-warning-soft-foreground">
           大写锁定已开启
-        </FieldDescription>
-      ) : null}
-    </div>
+        </Description>
+      )}
+      <FieldError>{error ? <span role="alert">{error}</span> : undefined}</FieldError>
+    </TextField>
   );
 }

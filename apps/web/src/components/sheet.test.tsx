@@ -1,33 +1,27 @@
+import { Button, Drawer, Link } from '@heroui/react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from '@/components/ui/sheet';
-
 function TestSheet() {
   return (
-    <Sheet>
-      <SheetTrigger>打开管理导航</SheetTrigger>
-      <SheetContent
-        aria-labelledby="test-sheet-title"
-        closeLabel="关闭管理导航"
-        side="left"
-        className="w-72 max-w-[92vw] overflow-y-auto p-4 sm:max-w-xs"
-      >
-        <SheetHeader>
-          <SheetTitle id="test-sheet-title">管理导航</SheetTitle>
-          <SheetDescription>切换管理页面。</SheetDescription>
-        </SheetHeader>
-        <a href="#dashboard">Dashboard</a>
-      </SheetContent>
-    </Sheet>
+    <Drawer>
+      <Button>打开管理导航</Button>
+      <Drawer.Backdrop>
+        <Drawer.Content placement="left">
+          <Drawer.Dialog aria-describedby="navigation-description">
+            <Drawer.CloseTrigger aria-label="关闭管理导航" />
+            <Drawer.Header>
+              <Drawer.Heading>管理导航</Drawer.Heading>
+              <p id="navigation-description">切换管理页面。</p>
+            </Drawer.Header>
+            <Drawer.Body>
+              <Link href="#dashboard">Dashboard</Link>
+            </Drawer.Body>
+          </Drawer.Dialog>
+        </Drawer.Content>
+      </Drawer.Backdrop>
+    </Drawer>
   );
 }
 
@@ -45,6 +39,6 @@ describe('Sheet', () => {
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });

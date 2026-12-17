@@ -1,6 +1,5 @@
+import { cn } from '@heroui/react';
 import type { KeyboardEvent } from 'react';
-
-import { cn } from '@/lib/utils';
 
 function moveResultFocus(event: KeyboardEvent<HTMLAnchorElement>) {
   if (
@@ -41,7 +40,7 @@ export function ProblemResultKeyboardHint({ className }: { className?: string })
   return (
     <span
       className={cn(
-        'text-muted-foreground min-w-0 text-xs',
+        'text-muted min-w-0 text-xs',
         'hidden items-center gap-1.5 whitespace-nowrap sm:inline-flex',
         className,
       )}

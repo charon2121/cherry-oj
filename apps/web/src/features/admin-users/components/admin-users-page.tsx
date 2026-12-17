@@ -1,31 +1,28 @@
+import {
+  Button,
+  Chip,
+  Description,
+  Dropdown,
+  FieldError,
+  Form,
+  Input,
+  Label,
+  Modal,
+  Pagination,
+  Skeleton,
+  Spinner,
+  Table,
+  TextField,
+  Typography,
+} from '@heroui/react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Check, Copy, Ellipsis, KeyRound, Plus, UserCheck, UserRound, UserX } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { FilterButtons } from '@/components/filter-buttons';
-import { FormField } from '@/components/form-field';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
@@ -42,9 +39,6 @@ import {
 
 const PAGE_SIZE = 20;
 
-const columns =
-  'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_7.5rem_9rem_11rem]';
-
 function roleLabel(role: UserAccountData['role']) {
   return role === 'ADMIN' ? '管理员' : '用户';
 }
@@ -60,8 +54,8 @@ function TemporaryPasswordDialog({
 }) {
   const [copied, setCopied] = useState(false);
   return (
-    <Dialog
-      open={password !== undefined}
+    <Modal.Backdrop
+      isOpen={password !== undefined}
       onOpenChange={(open) => {
         if (!open) {
           setCopied(false);
@@ -69,36 +63,39 @@ function TemporaryPasswordDialog({
         }
       }}
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>一次性临时密码</DialogTitle>
-          <DialogDescription>
-            账号 <strong className="wrap-anywhere">{username}</strong>{' '}
-            的临时密码仅显示一次。请通过安全渠道交给用户。关闭后无法再次查看。
-          </DialogDescription>
-        </DialogHeader>
-        <code className="text-foreground block font-mono text-xs wrap-anywhere select-all">
-          {password}
-        </code>
-        <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (password === undefined) return;
-              void navigator.clipboard
-                .writeText(password)
-                .then(() => setCopied(true))
-                .catch(() => setCopied(false));
-            }}
-            size="lg"
-          >
-            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-            {copied ? '已复制' : '复制'}
-          </Button>
-          <DialogClose render={<Button size="lg" />}>我已保存，关闭</DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <Modal.Container size="sm">
+        <Modal.Dialog>
+          <Modal.Header>
+            <Modal.Heading>一次性临时密码</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body>
+            <Typography type="body-sm">
+              账号 <strong className="wrap-anywhere">{username}</strong>{' '}
+              的临时密码仅显示一次。请通过安全渠道交给用户。关闭后无法再次查看。
+            </Typography>
+            <Typography.Code className="mt-3 block p-3 wrap-anywhere select-all">
+              {password}
+            </Typography.Code>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button
+              variant="outline"
+              onPress={() => {
+                if (password === undefined) return;
+                void navigator.clipboard
+                  .writeText(password)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false));
+              }}
+            >
+              {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {copied ? '已复制' : '复制'}
+            </Button>
+            <Button slot="close">我已保存，关闭</Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   );
 }
 
@@ -131,56 +128,77 @@ function CreateUserDialog({
     }
   };
   return (
-    <Dialog
-      open={open}
+    <Modal
+      isOpen={open}
       onOpenChange={(next) => {
         if (creating) return;
         setOpen(next);
         if (!next) setError(undefined);
       }}
     >
-      <DialogTrigger render={<Button />}>
-        <Plus aria-hidden="true" />
+      <Button>
+        <Plus aria-hidden />
         新建账号
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>新建账号</DialogTitle>
-        </DialogHeader>
-        <form className="grid gap-5" onSubmit={(event) => void submit(event)}>
-          <FormField
-            label="用户名"
-            required
-            description="3–64 位，以字母或数字开头，可用点、下划线和连字符。"
-            error={usernameExists ? authErrorMessage(error) : undefined}
-          >
-            <Input
-              ref={usernameRef}
-              minLength={3}
-              maxLength={64}
-              pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,63}"
-              value={username}
-              autoComplete="off"
-              onChange={(event) => {
-                setUsername(event.target.value);
-                if (usernameExists) setError(undefined);
-              }}
-            />
-          </FormField>
-          <ErrorNotice
-            message={error !== undefined && !usernameExists ? authErrorMessage(error) : undefined}
-          />
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" size="lg" />} disabled={creating}>
-              取消
-            </DialogClose>
-            <Button type="submit" loading={creating} loadingLabel="正在创建…" size="lg">
-              创建账号
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+      </Button>
+      <Modal.Backdrop isDismissable={!creating} isKeyboardDismissDisabled={creating}>
+        <Modal.Container size="sm">
+          <Modal.Dialog>
+            <Modal.Header>
+              <Modal.Heading>新建账号</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <Form
+                id="create-user"
+                className="grid gap-4"
+                onSubmit={(event) => void submit(event)}
+              >
+                <TextField
+                  // eslint-disable-next-line jsx-a11y/no-autofocus -- 管理员主动打开新建账号，直接输入用户名。
+                  autoFocus
+                  name="username"
+                  autoComplete="off"
+                  isRequired
+                  isInvalid={usernameExists}
+                  isReadOnly={creating}
+                  fullWidth
+                  minLength={3}
+                  maxLength={64}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,63}"
+                  value={username}
+                  onChange={(next) => {
+                    setUsername(next);
+                    if (usernameExists) setError(undefined);
+                  }}
+                >
+                  <Label>用户名</Label>
+                  <Input ref={usernameRef} />
+                  <Description>3–64 位，以字母或数字开头，可用点、下划线和连字符。</Description>
+                  <FieldError>
+                    {usernameExists ? (
+                      <span role="alert">{authErrorMessage(error)}</span>
+                    ) : undefined}
+                  </FieldError>
+                </TextField>
+                <ErrorNotice
+                  message={
+                    error !== undefined && !usernameExists ? authErrorMessage(error) : undefined
+                  }
+                />
+              </Form>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button variant="tertiary" slot="close" isDisabled={creating}>
+                取消
+              </Button>
+              <Button type="submit" form="create-user" isPending={creating}>
+                {creating && <Spinner size="sm" color="current" aria-hidden />}
+                {creating ? '正在创建…' : '创建账号'}
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   );
 }
 
@@ -201,53 +219,51 @@ function UserRowActions({
         <Button
           variant="outline"
           aria-label={`重置 ${user.username} 的密码`}
-          disabled={busy}
-          onClick={onReset}
+          size="sm"
+          isDisabled={busy}
+          onPress={onReset}
         >
           重置密码
         </Button>
         <Button
           variant="ghost"
           aria-label={`${user.status === 'ACTIVE' ? '停用' : '恢复'}账号 ${user.username}`}
-          disabled={busy}
-          onClick={onToggleStatus}
+          size="sm"
+          isDisabled={busy}
+          onPress={onToggleStatus}
         >
           {user.status === 'ACTIVE' ? '停用' : '恢复'}
         </Button>
       </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              className="lg:hidden"
-              disabled={busy}
-              aria-label={`${user.username} 的更多操作`}
-              title={`${user.username} 的更多操作`}
-              variant="ghost"
-              size="icon-lg"
+      <Dropdown>
+        <Button
+          className="lg:hidden"
+          size="sm"
+          isDisabled={busy}
+          aria-label={`${user.username} 的更多操作`}
+          variant="ghost"
+          isIconOnly
+        >
+          <Ellipsis aria-hidden />
+        </Button>
+        <Dropdown.Popover placement="bottom end" className="min-w-40">
+          <Dropdown.Menu aria-label={`${user.username} 的更多操作`}>
+            <Dropdown.Item id="reset" textValue="重置密码" onAction={onReset}>
+              <KeyRound aria-hidden />
+              重置密码
+            </Dropdown.Item>
+            <Dropdown.Item
+              id="toggle"
+              textValue={user.status === 'ACTIVE' ? '停用' : '恢复'}
+              variant={user.status === 'ACTIVE' ? 'danger' : 'default'}
+              onAction={onToggleStatus}
             >
-              <Ellipsis aria-hidden="true" />
-            </Button>
-          }
-        />
-        <DropdownMenuContent align="end" className="w-auto max-w-(--available-width) min-w-44">
-          <DropdownMenuItem onClick={onReset}>
-            <KeyRound aria-hidden="true" />
-            重置密码
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            variant={user.status === 'ACTIVE' ? 'destructive' : 'default'}
-            onClick={onToggleStatus}
-          >
-            {user.status === 'ACTIVE' ? (
-              <UserX aria-hidden="true" />
-            ) : (
-              <UserCheck aria-hidden="true" />
-            )}
-            {user.status === 'ACTIVE' ? '停用' : '恢复'}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+              {user.status === 'ACTIVE' ? <UserX aria-hidden /> : <UserCheck aria-hidden />}
+              {user.status === 'ACTIVE' ? '停用' : '恢复'}
+            </Dropdown.Item>
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
     </>
   );
 }
@@ -296,32 +312,48 @@ function UserActionConfirmDialog({
           : '确认恢复';
 
   return (
-    <Dialog open={action !== undefined} onOpenChange={(open) => !open && !loading && onClose()}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" size="lg" />} disabled={loading}>
-            取消
-          </DialogClose>
-          <Button
-            variant={destructive ? 'destructive' : 'default'}
-            loading={loading}
-            onClick={onConfirm}
-            size="lg"
-          >
-            {confirmLabel}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <Modal.Backdrop
+      isOpen={action !== undefined}
+      isDismissable={!loading}
+      isKeyboardDismissDisabled={loading}
+      onOpenChange={(open) => {
+        if (!open && !loading) onClose();
+      }}
+    >
+      <Modal.Container size="sm">
+        <Modal.Dialog>
+          <Modal.Header>
+            <Modal.Heading className="wrap-anywhere">{title}</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body>
+            <Typography type="body-sm">{description}</Typography>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="tertiary" slot="close" isDisabled={loading}>
+              取消
+            </Button>
+            <Button
+              variant={destructive ? 'danger' : 'primary'}
+              isPending={loading}
+              onPress={onConfirm}
+            >
+              {loading && <Spinner size="sm" color="current" aria-hidden />}
+              {confirmLabel}
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   );
 }
 
 export function AdminUsersPage({ page }: { page: number }) {
   const navigate = useNavigate();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const changePage = (next: number) => {
+    heading.current?.focus();
+    void navigate({ to: '/admin/users', search: { page: next } });
+  };
   const queryClient = useQueryClient();
   const [credential, setCredential] = useState<{ username: string; password: string }>();
   const [query, setQuery] = useState('');
@@ -407,23 +439,27 @@ export function AdminUsersPage({ page }: { page: number }) {
     status.mutate({ user: pendingAction.user, nextStatus: pendingAction.nextStatus });
   };
 
+  const updating = users.isPlaceholderData;
   const state =
-    users.isPending || users.isPlaceholderData ? (
-      <RequestState
-        variant="loading"
-        size="page"
-        title="正在加载账号…"
-        progressLabel="正在加载账号…"
-      >
-        {null}
-      </RequestState>
+    users.isPending || (updating && items.length === 0) ? (
+      <div role="status" className="divide-separator divide-y">
+        <span className="sr-only">正在加载账号…</span>
+        {Array.from({ length: 5 }, (_, index) => (
+          <div key={index} className="flex items-center gap-3 py-4" aria-hidden>
+            <Skeleton className="size-9 rounded-full" />
+            <Skeleton className="h-4 w-1/3 rounded-lg" />
+            <Skeleton className="ml-auto h-6 w-20 rounded-lg" />
+          </div>
+        ))}
+      </div>
     ) : users.isError ? (
       <RequestState
         variant="error"
+        live="assertive"
         size="page"
         title="账号列表加载失败"
         action={
-          <Button variant="outline" onClick={() => void users.refetch()} size="lg">
+          <Button variant="outline" onPress={() => void users.refetch()} size="lg">
             重试
           </Button>
         }
@@ -440,12 +476,29 @@ export function AdminUsersPage({ page }: { page: number }) {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">账号</h1>
-          <div className="text-muted-foreground mt-1 text-sm">
-            {users.isSuccess && !users.isPlaceholderData
-              ? `共 ${users.data.pagination.totalElements} 个账号 · 第 ${page} 页`
-              : undefined}
-          </div>
+          <Typography
+            type="h3"
+            className="wrap-anywhere"
+            render={({ children, ...props }) => (
+              <h1 {...props} ref={heading} tabIndex={-1}>
+                {children}
+              </h1>
+            )}
+          >
+            账号
+          </Typography>
+          <Typography
+            type="body-sm"
+            color="muted"
+            role="status"
+            className="mt-1 min-h-6 tabular-nums"
+          >
+            {updating
+              ? `正在加载第 ${page} 页…`
+              : users.isSuccess
+                ? `共 ${users.data.pagination.totalElements} 个账号 · 第 ${page} 页`
+                : undefined}
+          </Typography>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <CreateUserDialog
@@ -501,15 +554,15 @@ export function AdminUsersPage({ page }: { page: number }) {
           {state ??
             (items.length === 0 ? (
               <div
-                className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
+                className="text-muted [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
                 role="status"
               >
                 本页没有符合条件的账号
                 <Button
-                  variant="link"
+                  variant="ghost"
+                  size="sm"
                   type="button"
-                  className="h-auto gap-1 p-0 text-xs"
-                  onClick={() => {
+                  onPress={() => {
                     setQuery('');
                     setFilter('all');
                   }}
@@ -518,127 +571,128 @@ export function AdminUsersPage({ page }: { page: number }) {
                 </Button>
               </div>
             ) : (
-              <div role="table" aria-label="账号">
-                <div
-                  role="row"
-                  className={`${columns} text-muted-foreground min-h-11 text-xs font-medium max-lg:hidden`}
-                >
-                  <span role="columnheader">用户名</span>
-                  <span role="columnheader">角色</span>
-                  <span role="columnheader">首次改密</span>
-                  <span role="columnheader" className="text-right">
-                    操作
-                  </span>
-                </div>
-                {groups.map((group) => (
-                  <div role="rowgroup" key={group.key} className="min-w-0">
-                    <div
-                      role="row"
-                      className="bg-muted border-border flex min-h-10 min-w-0 items-center gap-2 border-y px-4 sm:px-5"
-                    >
-                      <span role="cell" className="text-foreground text-sm font-semibold">
-                        {group.label}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="text-muted-foreground text-xs tabular-nums"
-                      >
-                        {group.rows.length}
-                      </span>
-                    </div>
-                    <div className="divide-border divide-y">
-                      {group.rows.map((user) => {
-                        const isAdmin = user.role === 'ADMIN';
-                        return (
-                          <div
-                            role="row"
-                            key={user.id}
-                            className={`${columns} hover:bg-accent min-h-14 py-2.5 transition-colors duration-150 motion-reduce:transition-none`}
+              <div
+                inert={updating}
+                aria-hidden={updating || undefined}
+                className="min-w-0 transition-opacity duration-150 aria-hidden:opacity-60 motion-reduce:transition-none"
+              >
+                <Table>
+                  <Table.ScrollContainer>
+                    <Table.Content aria-label="账号" aria-busy={users.isFetching}>
+                      <Table.Header>
+                        <Table.Column isRowHeader>用户名</Table.Column>
+                        <Table.Column className="hidden w-28 lg:table-cell">角色</Table.Column>
+                        <Table.Column className="hidden w-32 lg:table-cell">首次改密</Table.Column>
+                        <Table.Column className="w-16 text-end lg:w-52">操作</Table.Column>
+                      </Table.Header>
+                      <Table.Body>
+                        {groups.flatMap((group) => [
+                          <Table.Row
+                            key={group.key}
+                            id={group.key}
+                            aria-label={group.label}
+                            textValue={group.label}
                           >
-                            <span role="cell" className="flex min-w-0 items-center gap-3">
+                            <Table.Cell colSpan={4} className="bg-fill py-2 font-semibold">
+                              {group.label}
                               <span
-                                className="bg-muted text-muted-foreground grid size-8 shrink-0 place-items-center rounded-md"
-                                aria-hidden="true"
+                                aria-hidden
+                                className="text-muted ml-2 font-normal tabular-nums"
                               >
-                                <UserRound className="size-4" />
+                                {group.rows.length}
                               </span>
-                              <span className="min-w-0">
-                                <span className="text-foreground block text-sm font-semibold wrap-anywhere">
-                                  {user.username}
-                                </span>
-                                <span className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1.5 text-xs lg:hidden">
-                                  <span>{roleLabel(user.role)}</span>
-                                  {user.passwordChangeRequired ? <span>· 待首次改密</span> : null}
-                                </span>
-                                <span className="sr-only">{group.label}</span>
-                              </span>
-                            </span>
-                            <span role="cell" className="max-lg:hidden">
-                              <Badge variant={isAdmin ? 'default' : 'secondary'}>
-                                <span
-                                  aria-hidden
-                                  className="size-1.5 shrink-0 rounded-full bg-current"
-                                />
-                                {roleLabel(user.role)}
-                              </Badge>
-                            </span>
-                            <span role="cell" className="max-lg:hidden">
-                              {user.passwordChangeRequired ? (
-                                <Badge variant="warning">
+                            </Table.Cell>
+                          </Table.Row>,
+                          ...group.rows.map((user) => (
+                            <Table.Row key={user.id} id={user.id} textValue={user.username}>
+                              <Table.Cell>
+                                <div className="flex min-w-0 items-center gap-3">
                                   <span
+                                    className="bg-fill text-muted grid size-8 shrink-0 place-items-center rounded-md"
                                     aria-hidden
-                                    className="size-1.5 shrink-0 rounded-full bg-current"
-                                  />
-                                  待首次改密
-                                </Badge>
-                              ) : (
-                                <span className="text-muted-foreground text-xs">无需改密</span>
-                              )}
-                            </span>
-                            <span role="cell" className="flex items-center justify-end gap-1">
-                              {isAdmin ? null : (
-                                <UserRowActions
-                                  user={user}
-                                  busy={status.isPending || reset.isPending}
-                                  onReset={() => resetPassword(user)}
-                                  onToggleStatus={() => toggleStatus(user)}
-                                />
-                              )}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
+                                  >
+                                    <UserRound className="size-4" />
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="text-foreground block font-semibold wrap-anywhere">
+                                      {user.username}
+                                    </span>
+                                    <span className="text-muted mt-0.5 block text-xs lg:hidden">
+                                      {roleLabel(user.role)}
+                                      {user.passwordChangeRequired && ' · 待首次改密'}
+                                    </span>
+                                    <span className="sr-only">{group.label}</span>
+                                  </span>
+                                </div>
+                              </Table.Cell>
+                              <Table.Cell className="hidden lg:table-cell">
+                                <Chip
+                                  variant="soft"
+                                  color={user.role === 'ADMIN' ? 'accent' : 'default'}
+                                >
+                                  {roleLabel(user.role)}
+                                </Chip>
+                              </Table.Cell>
+                              <Table.Cell className="hidden lg:table-cell">
+                                {user.passwordChangeRequired ? (
+                                  <Chip variant="soft" color="warning">
+                                    待首次改密
+                                  </Chip>
+                                ) : (
+                                  <span className="text-muted text-xs">无需改密</span>
+                                )}
+                              </Table.Cell>
+                              <Table.Cell>
+                                {user.role !== 'ADMIN' && (
+                                  <div className="flex justify-end">
+                                    <UserRowActions
+                                      user={user}
+                                      busy={updating || status.isPending || reset.isPending}
+                                      onReset={() => resetPassword(user)}
+                                      onToggleStatus={() => toggleStatus(user)}
+                                    />
+                                  </div>
+                                )}
+                              </Table.Cell>
+                            </Table.Row>
+                          )),
+                        ])}
+                      </Table.Body>
+                    </Table.Content>
+                  </Table.ScrollContainer>
+                </Table>
               </div>
             ))}
         </div>
 
-        {users.data && users.data.pagination.totalPages > 1 ? (
-          <nav aria-label="账号分页" className="pt-4">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground min-w-0 text-sm">
-                第 {users.data.pagination.page} / {users.data.pagination.totalPages} 页
-              </span>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  disabled={page <= 1}
-                  onClick={() => void navigate({ to: '/admin/users', search: { page: page - 1 } })}
+        {users.isSuccess && users.data.pagination.totalPages > 1 ? (
+          <Pagination aria-label="账号分页" className="flex-wrap justify-between gap-2 pt-4">
+            <Pagination.Summary>
+              {updating
+                ? '更新中…'
+                : `第 ${users.data.pagination.page} / ${users.data.pagination.totalPages} 页`}
+            </Pagination.Summary>
+            <Pagination.Content>
+              <Pagination.Item>
+                <Pagination.Previous
+                  isDisabled={updating || page <= 1}
+                  onPress={() => changePage(page - 1)}
                 >
+                  <Pagination.PreviousIcon />
                   上一页
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={page >= users.data.pagination.totalPages}
-                  onClick={() => void navigate({ to: '/admin/users', search: { page: page + 1 } })}
+                </Pagination.Previous>
+              </Pagination.Item>
+              <Pagination.Item>
+                <Pagination.Next
+                  isDisabled={updating || page >= users.data.pagination.totalPages}
+                  onPress={() => changePage(page + 1)}
                 >
                   下一页
-                </Button>
-              </div>
-            </div>
-          </nav>
+                  <Pagination.NextIcon />
+                </Pagination.Next>
+              </Pagination.Item>
+            </Pagination.Content>
+          </Pagination>
         ) : null}
       </div>
     </div>

@@ -1,7 +1,7 @@
+import { Button, Typography } from '@heroui/react';
 import type { Meta, StoryObj } from '@storybook/tanstack-react';
 import { type ReactNode, useEffect, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { ThemeProvider, useTheme } from '@/lib/theme';
 import type { ThemeId } from '@/lib/theme/preferences';
 import { resolveTheme } from '@/lib/theme/theme-runtime';
@@ -43,7 +43,13 @@ function ControlledEditor({ readOnly = false }: Readonly<{ readOnly?: boolean }>
   const [value, setValue] = useState(sample);
   return (
     <>
-      <h2 className="text-foreground text-sm">C++ 代码</h2>
+      <Typography
+        type="body-sm"
+        weight="medium"
+        render={({ children, ...props }) => <h2 {...props}>{children}</h2>}
+      >
+        C++ 代码
+      </Typography>
       <CodeEditor
         value={value}
         onChange={setValue}
@@ -51,7 +57,7 @@ function ControlledEditor({ readOnly = false }: Readonly<{ readOnly?: boolean }>
         syntax="cpp"
         className="h-96"
       />
-      <Button variant="outline" onClick={() => setValue(sample)} size="lg">
+      <Button variant="outline" onPress={() => setValue(sample)} size="lg">
         恢复示例代码
       </Button>
     </>

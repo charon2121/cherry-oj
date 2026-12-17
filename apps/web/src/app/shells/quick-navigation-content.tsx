@@ -1,6 +1,16 @@
-import { Autocomplete } from '@base-ui/react/autocomplete';
+import {
+  Autocomplete,
+  Button,
+  Header,
+  InputGroup,
+  Kbd,
+  ListBox,
+  Modal,
+  TextField,
+  Typography,
+} from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, type LinkOptions, useMatch } from '@tanstack/react-router';
+import { type LinkOptions, useMatch, useRouter } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -13,12 +23,9 @@ import {
   type LucideIcon,
   Search,
 } from 'lucide-react';
-import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { siteNavigationItems } from '@/app/shells/site/site-navigation';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Kbd } from '@/components/ui/kbd';
 import {
   adminNavigationEntries,
   isAdminNavigationGroup,
@@ -51,18 +58,16 @@ const problemTools = [
 
 export function QuickNavigationContent({
   scope,
-  input,
-  onEscape,
   onChoose,
 }: {
   scope: Scope;
-  input: RefObject<HTMLInputElement | null>;
-  onEscape: () => void;
   onChoose: () => void;
 }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     input.current?.focus({ preventScroll: true });
-  }, [input]);
+  }, []);
 
   const [query, setQuery] = useState('');
   const [requested, setRequested] = useState('');
@@ -237,111 +242,88 @@ export function QuickNavigationContent({
   const empty = allowedSearch && searching && !loading && !failed && groups.length === 0;
   const noPermission = scope === 'admin' && !admin;
 
-  function follow(event: MouseEvent) {
-    if (event.button !== 0 || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey)
-      return;
-    onChoose();
-  }
-
   return (
-    <Autocomplete.Root
-      inline
-      open
-      mode="none"
-      autoHighlight="always"
-      keepHighlight
-      items={groups}
-      value={query}
-      onValueChange={setQuery}
-      onOpenChange={(next, details) => {
-        if (!next && details.reason === 'escape-key') onEscape();
-      }}
-    >
-      <div className="border-border shrink-0 border-b px-4 pb-3">
-        <div className="relative">
-          <Search
-            aria-hidden="true"
-            className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-          />
-          <Autocomplete.Input
-            ref={input}
-            render={<Input />}
-            aria-label="搜索题目或页面"
-            className="min-h-10 pl-9"
-            maxLength={100}
-            placeholder={scope === 'admin' ? '搜索管理题目或页面…' : '搜索题目标题、标识或页面…'}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-          />
-        </div>
-      </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-2 py-2">
-        <Autocomplete.List aria-label="可跳转项目">
-          {(group: (typeof groups)[number]) => (
-            <Autocomplete.Group key={group.label} items={group.items}>
-              <Autocomplete.GroupLabel className="text-muted-foreground px-2 pt-1.5 pb-1 text-xs">
-                {group.label}
-              </Autocomplete.GroupLabel>
-              <Autocomplete.Collection>
-                {(item: Destination) => (
-                  <Autocomplete.Item
+    <>
+      <Autocomplete.Filter inputValue={query} onInputChange={setQuery}>
+        <TextField
+          aria-label="搜索题目或页面"
+          maxLength={100}
+          fullWidth
+          className="shrink-0 px-1 pb-3"
+        >
+          <InputGroup fullWidth variant="secondary">
+            <InputGroup.Prefix>
+              <Search className="text-muted size-4" aria-hidden />
+            </InputGroup.Prefix>
+            <InputGroup.Input
+              ref={input}
+              role="combobox"
+              aria-expanded="true"
+              placeholder="搜索题目或页面…"
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={() => setComposing(false)}
+            />
+          </InputGroup>
+        </TextField>
+        <Modal.Body className="min-h-0 overscroll-contain">
+          <ListBox aria-label="可跳转项目" selectionMode="none" onAction={onChoose}>
+            {groups.map((group) => (
+              <ListBox.Section key={group.label} id={group.label}>
+                <Header>{group.label}</Header>
+                {group.items.map((item) => (
+                  <ListBox.Item
                     key={item.id}
-                    value={item}
-                    render={<Link {...item.link} preload={false} />}
-                    className="text-secondary-foreground hover:bg-accent data-highlighted:bg-accent data-highlighted:text-foreground focus-visible:outline-ring flex min-h-9 min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors focus-visible:outline-2 motion-reduce:transition-none forced-colors:data-highlighted:outline-2"
-                    onClick={follow}
+                    id={item.id}
+                    textValue={item.title}
+                    href={router.buildLocation(item.link).href}
+                    routerOptions={item.link}
+                    className="gap-2"
                   >
-                    <item.icon
-                      className="text-muted-foreground size-4 shrink-0"
-                      aria-hidden="true"
-                    />
+                    <item.icon className="text-muted size-4" aria-hidden />
                     <span className="min-w-0 flex-1 leading-snug wrap-anywhere">
                       {item.title}
-                      {item.description ? (
-                        <span className="text-muted-foreground block font-mono text-xs break-all">
+                      {item.description && (
+                        <span className="text-muted block font-mono text-xs break-all">
                           {item.description}
                         </span>
-                      ) : null}
+                      )}
                     </span>
-                    <ArrowUpRight
-                      className="text-muted-foreground size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                  </Autocomplete.Item>
-                )}
-              </Autocomplete.Collection>
-            </Autocomplete.Group>
-          )}
-        </Autocomplete.List>
-        {loading ? (
-          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
-            正在搜索题目…
-          </p>
-        ) : null}
-        {failed ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2">
-            <p className="text-secondary-foreground text-sm" role="alert">
-              题目搜索暂时不可用。
-            </p>
-            <Button variant="ghost" onClick={() => void problemResults.refetch()}>
-              重试搜索
-            </Button>
-          </div>
-        ) : null}
-        {empty ? (
-          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
-            没有匹配的题目或页面。
-          </p>
-        ) : null}
-        {noPermission ? (
-          <p className="text-muted-foreground px-2 py-3 text-sm" role="status">
-            管理权限暂时无法确认。
-          </p>
-        ) : null}
-      </div>
-      <div className="border-border text-muted-foreground flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-xs">
+                    <ArrowUpRight className="text-muted size-3.5" aria-hidden />
+                  </ListBox.Item>
+                ))}
+              </ListBox.Section>
+            ))}
+          </ListBox>
+          {loading ? (
+            <Typography type="body-sm" color="muted" className="px-2 py-3" role="status">
+              正在搜索题目…
+            </Typography>
+          ) : null}
+          {failed ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2 py-2">
+              <Typography type="body-sm" role="alert">
+                题目搜索暂时不可用。
+              </Typography>
+              <Button size="sm" variant="ghost" onPress={() => void problemResults.refetch()}>
+                重试搜索
+              </Button>
+            </div>
+          ) : null}
+          {empty ? (
+            <Typography type="body-sm" color="muted" className="px-2 py-3" role="status">
+              没有匹配的题目或页面。
+            </Typography>
+          ) : null}
+          {noPermission ? (
+            <Typography type="body-sm" color="muted" className="px-2 py-3" role="status">
+              管理权限暂时无法确认。
+            </Typography>
+          ) : null}
+        </Modal.Body>
+      </Autocomplete.Filter>
+      <Modal.Footer className="border-separator text-muted mt-3 justify-start gap-x-2 gap-y-1 border-t pt-3 text-xs sm:gap-x-3">
         <span>
-          <Kbd className="font-mono">↑ ↓</Kbd> 选择
+          <Kbd className="font-mono">↑↓</Kbd> 选择
         </span>
         <span>
           <Kbd className="font-mono">Enter</Kbd> 打开
@@ -349,7 +331,7 @@ export function QuickNavigationContent({
         <span>
           <Kbd className="font-mono">Esc</Kbd> 关闭
         </span>
-      </div>
-    </Autocomplete.Root>
+      </Modal.Footer>
+    </>
   );
 }

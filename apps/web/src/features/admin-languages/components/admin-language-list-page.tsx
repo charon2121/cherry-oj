@@ -1,3 +1,4 @@
+import { Button, Card, Chip, Skeleton, Typography } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Braces, ChevronRight } from 'lucide-react';
@@ -5,7 +6,6 @@ import { useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
-import { Button } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { adminLanguageKeys, listLanguageSettings } from '../api/admin-languages-api';
@@ -30,16 +30,21 @@ export function AdminLanguageListPage() {
   );
 
   const state = languages.isPending ? (
-    <RequestState variant="loading" size="page" title="正在加载语言…" progressLabel="正在加载语言…">
-      {null}
-    </RequestState>
+    <div role="status">
+      <span className="sr-only">正在加载语言…</span>
+      <div className="language-list" aria-hidden>
+        {Array.from({ length: 4 }, (_, index) => (
+          <Skeleton key={index} className="h-36 rounded-xl" />
+        ))}
+      </div>
+    </div>
   ) : languages.isError ? (
     <RequestState
       variant="error"
       size="page"
       title="语言加载失败"
       action={
-        <Button variant="outline" onClick={() => void languages.refetch()} size="lg">
+        <Button variant="outline" onPress={() => void languages.refetch()} size="lg">
           重试
         </Button>
       }
@@ -56,16 +61,24 @@ export function AdminLanguageListPage() {
     <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">语言</h1>
-          <div className="text-muted-foreground mt-1 text-sm">
-            管理各语言的公共前缀代码。题目支持的语言和起始代码在题目内设置。
-          </div>
+          <Typography
+            type="h3"
+            className="wrap-anywhere"
+            render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+          >
+            语言
+          </Typography>
         </div>
       </header>
       <div className="min-w-0">
         <section aria-label="语言" className="min-w-0">
           <div className="list-toolbar">
-            <h2>核心代码题 · 公共前缀</h2>
+            <Typography
+              type="h6"
+              render={({ children, ...props }) => <h2 {...props}>{children}</h2>}
+            >
+              核心代码题 · 公共前缀
+            </Typography>
             <SearchInput
               aria-label="搜索语言"
               value={query}
@@ -76,16 +89,11 @@ export function AdminLanguageListPage() {
           {state ??
             (matching.length === 0 ? (
               <div
-                className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
+                className="text-muted [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
                 role="status"
               >
                 没有匹配的语言
-                <Button
-                  variant="link"
-                  className="h-auto gap-1 p-0 text-xs"
-                  type="button"
-                  onClick={() => setQuery('')}
-                >
+                <Button variant="ghost" size="sm" type="button" onPress={() => setQuery('')}>
                   清除搜索
                 </Button>
               </div>
@@ -97,19 +105,33 @@ export function AdminLanguageListPage() {
                       to="/admin/languages/$languageId"
                       params={{ languageId: language.id }}
                       aria-label={language.displayName}
+                      className="group block h-full rounded-xl no-underline"
                     >
-                      <Braces aria-hidden="true" />
-                      <span>
-                        <strong>{language.displayName}</strong>
-                        <code>{language.id}</code>
-                      </span>
-                      <span>前缀 {language.solutionPrefix.trimEnd().split('\n').length} 行</span>
-                      <time dateTime={language.updatedAt}>
-                        更新于 {updatedAtFormat.format(new Date(language.updatedAt))}
-                      </time>
-                      <span>
-                        编辑前缀 <ChevronRight aria-hidden="true" />
-                      </span>
+                      <Card className="group-hover:bg-surface-secondary h-full p-5 transition-colors motion-reduce:transition-none">
+                        <Card.Header className="flex-row items-center gap-3">
+                          <Braces
+                            aria-hidden
+                            className="text-accent-soft-foreground bg-accent-soft size-10 shrink-0 rounded-lg p-2.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <Card.Title className="wrap-anywhere">
+                              {language.displayName}
+                            </Card.Title>
+                            <Card.Description className="font-mono wrap-anywhere">
+                              {language.id}
+                            </Card.Description>
+                          </div>
+                          <ChevronRight className="text-muted size-4 shrink-0" aria-hidden />
+                        </Card.Header>
+                        <Card.Footer className="flex-wrap justify-between gap-2">
+                          <Chip variant="soft">
+                            前缀 {language.solutionPrefix.trimEnd().split('\n').length} 行
+                          </Chip>
+                          <time className="text-muted text-xs" dateTime={language.updatedAt}>
+                            更新于 {updatedAtFormat.format(new Date(language.updatedAt))}
+                          </time>
+                        </Card.Footer>
+                      </Card>
                     </Link>
                   </li>
                 ))}

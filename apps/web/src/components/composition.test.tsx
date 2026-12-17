@@ -1,3 +1,4 @@
+import { Button, Card, Chip, Input, Tabs } from '@heroui/react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,11 +8,6 @@ import { FilterButtons } from '@/components/filter-buttons';
 import { FormField } from '@/components/form-field';
 import { SearchInput } from '@/components/search-input';
 import { SelectField } from '@/components/select-field';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 describe('Task surfaces', () => {
   it('keeps the page action and single page name together', () => {
@@ -36,18 +32,18 @@ describe('Task surfaces', () => {
   it('keeps access instructions outside the submit form', () => {
     render(
       <div className="mx-auto flex min-h-[75dvh] w-full max-w-md flex-col justify-center px-4 py-10">
-        <Card className="gap-6 py-6">
-          <CardHeader className="gap-4 px-6">
+        <Card className="gap-6 p-6">
+          <Card.Header className="gap-4">
             <img src="/brand-mark.svg" alt="" className="size-8" />
             <h1>修改密码</h1>
-          </CardHeader>
-          <CardContent className="min-w-0 px-6">
+          </Card.Header>
+          <Card.Content className="min-w-0">
             <form aria-label="修改">
               <Button type="submit" size="lg">
                 确认
               </Button>
             </form>
-          </CardContent>
+          </Card.Content>
         </Card>
       </div>,
     );
@@ -67,7 +63,7 @@ describe('Task surfaces', () => {
   });
   it('keeps the coding surface named when the visual title lives in the statement', () => {
     render(
-      <div className="bg-muted grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
+      <div className="bg-surface-secondary grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
         <h1 className="sr-only">求和</h1>
         <div className="bg-background border-b px-3 py-1.5 sm:px-4">
           <Button size="lg">显示题面</Button>
@@ -144,10 +140,10 @@ describe('Filters and forms', () => {
     const change = vi.fn();
     render(
       <Button
-        onClick={change}
+        onPress={change}
         aria-pressed
         variant="ghost"
-        className="aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline"
+        className="aria-pressed:bg-surface-secondary aria-pressed:font-semibold forced-colors:aria-pressed:outline"
       >
         中等
       </Button>,
@@ -157,7 +153,7 @@ describe('Filters and forms', () => {
     expect(change).toHaveBeenCalledOnce();
   });
   it('keeps descriptive tags outside the tab order', () => {
-    render(<Badge variant="secondary">字符串</Badge>);
+    render(<Chip>字符串</Chip>);
     expect(screen.getByText('字符串')).not.toHaveAttribute('tabindex');
     expect(screen.queryByRole('button')).toBeNull();
   });
@@ -185,31 +181,27 @@ describe('Filters and forms', () => {
         error="请选择模式。"
       />,
     );
-    expect(screen.getByRole('combobox', { name: '模式' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /模式/ })).toHaveAccessibleDescription(
       '请选择模式。',
     );
   });
   it('moves between views with the keyboard', async () => {
     render(
-      <Tabs defaultValue="a" className="min-w-0">
-        <TabsList
-          aria-label="编辑"
-          variant="line"
-          className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
-        >
-          <TabsTrigger value="a" className="min-h-9 flex-none px-3">
-            题面
-          </TabsTrigger>
-          <TabsTrigger value="b" className="min-h-9 flex-none px-3">
-            样例
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="a" className="min-h-0 min-w-0 text-sm">
-          正文
-        </TabsContent>
-        <TabsContent value="b" className="min-h-0 min-w-0 text-sm">
-          示例
-        </TabsContent>
+      <Tabs defaultSelectedKey="a" className="min-w-0" variant="secondary">
+        <Tabs.ListContainer>
+          <Tabs.List aria-label="编辑">
+            <Tabs.Tab id="a">
+              题面
+              <Tabs.Indicator />
+            </Tabs.Tab>
+            <Tabs.Tab id="b">
+              样例
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          </Tabs.List>
+        </Tabs.ListContainer>
+        <Tabs.Panel id="a">正文</Tabs.Panel>
+        <Tabs.Panel id="b">示例</Tabs.Panel>
       </Tabs>,
     );
     await userEvent.click(screen.getByRole('tab', { name: '题面' }));

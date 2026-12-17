@@ -1,14 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
+import { Button, buttonVariants, cn, Tabs, Toolbar, Typography } from '@heroui/react';
+import { queryOptions, useQueries } from '@tanstack/react-query';
 import { Download, Search, Space, WrapText } from 'lucide-react';
-import { type ReactNode, type RefObject, useState } from 'react';
+import { type ReactNode, type RefObject, useMemo, useState } from 'react';
 
+import type { EditorSessions } from '@/components/editors/editor-sessions';
 import { TextEditor, type TextEditorHandle } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { TabsContent } from '@/components/ui/tabs';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
-import { cn } from '@/lib/utils';
 
 import {
   getTestDataFile,
@@ -28,7 +27,36 @@ import {
 } from '../lib/test-data-draft';
 import { formatBytes } from './problem-workbench-dialogs';
 
+// 仅打开当前文件。额外订阅最近访问的三份原文，便于反复核对两组输入输出。
+// 离开文件编辑区或指纹改变即释放旧订阅，不把隐藏数据留在全局缓存中。
+function useTestDataFile(problemId: string, digest: string | null, name: string, enabled: boolean) {
+  const [recent, setRecent] = useState<string[]>([name]);
+  if (recent[0] !== name) {
+    setRecent([name, ...recent.filter((file) => file !== name).slice(0, 3)]);
+  }
+  const queries = useMemo(
+    () =>
+      recent.map((file) =>
+        queryOptions({
+          queryKey: testDataFileKey(problemId, digest, file),
+          enabled: enabled && file === name,
+          staleTime: Infinity,
+          gcTime: 0,
+          queryFn: async ({ signal }) =>
+            digest
+              ? (decodeTestDataText(await getTestDataFile(problemId, file, digest, signal)) ?? null)
+              : null,
+        }),
+      ),
+    [digest, enabled, name, recent, problemId],
+  );
+  const [remote] = useQueries({ queries });
+  if (!remote) throw new Error('缺少当前测试文件');
+  return remote;
+}
+
 export function TestDataFilePane({
+  sessions,
   editorRef,
   problemId,
   baseDigest,
@@ -39,6 +67,7 @@ export function TestDataFilePane({
   onChange,
   onRefresh,
 }: {
+  sessions: EditorSessions;
   editorRef: RefObject<TextEditorHandle | null>;
   problemId: string;
   baseDigest: string | null;
@@ -58,17 +87,12 @@ export function TestDataFilePane({
   const originalName = source ? `${source.name}.${extension}` : name;
   const size = source?.[side === 'input' ? 'inputBytes' : 'outputBytes'] ?? 0;
   const tooLarge = size > TEST_DATA_EDIT_FILE_MAX_BYTES;
-  const remote = useQuery({
-    queryKey: testDataFileKey(problemId, baseDigest, originalName),
-    enabled: Boolean(source && baseDigest && !tooLarge && !edit),
-    staleTime: Infinity,
-    gcTime: 0,
-    queryFn: async ({ signal }) =>
-      baseDigest
-        ? (decodeTestDataText(await getTestDataFile(problemId, originalName, baseDigest, signal)) ??
-          null)
-        : null,
-  });
+  const remote = useTestDataFile(
+    problemId,
+    baseDigest,
+    originalName,
+    Boolean(source && baseDigest && !tooLarge && !edit),
+  );
   const original = edit?.original ?? (source ? remote.data : emptyTestDataFile);
   const value = edit?.text ?? original?.text ?? '';
   const visibleSize = edit ? utf8Size(encodeTestDataText(edit.original, value)) : size;
@@ -77,10 +101,10 @@ export function TestDataFilePane({
     remote.error instanceof ApiError && remote.error.code === 'TEST_DATA_CHANGED';
   const fileContent = (
     <>
-      <div className="bg-muted min-h-0 min-w-0 grow overflow-auto">
+      <div className="min-h-0 min-w-0 grow overflow-auto">
         {original ? (
           <TextEditor
-            key={`${testcase.key}:${side}:${baseDigest ?? ''}`}
+            session={{ sessions, id: `${testcase.key}:${side}:${baseDigest ?? ''}` }}
             ref={editorRef}
             mode="test-data"
             size="expanded"
@@ -110,7 +134,7 @@ export function TestDataFilePane({
               action={
                 <Button
                   variant="outline"
-                  onClick={revisionChanged ? onRefresh : () => void remote.refetch()}
+                  onPress={revisionChanged ? onRefresh : () => void remote.refetch()}
                 >
                   {revisionChanged ? '加载最新数据' : '重试'}
                 </Button>
@@ -132,16 +156,18 @@ export function TestDataFilePane({
           </div>
         )}
       </div>
-      <p
+      <Typography
+        type="body-sm"
+        color="muted"
+        align="end"
         className={cn(
-          'text-muted-foreground min-w-0 text-xs',
-          'border-border shrink-0 border-t px-3 py-1.5 text-right tabular-nums',
-          visibleSize > TEST_DATA_EDIT_FILE_MAX_BYTES && edit && 'text-destructive',
+          'bg-surface-secondary/40 min-w-0 shrink-0 border-t px-3 py-1.5 tabular-nums',
+          visibleSize > TEST_DATA_EDIT_FILE_MAX_BYTES && edit && 'text-danger-soft-foreground',
         )}
       >
         {formatBytes(visibleSize)}
         {original ? ` · UTF-8${original.bom ? ' BOM' : ''} · ${original.lineEnding}` : ''}
-      </p>
+      </Typography>
     </>
   );
 
@@ -150,35 +176,40 @@ export function TestDataFilePane({
       <div className="border-border flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 border-b px-3">
         <div className="min-w-0 grow basis-40">{fileTabs}</div>
         {original || download ? (
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 py-1">
+          <Toolbar
+            aria-label="当前文件工具"
+            className="text-muted ml-auto flex shrink-0 items-center gap-0.5 py-1"
+          >
             {original ? (
               <>
                 <Button
-                  onClick={() => editorRef.current?.openSearch()}
+                  onPress={() => editorRef.current?.openSearch()}
                   aria-label="查找"
-                  title="查找"
+                  render={(props) => <button {...props} title="查找" />}
                   variant="ghost"
-                  size="icon"
+                  isIconOnly
                 >
                   <Search aria-hidden="true" />
                 </Button>
                 <Button
                   aria-pressed={showWhitespace}
-                  onClick={() => setShowWhitespace(!showWhitespace)}
+                  className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
+                  onPress={() => setShowWhitespace(!showWhitespace)}
                   aria-label="显示空白字符"
-                  title="显示空白字符"
+                  render={(props) => <button {...props} title="显示空白字符" />}
                   variant="ghost"
-                  size="icon"
+                  isIconOnly
                 >
                   <Space aria-hidden="true" />
                 </Button>
                 <Button
                   aria-pressed={wrap}
-                  onClick={() => setWrap(!wrap)}
+                  className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
+                  onPress={() => setWrap(!wrap)}
                   aria-label="自动换行"
-                  title="自动换行"
+                  render={(props) => <button {...props} title="自动换行" />}
                   variant="ghost"
-                  size="icon"
+                  isIconOnly
                 >
                   <WrapText aria-hidden="true" />
                 </Button>
@@ -190,26 +221,24 @@ export function TestDataFilePane({
                 download={originalName}
                 aria-label="下载原文件"
                 title="下载原文件"
-                className={cn(
-                  buttonVariants({ variant: 'ghost', size: 'default' }),
-                  'size-7 rounded-full p-0',
-                )}
+                className={buttonVariants({ variant: 'ghost', isIconOnly: true })}
               >
                 <Download aria-hidden="true" />
               </a>
             ) : null}
-          </div>
+          </Toolbar>
         ) : null}
       </div>
       {(['input', 'output'] as const).map((panelSide) => (
-        <TabsContent
+        <Tabs.Panel
           key={panelSide}
-          value={panelSide}
-          keepMounted
-          className="flex min-h-0 min-w-0 flex-1 flex-col text-sm focus-visible:-outline-offset-1 data-hidden:hidden"
+          id={panelSide}
+          render={(props) => <div {...props} tabIndex={original || panelSide !== side ? -1 : 0} />}
+          shouldForceMount
+          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col p-0 text-sm focus-visible:-outline-offset-1 data-inert:hidden"
         >
           {side === panelSide ? fileContent : null}
-        </TabsContent>
+        </Tabs.Panel>
       ))}
     </div>
   );

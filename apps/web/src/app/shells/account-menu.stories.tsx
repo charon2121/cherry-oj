@@ -15,17 +15,17 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const baseArgs = {
-  adminLink: <a href="#admin" aria-label="管理中心" />,
+  adminHref: '#admin',
   defaultOpen: true,
   logoutError: null,
   logoutState: 'idle' as const,
   onLogout: () => undefined,
   passwordChangeRequired: false,
-  passwordLink: <a href="#password" aria-label="修改密码" />,
+  passwordHref: '#password',
   role: 'USER' as const,
   showAdminEntry: false,
   showSiteEntry: false,
-  siteLink: <a href="#site" aria-label="返回用户端" />,
+  siteHref: '#site',
   username: 'alice',
 };
 

@@ -61,12 +61,27 @@ describe('LoginPageView', () => {
     expect(onSubmit).toHaveBeenCalledOnce();
   });
 
-  it('keeps pending and long error states visible and stable', () => {
+  it('keeps pending and long error states visible and prevents repeat submission', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
     const message =
       '暂时无法登录，请稍后再试。请求标识 request-20260829-abcdefghijklmnopqrstuvwxyz。';
-    render(<LoginPageView {...baseProps} errorMessage={message} pending />);
+    render(
+      <LoginPageView
+        {...baseProps}
+        username="alice"
+        password="Secret-Password-42!"
+        errorMessage={message}
+        onSubmit={onSubmit}
+        pending
+      />,
+    );
 
-    expect(screen.getByRole('button', { name: '正在登录…' })).toBeDisabled();
+    const button = screen.getByRole('button', { name: '正在登录…' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await user.click(button);
+    await user.type(screen.getByLabelText('密码', { exact: true }), '{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent(message);
   });
 });

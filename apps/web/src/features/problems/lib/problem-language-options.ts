@@ -1,7 +1,24 @@
 import { driverSkeleton } from '@/features/languages/language';
-import type { AdminLanguageSetting, AdminProblem, ProblemLanguageInput } from '@/generated/api';
+import type {
+  AdminLanguageSetting,
+  AdminProblem,
+  ProblemLanguageInput,
+  PublishLanguageCheck,
+} from '@/generated/api';
 
 export type DriverEdit = { calibrationId: string | undefined; before: string | null };
+
+// 逐语言检查是作答能力的唯一依据。旧接口缺少分项时只展示配置事实。
+export function languageReadiness(check: PublishLanguageCheck | undefined, hasData: boolean) {
+  if (!check) return '已配置';
+  if (!hasData) return '待准备数据';
+  if (check.ready) return '可作答';
+  const failed = (code: string) => check.checks.some((item) => item.code === code && !item.passed);
+  if (failed('ONLINE_JUDGE_NODE')) return '节点离线';
+  if (failed('LANGUAGE')) return '待检查';
+  if (failed('CALIBRATION')) return '待标定';
+  return '待检查';
+}
 
 // 这里只判断题目配置。能否作答还取决于标定和判题节点，由公开检查报告。
 function driverIssue(

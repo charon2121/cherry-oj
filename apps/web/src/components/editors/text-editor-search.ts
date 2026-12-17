@@ -11,16 +11,14 @@ import {
 } from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { type EditorView, type Panel, runScopeHandlers } from '@codemirror/view';
-
-import { buttonVariants } from '@/components/ui/button';
-import { inputClassName } from '@/components/ui/input';
-import { cn } from '@/lib/utils';
+import { cn } from '@heroui/react';
+import { buttonVariants, inputVariants } from '@heroui/styles';
 
 function createSearchPanel(view: EditorView): Panel {
   const document = view.dom.ownerDocument;
   const field = (label: string) => {
     const input = document.createElement('input');
-    input.className = cn(inputClassName, 'w-auto min-w-28 flex-1');
+    input.className = cn(inputVariants(), 'w-auto min-w-28 flex-1');
     input.placeholder = label;
     input.setAttribute('aria-label', label);
     // Enter belongs to the search panel, even inside the problem editor's form.
@@ -30,7 +28,7 @@ function createSearchPanel(view: EditorView): Panel {
   const button = (label: string, onClick: () => void, text = label) => {
     const element = document.createElement('button');
     element.type = 'button';
-    element.className = cn(buttonVariants({ size: 'default', variant: 'ghost' }), 'h-7 px-1.5');
+    element.className = buttonVariants({ size: 'sm', variant: 'ghost' });
     element.textContent = text;
     element.setAttribute('aria-label', label);
     element.addEventListener('click', onClick);
@@ -40,9 +38,9 @@ function createSearchPanel(view: EditorView): Panel {
     const element = document.createElement('label');
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.className = 'accent-primary focus-visible:outline-ring focus-visible:outline-2';
+    input.className = 'accent-accent focus-visible:outline-focus focus-visible:outline-2';
     input.setAttribute('form', '');
-    element.className = 'text-secondary-foreground inline-flex items-center gap-1.5 text-xs';
+    element.className = 'text-default-foreground inline-flex items-center gap-1.5 text-xs';
     element.append(input, label);
     return { element, input };
   };

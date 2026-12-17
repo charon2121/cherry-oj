@@ -192,6 +192,10 @@ test('keeps login title, form and feedback in one responsive column', async ({ p
   await page.setViewportSize({ width: 320, height: 720 });
   await expect(heading).toBeInViewport();
   await expect(page.getByRole('button', { name: '登录' })).toBeInViewport();
+  const loginForm = page.locator('main form');
+  expect(
+    await loginForm.evaluate((form) => form.scrollWidth - form.clientWidth),
+  ).toBeLessThanOrEqual(1);
   const horizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
@@ -310,6 +314,51 @@ test('the admin workspace reaches the visible bottom when browser controls retra
       await main.evaluate((element) => element.scrollWidth - element.clientWidth),
     ).toBeLessThanOrEqual(1);
   }
+});
+
+test('account pagination preserves rows and locks previous actions until the next page arrives', async ({
+  page,
+}) => {
+  const admin = account({ username: 'root-admin', role: 'ADMIN' });
+  await mockSession(page, () => ({ authenticated: true, user: admin }));
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/admin/users?**', async (route) => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    if (number === 2) await pending;
+    return apiSuccess(
+      route,
+      {
+        items: [
+          account({
+            id: `d0e35399-6487-4ac8-8138-00000000000${number}`,
+            username: `user-${number}`,
+          }),
+        ],
+      },
+      {
+        meta: {
+          pagination: { kind: 'page', page: number, size: 20, totalElements: 21, totalPages: 2 },
+        },
+      },
+    );
+  });
+  await page.goto('/admin/users?page=1');
+  const first = page.getByText('user-1', { exact: true });
+  const next = page.getByRole('button', { name: '下一页' });
+  await expect(first).toBeVisible();
+  await next.press('Enter');
+  await expect(page.getByText('正在加载第 2 页…')).toBeVisible();
+  await expect(first).toBeVisible();
+  await expect(page.getByRole('button', { name: '停用账号 user-1' })).toHaveCount(0);
+  await expect(next).toBeDisabled();
+  await expect(page.getByRole('heading', { name: '账号' })).toBeFocused();
+  release();
+  await expect(page.getByRole('button', { name: '停用账号 user-2' })).toBeEnabled();
+  await expect(first).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled();
 });
 
 test('keeps the desktop admin navigation fixed and scrolls only the main content', async ({
@@ -616,7 +665,7 @@ test('lets an admin manage users and reveals a temporary password only once', as
   await page.goto('/admin/users?page=1');
   await expect(page.getByRole('heading', { level: 1, name: '账号' })).toBeVisible();
   await expect(page.getByRole('contentinfo')).toHaveCount(0);
-  await expect(page.getByRole('cell', { name: '已停用', exact: true })).toBeVisible();
+  await expect(page.getByRole('row', { name: '已停用', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '新建账号' })).toBeInViewport();
   const navigationTrigger = page.getByRole('button', { name: '打开管理导航' });
   await navigationTrigger.click();
@@ -654,6 +703,7 @@ test('lets an admin manage users and reveals a temporary password only once', as
   const createDialog = page.getByRole('dialog', { name: '新建账号' });
   const username = createDialog.getByLabel('用户名');
   const createAccount = createDialog.getByRole('button', { name: '创建账号' });
+  await expect(username).toBeFocused();
   await username.fill('disabled-user');
   await createAccount.click();
   await expect(createDialog.getByRole('alert')).toHaveText('该用户名已存在。');

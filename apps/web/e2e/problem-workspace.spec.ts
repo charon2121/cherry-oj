@@ -163,28 +163,60 @@ for (const role of ['USER', 'ADMIN'] as const) {
   });
 }
 
-test('a guest sees a read-only starter and can return to the original problem after login', async ({
+test('a guest reads first, can preview the starter and resumes in the selected language after login', async ({
   page,
 }) => {
-  await mockProblem(page);
+  const languages = [...problem().allowedLanguages, { id: 'c', displayName: 'C', starterCode: '' }];
+  await page.route('**/api/problems/workspace-sum/languages', (route) =>
+    success(route, { items: languages }),
+  );
+  await page.route('**/api/problems/workspace-sum', (route) =>
+    success(route, { ...problem(), allowedLanguages: languages }),
+  );
   await page.route('**/api/auth/session', (route) => success(route, { authenticated: false }));
-  await page.goto('/problems/workspace-sum');
+  const catalog = { q: '求和', sort: 'UPDATED_DESC', size: 20 };
+  await page.goto(
+    '/problems/workspace-sum?' +
+      new URLSearchParams({ catalog: JSON.stringify(catalog) }).toString(),
+  );
+  await expect(page.getByRole('heading', { name: '题意' })).toBeVisible();
+  const starterTab = page.getByRole('tab', { name: '起始代码' });
+  await expect(starterTab).toBeVisible();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '提交', exact: true })).toHaveCount(0);
+  await starterTab.press('Enter');
   await expectCode(page, starterCode);
   await expect(editor(page)).not.toBeEditable();
   await replaceCode(page, 'this must not replace the starter');
   await expectCode(page, starterCode);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('button', { name: /作答语言$/ }).click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await expect(starterTab).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '题意' })).toBeVisible();
   const login = page.getByRole('link', { name: /登录后.*(答题|编写)/ });
-  await expect(login).toBeVisible();
+  await expect(login).toBeInViewport();
   await login.click();
+  await expect(page).toHaveURL(/\/login\?/);
   const loginUrl = new URL(page.url());
   expect(loginUrl.pathname).toBe('/login');
-  expect(loginUrl.searchParams.get('returnTo')).toBe('/problems/workspace-sum');
+  const destination = new URL(loginUrl.searchParams.get('returnTo') ?? '/', page.url());
+  expect(destination.pathname).toBe('/problems/workspace-sum');
+  expect(destination.searchParams.get('answerLanguage')).toBe('c');
+  expect(JSON.parse(destination.searchParams.get('catalog') ?? '{}')).toEqual(catalog);
   expect(
     await page.evaluate(
       (prefix) => Object.keys(localStorage).filter((key) => key.startsWith(prefix)),
       draftPrefix,
     ),
   ).toEqual([]);
+  await page.route('**/api/auth/session', (route) => success(route, session()));
+  await page.goto(destination.href);
+  await expect(page.getByRole('tab', { name: '代码', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('textbox', { name: /^C 代码编辑器/ })).toBeEditable();
 });
 
 test('pending and failed session lookup never claim that the visitor is logged out', async ({
@@ -420,7 +452,7 @@ test('an administrator edit to the problem never replaces an open buffer', async
   await replaceCode(page, source);
   await expectSaved(page, source);
 
-  // 题目没有版本：管理员改了题目，学生刷新后看到新题面；正在编辑的代码和草稿不动。
+  // 题目没有版本：管理员改了题目，刷新后看到新题面；正在编辑的代码和草稿不动。
   currentProblem = problem('int main() { return 2; }');
   await refocusAfterStaleTime(page, Date.now() + 60_000);
   await expectCode(page, source);
@@ -443,6 +475,8 @@ test('session expiry hides the previous account draft and a different account st
   currentSession = { authenticated: false };
   await refocusAfterStaleTime(page, now + 60_000);
   await expect(page.getByRole('link', { name: /登录后.*(答题|编写)/ })).toBeVisible();
+  await expect(editor(page)).toHaveCount(0);
+  await page.getByRole('tab', { name: '起始代码' }).click();
   await expectCode(page, starterCode);
   await expect(editor(page)).not.toBeEditable();
   await replaceCode(page, 'this must not replace the starter');
@@ -715,9 +749,11 @@ test('formal submission freezes code, restores a result on refresh, and stops at
   });
   await replaceCode(page, 'int answer = 99;');
   await expectSaved(page, 'int answer = 99;');
+  await expect(page.getByText('代码已修改，当前版本尚未提交')).toBeVisible();
   await page.reload();
   await expect(page.getByText('通过 1 / 3', { exact: true })).toBeVisible();
   await expectCode(page, 'int answer = 99;');
+  await expect(page.getByText('代码已修改，当前版本尚未提交')).toBeVisible();
   expect(posts).toHaveLength(1);
   const doneReads = reads;
   await page.waitForTimeout(2400);

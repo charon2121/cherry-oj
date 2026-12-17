@@ -132,10 +132,10 @@ test('runs every sample against its expected output; edits during execution neve
     runButton.boundingBox(),
     submitButton.boundingBox(),
   ]);
-  expect(tabsBox && runBox && tabsBox.x + tabsBox.width <= runBox.x).toBe(true);
-  expect(
-    tabsBox && runBox && Math.abs(tabsBox.y + tabsBox.height / 2 - runBox.y - runBox.height / 2),
-  ).toBeLessThanOrEqual(2);
+  const scopeBox = await page.getByRole('button', { name: /^运行范围/ }).boundingBox();
+  expect(tabsBox && runBox && tabsBox.y + tabsBox.height <= runBox.y).toBe(true);
+  expect(runBox && scopeBox && runBox.x + runBox.width <= scopeBox.x).toBe(true);
+  expect(scopeBox && submitBox && scopeBox.x + scopeBox.width <= submitBox.x).toBe(true);
   expect(runBox && submitBox && runBox.y === submitBox.y).toBe(true);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
@@ -171,7 +171,7 @@ test('replace and clear require confirmation; errors show retry delay without au
   await customCase(page).click();
   await input(page).fill('keep me');
   await page.getByRole('button', { name: '清空', exact: true }).click();
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await expect(input(page)).toContainText('keep me');
   // 样例输入只读；复制到自定义会覆盖手写过的输入，要先确认。
   await page.getByRole('button', { name: '样例 1', exact: true }).click();
@@ -301,4 +301,49 @@ test('Ctrl+Enter runs from inside the code editor without inserting a newline', 
   await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible();
   expect(count).toBe(1);
   await expect(page.locator('.monaco-editor .view-line')).toHaveCount(1);
+});
+
+test('the selected run scope includes empty custom input and applies equally to shortcuts', async ({
+  page,
+}) => {
+  const inputs: string[] = [];
+  await page.route('**/api/custom-runs', async (route) => {
+    const { inputText } = route.request().postDataJSON() as { inputText: string };
+    inputs.push(inputText);
+    await success(route, result);
+  });
+  await setup(page);
+  const scope = page.getByRole('button', { name: /^运行范围/ });
+  const run = page.getByRole('button', { name: '运行', exact: true });
+  await scope.press('Enter');
+  await page.getByRole('menuitemradio', { name: /仅自定义输入/ }).press('Enter');
+  await expect(scope).toContainText('仅自定义');
+  await expect(run).toHaveAccessibleDescription('仅运行自定义空输入。');
+  expect(inputs).toEqual([]);
+  await page.locator('.monaco-editor .view-lines').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByRole('region', { name: '自定义结果' })).toContainText('无输入');
+  expect(inputs).toEqual(['']);
+  await page.getByRole('tab', { name: '测试用例' }).click();
+  await input(page).fill('do not run this');
+  await page.getByRole('button', { name: '样例 1', exact: true }).click();
+  await expect(scope).toContainText('仅样例 1');
+  await run.click();
+  await expect(page.getByText('样例 1 · 通过', { exact: true })).toBeVisible();
+  expect(inputs).toEqual(['', '1 2']);
+  await page.locator('.monaco-editor .view-lines').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.insertText('// edited');
+  await expect(page.getByText('代码或输入已修改，这些修改尚未运行。')).toBeVisible();
+  await page.getByRole('button', { name: '查看运行代码' }).click();
+  const dialog = page.getByRole('dialog', { name: '本次运行代码' });
+  // 快速从运行按钮切换到代码，上一层工具提示不能拦截弹窗的 Escape。
+  await expect(dialog).toBeFocused();
+  const frozen = page.getByRole('textbox', { name: '本次运行代码' });
+  await expect(frozen).toContainText(starterCode);
+  await expect(frozen).not.toContainText('edited');
+  await expect(frozen).not.toBeEditable();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: '查看运行代码' })).toBeFocused();
+  expect(inputs).toEqual(['', '1 2']);
 });

@@ -20,9 +20,19 @@ async function openCreateDialog() {
   await user.click(screen.getByRole('button', { name: '新建题目' }));
   const title = screen.getByRole('textbox', { name: '题目标题' });
   const slug = screen.getByRole('textbox', { name: '题目标识' });
-  const language = screen.getByRole('combobox', { name: '初始语言' });
+  const language = screen.getByRole('button', { name: /初始语言$/ });
   return { user, title, slug, language, onCreate };
 }
+
+test('empty creation highlights all required fields and focuses the title', async () => {
+  const { user, title, slug, onCreate } = await openCreateDialog();
+  await user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(await screen.findByText('请输入题目标题。')).toBeVisible();
+  expect(title).toHaveFocus();
+  expect(slug).toHaveAccessibleDescription('请输入题目标识。');
+  expect(screen.getByText('请选择题目语言。')).toBeVisible();
+  expect(onCreate).not.toHaveBeenCalled();
+});
 
 test('Enter advances to the missing identifier or language without submitting or interrupting IME', async () => {
   const { user, title, slug, language, onCreate } = await openCreateDialog();

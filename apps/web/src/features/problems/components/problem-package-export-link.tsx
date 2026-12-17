@@ -1,7 +1,5 @@
+import { buttonVariants, cn } from '@heroui/react';
 import { Download } from 'lucide-react';
-
-import { buttonVariants } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 
 import { packageUrl } from '../api/problem-package-api';
 
@@ -26,8 +24,7 @@ export function ProblemPackageExportLink({
       title={`下载「${title}」已保存的 JSON 题包`}
       aria-label={compact ? `导出「${title}」的题包` : undefined}
       className={cn(
-        buttonVariants({ size: 'default', variant: compact ? 'ghost' : 'outline' }),
-        compact && 'px-2',
+        buttonVariants({ size: compact ? 'sm' : 'md', variant: compact ? 'ghost' : 'outline' }),
         className,
       )}
     >

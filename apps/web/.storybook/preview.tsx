@@ -5,6 +5,7 @@ import '../src/styles/globals.css';
 import type { Preview } from '@storybook/tanstack-react';
 import { createElement } from 'react';
 
+import { applyPalette, defaultPalette } from '../src/lib/theme/palette.js';
 import { defaultThemeId, themeRegistry } from '../src/lib/theme/preferences.js';
 import { applyTheme, resolveTheme } from '../src/lib/theme/theme-runtime.js';
 
@@ -14,10 +15,12 @@ const preview: Preview = {
       const themeId = resolveTheme(context.globals['theme']);
       const canvasElement = context.canvasElement as unknown as {
         ownerDocument: {
-          documentElement: Parameters<typeof applyTheme>[0];
+          documentElement: HTMLElement;
         };
       };
-      applyTheme(canvasElement.ownerDocument.documentElement, themeId);
+      const root = canvasElement.ownerDocument.documentElement;
+      applyTheme(root, themeId);
+      applyPalette(root, defaultPalette);
 
       return createElement(
         'div',

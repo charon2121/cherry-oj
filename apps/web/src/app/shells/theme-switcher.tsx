@@ -1,7 +1,7 @@
+import { Button, Tooltip } from '@heroui/react';
 import { Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
   getThemeDefinition,
   type ThemeId,
@@ -50,17 +50,19 @@ function ThemeSwitcherView({ className, setTheme, themeId }: ThemeSwitcherViewPr
 
   return (
     <>
-      <Button
-        className={className}
-        disabled={nextTheme === null}
-        onClick={switchTheme}
-        aria-label={label}
-        title={label}
-        variant="ghost"
-        size="icon"
-      >
-        <TargetIcon aria-hidden="true" />
-      </Button>
+      <Tooltip>
+        <Button
+          className={className ?? ''}
+          isDisabled={nextTheme === null}
+          onPress={switchTheme}
+          aria-label={label}
+          variant="ghost"
+          isIconOnly
+        >
+          <TargetIcon aria-hidden="true" />
+        </Button>
+        <Tooltip.Content>{label}</Tooltip.Content>
+      </Tooltip>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {announcement}
       </span>

@@ -1,18 +1,8 @@
+import { Button, cn, Kbd, Modal, Tooltip, Typography } from '@heroui/react';
 import { Search } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
-import { Kbd } from '@/components/ui/kbd';
 import { modKey } from '@/lib/use-mod-enter';
-import { cn } from '@/lib/utils';
 
 import type { QuickNavigationContent, Scope } from './quick-navigation-content';
 
@@ -20,11 +10,6 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
   const [open, setOpen] = useState(false);
   const [Content, setContent] = useState<typeof QuickNavigationContent>();
   const [loadFailed, setLoadFailed] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
-  const shouldReturnFocus = useRef(true);
-
   useEffect(() => {
     const openFromKeyboard = (event: KeyboardEvent) => {
       if (
@@ -36,9 +21,7 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
         event.shiftKey ||
         !(event.metaKey || event.ctrlKey) ||
         event.key.toLowerCase() !== 'k' ||
-        document.querySelector(
-          '[role="dialog"][data-open], [role="alertdialog"][data-open], [aria-modal="true"]:not([data-ending-style])',
-        )
+        document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')
       ) {
         return;
       }
@@ -51,9 +34,6 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
         return;
       }
       event.preventDefault();
-      previousFocus.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      shouldReturnFocus.current = true;
       setOpen(true);
     };
     window.addEventListener('keydown', openFromKeyboard);
@@ -76,82 +56,61 @@ function QuickNavigation({ scope, className }: { scope: Scope; className?: strin
     };
   }, [open, Content, loadFailed]);
 
-  function openChanged(next: boolean) {
-    if (next) {
-      previousFocus.current = trigger.current;
-      shouldReturnFocus.current = true;
-    }
-    setOpen(next);
-  }
-
   return (
-    <Dialog open={open} onOpenChange={openChanged}>
-      <DialogTrigger
-        ref={trigger}
-        render={
-          <Button
-            variant="ghost"
-            aria-label="快速跳转"
-            aria-keyshortcuts="Meta+K Control+K"
-            title={`快速跳转（${modKey} K）`}
-            className={cn('gap-2 px-1.5 sm:px-2', className)}
-          />
-        }
-      >
-        <Search aria-hidden="true" />
-        <span className={cn('hidden', scope === 'admin' ? 'lg:inline' : 'sm:inline')}>
-          快速跳转
-        </span>
-        <Kbd
-          aria-hidden="true"
-          className={cn(
-            'hidden border px-1.5 font-mono',
-            scope === 'admin' ? 'xl:inline' : 'lg:inline',
-          )}
+    <>
+      <Tooltip>
+        <Button
+          variant="ghost"
+          aria-label="快速跳转"
+          aria-keyshortcuts="Meta+K Control+K"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onPress={() => setOpen(true)}
+          className={cn('min-w-9 px-2', className)}
         >
-          {modKey} K
-        </Kbd>
-      </DialogTrigger>
-      <DialogContent
-        initialFocus={input}
-        finalFocus={() => {
-          if (!shouldReturnFocus.current) return false;
-          return previousFocus.current?.isConnected ? previousFocus.current : trigger.current;
-        }}
-        className="top-[min(12dvh,6rem)] flex max-h-[75dvh] max-h-[85dvh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:p-0"
-      >
-        <DialogHeader className="px-4 pt-4 pr-14 pb-2.5">
-          <DialogTitle>快速跳转</DialogTitle>
-          <DialogDescription className="sr-only">
-            输入题目标题、标识或页面名称。用方向键选择，回车打开。
-          </DialogDescription>
-        </DialogHeader>
-        {Content ? (
-          <Content
-            scope={scope}
-            input={input}
-            onEscape={() => setOpen(false)}
-            onChoose={() => {
-              shouldReturnFocus.current = false;
-              setOpen(false);
-            }}
-          />
-        ) : loadFailed ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-            <p className="text-secondary-foreground text-sm" role="alert">
-              快速跳转暂时无法加载。
-            </p>
-            <Button variant="outline" onClick={() => setLoadFailed(false)}>
-              重试
-            </Button>
-          </div>
-        ) : (
-          <p className="text-muted-foreground px-4 py-3 text-sm" role="status">
-            正在打开快速跳转…
-          </p>
-        )}
-      </DialogContent>
-    </Dialog>
+          <Search aria-hidden="true" />
+          <span className={cn('hidden', scope === 'admin' ? 'lg:inline' : 'sm:inline')}>
+            快速跳转
+          </span>
+          <Kbd
+            aria-hidden="true"
+            className={cn(
+              'text-default-foreground/75 hidden px-1.5 font-mono',
+              scope === 'admin' ? 'xl:inline' : 'lg:inline',
+            )}
+          >
+            {modKey} K
+          </Kbd>
+        </Button>
+        <Tooltip.Content>{`快速跳转（${modKey} K）`}</Tooltip.Content>
+      </Tooltip>
+      <Modal.Backdrop isOpen={open} onOpenChange={setOpen}>
+        <Modal.Container placement="top" className="pt-[min(12dvh,6rem)]">
+          <Modal.Dialog className="max-h-[80dvh] gap-0">
+            <Modal.CloseTrigger aria-label="关闭快速跳转" />
+            <Modal.Header className="pe-12 pb-3">
+              <Modal.Heading>快速跳转</Modal.Heading>
+            </Modal.Header>
+            {Content ? (
+              <Content scope={scope} onChoose={() => setOpen(false)} />
+            ) : loadFailed ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <Typography type="body-sm" role="alert">
+                  快速跳转暂时无法加载。
+                </Typography>
+                <Button variant="outline" onPress={() => setLoadFailed(false)}>
+                  重试
+                </Button>
+              </div>
+            ) : (
+              <Typography type="body-sm" color="muted" className="px-4 py-3" role="status">
+                正在打开快速跳转…
+              </Typography>
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </>
   );
 }
 

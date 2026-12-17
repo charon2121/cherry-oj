@@ -1,0 +1,140 @@
+@layer base {
+  /* HeroUI Theme Builder v3.2.9 的底色与状态色算法，见 generate-theme-colors.ts。 */
+  :root[data-palette] {
+    --palette-neutral: var(--palette-base) var(--palette-hue);
+    --palette-muted: calc(var(--palette-base) * 2) var(--palette-hue);
+    --palette-panel: calc(var(--palette-base) * 0.8) var(--palette-hue);
+    --palette-panel-dark: calc(var(--palette-base) * 1.5) var(--palette-hue);
+
+    --background: light-dark(
+      oklch(97.02% var(--palette-neutral)),
+      oklch(12% var(--palette-neutral))
+    );
+    --foreground: light-dark(
+      oklch(21.03% var(--palette-neutral)),
+      oklch(99.11% var(--palette-neutral))
+    );
+    --muted: light-dark(oklch(55.17% var(--palette-muted)), oklch(70.5% var(--palette-muted)));
+    --default: light-dark(oklch(94% var(--palette-neutral)), oklch(27.4% var(--palette-neutral)));
+    --default-foreground: light-dark(oklch(21.03% 0.0059 var(--palette-hue)), var(--snow));
+    --surface: light-dark(
+      oklch(100% calc(var(--palette-base) * 0.5) var(--palette-hue)),
+      oklch(21.03% var(--palette-muted))
+    );
+    --surface-secondary: light-dark(
+      oklch(95.24% var(--palette-panel)),
+      oklch(25.7% var(--palette-panel-dark))
+    );
+    --surface-tertiary: light-dark(
+      oklch(93.73% var(--palette-panel)),
+      oklch(27.21% var(--palette-panel-dark))
+    );
+    --overlay: light-dark(
+      oklch(100% calc(var(--palette-base) * 0.3) var(--palette-hue)),
+      oklch(21.03% var(--palette-muted))
+    );
+    --scrollbar: light-dark(
+      oklch(87.1% var(--palette-neutral)),
+      oklch(70.5% var(--palette-neutral))
+    );
+    --segment: light-dark(oklch(100% var(--palette-neutral)), oklch(39.64% var(--palette-neutral)));
+    --segment-foreground: var(--foreground);
+    --border: light-dark(oklch(90% var(--palette-neutral)), oklch(28% var(--palette-neutral)));
+    --separator: light-dark(oklch(92% var(--palette-neutral)), oklch(25% var(--palette-neutral)));
+    --field-background: var(--surface);
+    --field-foreground: var(--foreground);
+
+    --palette-shift: calc((var(--palette-hue) - 253.83) * 0.12);
+    --palette-boost: calc(1 + var(--palette-base) * 2);
+    --success: oklch(
+      73.29% calc(0.1935 * var(--palette-boost)) calc(150.81 + var(--palette-shift))
+    );
+    --warning: light-dark(
+      oklch(78.19% calc(0.1585 * var(--palette-boost)) calc(72.33 + var(--palette-shift))),
+      oklch(82.03% calc(0.1388 * var(--palette-boost)) calc(76.34 + var(--palette-shift)))
+    );
+    --danger: light-dark(
+      oklch(65.32% calc(0.2328 * var(--palette-boost)) calc(25.74 + var(--palette-shift))),
+      oklch(59.4% calc(0.1967 * var(--palette-boost)) calc(24.63 + var(--palette-shift)))
+    );
+    --success-foreground: oklch(from var(--success) 21.03% 0.0059 h);
+    --warning-foreground: oklch(from var(--warning) 21.03% 0.0059 h);
+
+    /* 品牌预设按状态色明度选取前景，分界为 65%。 */
+    --palette-on-bright: 15% min(c * 0.3, 0.05) h;
+    --palette-on-dim: 98% min(c * 0.1, 0.02) h;
+    --palette-on-warning: oklch(from var(--warning) var(--palette-on-bright));
+  }
+
+  /* theme-values.ts 中的品牌色覆盖，未指定的状态保留画板计算值。 */
+  :root[data-palette]:is(
+      [data-preset='netflix'],
+      [data-preset='uber'],
+      [data-preset='spotify'],
+      [data-preset='coinbase'],
+      [data-preset='discord']
+    ) {
+    --success-foreground: light-dark(
+      oklch(from var(--success) var(--palette-on-dim)),
+      oklch(from var(--success) var(--palette-on-bright))
+    );
+    --warning-foreground: var(--palette-on-warning);
+    --danger-foreground: oklch(from var(--danger) var(--palette-on-dim));
+  }
+
+  :root[data-palette][data-preset='netflix'] {
+    --success: light-dark(oklch(0.5148 0.1337 146.82), oklch(0.7677 0.1899 148.1));
+    --warning: light-dark(oklch(0.561 0.116571 78.9352), oklch(0.8239 0.153 74.6));
+    --danger: light-dark(oklch(0.4823 0.1938 27.64), oklch(0.4964 0.1994 28.56));
+    --warning-foreground: light-dark(
+      oklch(from var(--warning) var(--palette-on-dim)),
+      var(--palette-on-warning)
+    );
+  }
+
+  :root[data-palette]:is([data-preset='uber'], [data-preset='coinbase']) {
+    --danger-foreground: light-dark(
+      oklch(from var(--danger) var(--palette-on-dim)),
+      oklch(from var(--danger) var(--palette-on-bright))
+    );
+  }
+
+  :root[data-palette][data-preset='uber'] {
+    --success: light-dark(oklch(0.6277 0.1604 153.06), oklch(0.6514 0.1321 156.22));
+    --warning: light-dark(oklch(0.8446 0.1525 80.6), oklch(0.8803 0.1348 86.06));
+    --danger: light-dark(oklch(0.573 0.2249 21.97), oklch(0.7044 0.1872 23.19));
+  }
+
+  :root[data-palette][data-preset='spotify'] {
+    --success: light-dark(oklch(0.6072 0.1647 149.02), oklch(0.7697 0.2124 148.67));
+    --warning: light-dark(oklch(0.6972 0.1687 54.22), oklch(0.7921 0.1626 67.42));
+    --danger: light-dark(oklch(0.5509 0.2166 25.29), oklch(0.5931 0.2338 25.42));
+  }
+
+  :root[data-palette][data-preset='coinbase'] {
+    --success: light-dark(oklch(0.5438 0.1268 157.17), oklch(0.7574 0.180554 156.931));
+    --warning: oklch(0.8095 0.1119 61.69);
+    --danger: light-dark(oklch(0.5507 0.2062 24), oklch(0.6545 0.2145 22.31));
+  }
+
+  :root[data-palette][data-preset='airbnb'] {
+    --success: light-dark(oklch(0.5573 0.0947 199.48), oklch(0.652 0.114864 185.0749));
+    --warning: light-dark(oklch(0.6904 0.1972 38.75), oklch(0.8197 0.170602 78.4658));
+    --danger: oklch(0.5392 0.1816 33.72);
+    --success-foreground: var(--snow);
+    --warning-foreground: light-dark(var(--snow), var(--palette-on-warning));
+  }
+
+  :root[data-palette][data-preset='discord'] {
+    --success: light-dark(oklch(0.532 0.1238 151.57), oklch(0.8548 0.1967 150.16));
+    --warning: oklch(0.9218 0.1571 99.87);
+    --danger: light-dark(oklch(0.5884 0.1993 24.39), oklch(0.6318 0.2075 24.57));
+  }
+
+  :root[data-palette][data-preset='rabbit'] {
+    --success: oklch(0.7113 0.2043 140.81);
+    --danger: oklch(0.6291 0.2565 29.09);
+    --success-foreground: oklch(from var(--success) var(--palette-on-bright));
+    --danger-foreground: oklch(from var(--danger) var(--palette-on-dim));
+  }
+}

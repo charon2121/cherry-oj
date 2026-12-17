@@ -1,25 +1,18 @@
+import { Button, cn, Modal, Toolbar, Tooltip, Typography } from '@heroui/react';
 import { FileCode2, Maximize2, Space, WrapText, X } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { CopyButton } from '@/components/copy-button';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
-import { cn } from '@/lib/utils';
 
+import type { EditorSession } from './editor-sessions';
 import { TextEditor, type TextEditorHandle, type TextEditorLanguage } from './text-editor';
 
 type CodeBlockEditorProps = Readonly<{
   caption?: ReactNode;
   copyLabel?: string;
   mode: 'sample' | 'code';
+  session?: EditorSession;
   size?: 'auto' | 'compact';
   value: string;
   onChange: (value: string) => void;
@@ -35,6 +28,7 @@ function CodeBlockEditor({
   caption,
   copyLabel,
   mode,
+  session,
   size = 'auto',
   value,
   onChange,
@@ -59,6 +53,8 @@ function CodeBlockEditor({
   const [wrap, setWrap] = useState(true);
   const [showWhitespace, setShowWhitespace] = useState(false);
 
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const focusOnOpen = useRef(false);
   const attachInline = useCallback(
     (slot: HTMLDivElement | null) => {
       inlineSlot.current = slot;
@@ -77,53 +73,63 @@ function CodeBlockEditor({
       (slot ?? inline).append(editorHost);
       restoreEditorScroll.current?.();
       setInDialog(slot !== null);
+      if (slot && focusOnOpen.current) editorRef.current?.focus();
+      // 编辑器本身会随挂载点离开弹窗。待焦点域解除后再回到原工具栏。
+      if (!slot) requestAnimationFrame(() => expandButton.current?.focus({ preventScroll: true }));
     },
     [editorHost],
   );
 
-  const captureEditorScroll = () => {
+  const [expanded, setExpanded] = useState(false);
+
+  const toggleDialog = (open: boolean) => {
+    setExpanded(open);
     // 在挂载点移动前读取行锚点，避免重挂或退出动画期间读到被重置的滚动位置。
     restoreEditorScroll.current = editorRef.current?.captureScroll();
   };
 
   const viewControls = isCode ? (
-    <Button
-      title={wrap ? '关闭自动换行' : '开启自动换行'}
-      className="text-muted-foreground hover:bg-foreground/5 aria-pressed:bg-foreground/7 aria-pressed:hover:bg-foreground/12 aria-pressed:text-foreground forced-colors:aria-pressed:border-current"
-      aria-pressed={wrap}
-      onClick={() => setWrap((enabled) => !enabled)}
-      aria-label="自动换行"
-      variant="ghost"
-      size="icon"
-    >
-      <WrapText className="size-4" aria-hidden="true" />
-    </Button>
+    <Tooltip delay={500}>
+      <Button
+        className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
+        aria-pressed={wrap}
+        onPress={() => setWrap((enabled) => !enabled)}
+        aria-label="自动换行"
+        variant="ghost"
+        isIconOnly
+        size="sm"
+      >
+        <WrapText aria-hidden="true" />
+      </Button>
+      <Tooltip.Content>{wrap ? '关闭自动换行' : '开启自动换行'}</Tooltip.Content>
+    </Tooltip>
   ) : (
     <>
-      <Button
-        aria-pressed={showWhitespace}
-        onClick={() => setShowWhitespace((enabled) => !enabled)}
-        aria-label="显示空白字符"
-        title="显示空白字符"
-        variant="ghost"
-        size="icon"
-      >
-        <Space className="size-3.5" aria-hidden="true" />
-      </Button>
+      <Tooltip delay={500}>
+        <Button
+          aria-pressed={showWhitespace}
+          className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
+          onPress={() => setShowWhitespace((enabled) => !enabled)}
+          aria-label="显示空白字符"
+          variant="ghost"
+          isIconOnly
+          size="sm"
+        >
+          <Space aria-hidden="true" />
+        </Button>
+        <Tooltip.Content>显示空白字符</Tooltip.Content>
+      </Tooltip>
       {copyLabel ? <CopyButton compact label={copyLabel} value={value} /> : null}
     </>
   );
 
   return (
-    <Dialog onOpenChange={captureEditorScroll}>
+    <>
       <div
         data-slot="code-block-editor"
         data-mode={mode}
         className={cn(
-          'bg-background border-input flex min-w-0 flex-col rounded-lg border transition-colors motion-reduce:transition-none',
-          isCode
-            ? 'hover:border-foreground/35 has-[.cm-editor:focus-within]:border-foreground/75 shadow-xs'
-            : 'has-[.cm-editor:focus-within]:border-ring has-[.cm-editor:focus-within]:ring-ring/50 has-[.cm-editor:focus-within]:ring-3',
+          'bg-surface text-surface-foreground border-border hover:border-foreground/30 has-[.cm-editor:focus-within]:border-focus rounded-field flex min-w-0 flex-col border transition-colors duration-[120ms] motion-reduce:transition-none forced-colors:has-[.cm-editor:focus-within]:outline',
           className,
         )}
       >
@@ -132,89 +138,91 @@ function CodeBlockEditor({
           className={cn(
             'flex min-h-9 shrink-0 items-center justify-end gap-1 py-1 pr-2 pl-4',
             isCode &&
-              'bg-muted/50 text-muted-foreground rounded-t-[inherit] border-b py-1.5 pl-3 sm:pl-4',
+              'bg-surface-secondary/50 text-muted rounded-t-[inherit] border-b py-1.5 pl-3 sm:pl-4',
           )}
         >
           {caption === undefined ? null : (
-            <div
-              className={cn(
-                'text-secondary-foreground min-w-0 flex-1',
-                isCode ? 'text-sm font-semibold wrap-anywhere' : 'truncate text-xs font-medium',
-              )}
+            <Typography
+              type="body-sm"
+              weight={isCode ? 'semibold' : 'medium'}
+              truncate={!isCode}
+              className="min-w-0 flex-1 wrap-anywhere"
+              render={(props) => <div {...props} />}
             >
               {caption}
-            </div>
+            </Typography>
           )}
-          <div className="flex shrink-0 items-center gap-0.5">
+          <Toolbar
+            aria-label={ariaLabel + '工具'}
+            className="text-muted flex shrink-0 items-center gap-0.5"
+          >
             {viewControls}
-            <DialogTrigger
-              render={
-                <Button
-                  aria-label="放大编辑"
-                  title="放大编辑"
-                  variant="ghost"
-                  size="icon"
-                  className={isCode ? 'hover:bg-foreground/5' : undefined}
-                >
-                  <Maximize2 className={isCode ? 'size-4' : 'size-3.5'} aria-hidden="true" />
-                </Button>
-              }
-            />
-          </div>
+            <Tooltip delay={500}>
+              <Button
+                ref={expandButton}
+                aria-haspopup="dialog"
+                onPress={(event) => {
+                  focusOnOpen.current = event.pointerType !== 'touch';
+                  toggleDialog(true);
+                }}
+                aria-label="放大编辑"
+                variant="ghost"
+                isIconOnly
+                size="sm"
+              >
+                <Maximize2 aria-hidden="true" />
+              </Button>
+              <Tooltip.Content>放大编辑</Tooltip.Content>
+            </Tooltip>
+          </Toolbar>
         </div>
         <div ref={attachInline} className="flex min-w-0 flex-1 flex-col" />
       </div>
-      <DialogContent
-        className={cn(
-          'bg-background flex flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl sm:p-0',
-          isCode
-            ? 'data-open:zoom-in-100 h-[min(86dvh,56rem)] max-sm:h-dvh max-sm:max-h-dvh max-sm:max-w-full max-sm:rounded-none'
-            : 'h-[80svh] sm:h-[min(78svh,50rem)]',
-        )}
-        showCloseButton={false}
-        initialFocus={(interaction) => {
-          if (interaction === 'touch') return true;
-          return !editorRef.current?.focus();
-        }}
-      >
-        <DialogHeader
-          className={cn(
-            'border-border flex shrink-0 flex-row items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-2.5',
-            isCode && 'bg-muted/50 text-muted-foreground',
-          )}
-        >
-          {isCode && <FileCode2 className="size-4 shrink-0" aria-hidden />}
-          <DialogTitle
+      <Modal.Backdrop isOpen={expanded} onOpenChange={toggleDialog}>
+        <Modal.Container placement="center" className="max-sm:p-0">
+          <Modal.Dialog
             className={cn(
-              'text-foreground min-w-0 flex-1 truncate text-left text-base',
-              !isCode && 'sm:text-lg',
+              'bg-surface text-surface-foreground flex flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl sm:p-0',
+              isCode
+                ? 'h-[min(86dvh,56rem)] max-sm:h-dvh max-sm:max-h-dvh max-sm:max-w-full max-sm:rounded-none'
+                : 'h-[80svh] sm:h-[min(78svh,50rem)]',
             )}
-            title={dialogTitle}
           >
-            {dialogTitle}
-          </DialogTitle>
-          <div className="flex shrink-0 items-center gap-1 [&_button]:size-8 [&_svg]:size-4">
-            {viewControls}
-            <DialogClose
-              render={
-                <Button aria-label="关闭编辑器" title="关闭编辑器" variant="ghost" size="icon-lg">
-                  <X aria-hidden="true" />
-                </Button>
-              }
+            <Modal.Header className="border-border bg-surface-secondary/50 text-muted flex shrink-0 flex-row items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-2.5">
+              {isCode && <FileCode2 className="size-4 shrink-0" aria-hidden />}
+              <Modal.Heading
+                className="text-foreground min-w-0 flex-1 truncate text-left"
+                title={dialogTitle}
+              >
+                {dialogTitle}
+              </Modal.Heading>
+              <Toolbar aria-label={ariaLabel + '工具'} className="flex shrink-0 items-center gap-1">
+                {viewControls}
+                <Tooltip delay={500}>
+                  <Button
+                    onPress={() => toggleDialog(false)}
+                    aria-label="关闭编辑器"
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                  <Tooltip.Content>关闭编辑器</Tooltip.Content>
+                </Tooltip>
+              </Toolbar>
+            </Modal.Header>
+            <div
+              ref={attachDialog}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             />
-          </div>
-        </DialogHeader>
-        <div
-          ref={attachDialog}
-          className={cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
-            !isCode && 'bg-muted',
-          )}
-        />
-      </DialogContent>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
       {createPortal(
         <TextEditor
           ref={editorRef}
+          session={session}
           appearance="bare"
           mode={mode}
           size={inDialog ? 'expanded' : size}
@@ -231,7 +239,7 @@ function CodeBlockEditor({
               ? 'min-h-0 flex-1'
               : cn(
                   isCode
-                    ? '[&_.cm-scroller]:rounded-b-lg'
+                    ? '[&_.cm-scroller]:rounded-b-field'
                     : 'flex flex-1 flex-col pb-1.5 [&_.cm-editor]:flex-1',
                   isCode && size === 'auto' && 'flex flex-1 flex-col [&_.cm-editor]:grow',
                 )
@@ -239,7 +247,7 @@ function CodeBlockEditor({
         />,
         editorHost,
       )}
-    </Dialog>
+    </>
   );
 }
 

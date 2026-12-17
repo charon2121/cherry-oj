@@ -1,8 +1,7 @@
+import { Alert, cn } from '@heroui/react';
 import { CircleCheck, Info, OctagonAlert, Sparkles, TriangleAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { cn } from '@/lib/utils';
 const signals = {
   success: [CircleCheck, '成功'],
   warning: [TriangleAlert, '警告'],
@@ -42,16 +41,20 @@ export function StatusAlert({
       role={undefined}
       {...announce(live)}
       {...props}
-      variant={variant === 'danger' ? 'destructive' : 'default'}
+      status={variant === 'special' ? 'accent' : variant === 'info' ? 'default' : variant}
       className={cn('wrap-anywhere', className)}
     >
-      <Icon aria-hidden />
-      <AlertTitle>
-        <span className="sr-only">{statusLabel ?? name}。</span>
-        {title}
-      </AlertTitle>
-      {children && <AlertDescription>{children}</AlertDescription>}
-      {action && <div className="col-start-2 mt-2">{action}</div>}
+      <Alert.Indicator>
+        <Icon aria-hidden />
+      </Alert.Indicator>
+      <Alert.Content className="min-w-0">
+        <Alert.Title>
+          <span className="sr-only">{statusLabel ?? name}。</span>
+          {title}
+        </Alert.Title>
+        {children && <Alert.Description>{children}</Alert.Description>}
+        {action && <div className="mt-2">{action}</div>}
+      </Alert.Content>
     </Alert>
   );
 }

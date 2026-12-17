@@ -1,35 +1,37 @@
+import { Button, Link, Popover } from '@heroui/react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 
-import {
-  Popover,
-  PopoverClose,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover';
-
-function TestPopover() {
+function TestPopover({ nonModal = false }: { nonModal?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const contents = (
+    <>
+      <Popover.Heading>本题限制</Popover.Heading>
+      <p id="limits-description">
+        CPU 1,000,000,000 ns，内存 268,435,456 bytes，所有单位保持明确。
+      </p>
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- 用户打开说明后可直接访问其中的第一个链接。 */}
+      <Link autoFocus href="#full-limits">
+        查看完整限制
+      </Link>
+      <Button onPress={() => setOpen(false)}>关闭说明</Button>
+    </>
+  );
   return (
     <>
-      <Popover>
-        <PopoverTrigger>查看限制说明</PopoverTrigger>
-        <PopoverContent>
-          <div>
-            <PopoverTitle>本题限制</PopoverTitle>
-            <PopoverDescription>
-              CPU 1,000,000,000 ns，内存 268,435,456 bytes，所有单位保持明确。
-            </PopoverDescription>
-          </div>
-          <a href="#full-limits">查看完整限制</a>
-          <div>
-            <PopoverClose>关闭说明</PopoverClose>
-          </div>
-        </PopoverContent>
+      <Popover isOpen={open} onOpenChange={setOpen}>
+        <Button aria-haspopup={nonModal ? false : 'dialog'}>查看限制说明</Button>
+        <Popover.Content isNonModal={nonModal}>
+          {nonModal ? (
+            contents
+          ) : (
+            <Popover.Dialog aria-describedby="limits-description">{contents}</Popover.Dialog>
+          )}
+        </Popover.Content>
       </Popover>
-      <button type="button">下一项操作</button>
+      <Button>下一项操作</Button>
     </>
   );
 }
@@ -80,12 +82,12 @@ describe('Popover', () => {
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('does not trap focus when used as a non-modal disclosure', async () => {
     const user = userEvent.setup();
-    render(<TestPopover />);
+    render(<TestPopover nonModal />);
     const trigger = screen.getByRole('button', { name: '查看限制说明' });
 
     trigger.focus();

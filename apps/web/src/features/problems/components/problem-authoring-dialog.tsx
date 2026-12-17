@@ -1,20 +1,12 @@
+import { Button, Input, Modal, Spinner, Tabs, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { TextEditor } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   AdminProblem,
   ProblemAuthoringApplyRequest,
@@ -105,7 +97,9 @@ export function ProblemAuthoringDialog({
   editedPlan,
   setPlan,
   fromTestData,
+  inline,
 }: {
+  inline: boolean;
   view: AuthoringView;
   setView: (view: AuthoringView) => void;
   editedPlan: BuildPlan | string | undefined;
@@ -126,14 +120,15 @@ export function ProblemAuthoringDialog({
 }) {
   const client = useQueryClient();
   const knowledgeId = useId();
-  const answersTab = useRef<HTMLButtonElement>(null);
-  const buildTab = useRef<HTMLButtonElement>(null);
-  const proposalTab = useRef<HTMLButtonElement>(null);
+  const answersTab = useRef<HTMLDivElement>(null);
+  const jobsTab = useRef<HTMLDivElement>(null);
+  const buildTab = useRef<HTMLDivElement>(null);
+  const proposalTab = useRef<HTMLDivElement>(null);
   const [loadedPlan, setLoadedPlan] = useState<BuildPlan | string>();
   const [savedPlan, setSavedPlan] = useState<BuildPlan | string>();
   const planDirty = editedPlan !== undefined && editedPlan !== savedPlan;
   useEffect(() => onPlanDirty(planDirty), [planDirty, onPlanDirty]);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<AuthoringJob>();
   const [formError, setFormError] = useState('');
   const [knowledgePoint, setKnowledgePoint] = useState('');
   const [difficulty, setDifficulty] = useState<ProblemDifficulty>(problem.difficulty);
@@ -157,11 +152,15 @@ export function ProblemAuthoringDialog({
       state.data?.some((job) => isActive(job.status)) ? 1_500 : false,
     retry: false,
   });
-  const id = selected ?? jobs.data?.[0]?.id;
+  const visibleJobs = inline
+    ? jobs.data?.filter((item) => item.mode === 'ANSWERS_ONLY')
+    : jobs.data;
+  const selection = !inline || selected?.mode === 'ANSWERS_ONLY' ? selected : undefined;
+  const id = selection?.id ?? visibleJobs?.[0]?.id;
   const detail = useQuery({
     queryKey: [...key, id],
     queryFn: ({ signal }) => getAuthoringJob(problem.id, id ?? '', signal),
-    enabled: open && id !== undefined,
+    enabled: open && view === 'jobs' && id !== undefined,
     refetchInterval: ({ state }) => (state.data && isActive(state.data.job.status) ? 1_000 : false),
     gcTime: 0,
     retry: false,
@@ -174,7 +173,7 @@ export function ProblemAuthoringDialog({
   const disabledReason = isDraft ? blockedReason : '只有在用的私有题目可以构建或生成提案。';
   const stale = job !== undefined && job.rowVersion !== problem.rowVersion;
   const selectJob = async (updated: AuthoringJobDetail) => {
-    setSelected(updated.job.id);
+    setSelected(updated.job);
     client.setQueryData([...key, updated.job.id], updated);
     setView('jobs');
     await client.invalidateQueries({ queryKey: [...key, 'list'] });
@@ -354,6 +353,20 @@ export function ProblemAuthoringDialog({
   const canAdopt =
     Boolean(proposal) && expectedMode === problem.codeMode && !disabledReason && !stale;
 
+  useEffect(() => {
+    if (!open) return;
+    const target =
+      view === 'build'
+        ? buildTab
+        : view === 'answers'
+          ? answersTab
+          : inline && view === 'jobs'
+            ? jobsTab
+            : null;
+    if (!target) return;
+    const frame = requestAnimationFrame(() => target.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, view, inline]);
   function switchView(next: AuthoringView) {
     setView(next);
     setFormError('');
@@ -361,678 +374,737 @@ export function ProblemAuthoringDialog({
     if (!change.isPending) change.reset();
   }
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen && !planDirty && !answerDraft && !materials.draft) {
-          setView('jobs');
-          setPlan(undefined);
-          setSavedPlan(undefined);
-          setFormError('');
-        }
+  function changeOpen(next: boolean) {
+    onOpenChange(next);
+    if (!next && !planDirty && !answerDraft && !materials.draft) {
+      setView('jobs');
+      setPlan(undefined);
+      setSavedPlan(undefined);
+      setFormError('');
+    }
+  }
+
+  function handleSave(event: KeyboardEvent<HTMLElement>) {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing ||
+      !(event.metaKey || event.ctrlKey) ||
+      event.key.toLowerCase() !== 's'
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (
+      event.repeat ||
+      confirmed ||
+      (event.target instanceof Element &&
+        event.target.closest('[role="dialog"]') !== (inline ? null : event.currentTarget))
+    )
+      return;
+    if (view === 'materials') void saveMaterials();
+    if (view === 'answers') setFormError('标程和输入仅在本页保留，点击生成候选答案提交任务。');
+    if (view === 'build') setFormError('本次计划仅在工作台保留。如需长期保存，请转到出题材料。');
+  }
+
+  const jobTab = (
+    <Tabs.Tab ref={jobsTab} id="jobs" className="w-auto">
+      任务记录
+      <Tabs.Indicator />
+    </Tabs.Tab>
+  );
+  const tools = (
+    <Tabs
+      variant="secondary"
+      selectedKey={view}
+      onSelectionChange={(next: unknown) => {
+        if (
+          next === 'answers' ||
+          next === 'jobs' ||
+          next === 'build' ||
+          next === 'proposal' ||
+          next === 'materials'
+        )
+          switchView(next);
       }}
+      className="min-h-0 min-w-0 gap-3 [&_[role=tab]]:scroll-mt-36 [&_[role=tab]]:max-sm:px-2"
     >
-      <DialogContent
-        className="flex h-[min(90dvh,58rem)] min-w-0 flex-col gap-3 overflow-hidden p-3 sm:max-w-[min(94vw,76rem)] sm:p-5"
-        showCloseButton={false}
-        initialFocus={view === 'answers' ? answersTab : view === 'build' ? buildTab : undefined}
-        onKeyDown={(event) => {
-          if (
-            event.defaultPrevented ||
-            event.altKey ||
-            event.shiftKey ||
-            event.nativeEvent.isComposing ||
-            !(event.metaKey || event.ctrlKey) ||
-            event.key.toLowerCase() !== 's'
-          )
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (
-            event.repeat ||
-            confirmed ||
-            (event.target instanceof Element &&
-              event.target.closest('[role="dialog"]') !== event.currentTarget)
-          )
-            return;
-          if (view === 'materials') void saveMaterials();
-          if (view === 'answers')
-            setFormError('标程和输入仅在本页保留，点击生成候选答案提交任务。');
-          if (view === 'build')
-            setFormError('本次计划仅在工作台保留。如需长期保存，请转到出题材料。');
-        }}
-      >
-        <DialogHeader className="flex-row flex-wrap items-center gap-2 pr-0">
-          <DialogTitle className="shrink-0">自动出题</DialogTitle>
-          <span className="text-muted-foreground min-w-0 flex-1 truncate text-sm">
-            {problem.title}
-          </span>
-          <DialogClose render={<Button variant="outline" />}>
-            {fromTestData ? '返回测试数据' : '返回题目'}
-          </DialogClose>
-        </DialogHeader>
-        <Tabs
-          value={view}
-          onValueChange={(next: unknown) => {
-            if (
-              next === 'answers' ||
-              next === 'jobs' ||
-              next === 'build' ||
-              next === 'proposal' ||
-              next === 'materials'
-            )
-              switchView(next);
-          }}
-          className="min-h-0 min-w-0 gap-3 [&_[role=tab]]:max-sm:px-2 [&_[role=tab]]:max-sm:text-xs"
-        >
-          <TabsList
-            aria-label="出题工作台"
-            variant="line"
-            className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
-          >
-            <TabsTrigger value="jobs" className="min-h-9 flex-none px-3">
-              任务记录
-            </TabsTrigger>
-            <TabsTrigger value="materials" className="min-h-9 flex-none px-3">
+      <Tabs.ListContainer className="max-w-full shrink-0">
+        <Tabs.List aria-label={inline ? '标程生成与记录' : '出题工作台'}>
+          {!inline && jobTab}
+          {!inline && (
+            <Tabs.Tab id="materials" className="w-auto">
               出题材料{materials.draft ? ' · 未保存' : ''}
-            </TabsTrigger>
-            <TabsTrigger ref={answersTab} value="answers" className="min-h-9 flex-none px-3">
-              标程生成答案{answerDraft ? ' · 临时' : ''}
-            </TabsTrigger>
-            <TabsTrigger ref={buildTab} value="build" className="min-h-9 flex-none px-3">
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          )}
+          <Tabs.Tab ref={answersTab} id="answers" className="w-auto">
+            标程生成答案{answerDraft && !inline ? ' · 临时' : ''}
+            <Tabs.Indicator />
+          </Tabs.Tab>
+
+          {inline && jobTab}
+          {!inline && (
+            <Tabs.Tab ref={buildTab} id="build" className="w-auto">
               高级生成与验题{planDirty ? ' · 临时' : ''}
-            </TabsTrigger>
-            <TabsTrigger ref={proposalTab} value="proposal" className="min-h-9 flex-none px-3">
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          )}
+          {!inline && (
+            <Tabs.Tab ref={proposalTab} id="proposal" className="w-auto">
               AI 提案
-            </TabsTrigger>
-          </TabsList>
-          {disabledReason ? (
-            <p className="text-muted-foreground min-w-0 text-sm">{disabledReason}</p>
-          ) : null}
-          {actionError ? (
-            <p role="alert" className="text-destructive min-w-0 text-sm">
-              {apiErrorMessage(actionError, '任务请求未完成。')}
-            </p>
-          ) : null}
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          )}
+        </Tabs.List>
+      </Tabs.ListContainer>
+      {disabledReason ? (
+        <Typography type="body-sm" color="muted" className="min-w-0">
+          {disabledReason}
+        </Typography>
+      ) : null}
+      {actionError ? (
+        <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
+          {apiErrorMessage(actionError, '任务请求未完成。')}
+        </p>
+      ) : null}
 
-          <TabsContent
-            value="materials"
-            className="grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto px-1 text-sm"
-          >
-            {planDirty && (
-              <p className="text-secondary-foreground text-sm">
-                {loadedPlan !== undefined && loadedPlan === editedPlan
-                  ? '已载入本次计划，请核对后保存材料。'
-                  : materials.draft
-                    ? '已有材料草稿，请先保存或放弃修改。'
-                    : '载入会替换生成方案和已填写语言的标程，忽略空白错误解。核对后再保存材料。'}
-              </p>
-            )}
-            {materials.query.isPending && !materialValue && (
-              <p className="min-w-0 text-sm">正在读取已保存的材料…</p>
-            )}
-            {materials.query.isError && (
-              <div role="alert">
-                <p className="min-w-0 text-sm">
-                  {apiErrorMessage(materials.query.error, '无法读取出题材料。')}
-                </p>
-                <Button variant="outline" onClick={() => void materials.query.refetch()}>
-                  重新读取
-                </Button>
-              </div>
-            )}
-            {materialValue && (
-              <>
-                {!planDirty &&
-                  !materials.draft &&
-                  !materialChangeBlocked &&
-                  (materialValue.authoring !== 'null' ||
-                    materialValue.references.some((item) => item.referenceSource)) && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button variant="outline" onClick={resumePlan}>
-                        用已保存材料填写计划
-                      </Button>
-                      <p className="text-muted-foreground min-w-0 text-xs">
-                        仅复制到本次计划，使用当前题目的语言配置。
-                      </p>
-                    </div>
-                  )}
-                <ProblemMaterialsEditor
-                  problem={problem}
-                  value={materialValue}
-                  readOnly={materialChangeBlocked || materials.save.isPending}
-                  onChange={(next) => {
-                    setLoadedPlan(undefined);
-                    materials.edit(next);
-                  }}
-                />
-                {materials.save.isSuccess && !materials.draft && (
-                  <p role="status" className="text-muted-foreground min-w-0 text-xs">
-                    出题材料已保存。
-                  </p>
-                )}
-                {materials.draft && materials.draft.rowVersion !== problem.rowVersion && (
-                  <p className="text-muted-foreground min-w-0 text-sm">
-                    题目已更新。当前输入已保留，可复制草稿后重新载入。
-                  </p>
-                )}
-                {(materials.save.error || materials.rebuild.error) && (
-                  <p role="alert" className="min-w-0 text-sm">
-                    {apiErrorMessage(materials.save.error ?? materials.rebuild.error, '操作失败。')}
-                  </p>
-                )}
-                <div className="bg-popover border-border sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-2">
-                  {planDirty && !materials.draft && (
-                    <Button
-                      variant="ghost"
-                      disabled={materialChangeBlocked}
-                      onClick={loadPlan}
-                      size="lg"
-                    >
-                      载入本次构建计划
-                    </Button>
-                  )}
-                  {materials.draft && (
-                    <Button
-                      variant="ghost"
-                      disabled={materials.save.isPending}
-                      onClick={() => setConfirmed('discard')}
-                      size="lg"
-                    >
-                      放弃材料修改
-                    </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    disabled={
-                      !!disabledReason ||
-                      !!materials.draft ||
-                      materialValue.authoring === 'null' ||
-                      materials.rebuild.isPending
-                    }
-                    loading={materials.rebuild.isPending}
-                    onClick={() => void materials.rebuild.mutate()}
-                    size="lg"
-                  >
-                    从头重建
+      <Tabs.Panel
+        id="materials"
+        className="mt-0 grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto p-0 px-1 text-sm"
+      >
+        {planDirty && (
+          <Typography type="body-sm" className="text-default-foreground">
+            {loadedPlan !== undefined && loadedPlan === editedPlan
+              ? '已载入本次计划，请核对后保存材料。'
+              : materials.draft
+                ? '已有材料草稿，请先保存或放弃修改。'
+                : '载入会替换生成方案和已填写语言的标程，忽略空白错误解。核对后再保存材料。'}
+          </Typography>
+        )}
+        {materials.query.isPending && !materialValue && (
+          <Typography type="body-sm" className="min-w-0">
+            正在读取已保存的材料…
+          </Typography>
+        )}
+        {materials.query.isError && (
+          <div role="alert">
+            <Typography type="body-sm" className="min-w-0">
+              {apiErrorMessage(materials.query.error, '无法读取出题材料。')}
+            </Typography>
+            <Button variant="outline" onPress={() => void materials.query.refetch()}>
+              重新读取
+            </Button>
+          </div>
+        )}
+        {materialValue && (
+          <>
+            {!planDirty &&
+              !materials.draft &&
+              !materialChangeBlocked &&
+              (materialValue.authoring !== 'null' ||
+                materialValue.references.some((item) => item.referenceSource)) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" onPress={resumePlan}>
+                    用已保存材料填写计划
                   </Button>
-                  <Button
-                    disabled={!canSaveMaterials}
-                    loading={materials.save.isPending}
-                    aria-keyshortcuts="Control+S Meta+S"
-                    onClick={() => void saveMaterials()}
-                    size="lg"
-                  >
-                    保存材料
-                  </Button>
+                  <Typography type="body-sm" color="muted" className="min-w-0">
+                    沿用当前题目的语言配置
+                  </Typography>
                 </div>
-                {formError && (
-                  <p role="alert" className="min-w-0 text-sm">
-                    {formError}
-                  </p>
-                )}
-              </>
-            )}
-          </TabsContent>
-
-          <TabsContent value="answers" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
-            {formError && (
-              <p role="status" className="min-w-0 text-sm">
-                {formError}
-              </p>
-            )}
-            <AnswerPlanEditor
+              )}
+            <ProblemMaterialsEditor
               problem={problem}
-              draft={answerDraft}
+              value={materialValue}
+              readOnly={materialChangeBlocked || materials.save.isPending}
               onChange={(next) => {
-                setAnswerDraft(next);
-                setFormError('');
-              }}
-              onGenerate={(input) =>
-                create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
-              }
-              disabled={!!disabledReason}
-              loading={create.isPending}
-            />
-          </TabsContent>
-          <TabsContent value="build" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
-            {formError && (
-              <p role="status" className="text-muted-foreground min-w-0 text-sm">
-                {formError}
-              </p>
-            )}
-            <BuildPlanEditor
-              problem={problem}
-              value={editedPlan ?? buildTemplate(problem)}
-              dirty={planDirty}
-              disabled={Boolean(disabledReason) || materials.save.isPending}
-              transferBlocked={materialChangeBlocked || materials.save.isPending}
-              loading={create.isPending}
-              onChange={(next) => {
-                setPlan(next);
-                setFormError('');
-              }}
-              onReset={() => {
-                setPlan(undefined);
-                setFormError('');
-              }}
-              onBuild={(input) =>
-                create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
-              }
-              onTransfer={() => {
-                switchView('materials');
+                setLoadedPlan(undefined);
+                materials.edit(next);
               }}
             />
-          </TabsContent>
-
-          <TabsContent value="proposal" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
-            <div className="grid min-w-0 gap-3">
-              <div className="grid gap-2">
-                <label htmlFor={knowledgeId} className="text-secondary-foreground text-sm">
-                  知识点
-                </label>
-                <Input
-                  id={knowledgeId}
-                  value={knowledgePoint}
-                  maxLength={160}
-                  onChange={(event) => setKnowledgePoint(event.target.value)}
-                />
-              </div>
-              <SelectField
-                label="难度"
-                value={difficulty}
-                items={difficulties.map((value) => ({
-                  value,
-                  label: difficultyLabel(value),
-                }))}
-                onValueChange={(value) => {
-                  const selected = difficulties.find((item) => item === value);
-                  if (selected) setDifficulty(selected);
-                }}
-              />
-              <TextEditor
-                aria-label="出题目标"
-                value={goal}
-                onChange={setGoal}
-                size="compact"
-                placeholder="出题目标"
-              />
-              {revision ? (
-                <TextEditor
-                  aria-label="修订指令"
-                  value={revision.instructions}
-                  size="auto"
-                  placeholder="修订指令"
-                  onChange={(instructions) => setRevision({ id: revision.id, instructions })}
-                />
-              ) : null}
-              <p className="text-muted-foreground min-w-0 text-sm">
-                知识点、难度、出题目标及选中的 AI 提案会发送给 OpenAI。
+            {materials.save.isSuccess && !materials.draft && (
+              <p role="status" className="text-muted min-w-0 text-sm">
+                出题材料已保存。
               </p>
-              <div className="flex flex-wrap justify-end gap-2">
-                {revision ? (
-                  <Button variant="ghost" onClick={() => setRevision(undefined)} size="lg">
-                    改为新提案
-                  </Button>
-                ) : null}
+            )}
+            {materials.draft && materials.draft.rowVersion !== problem.rowVersion && (
+              <Typography type="body-sm" color="muted" className="min-w-0">
+                题目已更新。当前输入已保留，可复制草稿后重新载入。
+              </Typography>
+            )}
+            {(materials.save.error || materials.rebuild.error) && (
+              <p role="alert" className="min-w-0 text-sm">
+                {apiErrorMessage(materials.save.error ?? materials.rebuild.error, '操作失败。')}
+              </p>
+            )}
+            <div className="bg-overlay border-border sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t py-2">
+              {planDirty && !materials.draft && (
                 <Button
-                  disabled={
-                    Boolean(disabledReason) ||
-                    !knowledgePoint.trim() ||
-                    !goal.trim() ||
-                    Boolean(revision && !revision.instructions.trim())
-                  }
-                  loading={create.isPending}
-                  onClick={queueProposal}
+                  variant="ghost"
+                  isDisabled={materialChangeBlocked}
+                  onPress={loadPlan}
                   size="lg"
                 >
-                  {revision ? '生成修订提案' : '生成 AI 提案'}
+                  载入本次构建计划
                 </Button>
-              </div>
-            </div>
-          </TabsContent>
-
-          <TabsContent value="jobs" className="min-h-0 min-w-0 overflow-y-auto px-1 text-sm">
-            <div className="grid min-w-0 gap-4">
-              {jobs.isPending ? <p className="min-w-0 text-sm">正在加载出题任务…</p> : null}
-              {jobs.error ? (
-                <p role="alert" className="min-w-0 text-sm">
-                  {apiErrorMessage(jobs.error, '无法加载出题任务。')}
-                </p>
-              ) : null}
-              {jobs.isSuccess && jobs.data.length === 0 ? (
-                <RequestState
-                  size="inline"
-                  variant="empty"
-                  title="还没有出题任务。"
-                  action={
-                    isDraft ? (
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            switchView('answers');
-                            answersTab.current?.focus();
-                          }}
-                          size="lg"
-                        >
-                          用标程生成答案
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            switchView('build');
-                            buildTab.current?.focus();
-                          }}
-                          size="lg"
-                        >
-                          高级生成与验题
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            switchView('proposal');
-                            proposalTab.current?.focus();
-                          }}
-                          size="lg"
-                        >
-                          创建 AI 提案
-                        </Button>
-                      </div>
-                    ) : undefined
-                  }
+              )}
+              {materials.draft && (
+                <Button
+                  variant="ghost"
+                  isDisabled={materials.save.isPending}
+                  onPress={() => setConfirmed('discard')}
+                  size="lg"
                 >
-                  {null}
-                </RequestState>
-              ) : null}
-              {jobs.data && jobs.data.length > 0 ? (
-                <SelectField
-                  label="任务"
-                  value={id ?? ''}
-                  onValueChange={(value) => {
-                    if (value) setSelected(value);
-                    change.reset();
-                  }}
-                  items={jobs.data.map((item) => ({
-                    value: item.id,
-                    label: `${item.mode === 'ANSWERS_ONLY' ? '标程生成答案' : item.kind === 'BUILD' ? '完整验题' : 'AI 提案'} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
-                  }))}
-                />
-              ) : null}
-              {id && detail.isPending ? <p className="min-w-0 text-sm">正在加载任务结果…</p> : null}
-              {detail.error ? (
-                <p role="alert" className="min-w-0 text-sm">
-                  {apiErrorMessage(detail.error, '无法读取任务。')}
-                </p>
-              ) : null}
-              {job ? (
-                <>
-                  <p role="status" className="min-w-0 text-sm">
-                    {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
-                      ? job.appliedAt
-                        ? appliesToCurrentData
-                          ? '测试数据已应用'
-                          : '已应用过这份候选，当前整套数据与候选不同'
-                        : answersOnly
-                          ? '候选答案已生成 · 尚未应用'
-                          : '验题完成 · 测试数据尚未应用'
-                      : statuses[job.status]}
-                    {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
-                      ? ` · ${stages[job.stage]}`
-                      : null}{' '}
-                    · 第 {job.attempt} 次尝试
-                  </p>
-                  {answersOnly && result?.status === 'SUCCEEDED' && (
-                    <p className="min-w-0 text-sm text-amber-800 dark:text-amber-400">
-                      仅运行了标准程序，未独立验题。请在报告中抽查输入和输出。
-                    </p>
-                  )}
-                  {detail.data?.errorCode ? (
-                    <p className="text-destructive min-w-0 text-sm">
-                      {answersOnly && detail.data.errorCode === 'AUTHORING_BUILD_FAILED'
-                        ? '生成答案失败，请检查标程、输入和运行报告。'
-                        : errorMessages[detail.data.errorCode]}
-                    </p>
-                  ) : null}
-                  {stale && job.appliedAt === null ? (
-                    <p className="text-muted-foreground min-w-0 text-sm">
-                      {answersOnly
-                        ? '题目已修改，请重新生成候选答案。'
-                        : '题目已保存新修改，应用前请重新验题。'}
-                    </p>
-                  ) : null}
-                  {result ? (
-                    <div className="grid min-w-0 gap-2">
-                      {result.testcaseCount == null ? null : (
-                        <p className="min-w-0 text-sm">{result.testcaseCount} 个测试点</p>
-                      )}
-                      {result.testDataDigest ? (
-                        <details className="text-muted-foreground min-w-0 text-xs">
-                          <summary className="cursor-pointer">测试数据摘要</summary>
-                          <span className="font-mono wrap-anywhere">{result.testDataDigest}</span>
-                        </details>
-                      ) : null}
-                      {result.detail ? (
-                        <p className="text-destructive min-w-0 text-sm">{result.detail}</p>
-                      ) : null}
-                      <ul className="grid gap-2">
-                        {problem.allowedLanguages
-                          .filter(
-                            (l) =>
-                              !answersOnly || result.languages.some((r) => r.languageId === l.id),
-                          )
-                          .map((language) => {
-                            const measured = result.languages.find(
-                              (item) => item.languageId === language.id,
-                            );
-                            const readiness = appliesToCurrentData
-                              ? check?.languages?.find((item) => item.languageId === language.id)
-                              : undefined;
-                            const missing = readiness?.checks.filter((item) => !item.passed);
-                            return (
-                              <li key={language.id} className="grid gap-1">
-                                <p className="min-w-0 text-sm">
-                                  {language.displayName} ·{' '}
-                                  {answersOnly
-                                    ? measured?.verdict === 'RAN'
-                                      ? '标程运行完成'
-                                      : '未完成生成'
-                                    : measured?.status === 'PASSED'
-                                      ? '验题通过'
-                                      : measured?.status === 'FAILED'
-                                        ? '验题失败'
-                                        : '未验题'}
-                                  {measured?.maxCpuNs !== undefined
-                                    ? ` · ${(measured.maxCpuNs / 1_000_000).toFixed(2)} ms`
-                                    : ''}
-                                  {measured?.maxMemoryBytes !== undefined
-                                    ? ` · ${formatBytes(measured.maxMemoryBytes)}`
-                                    : ''}
-                                </p>
-                                {missing?.map((item) => (
-                                  <p
-                                    key={item.code}
-                                    className="text-muted-foreground min-w-0 text-sm"
-                                  >
-                                    {item.message}
-                                  </p>
-                                ))}
-                              </li>
-                            );
-                          })}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {job.kind === 'BUILD' &&
-                    job.status === 'SUCCEEDED' &&
-                    !job.appliedAt &&
-                    (compare.isError ? (
-                      <div role="alert">
-                        <p className="min-w-0 text-sm">
-                          {apiErrorMessage(compare.error, '无法比对测试数据。')}
-                        </p>
-                        <Button variant="outline" onClick={() => void compare.refetch()}>
-                          重新比对
-                        </Button>
-                      </div>
-                    ) : verifiedComparison ? (
-                      <div className="grid min-w-0 gap-2">
-                        <p className="min-w-0 text-sm">
-                          {verifiedComparison.status === 'STALE'
-                            ? '当前数据或出题条件已变化。请重新生成后再比对。'
-                            : verifiedComparison.expectedDigest !==
-                                (problem.testData?.digest ?? null)
-                              ? '题目数据有更新，请刷新后重新核对。'
-                              : problem.testData
-                                ? `现有 ${existingCount} 组 · 候选 ${candidateCount} 组`
-                                : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可标定。`}
-                        </p>
-                        {appendBlock && (
-                          <p role="status" className="text-sm text-amber-800 dark:text-amber-400">
-                            {appendBlock}
-                          </p>
-                        )}
-                        <ProblemBuildComparison value={verifiedComparison} />
-                      </div>
-                    ) : (
-                      <p className="min-w-0 text-sm">正在核对测试数据…</p>
-                    ))}
-                  {proposal ? (
-                    <div className="grid min-w-0 gap-3">
-                      <p className="min-w-0 text-sm">{proposal.title}</p>
-                      <SafeMarkdown value={proposal.statementMarkdown} />
-                      <SafeMarkdown value={proposal.inputDescriptionMarkdown} />
-                      <SafeMarkdown value={proposal.outputDescriptionMarkdown} />
-                      {proposal.constraintsMarkdown ? (
-                        <SafeMarkdown value={proposal.constraintsMarkdown} />
-                      ) : null}
-                      <details>
-                        <summary>查看提案样例和语言配置</summary>
-                        <TextEditor
-                          aria-label="提案样例和语言配置"
-                          value={JSON.stringify(
-                            { samples: proposal.samples, languages: proposal.languages },
-                            null,
-                            2,
-                          )}
-                          onChange={() => {}}
-                          readOnly
-                          size="compact"
-                        />
-                      </details>
-                      <CodeBlockEditor
-                        mode="code"
-                        caption="提案构建计划"
-                        aria-label="提案构建计划"
-                        value={JSON.stringify(proposal.input, null, 2)}
-                        onChange={() => {}}
-                        readOnly
-                        size="compact"
-                      />
-                      {expectedMode !== problem.codeMode ? (
-                        <p className="text-muted-foreground min-w-0 text-sm">
-                          此提案的代码模式与当前题目不同。
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    {detail.data?.reportAvailable ? (
-                      <a
-                        className="text-secondary-foreground hover:text-foreground text-sm underline"
-                        href={authoringReportPath(problem.id, job.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        查看报告
-                      </a>
-                    ) : null}
-                    {isActive(job.status) ? (
-                      <Button
-                        variant="outline"
-                        loading={change.isPending}
-                        onClick={() => change.mutate({ id: job.id, action: 'cancel' })}
-                        size="lg"
-                      >
-                        取消任务
-                      </Button>
-                    ) : null}
-                    {(job.status === 'FAILED' || job.status === 'CANCELLED') &&
-                    job.attempt < 5 &&
-                    !stale ? (
-                      <Button
-                        variant="outline"
-                        disabled={Boolean(disabledReason)}
-                        loading={change.isPending}
-                        onClick={() => change.mutate({ id: job.id, action: 'retry' })}
-                        size="lg"
-                      >
-                        重试
-                      </Button>
-                    ) : null}
-                    {result?.testDataDigest && job.status === 'SUCCEEDED' && !job.appliedAt ? (
-                      <>
-                        {existingCount > 0 && (
-                          <Button
-                            variant="outline"
-                            disabled={!canApply || apply.isPending}
-                            onClick={() => reviewApplication('REPLACE')}
-                            size="lg"
-                          >
-                            替换全部数据
-                          </Button>
-                        )}
-                        <Button
-                          disabled={!canApply || !!appendBlock || apply.isPending}
-                          onClick={() => reviewApplication(existingCount ? 'APPEND' : 'REPLACE')}
-                          size="lg"
-                        >
-                          {existingCount ? '追加测试点' : '应用到草稿'}
-                        </Button>
-                      </>
-                    ) : null}
-                    {appliesToCurrentData ? (
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          onCalibrate(answersOnly ? result?.languages[0]?.languageId : undefined)
-                        }
-                        size="lg"
-                      >
-                        进入标定
-                      </Button>
-                    ) : null}
-                    {proposal ? (
-                      <>
-                        <Button
-                          variant="outline"
-                          disabled={Boolean(disabledReason)}
-                          onClick={() => {
-                            setRevision({ id: job.id, instructions: '' });
-                            setView('proposal');
-                          }}
-                          size="lg"
-                        >
-                          修订提案
-                        </Button>
-                        <Button
-                          disabled={!canAdopt}
-                          onClick={() => setConfirmed('adopt')}
-                          size="lg"
-                        >
-                          采用提案
-                        </Button>
-                      </>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
+                  放弃材料修改
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                isDisabled={
+                  !!disabledReason ||
+                  !!materials.draft ||
+                  materialValue.authoring === 'null' ||
+                  materials.rebuild.isPending
+                }
+                isPending={materials.rebuild.isPending}
+                onPress={() => void materials.rebuild.mutate()}
+                size="lg"
+              >
+                {materials.rebuild.isPending && <Spinner size="sm" color="current" />}
+                从头重建
+              </Button>
+              <Button
+                isDisabled={!canSaveMaterials}
+                isPending={materials.save.isPending}
+                aria-keyshortcuts="Control+S Meta+S"
+                onPress={() => void saveMaterials()}
+                size="lg"
+              >
+                {materials.save.isPending && <Spinner size="sm" color="current" />}
+                保存材料
+              </Button>
             </div>
-          </TabsContent>
-        </Tabs>
-      </DialogContent>
+            {formError && (
+              <p role="alert" className="min-w-0 text-sm">
+                {formError}
+              </p>
+            )}
+          </>
+        )}
+      </Tabs.Panel>
+
+      <Tabs.Panel id="answers" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+        {formError && (
+          <p role="status" className="min-w-0 text-sm">
+            {formError}
+          </p>
+        )}
+        <AnswerPlanEditor
+          problem={problem}
+          draft={answerDraft}
+          onChange={(next) => {
+            setAnswerDraft(next);
+            setFormError('');
+          }}
+          onGenerate={(input) =>
+            create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
+          }
+          disabled={!isDraft}
+          generationBlocked={!!disabledReason}
+          loading={create.isPending}
+        />
+      </Tabs.Panel>
+      <Tabs.Panel id="build" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+        {formError && (
+          <p role="status" className="text-muted min-w-0 text-sm">
+            {formError}
+          </p>
+        )}
+        <BuildPlanEditor
+          problem={problem}
+          value={editedPlan ?? buildTemplate(problem)}
+          dirty={planDirty}
+          disabled={Boolean(disabledReason) || materials.save.isPending}
+          transferBlocked={materialChangeBlocked || materials.save.isPending}
+          loading={create.isPending}
+          onChange={(next) => {
+            setPlan(next);
+            setFormError('');
+          }}
+          onReset={() => {
+            setPlan(undefined);
+            setFormError('');
+          }}
+          onBuild={(input) =>
+            create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
+          }
+          onTransfer={() => {
+            switchView('materials');
+          }}
+        />
+      </Tabs.Panel>
+
+      <Tabs.Panel id="proposal" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+        <div className="grid min-w-0 gap-3">
+          <div className="grid gap-2">
+            <label htmlFor={knowledgeId} className="text-default-foreground text-sm">
+              知识点
+            </label>
+            <Input
+              id={knowledgeId}
+              value={knowledgePoint}
+              maxLength={160}
+              onChange={(event) => setKnowledgePoint(event.target.value)}
+            />
+          </div>
+          <SelectField
+            label="难度"
+            value={difficulty}
+            items={difficulties.map((value) => ({
+              value,
+              label: difficultyLabel(value),
+            }))}
+            onValueChange={(value) => {
+              const selected = difficulties.find((item) => item === value);
+              if (selected) setDifficulty(selected);
+            }}
+          />
+          <TextEditor
+            aria-label="出题目标"
+            value={goal}
+            onChange={setGoal}
+            size="compact"
+            placeholder="出题目标"
+          />
+          {revision ? (
+            <TextEditor
+              aria-label="修订指令"
+              value={revision.instructions}
+              size="auto"
+              placeholder="修订指令"
+              onChange={(instructions) => setRevision({ id: revision.id, instructions })}
+            />
+          ) : null}
+          <Typography type="body-sm" color="muted" className="min-w-0">
+            知识点、难度、出题目标及选中的 AI 提案会发送给 OpenAI。
+          </Typography>
+          <div className="flex flex-wrap justify-end gap-2">
+            {revision ? (
+              <Button variant="ghost" onPress={() => setRevision(undefined)} size="lg">
+                改为新提案
+              </Button>
+            ) : null}
+            <Button
+              isDisabled={
+                Boolean(disabledReason) ||
+                !knowledgePoint.trim() ||
+                !goal.trim() ||
+                Boolean(revision && !revision.instructions.trim())
+              }
+              isPending={create.isPending}
+              onPress={queueProposal}
+              size="lg"
+            >
+              {create.isPending && <Spinner size="sm" color="current" />}
+              {revision ? '生成修订提案' : '生成 AI 提案'}
+            </Button>
+          </div>
+        </div>
+      </Tabs.Panel>
+
+      <Tabs.Panel id="jobs" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+        <div className="grid min-w-0 gap-4">
+          {jobs.isPending ? (
+            <Typography type="body-sm" className="min-w-0">
+              正在加载出题任务…
+            </Typography>
+          ) : null}
+          {jobs.error ? (
+            <p role="alert" className="min-w-0 text-sm">
+              {apiErrorMessage(jobs.error, '无法加载出题任务。')}
+            </p>
+          ) : null}
+          {jobs.isSuccess && visibleJobs?.length === 0 && !selection ? (
+            <RequestState
+              size="inline"
+              variant="empty"
+              title={inline ? '还没有标程生成记录。' : '还没有出题任务。'}
+              action={
+                isDraft && !inline ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      onPress={() => {
+                        switchView('answers');
+                        answersTab.current?.focus();
+                      }}
+                      size="lg"
+                    >
+                      用标程生成答案
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onPress={() => {
+                        switchView('build');
+                        buildTab.current?.focus();
+                      }}
+                      size="lg"
+                    >
+                      高级生成与验题
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onPress={() => {
+                        switchView('proposal');
+                        proposalTab.current?.focus();
+                      }}
+                      size="lg"
+                    >
+                      创建 AI 提案
+                    </Button>
+                  </div>
+                ) : undefined
+              }
+            >
+              {null}
+            </RequestState>
+          ) : null}
+          {visibleJobs && visibleJobs.length > 0 ? (
+            <SelectField
+              label="任务"
+              value={id ?? ''}
+              onValueChange={(value) => {
+                if (value) setSelected(visibleJobs.find((item) => item.id === value));
+                change.reset();
+              }}
+              items={visibleJobs.map((item) => ({
+                value: item.id,
+                label: `${item.mode === 'ANSWERS_ONLY' ? '标程生成答案' : item.kind === 'BUILD' ? '完整验题' : 'AI 提案'} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
+              }))}
+            />
+          ) : null}
+          {id && detail.isPending ? (
+            <Typography type="body-sm" className="min-w-0">
+              正在加载任务结果…
+            </Typography>
+          ) : null}
+          {detail.error ? (
+            <p role="alert" className="min-w-0 text-sm">
+              {apiErrorMessage(detail.error, '无法读取任务。')}
+            </p>
+          ) : null}
+          {job ? (
+            <>
+              <p role="status" className="min-w-0 text-sm">
+                {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
+                  ? job.appliedAt
+                    ? appliesToCurrentData
+                      ? '测试数据已应用'
+                      : '已应用过这份候选，当前整套数据与候选不同'
+                    : answersOnly
+                      ? '候选答案已生成 · 尚未应用'
+                      : '验题完成 · 测试数据尚未应用'
+                  : statuses[job.status]}
+                {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
+                  ? ` · ${stages[job.stage]}`
+                  : null}{' '}
+                · 第 {job.attempt} 次尝试
+              </p>
+              {answersOnly && result?.status === 'SUCCEEDED' && (
+                <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
+                  仅运行了标准程序，未独立验题。请在报告中抽查输入和输出。
+                </Typography>
+              )}
+              {detail.data?.errorCode ? (
+                <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
+                  {answersOnly && detail.data.errorCode === 'AUTHORING_BUILD_FAILED'
+                    ? '生成答案失败，请检查标程、输入和运行报告。'
+                    : errorMessages[detail.data.errorCode]}
+                </Typography>
+              ) : null}
+              {stale && job.appliedAt === null ? (
+                <Typography type="body-sm" color="muted" className="min-w-0">
+                  {answersOnly
+                    ? '题目已修改，请重新生成候选答案。'
+                    : '题目已保存新修改，应用前请重新验题。'}
+                </Typography>
+              ) : null}
+              {result ? (
+                <div className="grid min-w-0 gap-2">
+                  {result.testcaseCount == null ? null : (
+                    <Typography type="body-sm" className="min-w-0">
+                      {result.testcaseCount} 个测试点
+                    </Typography>
+                  )}
+                  {result.testDataDigest ? (
+                    <details className="text-muted min-w-0 text-sm">
+                      <summary className="cursor-pointer">测试数据摘要</summary>
+                      <span className="font-mono wrap-anywhere">{result.testDataDigest}</span>
+                    </details>
+                  ) : null}
+                  {result.detail ? (
+                    <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
+                      {result.detail}
+                    </Typography>
+                  ) : null}
+                  <ul className="grid gap-2">
+                    {problem.allowedLanguages
+                      .filter(
+                        (l) => !answersOnly || result.languages.some((r) => r.languageId === l.id),
+                      )
+                      .map((language) => {
+                        const measured = result.languages.find(
+                          (item) => item.languageId === language.id,
+                        );
+                        const readiness = appliesToCurrentData
+                          ? check?.languages?.find((item) => item.languageId === language.id)
+                          : undefined;
+                        const missing = readiness?.checks.filter((item) => !item.passed);
+                        return (
+                          <li key={language.id} className="grid gap-1">
+                            <Typography type="body-sm" className="min-w-0">
+                              {language.displayName} ·{' '}
+                              {answersOnly
+                                ? measured?.verdict === 'RAN'
+                                  ? '标程运行完成'
+                                  : '未完成生成'
+                                : measured?.status === 'PASSED'
+                                  ? '验题通过'
+                                  : measured?.status === 'FAILED'
+                                    ? '验题失败'
+                                    : '未验题'}
+                              {measured?.maxCpuNs !== undefined
+                                ? ` · ${(measured.maxCpuNs / 1_000_000).toFixed(2)} ms`
+                                : ''}
+                              {measured?.maxMemoryBytes !== undefined
+                                ? ` · ${formatBytes(measured.maxMemoryBytes)}`
+                                : ''}
+                            </Typography>
+                            {missing?.map((item) => (
+                              <Typography
+                                key={item.code}
+                                type="body-sm"
+                                color="muted"
+                                className="min-w-0"
+                              >
+                                {item.message}
+                              </Typography>
+                            ))}
+                          </li>
+                        );
+                      })}
+                  </ul>
+                </div>
+              ) : null}
+              {job.kind === 'BUILD' &&
+                job.status === 'SUCCEEDED' &&
+                !job.appliedAt &&
+                (compare.isError ? (
+                  <div role="alert">
+                    <Typography type="body-sm" className="min-w-0">
+                      {apiErrorMessage(compare.error, '无法比对测试数据。')}
+                    </Typography>
+                    <Button variant="outline" onPress={() => void compare.refetch()}>
+                      重新比对
+                    </Button>
+                  </div>
+                ) : verifiedComparison ? (
+                  <div className="grid min-w-0 gap-2">
+                    <Typography type="body-sm" className="min-w-0">
+                      {verifiedComparison.status === 'STALE'
+                        ? '当前数据或出题条件已变化。请重新生成后再比对。'
+                        : verifiedComparison.expectedDigest !== (problem.testData?.digest ?? null)
+                          ? '题目数据有更新，请刷新后重新核对。'
+                          : problem.testData
+                            ? `现有 ${existingCount} 组 · 候选 ${candidateCount} 组`
+                            : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可标定。`}
+                    </Typography>
+                    {appendBlock && (
+                      <p role="status" className="text-warning-soft-foreground text-sm">
+                        {appendBlock}
+                      </p>
+                    )}
+                    <ProblemBuildComparison value={verifiedComparison} />
+                  </div>
+                ) : (
+                  <Typography type="body-sm" className="min-w-0">
+                    正在核对测试数据…
+                  </Typography>
+                ))}
+              {proposal ? (
+                <div className="grid min-w-0 gap-3">
+                  <Typography type="body-sm" className="min-w-0">
+                    {proposal.title}
+                  </Typography>
+                  <SafeMarkdown value={proposal.statementMarkdown} />
+                  <SafeMarkdown value={proposal.inputDescriptionMarkdown} />
+                  <SafeMarkdown value={proposal.outputDescriptionMarkdown} />
+                  {proposal.constraintsMarkdown ? (
+                    <SafeMarkdown value={proposal.constraintsMarkdown} />
+                  ) : null}
+                  <details>
+                    <summary>查看提案样例和语言配置</summary>
+                    <TextEditor
+                      aria-label="提案样例和语言配置"
+                      value={JSON.stringify(
+                        { samples: proposal.samples, languages: proposal.languages },
+                        null,
+                        2,
+                      )}
+                      onChange={() => {}}
+                      readOnly
+                      size="compact"
+                    />
+                  </details>
+                  <CodeBlockEditor
+                    mode="code"
+                    caption="提案构建计划"
+                    aria-label="提案构建计划"
+                    value={JSON.stringify(proposal.input, null, 2)}
+                    onChange={() => {}}
+                    readOnly
+                    size="compact"
+                  />
+                  {expectedMode !== problem.codeMode ? (
+                    <Typography type="body-sm" color="muted" className="min-w-0">
+                      此提案的代码模式与当前题目不同。
+                    </Typography>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {detail.data?.reportAvailable ? (
+                  <a
+                    className="text-default-foreground hover:text-foreground text-sm underline"
+                    href={authoringReportPath(problem.id, job.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    查看报告
+                  </a>
+                ) : null}
+                {isActive(job.status) ? (
+                  <Button
+                    variant="outline"
+                    isPending={change.isPending}
+                    onPress={() => change.mutate({ id: job.id, action: 'cancel' })}
+                    size="lg"
+                  >
+                    {change.isPending && <Spinner size="sm" color="current" />}
+                    取消任务
+                  </Button>
+                ) : null}
+                {(job.status === 'FAILED' || job.status === 'CANCELLED') &&
+                job.attempt < 5 &&
+                !stale ? (
+                  <Button
+                    variant="outline"
+                    isDisabled={Boolean(disabledReason)}
+                    isPending={change.isPending}
+                    onPress={() => change.mutate({ id: job.id, action: 'retry' })}
+                    size="lg"
+                  >
+                    {change.isPending && <Spinner size="sm" color="current" />}
+                    重试
+                  </Button>
+                ) : null}
+                {result?.testDataDigest && job.status === 'SUCCEEDED' && !job.appliedAt ? (
+                  <>
+                    {existingCount > 0 && (
+                      <Button
+                        variant="outline"
+                        isDisabled={!canApply || apply.isPending}
+                        onPress={() => reviewApplication('REPLACE')}
+                        size="lg"
+                      >
+                        替换全部数据
+                      </Button>
+                    )}
+                    <Button
+                      isDisabled={!canApply || !!appendBlock || apply.isPending}
+                      onPress={() => reviewApplication(existingCount ? 'APPEND' : 'REPLACE')}
+                      size="lg"
+                    >
+                      {existingCount ? '追加测试点' : '应用到草稿'}
+                    </Button>
+                  </>
+                ) : null}
+                {appliesToCurrentData ? (
+                  <Button
+                    variant="outline"
+                    onPress={() =>
+                      onCalibrate(answersOnly ? result?.languages[0]?.languageId : undefined)
+                    }
+                    size="lg"
+                  >
+                    进入标定
+                  </Button>
+                ) : null}
+                {proposal ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      isDisabled={Boolean(disabledReason)}
+                      onPress={() => {
+                        setRevision({ id: job.id, instructions: '' });
+                        setView('proposal');
+                      }}
+                      size="lg"
+                    >
+                      修订提案
+                    </Button>
+                    <Button isDisabled={!canAdopt} onPress={() => setConfirmed('adopt')} size="lg">
+                      采用提案
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </Tabs.Panel>
+    </Tabs>
+  );
+
+  return (
+    <>
+      {inline ? (
+        open && (
+          <section
+            aria-label="标程生成答案"
+            className="studio-panel grid min-w-0 grid-cols-1 gap-3 pb-8"
+            onKeyDownCapture={handleSave}
+          >
+            <header className="flex min-w-0 flex-wrap items-center gap-2">
+              <Button variant="outline" onPress={() => changeOpen(false)}>
+                <ArrowLeft aria-hidden />
+                返回测试数据
+              </Button>
+              <span className="text-muted text-sm tabular-nums">现有 {existingCount} 组</span>
+            </header>
+            {tools}
+          </section>
+        )
+      ) : (
+        <Modal.Backdrop isOpen={open} onOpenChange={changeOpen}>
+          <Modal.Container size="lg">
+            <Modal.Dialog
+              className="flex h-[min(90dvh,58rem)] min-w-0 flex-col gap-3 overflow-hidden p-3 sm:max-w-[min(94vw,76rem)] sm:p-5"
+              render={(props) => <section {...props} onKeyDownCapture={handleSave} />}
+            >
+              <Modal.Header className="flex-row flex-wrap items-center gap-2 pr-0">
+                <Modal.Heading className="shrink-0">自动出题</Modal.Heading>
+                <span className="text-muted min-w-0 flex-1 truncate text-sm">{problem.title}</span>
+                <Button slot="close" variant="outline">
+                  {fromTestData ? '返回测试数据' : '返回题目'}
+                </Button>
+              </Modal.Header>
+              {tools}
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      )}
       <ConfirmationDialog
         open={open && confirmed !== undefined}
         onOpenChange={(next) => {
@@ -1075,6 +1147,6 @@ export function ProblemAuthoringDialog({
           }
         }}
       />
-    </Dialog>
+    </>
   );
 }

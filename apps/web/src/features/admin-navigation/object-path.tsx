@@ -9,7 +9,7 @@ export function ObjectPath({ name }: { name: string }) {
   const path = useLocation({ select: (location) => location.pathname });
   const problem = useMatch({ from: '/admin/problems/$problemId', shouldThrow: false });
   return (
-    <nav aria-label="面包屑" className="text-muted-foreground min-w-0 text-sm">
+    <nav aria-label="面包屑" className="text-muted min-w-0 text-sm">
       <ol className="flex min-w-0 items-center gap-1.5">
         <li className="hidden shrink-0 sm:block">
           <Link to="/admin">管理中心</Link>

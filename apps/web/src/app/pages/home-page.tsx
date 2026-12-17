@@ -1,3 +1,4 @@
+import { Button, buttonVariants, Typography } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRight, LayoutDashboard } from 'lucide-react';
@@ -5,7 +6,6 @@ import { ArrowRight, LayoutDashboard } from 'lucide-react';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { StatusAlert } from '@/components/status-alert';
-import { Button, buttonVariants } from '@/components/ui/button';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
 import { listProblems, problemKeys } from '@/features/problems/api/problems-api';
 import {
@@ -29,7 +29,10 @@ export function HomePage() {
       {user?.passwordChangeRequired ? (
         <div className="lg:col-span-2">
           <StatusAlert variant="warning" title="首次登录需要修改密码">
-            <Link to="/account/password" className="text-primary underline underline-offset-4">
+            <Link
+              to="/account/password"
+              className="text-accent-soft-foreground underline underline-offset-4"
+            >
               修改密码
             </Link>
           </StatusAlert>
@@ -38,15 +41,12 @@ export function HomePage() {
 
       <section aria-labelledby="home-title" className="min-w-0 lg:sticky lg:top-24 lg:pt-2">
         <div className="min-w-0">
-          <h1
-            id="home-title"
-            className="text-3xl font-semibold tracking-tight text-pretty sm:text-4xl"
-          >
+          <Typography type="h1" id="home-title" className="text-pretty max-sm:text-3xl">
             <span>算法练习</span>
-            <span className="text-muted-foreground mt-2 block text-sm font-normal tracking-normal">
+            <span className="text-muted mt-2 block text-sm font-normal tracking-normal">
               在线评测 · 选择一道题开始练习
             </span>
-          </h1>
+          </Typography>
           <form
             role="search"
             aria-label="搜索公开题目"
@@ -66,9 +66,9 @@ export function HomePage() {
               name="keyword"
               maxLength={100}
               placeholder="搜索题目标题或标识"
-              containerClassName="flex-1"
+              containerClassName="min-w-0 flex-1"
             />
-            <Button type="submit" variant="default" size="lg">
+            <Button type="submit" variant="primary">
               搜索
             </Button>
           </form>
@@ -78,7 +78,7 @@ export function HomePage() {
                 key={difficulty}
                 to="/problems"
                 search={{ ...defaultProblemCatalogSearch, difficulty }}
-                className={buttonVariants({ variant: 'outline', className: 'flex-1' })}
+                className={buttonVariants({ variant: 'outline', className: 'min-w-0 flex-1 px-2' })}
               >
                 <span aria-hidden="true">
                   <DifficultyIcon difficulty={difficulty} />
@@ -91,13 +91,13 @@ export function HomePage() {
             <Link
               to="/problems"
               search={defaultProblemCatalogSearch}
-              className={buttonVariants({ size: 'default', variant: 'ghost' })}
+              className={buttonVariants({ size: 'md', variant: 'ghost' })}
             >
               浏览题库
               <ArrowRight aria-hidden="true" />
             </Link>
             {isAdmin ? (
-              <Link to="/admin" className={buttonVariants({ variant: 'ghost', size: 'lg' })}>
+              <Link to="/admin" className={buttonVariants({ variant: 'ghost', size: 'md' })}>
                 <LayoutDashboard aria-hidden="true" />
                 管理中心
               </Link>
@@ -121,13 +121,17 @@ function RecentProblems() {
   return (
     <section aria-labelledby="home-recent" className="min-w-0">
       <div className="mb-2.5 flex min-w-0 items-center justify-between gap-2 sm:mb-3">
-        <h2 id="home-recent" className="text-lg font-semibold tracking-tight">
+        <Typography
+          type="h5"
+          id="home-recent"
+          render={({ children, ...props }) => <h2 {...props}>{children}</h2>}
+        >
           最近更新
-        </h2>
+        </Typography>
         <Link
           to="/problems"
           search={defaultProblemCatalogSearch}
-          className={buttonVariants({ variant: 'ghost', size: 'default', className: 'px-2' })}
+          className={buttonVariants({ variant: 'ghost', size: 'sm' })}
         >
           全部题目
           <ArrowRight aria-hidden="true" />
@@ -140,7 +144,7 @@ function RecentProblems() {
           title="暂时无法读取最近更新"
           className="flex-row items-center"
           action={
-            <Button variant="ghost" onClick={() => void recent.refetch()}>
+            <Button size="sm" variant="ghost" onPress={() => void recent.refetch()}>
               重试
             </Button>
           }
@@ -173,19 +177,19 @@ function RecentProblems() {
               <Link
                 to="/problems/$slug"
                 params={{ slug: problem.slug }}
-                className="group hover:bg-muted focus-visible:outline-ring flex min-h-18 items-center gap-3 px-2 py-3 text-left no-underline transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-1px] motion-reduce:transition-none sm:px-4"
+                className="group hover:bg-surface-secondary focus-visible:outline-focus flex min-h-18 items-center gap-3 px-2 py-3 text-left no-underline transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-1px] motion-reduce:transition-none sm:px-4"
               >
                 <span className="min-w-0 flex-1">
                   <span className="text-foreground block text-sm leading-snug font-semibold wrap-anywhere">
                     {problem.title}
                   </span>
-                  <span className="text-muted-foreground mt-1 block truncate text-xs">
+                  <span className="text-muted mt-1 block truncate text-xs">
                     {problem.tags.length ? problem.tags.join(' · ') : problem.slug}
                   </span>
                 </span>
                 <DifficultyBadge difficulty={problem.difficulty} className="shrink-0" />
                 <ArrowRight
-                  className="text-muted-foreground group-hover:text-foreground size-3.5 shrink-0"
+                  className="text-muted group-hover:text-foreground size-3.5 shrink-0"
                   aria-hidden="true"
                 />
               </Link>

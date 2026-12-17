@@ -1,5 +1,6 @@
+import { Input } from '@heroui/react';
+
 import { FormField } from '@/components/form-field';
-import { Input } from '@/components/ui/input';
 import type { AnswerPlan } from '@/generated/api';
 
 import { unitFields } from '../lib/build-plan';

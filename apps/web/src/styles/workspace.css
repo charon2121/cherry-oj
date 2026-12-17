@@ -5,7 +5,7 @@
     @apply bg-background text-foreground grid h-dvh min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)];
   }
   .console-header {
-    @apply flex min-h-12 min-w-0 items-center gap-1 border-b px-3;
+    @apply bg-background text-foreground border-separator flex min-h-12 min-w-0 items-center gap-1 border-b px-3;
   }
   .console-tools {
     @apply flex min-w-0 items-center gap-1;
@@ -14,7 +14,7 @@
     @apply text-foreground/70 px-3 pb-1 text-xs;
   }
   .console-link {
-    @apply text-secondary-foreground hover:bg-accent focus-visible:outline-ring aria-[current=page]:bg-accent aria-[current=page]:text-foreground flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold;
+    @apply text-foreground hover:bg-default/70 focus-visible:outline-focus aria-[current=page]:bg-default aria-[current=page]:text-default-foreground flex min-h-9 items-center gap-3 rounded-xl px-3 text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] aria-[current=page]:font-medium;
   }
   .console-quick {
     @apply ml-auto;
@@ -27,10 +27,10 @@
       @apply grid-cols-[12rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[14rem_minmax(0,1fr)];
     }
     .console-header {
-      @apply bg-muted/40 min-h-0 flex-col items-stretch gap-0 border-r border-b-0 px-0;
+      @apply min-h-0 flex-col items-stretch gap-0 border-r border-b-0 px-0;
     }
     .console-header .console-quick {
-      @apply bg-background border-border text-muted-foreground mx-3 min-h-8 justify-start border px-2.5;
+      @apply bg-surface text-muted hover:bg-default shadow-surface mx-3 mt-2 w-auto justify-start self-stretch;
     }
     .console-header .console-quick > span,
     .console-header .console-quick kbd {
@@ -40,13 +40,13 @@
       @apply ml-auto;
     }
     .console-navigation {
-      @apply mt-4 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overscroll-contain px-3 pb-4;
+      @apply mt-5 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain px-3 pb-4;
     }
     .console-navigation .console-label {
       @apply sr-only;
     }
-    .console-link {
-      @apply min-h-9;
+    .console-navigation > [role='group'] + [role='group'] {
+      @apply border-separator border-t pt-3;
     }
     .console-header .console-tools {
       @apply mx-3 justify-between border-t py-3;
@@ -56,10 +56,7 @@
     }
   }
   .overview {
-    @apply grid min-w-0 gap-8 lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-12;
-  }
-  .overview .service-line {
-    @apply w-full min-w-0 border-t pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8;
+    @apply grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] xl:gap-6;
   }
   .list-toolbar {
     @apply flex min-w-0 flex-wrap items-center justify-between gap-3 border-b pb-4;
@@ -67,7 +64,7 @@
   .list-toolbar h2 {
     @apply font-semibold;
   }
-  .list-toolbar > div:has(> input) {
+  .list-toolbar > [data-slot='input-group'] {
     @apply w-full sm:w-72;
   }
   .list-search {
@@ -77,58 +74,28 @@
     @apply flex-1;
   }
   .activity-list li {
-    @apply flex min-w-0 items-center justify-between gap-3 border-b py-4;
+    @apply border-separator flex min-w-0 items-center justify-between gap-3 border-b py-4 last:border-b-0;
   }
   .activity-item {
     @apply flex min-w-0 items-start gap-3 wrap-anywhere;
   }
   .activity-item > svg {
-    @apply text-muted-foreground mt-1 size-4 shrink-0;
+    @apply text-default-foreground bg-default size-8 shrink-0 rounded-lg p-2;
   }
   .activity-item strong {
     @apply text-sm font-semibold;
   }
   .activity-item small {
-    @apply text-muted-foreground mt-1 block text-xs;
+    @apply text-muted mt-1 block text-xs;
   }
   .activity-item time {
     @apply ml-2 whitespace-nowrap;
   }
   a.activity-item:hover strong {
-    @apply text-primary;
-  }
-  .node-summary {
-    @apply py-4 text-sm;
-  }
-  .node-summary ul {
-    @apply mt-3 flex flex-wrap gap-2;
-  }
-  .node-summary li {
-    @apply rounded-full border px-2 py-1 font-mono text-xs wrap-anywhere;
+    @apply text-accent-soft-foreground;
   }
   .language-list {
     @apply grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-4 pt-5;
-  }
-  .language-list a {
-    @apply text-muted-foreground hover:text-foreground/75 hover:bg-muted hover:border-border grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border p-5 text-xs;
-  }
-  .language-list a > svg {
-    @apply text-secondary-foreground size-5;
-  }
-  .language-list strong {
-    @apply text-foreground block text-base font-semibold wrap-anywhere;
-  }
-  .language-list code {
-    @apply block font-mono wrap-anywhere;
-  }
-  .language-list time {
-    @apply col-span-3 border-t pt-3;
-  }
-  .language-list a > span:last-child {
-    @apply text-foreground col-span-3 flex items-center gap-1;
-  }
-  .language-list a > span:last-child svg {
-    @apply size-3.5;
   }
   .language-settings {
     @apply grid grid-cols-[minmax(0,1fr)] gap-6;
@@ -137,13 +104,13 @@
     @apply flex gap-4 overflow-auto border-b;
   }
   .language-picker a {
-    @apply text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-2 border-b-2 border-transparent px-2 pb-3 text-sm focus-visible:outline-offset-[-2px];
+    @apply text-muted hover:text-foreground flex shrink-0 items-center gap-2 border-b-2 border-transparent px-2 pb-3 text-sm focus-visible:outline-offset-[-2px];
   }
   .language-picker a[aria-current] {
-    @apply border-foreground text-foreground font-semibold;
+    @apply border-accent text-foreground font-semibold;
   }
   .language-picker code {
-    @apply text-muted-foreground hidden font-mono text-xs sm:inline;
+    @apply text-muted hidden font-mono text-xs sm:inline;
   }
   .prefix-editor {
     @apply grid grid-cols-[minmax(0,1fr)] gap-4;

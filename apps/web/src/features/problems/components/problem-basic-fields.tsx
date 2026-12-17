@@ -1,0 +1,419 @@
+import {
+  Button,
+  Chip,
+  cn,
+  Dropdown,
+  Label,
+  TextArea,
+  Tooltip,
+  typographyVariants,
+} from '@heroui/react';
+import { ArrowDown, Check, ChevronDown, Plus, X } from 'lucide-react';
+import { memo, type ReactNode, useCallback, useState } from 'react';
+
+import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
+import type { AdminProblem, ProblemDifficulty } from '@/generated/api';
+
+import { codeModeLabels } from '../lib/code-mode';
+import { problemTitleLimit } from '../lib/problem-identity';
+import { sectionLabels, type StatementKey } from '../lib/statement-sections';
+import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
+import { type EditableProblemSample, ProblemSampleList } from './problem-sample-list';
+import { ProblemTagProperty } from './problem-tag-property';
+import { StatementPasteDialog } from './statement-paste-dialog';
+import type { useProblemWorkbenchSave } from './use-problem-workbench-save';
+
+const difficulties: ReadonlyArray<ProblemDifficulty> = ['UNRATED', 'EASY', 'MEDIUM', 'HARD'];
+
+type BasicProps = {
+  form: ReturnType<typeof useProblemWorkbenchSave>['form'];
+  ids: string;
+  editable: boolean;
+  onChange: () => void;
+  codeMode: AdminProblem['codeMode'];
+};
+
+export function ProblemBasicHeader({
+  onSamples,
+  incompleteSamples,
+  sampleCount,
+  ...props
+}: BasicProps & {
+  onSamples: () => void;
+  incompleteSamples: boolean;
+  sampleCount: number;
+}) {
+  const statusId = props.ids + '-samples-status';
+  return (
+    <>
+      <ProblemTitle {...props} />
+      <div
+        role="group"
+        aria-label="题目属性"
+        className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm"
+      >
+        <ProblemProperties {...props} />
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          aria-label="样例"
+          aria-describedby={statusId}
+          onPress={onSamples}
+        >
+          <span className="tabular-nums">{sampleCount} 组样例</span>
+          <ArrowDown aria-hidden className="text-muted size-3.5" />
+        </Button>
+        <span className="sr-only" id={statusId}>
+          {!sampleCount ? '未添加' : incompleteSamples ? '待填写' : sampleCount + ' 组'}
+        </span>
+      </div>
+    </>
+  );
+}
+
+const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange }: BasicProps) {
+  const titleId = ids + '-title';
+  return (
+    <form.Field name="title">
+      {(field) => {
+        const title = field.state.value;
+        const missing = editable && !title.trim();
+        return (
+          <div className="relative min-w-0">
+            <TextArea
+              maxLength={problemTitleLimit}
+              required={editable}
+              aria-invalid={missing}
+              aria-describedby={missing ? titleId + '-error' : undefined}
+              id={titleId}
+              aria-label="题目标题"
+              rows={1}
+              value={title}
+              readOnly={!editable}
+              placeholder="题目标题"
+              onChange={(event) => {
+                // 标题是一行，粘贴时保留换行两侧的词界。
+                field.handleChange(event.target.value.replace(/\s*\n\s*/g, ' '));
+                onChange();
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== 'Enter' ||
+                  event.nativeEvent.isComposing ||
+                  event.nativeEvent.keyCode === 229
+                )
+                  return;
+                event.preventDefault();
+                if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+                document.getElementById(ids + '-statement')?.focus();
+              }}
+              className="hover:not-focus-visible:read-write:border-foreground/30 focus-visible:border-focus @sm:aria-invalid:placeholder:text-muted field-sizing-content resize-none rounded-none border-0 border-b border-transparent bg-transparent py-1 pr-18 pl-0 text-xl leading-tight font-semibold tracking-tight shadow-none focus-visible:ring-0 aria-invalid:ring-0 aria-invalid:placeholder:text-transparent sm:text-xl md:text-2xl dark:bg-transparent"
+            />
+            {missing ? (
+              <p
+                id={titleId + '-error'}
+                role="alert"
+                className="text-danger-soft-foreground pointer-events-none absolute inset-y-0 right-0 flex items-center text-sm"
+              >
+                标题不能为空，填写之前修改不会保存。
+              </p>
+            ) : editable && title.length >= problemTitleLimit - 50 ? (
+              <span className="text-muted pointer-events-none absolute right-0 bottom-2 text-xs tabular-nums">
+                {title.length} / {problemTitleLimit}
+              </span>
+            ) : null}
+          </div>
+        );
+      }}
+    </form.Field>
+  );
+});
+
+const ProblemProperties = memo(function ProblemProperties({
+  form,
+  editable,
+  onChange,
+  codeMode,
+}: BasicProps) {
+  return (
+    <>
+      <Chip size="lg">
+        <Chip.Label>
+          <span className="sr-only">代码模式</span>
+          {codeModeLabels[codeMode]}
+        </Chip.Label>
+      </Chip>
+      <form.Field name="difficulty">
+        {(field) =>
+          editable ? (
+            <Dropdown>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-w-0 justify-start"
+                aria-label={`难度：${difficultyLabel(field.state.value)}`}
+              >
+                <DifficultyIcon difficulty={field.state.value} />
+                {difficultyLabel(field.state.value)}
+                <ChevronDown className="text-muted" aria-hidden="true" />
+              </Button>
+              <Dropdown.Popover placement="bottom start" className="min-w-48">
+                <Dropdown.Menu>
+                  {difficulties.map((value) => (
+                    <Dropdown.Item
+                      id={value}
+                      textValue={difficultyLabel(value)}
+                      key={value}
+                      onAction={() => {
+                        field.handleChange(value);
+                        onChange();
+                      }}
+                    >
+                      <DifficultyIcon difficulty={value} />
+                      <Label>{difficultyLabel(value)}</Label>
+                      {value === field.state.value ? (
+                        <Check className="text-default-foreground" aria-hidden="true" />
+                      ) : null}
+                    </Dropdown.Item>
+                  ))}
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+          ) : (
+            difficultyLabel(field.state.value)
+          )
+        }
+      </form.Field>
+      <form.Field name="tags">
+        {(field) => (
+          <div className="order-last w-full min-w-0 @md:order-none @md:w-auto @md:flex-1">
+            <ProblemTagProperty
+              value={field.state.value}
+              disabled={!editable}
+              onChange={(value) => {
+                field.handleChange(value);
+                onChange();
+              }}
+            />
+          </div>
+        )}
+      </form.Field>
+    </>
+  );
+});
+
+// 题面、样例和工具栏独立订阅所需数据，避免每次输入都重绘所有编辑器。
+export const ProblemBasicFields = memo(function ProblemBasicFields({
+  form,
+  ids,
+  editable,
+  onChange,
+  autosave,
+  focusEmptyStatement,
+  allocateSampleEditorId,
+  sampleBlockReason,
+}: BasicProps & {
+  autosave: boolean;
+  focusEmptyStatement: boolean;
+  allocateSampleEditorId: () => number;
+  sampleBlockReason: string | undefined;
+}) {
+  const statementId = ids + '-statement';
+  const samplesId = ids + '-samples';
+  const [expanded, setExpanded] = useState<Partial<Record<StatementKey, boolean>>>({});
+
+  const changeSamples = useCallback(
+    (update: (samples: EditableProblemSample[]) => EditableProblemSample[]) => {
+      form.setFieldValue('samples', update);
+      onChange();
+    },
+    [form, onChange],
+  );
+
+  const markdownField = (name: StatementKey) => {
+    const primary = name === 'statementMarkdown';
+    const required = name !== 'constraintsMarkdown' && name !== 'hintMarkdown';
+    const label = sectionLabels[name];
+    const id = primary ? statementId : ids + '-' + name;
+    function heading(value: string) {
+      return (
+        <h3 className={typographyVariants({ type: 'body-sm', weight: 'medium' }).base()}>
+          {label}
+          {editable && required && (
+            <span
+              aria-hidden
+              className={cn('text-accent-soft-foreground ml-1', value.trim() && 'invisible')}
+            >
+              *
+            </span>
+          )}
+        </h3>
+      );
+    }
+    function renderToolbar(controls: ReactNode, value: string) {
+      return (
+        <div className="bg-surface-secondary/60 flex min-h-11 flex-wrap items-center gap-x-1 rounded-t-[inherit] border-b py-1 pr-1 pl-3 @md:gap-x-3 @md:pr-2 @md:pl-4">
+          <div className={controls ? 'basis-full @sm:basis-auto' : undefined}>{heading(value)}</div>
+          {controls && <span aria-hidden className="bg-border hidden h-4 w-px @sm:block" />}
+          {controls}
+          {editable && (
+            <div className="ml-auto">
+              <StatementPasteDialog
+                getValues={() => form.state.values}
+                autosave={autosave}
+                onApply={(parts, samples) => {
+                  for (const part of parts) form.setFieldValue(part.field, part.text);
+                  if (samples.length) {
+                    const added = samples.map((sample) => ({
+                      ...sample,
+                      editorId: allocateSampleEditorId(),
+                    }));
+                    form.setFieldValue('samples', (current) => [...current, ...added]);
+                  }
+                  onChange();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <form.Field name={name}>
+        {(field) => {
+          const emptyOptional = !required && !field.state.value && !field.state.meta.errors.length;
+          if (emptyOptional && !expanded[name]) {
+            return editable ? (
+              <Button
+                id={id + '-add'}
+                size="sm"
+                variant="ghost"
+                className="text-default-foreground"
+                onPress={() => setExpanded((open) => ({ ...open, [name]: true }))}
+              >
+                <Plus aria-hidden />
+                添加{label}
+              </Button>
+            ) : null;
+          }
+          return (
+            <div
+              className={cn(
+                'min-w-0',
+                !primary && 'grid grid-rows-[auto_1fr] gap-2',
+                !required && 'grow basis-full @md:basis-[45%]',
+              )}
+            >
+              {!primary && (
+                <div
+                  className={cn('flex items-center justify-between gap-2', !required && 'min-h-8')}
+                >
+                  {heading(field.state.value)}
+                  {editable && emptyOptional && (
+                    <Tooltip delay={350}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        isIconOnly
+                        aria-label={'收起' + label}
+                        onPress={() => {
+                          setExpanded((open) => ({ ...open, [name]: false }));
+                          requestAnimationFrame(() =>
+                            document.getElementById(id + '-add')?.focus(),
+                          );
+                        }}
+                      >
+                        <X aria-hidden />
+                      </Button>
+                      <Tooltip.Content>收起{label}</Tooltip.Content>
+                    </Tooltip>
+                  )}
+                </div>
+              )}
+              <RichMarkdownEditor
+                id={id}
+                aria-label={label}
+                required={required}
+                {...(primary
+                  ? {
+                      renderToolbar: (controls: ReactNode) =>
+                        renderToolbar(controls, field.state.value),
+                    }
+                  : {})}
+                initialFocus={primary ? focusEmptyStatement : !!expanded[name]}
+                className={cn(
+                  'bg-surface dark:bg-surface text-surface-foreground hover:not-focus-within:border-foreground/25 focus-within:border-focus transition-colors duration-[120ms] focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:px-3.5 [&_.tiptap]:py-3',
+                  primary
+                    ? '[&_.tiptap]:min-h-36 [&_.tiptap]:px-4 [&_.tiptap]:py-3'
+                    : '[&_.tiptap]:h-full [&_.tiptap]:min-h-16 [&>div]:h-full',
+                )}
+                value={field.state.value}
+                disabled={!editable}
+                onChange={(value) => {
+                  // 删除最后一个字符时保留编辑器和撤销历史，只有主动收起才移除它。
+                  if (!required && !value) setExpanded((open) => ({ ...open, [name]: true }));
+                  field.handleChange(value);
+                  onChange();
+                }}
+              />
+            </div>
+          );
+        }}
+      </form.Field>
+    );
+  };
+
+  return (
+    <>
+      <section aria-label="题面" className="mt-5 grid min-w-0 gap-4">
+        <h2 className="sr-only">题面</h2>
+        {markdownField('statementMarkdown')}
+        <div className="grid min-w-0 gap-4 @md:grid-cols-2">
+          {markdownField('inputDescriptionMarkdown')}
+          {markdownField('outputDescriptionMarkdown')}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-stretch gap-3 empty:hidden @md:gap-x-4">
+          {markdownField('constraintsMarkdown')}
+          {markdownField('hintMarkdown')}
+        </div>
+      </section>
+
+      <section
+        id={samplesId}
+        aria-label="样例"
+        tabIndex={-1}
+        className="mt-5 grid min-w-0 gap-3 border-t pt-4 outline-none"
+      >
+        <form.Subscribe selector={(state) => state.values.samples}>
+          {(samples) => (
+            <>
+              <h2
+                className={typographyVariants({ type: 'h6' }).base({
+                  class: editable || samples.length ? 'sr-only' : undefined,
+                })}
+              >
+                样例
+              </h2>
+              {sampleBlockReason && !samples.length && (
+                <p role="alert" className="text-warning-soft-foreground text-sm">
+                  {sampleBlockReason}
+                </p>
+              )}
+              <ProblemSampleList
+                key={form.options.defaultValues?.samples[0]?.editorId ?? 0}
+                value={samples}
+                allocateEditorId={allocateSampleEditorId}
+                idPrefix={samplesId}
+                disabled={!editable}
+                blocked={!!sampleBlockReason}
+                onChange={changeSamples}
+              />
+            </>
+          )}
+        </form.Subscribe>
+      </section>
+    </>
+  );
+});

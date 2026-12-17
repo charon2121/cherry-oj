@@ -1,4 +1,4 @@
-import { Toolbar } from '@base-ui/react/toolbar';
+import { Button, cn, Kbd, Toolbar, Tooltip } from '@heroui/react';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
@@ -12,11 +12,10 @@ import {
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Code, List, ListOrdered, SquareCode } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { markdownProseClasses } from '@/components/editors/markdown-prose';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { markdownEditorClasses } from '@/components/editors/markdown-prose';
+import { modKey } from '@/lib/use-mod-enter';
 
 // 长文本所见即所得 Markdown 编辑器：无需模式切换，输入 ## 即成标题、**…** 即粗体、``` 即代码块、- 即列表。
 // 底层持久化保持 GFM Markdown，与用户端 SafeMarkdown 共用 markdownProseClasses，保证编辑态与阅读态一致。
@@ -76,17 +75,16 @@ function RichMarkdownEditor({
     content: value,
     contentType: 'markdown',
     editable: !disabled,
-    autofocus: initialFocus && !disabled,
     immediatelyRender: false,
     editorProps: {
       attributes: {
         role: 'textbox',
         'aria-multiline': 'true',
         class: cn(
-          markdownProseClasses,
+          markdownEditorClasses,
           'min-h-10 px-3 py-2 outline-none',
           // 占位文字：只在空文档的第一段显示。
-          '[&_p.is-editor-empty:first-child]:before:text-muted-foreground [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
+          '[&_p.is-editor-empty:first-child]:before:text-muted [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
         ),
       },
     },
@@ -101,6 +99,15 @@ function RichMarkdownEditor({
     },
   }));
   const editor = useEditor(options);
+  // Tiptap 的 autofocus 延后执行，可能把刚移到「收起」或其他输入框的焦点抢回来。
+  // 编辑区挂载后只接手一次空闲焦点，后续选择始终由用户决定。
+  const pendingFocus = useRef(initialFocus && !disabled);
+  useLayoutEffect(() => {
+    if (!pendingFocus.current || !editor) return;
+    pendingFocus.current = false;
+    if (disabled || editor.isDestroyed || document.activeElement !== document.body) return;
+    editor.view.dom.focus();
+  }, [disabled, editor]);
 
   useEffect(() => {
     const dom = editor?.view.dom;
@@ -129,10 +136,10 @@ function RichMarkdownEditor({
       data-slot="rich-markdown-editor"
       data-disabled={disabled ? '' : undefined}
       className={cn(
-        'min-w-0 rounded-lg border',
+        'rounded-field border-border min-w-0 border',
         disabled
-          ? 'bg-muted border-border'
-          : 'border-input dark:bg-input/30 focus-within:border-ring focus-within:ring-ring/50 bg-transparent focus-within:ring-3',
+          ? 'bg-surface-secondary'
+          : 'dark:bg-field/30 focus-within:border-focus focus-within:ring-focus/50 bg-transparent focus-within:ring-3',
         className,
       )}
     >
@@ -147,30 +154,35 @@ function RichMarkdownEditor({
 const formats = [
   {
     name: 'bold',
+    shortcut: 'B',
     label: '加粗',
     icon: Bold,
     run: (editor: Editor) => editor.chain().focus().toggleBold().run(),
   },
   {
     name: 'code',
+    shortcut: 'E',
     label: '行内代码',
     icon: Code,
     run: (editor: Editor) => editor.chain().focus().toggleCode().run(),
   },
   {
     name: 'codeBlock',
+    shortcut: 'Alt+C',
     label: '代码块',
     icon: SquareCode,
     run: (editor: Editor) => editor.chain().focus().toggleCodeBlock().run(),
   },
   {
     name: 'bulletList',
+    shortcut: 'Shift+8',
     label: '无序列表',
     icon: List,
     run: (editor: Editor) => editor.chain().focus().toggleBulletList().run(),
   },
   {
     name: 'orderedList',
+    shortcut: 'Shift+7',
     label: '有序列表',
     icon: ListOrdered,
     run: (editor: Editor) => editor.chain().focus().toggleOrderedList().run(),
@@ -183,30 +195,33 @@ function FormatBar({ editor, label }: { editor: Editor; label: string }) {
     selector: ({ editor: current }) => formats.map(({ name }) => current.isActive(name)),
   });
   return (
-    <Toolbar.Root
-      aria-label={label + '格式'}
-      className="text-muted-foreground flex min-w-0 items-center gap-0.5"
-    >
-      {formats.map(({ name, label: action, icon: Icon, run }, index) => (
-        <Toolbar.Button
-          key={name}
-          render={
-            <Button
-              aria-label={action}
-              title={action}
-              aria-pressed={active[index] ?? false}
-              variant="ghost"
-              size="icon-sm"
-              className="hover:bg-foreground/5 aria-pressed:bg-foreground/10 aria-pressed:text-foreground @md:size-8"
-            >
-              <Icon aria-hidden />
-            </Button>
-          }
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={() => run(editor)}
-        />
+    <Toolbar aria-label={label + '格式'} className="text-muted flex min-w-0 items-center gap-0.5">
+      {formats.map(({ name, label: action, icon: Icon, run, shortcut }, index) => (
+        <Tooltip key={name} delay={350}>
+          <Button
+            aria-label={action}
+            aria-keyshortcuts={`${modKey === '⌘' ? 'Meta' : 'Control'}+${shortcut}`}
+            aria-pressed={active[index] ?? false}
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            className="aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground"
+            preventFocusOnPress
+            onPress={() => run(editor)}
+          >
+            <Icon aria-hidden />
+          </Button>
+          <Tooltip.Content className="flex items-center gap-2">
+            {action}
+            <Kbd>
+              <Kbd.Content>
+                {modKey}+{shortcut}
+              </Kbd.Content>
+            </Kbd>
+          </Tooltip.Content>
+        </Tooltip>
       ))}
-    </Toolbar.Root>
+    </Toolbar>
   );
 }
 

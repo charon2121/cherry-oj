@@ -1,17 +1,18 @@
 import { useForm, useStore } from '@tanstack/react-form';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AdminProblem, AdminProblemSample, ProblemDifficulty } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
-import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
+import { problemKeys, updateProblem } from '../api/problems-api';
 import { getDraftPublishIssues, getSampleIssueMessage } from '../lib/publish-check-status';
+import { mergeStatement, type StatementField } from '../lib/statement-merge';
 import type { ProblemLanguagesHandle } from './problem-languages-editor';
 import type { EditableProblemSample } from './problem-sample-list';
 
-type WorkbenchValues = {
+export type WorkbenchValues = {
   title: string;
   statementMarkdown: string;
   inputDescriptionMarkdown: string;
@@ -28,6 +29,7 @@ type WorkbenchValues = {
 
 type SaveSubmission = {
   values: WorkbenchValues;
+  base: AdminProblem;
 };
 
 type LanguageSaveFailure = {
@@ -36,9 +38,9 @@ type LanguageSaveFailure = {
 };
 
 // 停止输入后的防抖自动保存延迟，避免每次击键都触发保存请求。
-const AUTOSAVE_DELAY_MS = 800;
+export const AUTOSAVE_DELAY_MS = 800;
 
-function toFormValues(
+export function toFormValues(
   problem: AdminProblem,
   sampleEditorId: (index: number) => number = (index) => index + 1,
 ): WorkbenchValues {
@@ -88,7 +90,27 @@ function statementFields(value: WorkbenchValues) {
 }
 
 function sameWorkbenchValues(left: WorkbenchValues, right: WorkbenchValues): boolean {
-  return JSON.stringify(workbenchContent(left)) === JSON.stringify(workbenchContent(right));
+  return (
+    left.title === right.title &&
+    left.statementMarkdown === right.statementMarkdown &&
+    left.inputDescriptionMarkdown === right.inputDescriptionMarkdown &&
+    left.outputDescriptionMarkdown === right.outputDescriptionMarkdown &&
+    left.constraintsMarkdown === right.constraintsMarkdown &&
+    left.hintMarkdown === right.hintMarkdown &&
+    left.difficulty === right.difficulty &&
+    left.tags.length === right.tags.length &&
+    left.tags.every((tag, i) => tag === right.tags[i]) &&
+    left.samples.length === right.samples.length &&
+    left.samples.every((sample, i) => {
+      const other = right.samples[i];
+      return (
+        sample === other ||
+        (sample.input === other?.input &&
+          sample.output === other.output &&
+          sample.explanationMarkdown === other.explanationMarkdown)
+      );
+    })
+  );
 }
 
 function workbenchContent(value: WorkbenchValues) {
@@ -126,22 +148,17 @@ export function useProblemWorkbenchSave(
   const queryClient = useQueryClient();
   const [composing, setComposing] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
+  const [saveError, setSaveError] = useState<unknown>(null);
   const [languagesDirty, setLanguageDraftDirty] = useState(false);
-  const [languageSaving, setLanguageSaving] = useState(false);
   const [languageSaveFailure, setLanguageSaveFailure] = useState<LanguageSaveFailure | null>(null);
-  const onLanguageSaveSettled = useCallback((error: Error | null) => {
-    // 语言也会独立自动保存，即使已经切回基础信息也要呈现结果。
-    if (!error) setLastSavedAt(new Date());
-    setLanguageSaveFailure((previous) =>
-      error ? { error, statementSaved: previous?.statementSaved ?? false } : null,
-    );
-  }, []);
   const setLanguagesDirty = useCallback((dirty: boolean) => {
     setLanguageDraftDirty(dirty);
-    if (!dirty) setLanguageSaveFailure(null);
+    setLanguageSaveFailure(null);
   }, []);
+  // Query 通知组件重渲染之前，连续保存也必须沿用本次写入返回的行版本。
+  const lastWrite = useRef(problem);
   const languageEditor = useRef<ProblemLanguagesHandle>(null);
-  // 题目没有草稿：除归档外都可直接编辑，公开题目的修改立即对学生生效。
+  // 题目没有草稿：除归档外都可直接编辑，公开题目的修改保存后立即生效。
   const editable = problem.status === 'ACTIVE';
   const isPublic = problem.visibility === 'PUBLIC';
   const autosave = editable && !isPublic;
@@ -150,30 +167,40 @@ export function useProblemWorkbenchSave(
   const [defaultValues, setDefaultValues] = useState(() => toFormValues(problem));
   // 一个样例的输入历史跟着它移动。重新从服务端导入时，每个样例获得新的编辑身份。
   const nextSampleEditorId = useRef(defaultValues.samples.length + 1);
-  const allocateSampleEditorId = () => nextSampleEditorId.current++;
+  const allocateSampleEditorId = useCallback(() => nextSampleEditorId.current++, []);
   // 最近一次成功保存的内容；"有没有未保存修改"就是当前内容是否与它不同。
   const [savedValues, setSavedValues] = useState(defaultValues);
   const form = useForm({
     defaultValues,
     onSubmit: async ({ value }) => {
       // 标题为空时不保存；提示就在标题下方，不打断输入。
-      if (composing || !value.title.trim() || languageSaving) return;
+      if (!editable || composing || !value.title.trim() || isSaveConflict(saveError)) return;
       if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
-      let rowVersion = problem.rowVersion;
+      const base = lastWrite.current.rowVersion > problem.rowVersion ? lastWrite.current : problem;
+      // 合并时最新版本可能已公开。先等工作台切换到新的保存方式，避免沿用旧的自动保存。
+      if (base.status !== 'ACTIVE' || base.visibility !== problem.visibility) return;
+      let rowVersion = base.rowVersion;
+      // 只提交本次点击时的快照。等待题面写入期间新输入的代码仍是草稿。
+      const languageSave = languagesDirty ? languageEditor.current?.save : undefined;
       let statementSaved = languageSaveFailure?.statementSaved ?? false;
       if (isDirty) {
         try {
-          const saved = await save.mutateAsync({ values: cloneWorkbenchValues(value) });
+          setSaveError(null);
+          const saved = await save.mutateAsync({ values: cloneWorkbenchValues(value), base });
           rowVersion = saved.rowVersion;
           statementSaved = true;
-        } catch {
-          // 工作台通过 save.error 呈现冲突和重试，题面失败时停止后续写入。
+        } catch (error) {
+          // 在提交结束前记录失败，避免离开保护在 Mutation 通知到达前再次提交。
+          setSaveError(error);
           return;
         }
       }
-      if (languagesDirty && languageEditor.current) {
+      if (languageSave) {
         try {
-          await languageEditor.current.save(rowVersion);
+          const saved = await languageSave(rowVersion);
+          lastWrite.current = saved;
+          setLastSavedAt(new Date());
+          setLanguageSaveFailure(null);
         } catch (error) {
           setLanguageSaveFailure({ error, statementSaved });
         }
@@ -182,24 +209,32 @@ export function useProblemWorkbenchSave(
   });
 
   const save = useMutation({
-    mutationFn: ({ values: value }: SaveSubmission) =>
+    gcTime: 0,
+    // 断网时也让本次请求及时失败，保留草稿与重试入口，避免离开操作无限挂起。
+    networkMode: 'always',
+    mutationFn: ({ values: value, base }: SaveSubmission) =>
       updateProblem(problem.id, {
-        slug: problem.slug,
+        slug: base.slug,
         ...statementFields(value),
-        starterCode: problem.allowedLanguages[0]?.starterCode ?? '',
+        starterCode: base.allowedLanguages[0]?.starterCode ?? '',
         // 驱动代码省略表示不改；ACM 题目不能带它。
-
-        rowVersion: problem.rowVersion,
+        rowVersion: base.rowVersion,
       }),
     onSuccess: async (saved, submitted) => {
-      queryClient.setQueryData(problemKeys.adminProblem(problem.id), saved);
+      const queryKey = problemKeys.adminProblem(problem.id);
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      lastWrite.current = saved;
+      queryClient.setQueryData(queryKey, saved);
       // 记下发出去的内容，不改编辑区；保存期间又改过的部分自然仍算未保存，会接着保存。
       setSavedValues(submitted.values);
       setLastSavedAt(new Date());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: problemKeys.admin }),
-        queryClient.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) }),
-      ]);
+      // PATCH 已返回完整题目。列表和公开检查在后台更新，不重复下载题目或测试文件。
+      void queryClient.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
+      void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
+      if (isPublic) {
+        void queryClient.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) });
+        void queryClient.invalidateQueries({ queryKey: [...problemKeys.all, 'public-list'] });
+      }
     },
   });
 
@@ -210,44 +245,42 @@ export function useProblemWorkbenchSave(
   const draftIssues = getDraftPublishIssues(formValues);
   const sampleBlockReason = isPublic && isDirty ? getSampleIssueMessage(draftIssues) : undefined;
 
-  const markChanged = () => {
-    if (!save.isPending) save.reset();
-  };
-
-  // 自动保存：停止修改一会儿后提交；保存进行中再改，等这次完成后接着存最新内容。
-  // 保存失败时停下，等管理员处理（再次修改会清掉错误并恢复自动保存）。
-  useEffect(() => {
-    if (
-      composing ||
-      !autosave ||
-      !isDirty ||
-      titleMissing ||
-      isSubmitting ||
-      save.isError ||
-      languageSaving
-    )
-      return undefined;
-    const timer = window.setTimeout(() => void form.handleSubmit(), AUTOSAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [
-    autosave,
-    composing,
-    form,
-    formValues,
-    isDirty,
-    isSubmitting,
-    save.isError,
-    titleMissing,
-    languageSaving,
-  ]);
+  const markChanged = useCallback(() => {
+    setSaveError((previous: unknown) => (isSaveConflict(previous) ? previous : null));
+  }, []);
+  const requestSave = useCallback(() => {
+    if (!form.state.isSubmitting && !isSaveConflict(saveError)) void form.handleSubmit();
+  }, [form, saveError]);
 
   const hasUnsavedEdits = isDirty || languagesDirty;
-  const hasUnsavedContent = hasUnsavedEdits || hasReferenceSource || hasToolDraft;
+  const otherDraft = hasReferenceSource || hasToolDraft;
+  const hasUnsavedContent = hasUnsavedEdits || isSubmitting || otherDraft;
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && hasUnsavedContent,
     enableBeforeUnload: hasUnsavedContent,
     withResolver: true,
   });
+
+  // 路由器保留原目的地（含浏览器后退）。保存过程中继续输入时，再提交最新快照。
+  // 只自动处理可安全落库的私有草稿，其他未提交内容仍由用户决定。
+  const leaving = blocker.status === 'blocked';
+  const canAutosave = autosave && !composing && !titleMissing && !saveError && !languageSaveFailure;
+  const flushOnLeave = leaving && !otherDraft && canAutosave;
+  const confirmLeave =
+    leaving && hasUnsavedContent && !flushOnLeave && (!isSubmitting || otherDraft);
+  useEffect(() => {
+    if (!leaving || isSubmitting) return;
+    if (!hasUnsavedContent) blocker.proceed?.();
+    else if (flushOnLeave) requestSave();
+  }, [blocker, leaving, isSubmitting, hasUnsavedContent, flushOnLeave, requestSave]);
+
+  // 输入中防抖，切去数据等后续阶段时立即写入。语言单独输入由语言编辑器防抖，
+  // 所有入口共享同一次表单提交，避免两个请求抢占同一行版本。
+  useEffect(() => {
+    if (!canAutosave || !isDirty || isSubmitting || leaving) return;
+    const timer = window.setTimeout(requestSave, editingProblem ? AUTOSAVE_DELAY_MS : 0);
+    return () => window.clearTimeout(timer);
+  }, [canAutosave, editingProblem, formValues, isDirty, isSubmitting, leaving, requestSave]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -271,53 +304,64 @@ export function useProblemWorkbenchSave(
         ) ||
         (event.target instanceof Element &&
           event.target.closest(
-            '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+            ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([data-closed])',
           ))
       )
         return;
-      if (!composing && editable && hasUnsavedEdits && !isSubmitting && !languageSaving) {
-        void form.handleSubmit();
+      if (!composing && editable && hasUnsavedEdits && !isSubmitting) {
+        requestSave();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composing, editable, editingProblem, form, hasUnsavedEdits, isSubmitting, languageSaving]);
+  }, [composing, editable, editingProblem, hasUnsavedEdits, isSubmitting, requestSave]);
 
   // 测试数据、标定和公开都以服务端已保存的内容为准，本地还有没存的修改时先等它存好。
   let unsavedReason: string | undefined;
   if (!editable) unsavedReason = '题目已归档，不能再修改。';
-  else if (hasUnsavedEdits) {
+  else if (hasUnsavedEdits || isSubmitting) {
     if (titleMissing) unsavedReason = '填写标题后才能保存题目修改。';
     else if (sampleBlockReason) unsavedReason = sampleBlockReason;
-    else if (save.isError || languageSaveFailure) unsavedReason = '保存失败，请先处理保存错误。';
-    else unsavedReason = autosave ? '正在保存修改，完成后即可继续。' : '先保存题目修改。';
+    else if (saveError || languageSaveFailure) unsavedReason = '保存失败，请先处理保存错误。';
+    else if (isSubmitting) unsavedReason = '正在保存题目修改…';
+    else unsavedReason = autosave ? '等待自动保存' : '先保存题目修改。';
   }
 
-  const reloadLatest = async () => {
-    const latest = await getAdminProblem(problem.id);
-    queryClient.setQueryData(problemKeys.adminProblem(problem.id), latest);
+  const applyComparison = (latest: AdminProblem, keepLocal: ReadonlySet<StatementField>) => {
     const latestValues = toFormValues(latest, allocateSampleEditorId);
-    // reset 也会清除 touched，后续渲染必须提供相同的新初值。
-    setDefaultValues(latestValues);
-    form.reset(latestValues);
+    const merged = mergeStatement(form.state.values, latestValues, keepLocal);
+    // 只在明确选定内容后才推进版本。取消比较时，打开工作台的行版本和表单均不动。
+    lastWrite.current = latest;
+    queryClient.setQueryData(problemKeys.adminProblem(problem.id), latest);
+    setDefaultValues(merged);
+    form.reset(merged);
+    // 只把服务端已有的内容标为已保存。保留的本地修改仍需按题目当前可见性保存。
     setSavedValues(latestValues);
-    save.reset();
+    setLastSavedAt(undefined);
+    setSaveError(null);
+    void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
+    void queryClient.invalidateQueries({ queryKey: problemKeys.limits(problem.id) });
+    void queryClient.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
   };
 
-  const copyLocalDraft = async () => {
-    await navigator.clipboard.writeText(JSON.stringify(workbenchContent(formValues), null, 2));
-  };
+  const previewDraft = useMemo(
+    () =>
+      isDirty
+        ? {
+            ...statementFields(formValues),
+            codeMode: problem.codeMode,
+            title: formValues.title.trim() || '（未填写标题）',
+          }
+        : undefined,
+    [isDirty, formValues, problem.codeMode],
+  );
 
   return {
     form,
     formValues,
-    previewDraft: isDirty
-      ? {
-          ...statementFields(formValues),
-          codeMode: problem.codeMode,
-          title: formValues.title.trim() || '（未填写标题）',
-        }
-      : undefined,
+    previewDraft,
+    requestSave,
+    confirmLeave,
     saveLabel:
       isDirty && languagesDirty
         ? '保存题面和语言并生效'
@@ -336,26 +380,30 @@ export function useProblemWorkbenchSave(
     hasUnsavedEdits,
     hasUnsavedContent,
     unsavedReason,
-    isSaving: isSubmitting || languageSaving,
-    saveError: save.error,
-    conflict: isSaveConflict(save.error),
+    isSaving: isSubmitting,
+    saveError,
+    conflict: isSaveConflict(saveError),
     languageSaveFailure: languageSaveFailure && {
       error: languageSaveFailure.error,
       statementSaved: languageSaveFailure.statementSaved,
       conflict: isSaveConflict(languageSaveFailure.error),
     },
-    onLanguageSaveSettled,
     lastSavedAt,
     languageEditor,
     setComposing,
     composing,
-    blockLanguageSave: isDirty || save.isPending,
+    blockLanguageSave: isDirty || isSubmitting || leaving || !!saveError,
     setLanguagesDirty,
-    setLanguageSaving,
     blocker,
     allocateSampleEditorId,
     markChanged,
-    reloadLatest,
-    copyLocalDraft,
+    comparison: {
+      base: savedValues,
+      local: formValues,
+      languagesDirty,
+      problem,
+      onApply: applyComparison,
+    },
+    localDraft: saveError ? JSON.stringify(workbenchContent(formValues), null, 2) : '',
   };
 }

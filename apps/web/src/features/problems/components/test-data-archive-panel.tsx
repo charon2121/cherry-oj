@@ -1,11 +1,8 @@
+import { Button, cn, Input, Modal, Typography } from '@heroui/react';
 import { FileArchive } from 'lucide-react';
 import { type DragEvent, type Ref, useRef, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
-import { DialogFooter } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import type { AdminProblem } from '@/generated/api';
-import { cn } from '@/lib/utils';
 
 import { formatBytes } from './problem-workbench-dialogs';
 
@@ -47,8 +44,8 @@ export function TestDataArchivePanel({
     <section
       aria-label="ZIP 拖放区"
       className={cn(
-        'border-border bg-muted flex min-w-0 flex-col items-center gap-3 rounded-md border border-dashed p-5 text-center',
-        dragging && !disabled && 'border-input bg-accent',
+        'border-border bg-surface-secondary flex min-w-0 flex-col items-center gap-3 rounded-md border border-dashed p-5 text-center',
+        dragging && !disabled && 'border-accent bg-default',
       )}
       onDragEnter={(event) => {
         event.preventDefault();
@@ -69,28 +66,30 @@ export function TestDataArchivePanel({
       onDrop={handleDrop}
     >
       <div className="grid justify-items-center gap-1.5">
-        <FileArchive className="text-muted-foreground size-5" aria-hidden="true" />
-        <p className="min-w-0 text-sm font-medium">
+        <FileArchive className="text-muted size-5" aria-hidden="true" />
+        <Typography type="body-sm" weight="medium" className="min-w-0">
           {testData ? '拖入 ZIP 替换测试数据' : '拖入测试数据 ZIP'}
-        </p>
-        <p className="text-foreground/75 min-w-0 text-xs">
+        </Typography>
+        <Typography type="body-xs" className="text-foreground/75 min-w-0">
           同名配对，如 <code className="font-mono">01.in</code> 和{' '}
           <code className="font-mono">01.out</code>
-        </p>
-        <p className="text-foreground/75 min-w-0 text-xs">
+        </Typography>
+        <Typography type="body-xs" className="text-foreground/75 min-w-0">
           {isPublic || testData
             ? '选择后需确认，确认将替换整份数据。'
             : '选择或拖入文件后立即导入。'}
-        </p>
+        </Typography>
         {testData ? (
-          <p className="text-foreground/75 min-w-0 text-sm">更换为不同内容后，旧标定将过期。</p>
+          <Typography type="body-sm" className="text-foreground/75 min-w-0">
+            更换为不同内容后，旧标定将过期。
+          </Typography>
         ) : null}
       </div>
       <Button
         ref={chooseRef}
         variant="outline"
-        disabled={disabled}
-        onClick={() => inputRef.current?.click()}
+        isDisabled={disabled}
+        onPress={() => inputRef.current?.click()}
         size="lg"
       >
         选择 ZIP
@@ -101,12 +100,12 @@ export function TestDataArchivePanel({
     <div className="grid gap-4">
       {testData ? (
         <div className="min-w-0 text-sm">
-          <span className="text-secondary-foreground font-medium">当前测试数据</span>
-          <span className="text-muted-foreground">
+          <span className="text-default-foreground font-medium">当前测试数据</span>
+          <span className="text-muted">
             {' '}
             · {testData.testcaseCount} 组 · {formatBytes(testData.totalBytes)}
           </span>
-          <details className="text-muted-foreground mt-1 text-xs">
+          <details className="text-muted mt-1 text-xs">
             <summary className="cursor-pointer">指纹</summary>
             <span className="font-mono wrap-anywhere">{testData.digest}</span>
           </details>
@@ -141,20 +140,18 @@ export function TestDataArchivePanel({
 
       {imported ? (
         <details>
-          <summary className="text-secondary-foreground cursor-pointer text-sm">
-            再次导入 ZIP
-          </summary>
+          <summary className="text-default-foreground cursor-pointer text-sm">再次导入 ZIP</summary>
           <div className="mt-3">{dropZone}</div>
         </details>
       ) : (
         dropZone
       )}
       {isUploading ? (
-        <DialogFooter>
-          <Button variant="outline" onClick={onCancelUpload} size="lg">
+        <Modal.Footer>
+          <Button variant="outline" onPress={onCancelUpload} size="lg">
             取消上传
           </Button>
-        </DialogFooter>
+        </Modal.Footer>
       ) : null}
     </div>
   );

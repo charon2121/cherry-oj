@@ -40,7 +40,7 @@ export function AdminNavigation({ onNavigate }: { onNavigate?: () => void }) {
           activeOptions: { exact: true, includeSearch: false },
           children: (
             <>
-              {Icon && <Icon className="size-4" aria-hidden="true" />}
+              {Icon && <Icon className="size-4.5" aria-hidden="true" />}
               <span>{item.label}</span>
             </>
           ),

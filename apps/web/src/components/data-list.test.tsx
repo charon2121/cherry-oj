@@ -39,7 +39,7 @@ describe('ProblemResults', () => {
     );
 
     expect(screen.getByRole('link', { name: '线段树区间和' })).toHaveClass('text-foreground');
-    expect(screen.getByText('segment-tree')).toHaveClass('text-muted-foreground');
+    expect(screen.getByText('segment-tree')).toHaveClass('text-muted');
   });
 
   it('lets the title take the remaining width instead of sharing it with columns', () => {
@@ -47,7 +47,8 @@ describe('ProblemResults', () => {
       <ProblemResults caption="题库" rows={rows} rowKey={(row) => row.id} renderRow={renderRow} />,
     );
 
-    const titleSlot = screen.getByRole('link', { name: '线段树区间和' }).parentElement;
+    const titleSlot = screen.getByRole('link', { name: '线段树区间和' }).parentElement
+      ?.parentElement;
     expect(titleSlot).toHaveClass('flex-1');
   });
 

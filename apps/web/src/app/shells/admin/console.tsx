@@ -7,13 +7,15 @@ import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
 import { PhoneMenu } from '../phone-menu';
 import { QuickNavigation } from '../quick-navigation';
+import { ThemePalette } from '../theme-palette';
 import { ThemeSwitcher } from '../theme-switcher';
 import { AdminNavigation } from './admin-navigation';
 
-function Utilities() {
+function Utilities({ mobile = false }: { mobile?: boolean }) {
   return (
     <div className="console-tools">
       <AccountMenu className="ml-0 min-w-0 shrink" showSiteEntry />
+      <ThemePalette className={mobile ? '' : 'max-md:hidden'} />
       <ThemeSwitcher />
     </div>
   );
@@ -38,7 +40,7 @@ export function Console() {
               >
                 <AdminNavigation onNavigate={close} />
               </nav>
-              <Utilities />
+              <Utilities mobile />
             </>
           )}
         </PhoneMenu>

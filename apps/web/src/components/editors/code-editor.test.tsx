@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ThemeProvider, useTheme } from '@/lib/theme';
@@ -122,6 +122,39 @@ describe('CodeEditor lifecycle', () => {
     runtime.createCodeEditor.mock.calls[0]?.[2]('edited');
     expect(oldChange).not.toHaveBeenCalled();
     expect(newChange).toHaveBeenCalledWith('edited');
+  });
+
+  it('refreshes palette previews and cancellation without touching the working model', async () => {
+    const { runtime, handle } = makeRuntime();
+    load.mockResolvedValue(runtime);
+    const onChange = vi.fn();
+    const { result } = renderHook(useTheme, {
+      wrapper: ({ children }) => (
+        <ThemeProvider>
+          {children}
+          <CodeEditor value="draft" onChange={onChange} />
+        </ThemeProvider>
+      ),
+    });
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    handle.setValue.mockClear();
+    handle.updateSettings.mockClear();
+    const original = document.documentElement.style.getPropertyValue('--accent');
+    const accents: string[] = [];
+    handle.updateSettings.mockImplementation(() => {
+      accents.push(document.documentElement.style.getPropertyValue('--accent'));
+    });
+
+    act(() => result.current.previewPalette({ ...result.current.palette, hue: 154 }));
+    act(() => result.current.previewPalette({ ...result.current.palette, base: 0.02 }));
+    act(() => result.current.previewPalette({ ...result.current.palette, radius: 0 }));
+    act(() => result.current.previewPalette(null));
+
+    expect(accents).toEqual(['#00A64A', '#00A64A', original]);
+    expect(runtime.createCodeEditor).toHaveBeenCalledOnce();
+    expect(handle.dispose).not.toHaveBeenCalled();
+    expect(handle.setValue).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('keeps caller-owned source across load failures and retries', async () => {

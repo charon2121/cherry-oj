@@ -1,14 +1,24 @@
+import {
+  Button,
+  Chip,
+  cn,
+  Disclosure,
+  InputGroup,
+  Label,
+  Spinner,
+  TextArea,
+  TextField,
+  Typography,
+  typographyVariants,
+} from '@heroui/react';
+import { FilePlus2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, AnswerPlan } from '@/generated/api';
-import { cn } from '@/lib/utils';
 
 import {
   type AnswerDraft,
@@ -18,7 +28,7 @@ import {
   validateAnswers,
 } from '../lib/answer-plan';
 import { hasLocalLanguageIssue } from '../lib/publish-check-status';
-import { utf8Size } from '../lib/test-data-draft';
+import { nextTestcaseName, utf8Size } from '../lib/test-data-draft';
 import { AuthoringLimits } from './authoring-limits';
 import { ConfirmationDialog, LoadReference } from './problem-workbench-dialogs';
 
@@ -28,6 +38,7 @@ type Props = {
   onChange: (draft: AnswerDraft | undefined) => void;
   onGenerate: (plan: AnswerPlan) => void;
   disabled: boolean;
+  generationBlocked: boolean;
   loading: boolean;
 };
 
@@ -37,13 +48,13 @@ export function AnswerPlanEditor({
   onChange,
   onGenerate,
   disabled,
+  generationBlocked,
   loading,
 }: Props) {
   const value = draft ?? newAnswerDraft(problem.allowedLanguages[0]?.id ?? '');
   const { cases, languageId, limits, sources } = value;
   const referenceSource = sources[languageId] ?? '';
-  const [selected, setSelected] = useState(0);
-  const index = Math.min(selected, Math.max(0, cases.length - 1));
+  const index = Math.min(value.selected ?? 0, Math.max(0, cases.length - 1));
   const point = cases[index];
   const [remove, setRemove] = useState<'case' | 'all'>();
   const [error, setError] = useState('');
@@ -76,10 +87,10 @@ export function AnswerPlanEditor({
     update({ cases: cases.map((item, i) => (i === index ? next : item)) });
   }
   function add() {
-    let number = cases.length + 1;
-    while (cases.some((item) => item.name === String(number).padStart(2, '0'))) number++;
-    update({ cases: [...cases, { name: String(number).padStart(2, '0'), input: '' }] });
-    setSelected(cases.length);
+    update({
+      cases: [...cases, { name: nextTestcaseName(cases), input: '' }],
+      selected: cases.length,
+    });
     window.requestAnimationFrame(() => input.current?.focus());
   }
   async function load(batch: File[]) {
@@ -90,8 +101,7 @@ export function AnswerPlanEditor({
     try {
       const added = await readAnswerFiles(batch, cases);
       if (controller.signal.aborted) return;
-      update({ cases: [...cases, ...added] });
-      setSelected(cases.length);
+      update({ cases: [...cases, ...added], selected: cases.length });
     } catch (reason) {
       if (!controller.signal.aborted)
         setError(reason instanceof Error ? reason.message : '文件读取失败，请重试。');
@@ -100,12 +110,12 @@ export function AnswerPlanEditor({
     }
   }
   function submit() {
-    if (locked || setupIssue) return;
+    if (locked || generationBlocked || setupIssue) return;
     const plan: AnswerPlan = { mode: 'ANSWERS_ONLY', languageId, limits, cases, referenceSource };
     const issue = validateAnswers(plan);
     if (issue) {
       setError(issue.message);
-      if (issue.index !== undefined) setSelected(issue.index);
+      if (issue.index !== undefined) onChange({ ...value, selected: issue.index });
       if (issue.limits) setExpanded(true);
       return;
     }
@@ -113,24 +123,27 @@ export function AnswerPlanEditor({
     onGenerate(plan);
   }
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-3 [&_:focus]:scroll-mb-24">
-      <div className="grid min-w-0 grid-cols-1 gap-6 pt-2 lg:grid-cols-2">
+    <div className="@container grid min-w-0 grid-cols-1 gap-3 [&_:focus]:scroll-mb-24">
+      <div className="grid min-w-0 grid-cols-1 gap-5 pt-1 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section
           className={cn('grid min-w-0 gap-3', point ? 'content-start' : 'grid-rows-[auto_1fr]')}
         >
-          <div className="flex min-h-7 flex-wrap items-center gap-x-3">
-            <h3 className="text-sm font-semibold">输入文件</h3>
-            <span className="text-muted-foreground text-xs">
-              最多 {maxAnswerCases} 组 · UTF-8 · 每份 ≤ 64 KiB
-            </span>
+          <div className="flex min-h-7 flex-wrap items-center gap-x-2">
+            <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
+              输入文件
+            </h3>
+            <Chip size="sm" variant="soft" className="tabular-nums">
+              {cases.length} / {maxAnswerCases}
+            </Chip>
+            <span className="text-muted ml-auto text-xs">UTF-8 · 每份 ≤ 64 KiB</span>
           </div>
           <section
             aria-label="输入文件拖放区"
             className={cn(
               'flex flex-wrap gap-2',
               !point &&
-                'bg-muted/30 min-h-36 items-center justify-center rounded-lg border border-dashed px-4 py-6 lg:min-h-72',
-              dragging && 'bg-accent outline-ring rounded-lg outline-2',
+                'bg-surface-secondary/30 min-h-36 content-center justify-center rounded-lg border border-dashed px-3 py-6 @3xl:min-h-72',
+              dragging && 'bg-accent-soft outline-focus rounded-lg outline-2',
             )}
             onDragOver={(event) => {
               if (!event.dataTransfer.types.includes('Files')) return;
@@ -152,35 +165,41 @@ export function AnswerPlanEditor({
               void load(Array.from(event.dataTransfer.files));
             }}
           >
-            <Input
+            <input
               ref={files}
               type="file"
               multiple
               accept=".in"
               aria-label="选择输入文件"
-              className="sr-only size-px p-0"
-              tabIndex={-1}
+              hidden
               disabled={locked || cases.length >= maxAnswerCases}
               onChange={(e) => {
                 void load(Array.from(e.currentTarget.files ?? []));
                 e.currentTarget.value = '';
               }}
             />
+            {!point && (
+              <Typography type="body-sm" color="muted" align="center" className="w-full pb-1">
+                拖入 .in 文件
+              </Typography>
+            )}
             <Button
               variant="outline"
-              disabled={locked || cases.length >= maxAnswerCases}
-              loading={reading}
-              onClick={() => files.current?.click()}
-              size="lg"
+              isDisabled={locked || cases.length >= maxAnswerCases}
+              isPending={reading}
+              onPress={() => files.current?.click()}
+              className="min-w-0"
             >
+              {reading ? <Spinner size="sm" color="current" /> : <Upload aria-hidden />}
               选择 .in 文件
             </Button>
             <Button
               variant="outline"
-              disabled={locked || cases.length >= maxAnswerCases}
-              onClick={add}
-              size="lg"
+              isDisabled={locked || cases.length >= maxAnswerCases}
+              onPress={add}
+              className="min-w-0"
             >
+              <FilePlus2 aria-hidden />
               手填输入
             </Button>
           </section>
@@ -195,26 +214,32 @@ export function AnswerPlanEditor({
                     value: String(i),
                     label: i + 1 + ' · ' + name + '.in',
                   }))}
-                  onValueChange={(id) => setSelected(Number(id))}
+                  disabled={locked}
+                  onValueChange={(id) => update({ selected: Number(id) })}
                 />
-                <Button variant="ghost" disabled={locked} onClick={() => setRemove('case')}>
+                <Button variant="ghost" isDisabled={locked} onPress={() => setRemove('case')}>
                   移除
                 </Button>
               </div>
-              <FormField label="文件主名" description="不含 .in 后缀">
-                <Input
-                  value={point.name}
-                  disabled={locked}
-                  onChange={(e) => changePoint({ ...point, name: e.target.value })}
-                />
-              </FormField>
+              <TextField
+                value={point.name}
+                isDisabled={locked}
+                onChange={(name) => changePoint({ ...point, name })}
+                fullWidth
+              >
+                <Label>文件主名</Label>
+                <InputGroup>
+                  <InputGroup.Input maxLength={124} className="min-w-0 font-mono" />
+                  <InputGroup.Suffix className="font-mono">.in</InputGroup.Suffix>
+                </InputGroup>
+              </TextField>
               <FormField
                 label="输入内容"
                 description={point.input ? undefined : '留空将传入空输入。'}
               >
-                <Textarea
+                <TextArea
                   ref={input}
-                  className="min-h-24 font-mono leading-6"
+                  className="min-h-32 font-mono leading-6"
                   value={point.input}
                   disabled={locked}
                   onChange={(e) => changePoint({ ...point, input: e.target.value })}
@@ -224,15 +249,13 @@ export function AnswerPlanEditor({
           )}
         </section>
         <section className="grid min-w-0 content-start gap-2">
-          <h3 className="flex min-h-7 items-center text-sm font-semibold">标准程序</h3>
-          <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-            <summary className="text-secondary-foreground cursor-pointer text-sm">
-              本次运行限制 · CPU {limits.cpuNs / 1e9} 秒 · {limits.memoryBytes / 1048576} MiB
-            </summary>
-            <fieldset disabled={locked} className="mt-2 min-w-0">
-              <AuthoringLimits limits={limits} onChange={(next) => update({ limits: next })} />
-            </fieldset>
-          </details>
+          <h3
+            className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
+              class: 'flex min-h-7 items-center',
+            })}
+          >
+            标准程序
+          </h3>
           <div className="flex min-w-0 flex-wrap items-end gap-2">
             <SelectField
               className="min-w-0 flex-1"
@@ -252,7 +275,7 @@ export function AnswerPlanEditor({
             )}
           </div>
           {setupIssue && (
-            <p role="alert" className="text-destructive text-sm">
+            <p role="alert" className="text-danger-soft-foreground text-sm">
               {setupIssue}
             </p>
           )}
@@ -269,26 +292,54 @@ export function AnswerPlanEditor({
               onChange={changeSource}
             />
           )}
+          <Disclosure isExpanded={expanded} onExpandedChange={setExpanded}>
+            <Disclosure.Heading>
+              <Button
+                slot="trigger"
+                variant="ghost"
+                className="w-full flex-wrap justify-start gap-x-2 px-1"
+              >
+                本次运行限制
+                <span className="text-muted font-normal tabular-nums">
+                  CPU {limits.cpuNs / 1e9} 秒 · {limits.memoryBytes / 1048576} MiB
+                </span>
+                <Disclosure.Indicator className="ml-auto" />
+              </Button>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body>
+                <fieldset disabled={locked} className="min-w-0 py-2">
+                  <AuthoringLimits limits={limits} onChange={(next) => update({ limits: next })} />
+                </fieldset>
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
         </section>
       </div>
       <div className="border-border bg-background sticky bottom-0 flex flex-wrap items-center gap-2 border-t py-2">
-        <div className="min-w-0 flex-1 basis-40 text-xs">
+        <div className="min-w-0 flex-1 basis-40 text-sm">
           {error ? (
-            <p role="alert" className="text-destructive wrap-anywhere">
+            <p role="alert" className="text-danger-soft-foreground wrap-anywhere">
               {error}
             </p>
           ) : (
-            <p className="text-muted-foreground">
-              输入和标程仅用于本次任务。答案未经独立验题，核对后再应用。
-            </p>
+            <Typography type="body-sm" color="muted">
+              仅生成候选答案，未独立验题。
+            </Typography>
           )}
         </div>
         {draft && (
-          <Button variant="ghost" disabled={busy} onClick={() => setRemove('all')}>
+          <Button variant="ghost" isDisabled={busy} onPress={() => setRemove('all')}>
             放弃本次输入
           </Button>
         )}
-        <Button disabled={locked || !!setupIssue} loading={loading} onClick={submit} size="lg">
+        <Button
+          isDisabled={locked || generationBlocked || !!setupIssue}
+          isPending={loading}
+          onPress={submit}
+          size="lg"
+        >
+          {loading && <Spinner size="sm" color="current" />}
           生成候选答案
         </Button>
       </div>
@@ -308,7 +359,6 @@ export function AnswerPlanEditor({
           if (remove === 'case') update({ cases: cases.filter((_, i) => index !== i) });
           else {
             onChange(undefined);
-            setSelected(0);
             setError('');
           }
           setRemove(undefined);

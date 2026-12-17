@@ -1,16 +1,15 @@
+import { Button, cn, Label, Typography } from '@heroui/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
 import { ArrowRight, Check, ChevronDown, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 
 import { ProblemResults, rowTarget } from '@/components/problem-results';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
 import type { ProblemSummary } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
-import { cn } from '@/lib/utils';
 
 import { listProblems, problemKeys, type ProblemSearch } from '../api/problems-api';
 import { codeModeLabels } from '../lib/code-mode';
@@ -19,6 +18,7 @@ import {
   problemCatalogRowAnchor,
 } from '../lib/problem-catalog-search';
 import { CatalogPreview } from './catalog-preview';
+import { ConfiguredLanguages } from './configured-languages';
 import { DifficultyBadge, difficultyLabel } from './difficulty-icon';
 import { ProblemResultKeyboardHint, problemResultKeyboardProps } from './problem-result-keyboard';
 
@@ -29,7 +29,7 @@ type ProblemListPageProps = {
 
 const difficulties = [undefined, 'EASY', 'MEDIUM', 'HARD', 'UNRATED'] as const;
 const catalogMetadataColumns =
-  'grid w-96 lg:w-[29rem] pr-20 shrink-0 grid-cols-[4.5rem_5rem_minmax(0,1fr)] items-center gap-x-3';
+  'grid w-[26rem] lg:w-[30rem] pr-24 shrink-0 grid-cols-[4.5rem_5rem_minmax(0,1fr)] items-center gap-x-3';
 
 function useFilterDraft(applied: string) {
   const [draft, setDraft] = useState<{ applied: string; value: string; keepFor?: string }>({
@@ -71,33 +71,24 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   const moreFiltersId = useId();
   const moreFiltersStatusId = useId();
   const resultsHeading = useRef<HTMLHeadingElement>(null);
-  const returnRow = useRef<HTMLAnchorElement>(null);
-  const restoredAnchor = useRef('');
-  const rowAnchor = useLocation({ select: (location) => location.hash });
 
   const result = useQuery({
     queryKey: problemKeys.publicList(search),
     queryFn: ({ signal }) => listProblems(search, signal),
     placeholderData: keepPreviousData,
   });
-  const isLoading = result.isPending || result.isPlaceholderData;
-  const items = isLoading ? [] : (result.data?.items ?? []);
+  const batch =
+    result.isError &&
+    (!result.data?.items.length || isInvalidCursor(result.error) || accessDenied(result.error))
+      ? undefined
+      : result.data;
+  const items = batch?.items ?? [];
+  const updating = result.isPlaceholderData;
+  const isLoading = result.isPending || (updating && items.length === 0);
 
-  // 返回的游标可能需要重新请求，等该批次的目标行实际挂载后再交还焦点。
-  useEffect(() => {
-    if (!rowAnchor) {
-      restoredAnchor.current = '';
-      return;
-    }
-    const row = returnRow.current;
-    if (!row || restoredAnchor.current === rowAnchor) return;
-    restoredAnchor.current = rowAnchor;
-    row.focus({ preventScroll: true });
-    row.scrollIntoView({ block: 'nearest' });
-  }, [rowAnchor, result.data, isLoading]);
   const languageOptions = new Map<string, string>();
   const availableTags = new Set<string>();
-  for (const problem of result.data?.items ?? []) {
+  for (const problem of items) {
     for (const language of problem.allowedLanguages) {
       languageOptions.set(language.id, language.displayName);
     }
@@ -184,70 +175,11 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
     resultsHeading.current?.focus();
   };
 
-  const renderRow = (problem: ProblemSummary) => {
-    const anchor = problemCatalogRowAnchor(problem.slug);
-    const visibleTags = problem.tags.slice(0, 3).join(' · ');
-    const extraTags = problem.tags.length - 3;
-    const languages = problem.allowedLanguages.map((language) => language.displayName).join(' / ');
-    const mode = codeModeLabels[problem.codeMode];
-    const difficulty = <DifficultyBadge difficulty={problem.difficulty} />;
-    return {
-      title: (
-        <span className="block min-w-0 whitespace-normal">
-          <span className="flex min-w-0 items-start justify-between gap-3">
-            <Link
-              {...problemResultKeyboardProps}
-              id={anchor}
-              ref={rowAnchor === anchor ? returnRow : undefined}
-              to="/problems/$slug"
-              params={{ slug: problem.slug }}
-              search={hasCatalogContext ? { catalog: search } : {}}
-              className={cn(
-                rowTarget,
-                'min-w-0 scroll-mt-14 text-base leading-snug font-semibold wrap-anywhere',
-              )}
-            >
-              {problem.title}
-            </Link>
-            <CatalogPreview problem={problem} items={items} search={search} />
-          </span>
-          {visibleTags ? (
-            <span
-              className="text-muted-foreground mt-1.5 flex min-w-0 items-center gap-2 text-xs"
-              title={problem.tags.join(' · ')}
-            >
-              <span className="min-w-0 truncate">{visibleTags}</span>
-              {extraTags > 0 ? (
-                <span className="shrink-0 tabular-nums" aria-label={`还有 ${extraTags} 个标签`}>
-                  +{extraTags}
-                </span>
-              ) : null}
-            </span>
-          ) : null}
-          <span className="text-muted-foreground mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
-            {difficulty}
-            <span>{mode}</span>
-            {languages ? <span className="font-mono wrap-anywhere">{languages}</span> : null}
-          </span>
-        </span>
-      ),
-      trailing: (
-        <div className={catalogMetadataColumns}>
-          {difficulty}
-          <span className="text-secondary-foreground whitespace-nowrap">{mode}</span>
-          <span className="text-muted-foreground truncate font-mono text-xs" title={languages}>
-            {languages || '—'}
-          </span>
-        </div>
-      ),
-    };
-  };
-
   const pageState = isLoading ? (
     <RequestState variant="loading" size="page" title="正在加载题库…" progressLabel="正在加载题库…">
       {null}
     </RequestState>
-  ) : result.isError && !result.data ? (
+  ) : result.isError && !batch ? (
     <RequestState
       variant="error"
       size="page"
@@ -255,11 +187,11 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
       title={isInvalidCursor(result.error) ? '题库游标已失效' : '题库暂时无法加载'}
       action={
         isInvalidCursor(result.error) ? (
-          <Button variant="outline" onClick={() => changeBatch(undefined)} size="lg">
+          <Button variant="outline" onPress={() => changeBatch(undefined)} size="md">
             返回首批
           </Button>
         ) : (
-          <Button variant="outline" onClick={() => void result.refetch()} size="lg">
+          <Button variant="outline" onPress={() => void result.refetch()} size="md">
             <RotateCcw aria-hidden="true" />
             重试
           </Button>
@@ -280,17 +212,23 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
     </RequestState>
   ) : undefined;
 
-  const nextCursor = result.data?.pagination.nextCursor;
-  const showNextBatch = Boolean(result.data?.pagination.hasMore && nextCursor);
+  const nextCursor = batch?.pagination.nextCursor;
+  const showNextBatch = Boolean(batch?.pagination.hasMore && nextCursor);
 
   return (
     <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] items-start gap-5 px-4 py-5 sm:px-8 sm:py-8">
       <div className="grid min-w-0 gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">题库</h1>
+        <Typography
+          type="h3"
+          className="wrap-anywhere"
+          render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+        >
+          题库
+        </Typography>
         <form
           role="search"
           aria-label="搜索公开题目"
-          className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6"
+          className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-x-6"
           onSubmit={(event) => {
             event.preventDefault();
             changeFilters({
@@ -310,9 +248,9 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             />
             <Button
               type="submit"
-              className="shrink-0 px-3.5 sm:px-5 lg:px-3"
-              variant={hasTextDraft ? 'default' : 'secondary'}
-              size="lg"
+              className="shrink-0"
+              variant={hasTextDraft ? 'primary' : 'secondary'}
+              size="md"
             >
               搜索
             </Button>
@@ -321,17 +259,18 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             <div
               role="group"
               aria-label="难度筛选"
-              className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5"
+              className="flex min-w-0 flex-wrap items-center gap-0.5 sm:gap-1.5"
             >
               {difficulties.map((difficulty) => (
                 <Button
                   key={difficulty ?? 'all'}
-                  onClick={() => {
+                  onPress={() => {
                     if (search.difficulty !== difficulty) changeFilters({ difficulty });
                   }}
                   aria-pressed={search.difficulty === difficulty}
                   variant="ghost"
-                  className="aria-pressed:bg-muted px-2.5 focus-visible:outline-offset-[-1px] aria-pressed:font-semibold sm:px-3.5 forced-colors:aria-pressed:outline"
+                  size="sm"
+                  className="aria-pressed:bg-surface-secondary focus-visible:outline-offset-[-1px] aria-pressed:font-semibold forced-colors:aria-pressed:outline"
                 >
                   {difficulty ? difficultyLabel(difficulty) : '全部'}
                 </Button>
@@ -344,14 +283,14 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
               aria-label="更多筛选"
               aria-expanded={moreFiltersOpen}
               aria-controls={moreFiltersId}
-              aria-describedby={moreFiltersStatus ? moreFiltersStatusId : undefined}
-              onClick={() => setMoreFiltersOpen((open) => !open)}
+              {...(moreFiltersStatus ? { 'aria-describedby': moreFiltersStatusId } : {})}
+              onPress={() => setMoreFiltersOpen((open) => !open)}
             >
               <SlidersHorizontal aria-hidden="true" />
               更多筛选
               {moreFilterCount ? (
                 <span
-                  className="bg-accent min-w-5 rounded-full px-1 text-xs tabular-nums"
+                  className="bg-default min-w-5 rounded-full px-1 text-xs tabular-nums"
                   aria-hidden="true"
                 >
                   {moreFilterCount}
@@ -364,9 +303,9 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             {moreFiltersStatus}
           </span>
           {!moreFiltersOpen && hasTagDraft ? (
-            <p className="text-muted-foreground min-w-0 text-xs lg:col-span-2">
+            <Typography type="body-xs" color="muted" className="min-w-0 lg:col-span-2">
               有待应用的标签，搜索时一并生效。
-            </p>
+            </Typography>
           ) : null}
           <div className="lg:col-span-2" id={moreFiltersId} hidden={!moreFiltersOpen}>
             <div className="border-border bg-background space-y-4 rounded-xl border p-3 sm:p-4">
@@ -394,27 +333,24 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                   ]}
                 />
                 <div className="col-span-2 min-w-0 md:col-span-1">
-                  <label
-                    htmlFor={`${moreFiltersId}-tags`}
-                    className="mb-1.5 block text-sm font-semibold"
-                  >
+                  <Label htmlFor={`${moreFiltersId}-tags`} className="mb-1.5">
                     标签
-                  </label>
+                  </Label>
                   <div className="flex min-w-0 gap-2">
                     <SearchInput
                       id={`${moreFiltersId}-tags`}
                       value={tagText.value}
                       maxLength={200}
                       placeholder="用逗号分隔多个标签"
-                      containerClassName="flex-1 px-2.5"
+                      containerClassName="flex-1"
                       onChange={(event) => tagText.setValue(event.target.value)}
                     />
                     <Button
                       type="submit"
                       variant="outline"
                       className="shrink-0"
-                      disabled={!hasTextDraft}
-                      size="lg"
+                      isDisabled={!hasTextDraft}
+                      size="md"
                     >
                       应用
                     </Button>
@@ -427,16 +363,14 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                   aria-label="本批标签"
                   className="border-border flex min-w-0 flex-wrap items-center gap-1.5 border-t pt-3"
                 >
-                  <span className="text-muted-foreground mr-1 min-w-0 shrink-0 text-xs">
-                    本批标签
-                  </span>
+                  <span className="text-muted mr-1 min-w-0 shrink-0 text-xs">本批标签</span>
                   {suggestedTags.map((tag) => {
                     const selected = appliedTags.includes(tag);
                     return (
                       <Button
                         key={tag}
-                        disabled={!selected && appliedTags.length >= 10}
-                        onClick={() =>
+                        isDisabled={!selected && appliedTags.length >= 10}
+                        onPress={() =>
                           applyTags(
                             selected
                               ? appliedTags.filter((item) => item !== tag)
@@ -445,13 +379,16 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                         }
                         aria-pressed={selected}
                         variant="ghost"
-                        className="aria-pressed:bg-muted disabled:text-muted-foreground min-h-7 px-2.5 focus-visible:outline-offset-[-1px] disabled:cursor-not-allowed aria-pressed:font-semibold forced-colors:aria-pressed:outline"
+                        size="sm"
+                        className="aria-pressed:bg-surface-secondary max-w-full focus-visible:outline-offset-[-1px] aria-pressed:font-semibold forced-colors:aria-pressed:outline"
                       >
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
                           {selected ? (
                             <Check className="size-3 shrink-0" aria-hidden="true" />
                           ) : null}
-                          <span className="min-w-0 wrap-anywhere">{tag}</span>
+                          <span className="min-w-0 truncate" title={tag}>
+                            {tag}
+                          </span>
                         </span>
                       </Button>
                     );
@@ -466,16 +403,29 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
         <>
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h2
-                ref={resultsHeading}
-                tabIndex={-1}
-                className="focus-visible:outline-ring rounded-md text-lg font-semibold tracking-tight focus-visible:outline-2"
+              <Typography
+                type="h5"
+                render={({ children, ...props }) => (
+                  <h2 {...props} ref={resultsHeading} tabIndex={-1}>
+                    {children}
+                  </h2>
+                )}
+                className="focus-visible:outline-focus rounded-md focus-visible:outline-2"
               >
                 {filtered ? '搜索结果' : '公开题目'}
-              </h2>
-              <p role="status" className="text-muted-foreground min-w-0 text-xs tabular-nums">
-                {!isLoading && result.data ? `本批 ${items.length} 道题` : null}
-              </p>
+              </Typography>
+              <Typography
+                type="body-xs"
+                color="muted"
+                role="status"
+                className="min-w-0 tabular-nums"
+              >
+                {updating && !isLoading
+                  ? '正在更新…'
+                  : batch && !isLoading
+                    ? `本批 ${items.length} 道题`
+                    : null}
+              </Typography>
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-3">
               {items.length > 1 ? (
@@ -507,15 +457,18 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                   key={`${key}-${value}`}
                   variant="secondary"
                   aria-label={`移除${label}筛选 ${value}`}
-                  className="h-auto min-h-8 min-w-0"
-                  onClick={() => removeFilter({ key, value })}
+                  size="sm"
+                  className="max-w-full min-w-0"
+                  onPress={() => removeFilter({ key, value })}
                 >
-                  <span className="text-muted-foreground shrink-0">{label}</span>
-                  <span className="text-foreground min-w-0 wrap-anywhere">{value}</span>
-                  <X className="size-3.5" aria-hidden="true" />
+                  <span className="text-muted shrink-0">{label}</span>
+                  <span className="text-foreground min-w-0 truncate" title={value}>
+                    {value}
+                  </span>
+                  <X aria-hidden="true" />
                 </Button>
               ))}
-              <Button variant="ghost" onClick={clearFilters}>
+              <Button variant="ghost" size="sm" onPress={clearFilters}>
                 清除筛选
               </Button>
             </div>
@@ -523,55 +476,47 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
         </>
         {pageState ?? (
           <>
-            {result.isError && result.data ? (
+            {result.isError && batch ? (
               <div
                 role="alert"
                 className="border-border bg-background mb-3 flex flex-wrap items-center gap-3 rounded-xl border p-3"
               >
-                <p className="text-destructive min-w-0 text-sm">刷新失败，已保留本批结果。</p>
-                <Button variant="outline" onClick={() => void result.refetch()}>
+                <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
+                  刷新失败，已保留本批结果。
+                </Typography>
+                <Button variant="outline" onPress={() => void result.refetch()}>
                   重试
                 </Button>
               </div>
             ) : null}
-            <ProblemResults
-              caption="题目列表"
-              className="[&_[data-record-row]:has(:focus-visible)]:bg-muted [&_[data-record-row]]:min-h-14"
-              header={
-                <div
-                  className="text-foreground/75 border-border hidden items-center justify-between gap-4 border-b py-2 text-xs md:flex"
-                  aria-hidden="true"
-                >
-                  <span className="min-w-0">题目</span>
-                  <div className={catalogMetadataColumns}>
-                    <span>难度</span>
-                    <span>代码模式</span>
-                    <span>配置语言</span>
-                  </div>
-                </div>
-              }
-              rows={items}
-              rowKey={(problem) => problem.problemId}
-              renderRow={renderRow}
-              rowInteractive
-              aria-busy={result.isFetching || undefined}
+            <CatalogRows
+              items={items}
+              search={search}
+              hasCatalogContext={hasCatalogContext}
+              busy={result.isFetching}
+              updating={updating}
             />
           </>
         )}
         <div className="pt-5">
-          {result.data && (search.cursor || showNextBatch) ? (
+          {batch && (search.cursor || showNextBatch) ? (
             <nav aria-label="题库分页" className="flex flex-wrap items-center justify-end gap-2">
               {search.cursor ? (
-                <Button variant="outline" onClick={() => changeBatch(undefined)} size="lg">
+                <Button
+                  variant="outline"
+                  isDisabled={updating}
+                  onPress={() => changeBatch(undefined)}
+                  size="md"
+                >
                   返回首批
                 </Button>
               ) : null}
               {showNextBatch && nextCursor ? (
                 <Button
                   variant="outline"
-                  disabled={result.isFetching}
-                  onClick={() => changeBatch(nextCursor)}
-                  size="lg"
+                  isDisabled={updating || result.isFetching}
+                  onPress={() => changeBatch(nextCursor)}
+                  size="md"
                 >
                   下一批
                   <ArrowRight aria-hidden="true" />
@@ -585,7 +530,131 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   );
 }
 
+const CatalogRows = memo(function CatalogRows({
+  items,
+  search,
+  hasCatalogContext,
+  busy,
+  updating,
+}: {
+  items: readonly ProblemSummary[];
+  search: ProblemSearch;
+  hasCatalogContext: boolean;
+  busy: boolean;
+  updating: boolean;
+}) {
+  const returnRow = useRef<HTMLAnchorElement>(null);
+  const restoredAnchor = useRef('');
+  const rowAnchor = useLocation({ select: (location) => location.hash });
+
+  // 返回的游标可能需要重新请求，等该批次的目标行实际挂载后再交还焦点。
+  useEffect(() => {
+    if (!rowAnchor) {
+      restoredAnchor.current = '';
+      return;
+    }
+    const row = returnRow.current;
+    if (updating || !row || restoredAnchor.current === rowAnchor) return;
+    restoredAnchor.current = rowAnchor;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+  }, [rowAnchor, items, updating]);
+
+  const renderRow = (problem: ProblemSummary) => {
+    const anchor = problemCatalogRowAnchor(problem.slug);
+    const visibleTags = problem.tags.slice(0, 3).join(' · ');
+    const extraTags = problem.tags.length - 3;
+    const languages = <ConfiguredLanguages languages={problem.allowedLanguages} />;
+    const mode = codeModeLabels[problem.codeMode];
+    const difficulty = <DifficultyBadge difficulty={problem.difficulty} />;
+    return {
+      title: (
+        <span className="block min-w-0 whitespace-normal">
+          <span className="flex min-w-0 items-start justify-between gap-3">
+            <Link
+              {...problemResultKeyboardProps}
+              id={anchor}
+              ref={rowAnchor === anchor ? returnRow : undefined}
+              to="/problems/$slug"
+              params={{ slug: problem.slug }}
+              search={hasCatalogContext ? { catalog: search } : {}}
+              className={cn(
+                rowTarget,
+                'min-w-0 scroll-mt-14 text-base leading-snug font-semibold wrap-anywhere',
+              )}
+            >
+              {problem.title}
+            </Link>
+            <CatalogPreview problem={problem} items={items} search={search} />
+          </span>
+          {visibleTags ? (
+            <span
+              className="text-muted mt-1.5 flex min-w-0 items-center gap-2 text-xs"
+              title={problem.tags.join(' · ')}
+            >
+              <span className="min-w-0 truncate">{visibleTags}</span>
+              {extraTags > 0 ? (
+                <span className="shrink-0 tabular-nums" aria-label={`还有 ${extraTags} 个标签`}>
+                  +{extraTags}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+          <span className="text-muted mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs md:hidden">
+            {difficulty}
+            <span>{mode}</span>
+            {languages}
+          </span>
+        </span>
+      ),
+      trailing: (
+        <div className={catalogMetadataColumns}>
+          {difficulty}
+          <span className="text-default-foreground whitespace-nowrap">{mode}</span>
+          {languages}
+        </div>
+      ),
+    };
+  };
+
+  return (
+    <div
+      inert={updating}
+      aria-hidden={updating || undefined}
+      className="transition-opacity duration-150 aria-hidden:opacity-60 motion-reduce:transition-none"
+    >
+      <ProblemResults
+        caption="题目列表"
+        className="[&_[data-record-row]:has(:focus-visible)]:bg-surface-secondary [&_[data-record-row]]:min-h-14"
+        header={
+          <div
+            className="text-foreground/75 border-border hidden items-center justify-between gap-4 border-b py-2 text-xs md:flex"
+            aria-hidden="true"
+          >
+            <span className="min-w-0">题目</span>
+            <div className={catalogMetadataColumns}>
+              <span>难度</span>
+              <span>代码模式</span>
+              <span>配置语言</span>
+            </div>
+          </div>
+        }
+        rows={items}
+        rowKey={(problem) => problem.problemId}
+        renderRow={renderRow}
+        rowInteractive
+        aria-busy={busy || undefined}
+      />
+    </div>
+  );
+});
+
+function accessDenied(error: unknown) {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
 function problemError(error: unknown) {
+  if (accessDenied(error)) return '题库访问受限，请检查登录状态与账号权限。';
   return error instanceof ApiError && error.kind === 'contract'
     ? '题库服务返回了无效数据，请稍后重试。'
     : '题库暂时不可用，请检查网络连接后重试。';

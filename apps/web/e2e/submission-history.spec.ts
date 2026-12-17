@@ -136,6 +136,40 @@ async function openHistory(page: Page) {
   );
 }
 
+test('a result opens only that submission’s code without changing the draft or submitting', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  await page.goto(`/problems/history-sum?submissionId=${submissionId}`);
+  await replace(page, '// working copy');
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  const view = page.getByRole('button', { name: '查看提交代码' });
+  await expect(view).toBeVisible();
+  expect(state.sourceRequests).toBe(0);
+  await view.click();
+  await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText(
+    'historical attempt',
+  );
+  await expect(page.getByRole('tab', { name: '提交记录', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(new URL(page.url()).searchParams.get('historySubmissionId')).toBe(submissionId);
+  expect(state.sourceRequests).toBe(1);
+  await expect.poll(() => code(page)).toBe('// working copy');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('tab', { name: '代码', exact: true }).click();
+  await view.click();
+  await expect(page.getByRole('tab', { name: '题目', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText(
+    'historical attempt',
+  );
+  expect(state.creates).toBe(0);
+});
+
 test('tabs and history preserve the editor; load requires confirmation and retains URL state', async ({
   page,
 }) => {
@@ -157,7 +191,7 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   await expect.poll(() => code(page)).toBe('// current draft');
   await page.getByRole('button', { name: '载入编辑器', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('新提交按题目当前的测试数据判题');
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await expect.poll(() => code(page)).toBe('// current draft');
   await page.getByRole('tab', { name: '题目描述', exact: true }).click();
   await page.getByRole('tab', { name: '提交记录', exact: true }).click();
@@ -178,7 +212,8 @@ test('tabs and history preserve the editor; load requires confirmation and retai
     .first()
     .evaluate((el) => {
       const style = getComputedStyle(el);
-      const title = el.querySelector('button > span');
+      const labelId = el.querySelector('button')?.getAttribute('aria-labelledby');
+      const title = labelId ? document.getElementById(labelId) : null;
       return {
         height: el.getBoundingClientRect().height,
         padding: style.paddingInline,
@@ -194,6 +229,15 @@ test('tabs and history preserve the editor; load requires confirmation and retai
   expect(measurements.height).toBeGreaterThanOrEqual(44);
   expect(measurements.fontSize).toBe('14px');
   await page.screenshot({ path: '/tmp/cherry-submission-history-list.png', fullPage: true });
+  // 行尾箭头和键盘应能打开同一条历史记录。
+  const record = page.locator('[data-record-row]').first();
+  const width = await record.evaluate((el) => el.clientWidth);
+  await record.click({ position: { x: width - 24, y: measurements.height / 2 } });
+  await expect(back).toBeFocused();
+  await back.click();
+  await expect(record.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(back).toBeFocused();
 });
 
 test('source is not polled and logout hides historical code', async ({ page }) => {
@@ -259,7 +303,7 @@ test('mobile history switches only to ready languages and focuses the editor aft
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await load.click();
   await expect(page.getByRole('dialog')).toContainText('C++ 草稿');
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await expect(load).toBeFocused();
   await page.getByRole('tab', { name: '代码', exact: true }).click();
   await expect.poll(() => code(page)).toBe(starter);
@@ -269,7 +313,7 @@ test('mobile history switches only to ready languages and focuses the editor aft
   await expect(editor(page)).toBeFocused();
   await expect.poll(() => code(page)).toBe(historicalSource);
   expect(state.creates).toBe(0);
-  await page.getByRole('combobox', { name: '作答语言' }).click();
+  await page.getByRole('button', { name: /作答语言$/ }).click();
   await page.getByRole('option', { name: 'C', exact: true }).click();
   await expect.poll(() => code(page)).toBe('// independent C draft');
 });
@@ -303,7 +347,7 @@ test('language switches preserve the current draft when local storage fails', as
   await cEditor.press('Control+a');
   await page.keyboard.insertText('// preserve the unsaved draft');
   const prompt = page.getByRole('dialog', { name: '代码还未保存到本机' });
-  await page.getByRole('combobox', { name: '作答语言' }).click();
+  await page.getByRole('button', { name: /作答语言$/ }).click();
   await page.getByRole('option', { name: 'C++', exact: true }).click();
   await expect(prompt.getByRole('button', { name: '仍然切换' })).toBeVisible();
   await prompt.getByRole('button', { name: '返回编辑' }).click();
@@ -335,7 +379,7 @@ test.describe('touch editor', () => {
 test('filters retain recovery links and keyboard tabs work', async ({ page }) => {
   await setup(page);
   await page.goto(`/problems/history-sum?tab=submissions&submissionId=${submissionId}`);
-  await page.getByRole('combobox', { name: '判定', exact: true }).click();
+  await page.getByRole('button', { name: /判定$/ }).click();
   await page.getByRole('option', { name: 'AC · 通过', exact: true }).click();
   await expect(page.getByText('没有符合条件的提交。')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`submissionId=${submissionId}`));
@@ -360,7 +404,7 @@ test('history remains reachable at zoom and forced colors', async ({ page }) => 
   await expect(page.getByRole('textbox', { name: '历史提交代码' })).toBeVisible();
   await page.getByRole('button', { name: '载入编辑器', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: /^切换到/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-color-scheme', 'light');
   await page.screenshot({ path: '/tmp/cherry-submission-history-zoom-light.png', fullPage: true });
@@ -432,7 +476,7 @@ test('another tab changing the draft invalidates an open load confirmation', asy
   await expect(
     page.getByText('草稿已变化或存在多标签冲突，请取消、处理后重新载入。'),
   ).toBeVisible();
-  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   await expect.poll(() => code(page)).toBe('// saved draft');
   await expect(page.getByRole('button', { name: '查看恢复副本' })).toBeVisible();
   await other.close();

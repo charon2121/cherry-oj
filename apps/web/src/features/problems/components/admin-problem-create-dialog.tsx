@@ -1,24 +1,22 @@
+import {
+  Button,
+  Checkbox,
+  Form,
+  Input,
+  Label,
+  Modal,
+  Radio,
+  RadioGroup,
+  Spinner,
+  Typography,
+} from '@heroui/react';
 import { useForm } from '@tanstack/react-form';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
-import { type KeyboardEvent, useId, useRef, useState } from 'react';
+import { Lock, Plus } from 'lucide-react';
+import { type KeyboardEvent, useCallback, useRef, useState } from 'react';
 
 import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   adminLanguageKeys,
   listLanguageSettings,
@@ -69,7 +67,6 @@ export function AdminProblemCreateDialog({
   creating: boolean;
   onCreate: (values: CreateValues, start: 'statement' | 'test-data') => Promise<void>;
 }) {
-  const prefix = useId();
   const [open, setOpen] = useState(false);
   const {
     data: languages,
@@ -82,6 +79,10 @@ export function AdminProblemCreateDialog({
     enabled: open,
   });
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const focusTitle = useCallback((node: HTMLInputElement | null) => {
+    titleInputRef.current = node;
+    node?.focus({ preventScroll: true });
+  }, []);
   const slugInputRef = useRef<HTMLInputElement>(null);
   const languageRef = useRef<HTMLButtonElement>(null);
   const unavailable = !languages?.length;
@@ -161,224 +162,231 @@ export function AdminProblemCreateDialog({
   }
 
   return (
-    <Dialog
-      open={open}
+    <Modal
+      isOpen={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && creating) return;
         setOpen(nextOpen);
         if (!nextOpen) setErrors({});
       }}
     >
-      <DialogTrigger render={<Button />}>
+      <Button>
         <Plus aria-hidden="true" />
         <form.Subscribe selector={(state) => state.isDefaultValue}>
           {(pristine) => (pristine ? '新建题目' : '继续新建题目')}
         </form.Subscribe>
-      </DialogTrigger>
-      <DialogContent
-        className="scroll-pb-20 gap-4 max-sm:p-4 sm:max-w-xl"
-        initialFocus={titleInputRef}
-      >
-        <DialogHeader className="flex-row items-baseline">
-          <DialogTitle>新建题目</DialogTitle>
-          <DialogDescription className="text-xs">私有草稿</DialogDescription>
-        </DialogHeader>
-        <form
-          noValidate
-          className="grid min-w-0 gap-3 sm:gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void form.handleSubmit();
-          }}
-        >
-          <form.Field name="title">
-            {(field) => (
-              <FormField
-                label="题目标题"
-                required
-                invalid={Boolean(errors.title)}
-                error={errors.title}
-              >
-                <Input
-                  ref={titleInputRef}
-                  value={field.state.value}
-                  maxLength={problemTitleLimit}
-                  placeholder="例如 区间求和"
-                  enterKeyHint="next"
-                  onKeyDown={advanceOnEnter}
-                  disabled={creating}
-                  onChange={(event) => {
-                    field.handleChange(event.target.value);
-                    clearError('title');
-                  }}
-                />
-              </FormField>
-            )}
-          </form.Field>
-          <form.Field name="slug">
-            {(field) => (
-              <ProblemSlugField
-                label="题目标识"
-                inputRef={slugInputRef}
-                onKeyDown={advanceOnEnter}
-                onGenerated={focusNext}
-                getTitle={() => form.getFieldValue('title')}
-                disabled={creating}
-                value={field.state.value}
-                error={errors.slug}
-                onChange={(value) => {
-                  field.handleChange(value);
-                  clearError('slug');
-                }}
-              />
-            )}
-          </form.Field>
-          <div className="grid min-w-0 grid-cols-2 items-start gap-3 sm:gap-4">
-            <form.Field name="languageId">
-              {(field) => (
-                <SelectField
-                  label="初始语言"
-                  required
-                  triggerRef={languageRef}
-                  error={loadError ?? errors.language}
-                  description={
-                    loadError ? (
-                      <Button
-                        variant="ghost"
-                        loading={loadingLanguages}
-                        onClick={() => void refetch()}
-                      >
-                        重新加载语言
-                      </Button>
-                    ) : null
-                  }
-                  placeholder={
-                    loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
-                  }
-                  disabled={creating || unavailable || languageError}
-                  value={field.state.value}
-                  onValueChange={(value) => {
-                    field.handleChange(value);
-                    clearError('language');
-                  }}
-                  items={(languages ?? []).map((language) => ({
-                    value: language.id,
-                    label: language.displayName,
-                  }))}
-                />
-              )}
-            </form.Field>
-            <form.Field name="difficulty">
-              {(field) => (
-                <SelectField
-                  label="初始难度"
-                  disabled={creating}
-                  value={field.state.value}
-                  onValueChange={(value) => field.handleChange(value as ProblemDifficulty)}
-                  items={[
-                    { value: 'UNRATED', label: '暂不评级' },
-                    { value: 'EASY', label: '简单' },
-                    { value: 'MEDIUM', label: '中等' },
-                    { value: 'HARD', label: '困难' },
-                  ]}
-                />
-              )}
-            </form.Field>
-          </div>
-          <form.Field name="codeMode">
-            {(field) => (
-              <fieldset className="min-w-0" disabled={creating}>
-                <legend className="text-sm font-semibold">
-                  代码模式{' '}
-                  <span className="text-muted-foreground text-xs font-normal">创建后不可更改</span>
-                </legend>
-                <RadioGroup
-                  name="codeMode"
-                  aria-label="代码模式"
-                  value={field.state.value}
-                  disabled={creating}
-                  onValueChange={(value: unknown) => {
-                    if (value === 'ACM' || value === 'CORE') field.handleChange(value);
-                  }}
-                  className="mt-2 min-w-0 sm:grid-cols-2"
-                >
-                  {(['ACM', 'CORE'] as const).map((mode) => (
-                    <label
-                      htmlFor={prefix + mode}
-                      key={mode}
-                      className="border-input has-[[data-checked]]:border-foreground has-[[data-checked]]:bg-muted hover:border-foreground grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-lg border p-2 text-sm font-semibold sm:p-3"
-                    >
-                      <RadioGroupItem id={prefix + mode} value={mode} className="row-span-2 mt-1" />
-                      {codeModeLabels[mode]}
-                      <span className="text-secondary-foreground text-xs font-normal">
-                        {mode === 'ACM' ? '学生提交完整程序' : '学生写函数或类，你提供判题驱动'}
-                      </span>
-                    </label>
-                  ))}
-                </RadioGroup>
-              </fieldset>
-            )}
-          </form.Field>
-          <form.Field name="start">
-            {(field) => (
-              <label
-                htmlFor={prefix + '-test-data'}
-                className="flex w-fit items-center gap-2 py-1 text-sm"
-              >
-                <Checkbox
-                  id={prefix + '-test-data'}
-                  checked={field.state.value === 'test-data'}
-                  onCheckedChange={(checked) =>
-                    field.handleChange(checked ? 'test-data' : 'statement')
-                  }
-                  disabled={creating}
-                />
-                创建后直接准备测试数据
-              </label>
-            )}
-          </form.Field>
-          {errors.form ? (
-            <p role="alert" className="text-destructive min-w-0 text-sm">
-              {errors.form}
-            </p>
-          ) : null}
-          <DialogFooter className="bg-popover sticky -bottom-4 z-10 -mb-4 pt-3 pb-4 sm:-bottom-6 sm:-mb-6 sm:pt-4 sm:pb-6 max-sm:[&_button]:px-2">
-            <form.Subscribe selector={(state) => state.isDefaultValue}>
-              {(pristine) => (
-                <>
-                  {!pristine && (
-                    <Button
-                      variant="ghost"
-                      className="mr-auto"
-                      disabled={creating}
-                      onClick={() => {
-                        form.reset();
-                        setErrors({});
-                        titleInputRef.current?.focus();
-                      }}
-                      size="lg"
-                    >
-                      清空
-                    </Button>
-                  )}
-                  <DialogClose render={<Button variant="outline" size="lg" />} disabled={creating}>
-                    {pristine ? '取消' : '暂时关闭'}
-                  </DialogClose>
-                </>
-              )}
-            </form.Subscribe>
-            <Button
-              type="submit"
-              disabled={unavailable || languageError}
-              loading={creating}
-              loadingLabel="正在创建题目…"
-              size="lg"
+      </Button>
+      <Modal.Backdrop>
+        <Modal.Container size="lg">
+          <Modal.Dialog className="scroll-pb-20 gap-4 overflow-y-auto max-sm:p-4 sm:max-w-xl">
+            <Modal.Header className="flex-row items-center gap-3">
+              <Modal.Heading>新建题目</Modal.Heading>
+              <Typography type="body-sm" color="muted" className="inline-flex items-center gap-1">
+                <Lock aria-hidden className="size-3.5" /> 私有草稿
+              </Typography>
+            </Modal.Header>
+            <Form
+              validationBehavior="aria"
+              className="grid min-w-0 gap-3 sm:gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void form.handleSubmit();
+              }}
             >
-              创建题目
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+              <form.Field name="title">
+                {(field) => (
+                  <FormField
+                    label="题目标题"
+                    required
+                    invalid={Boolean(errors.title)}
+                    error={errors.title}
+                  >
+                    <Input
+                      ref={focusTitle}
+                      value={field.state.value}
+                      maxLength={problemTitleLimit}
+                      enterKeyHint="next"
+                      onKeyDown={advanceOnEnter}
+                      disabled={creating}
+                      onChange={(event) => {
+                        field.handleChange(event.target.value);
+                        clearError('title');
+                      }}
+                    />
+                  </FormField>
+                )}
+              </form.Field>
+              <form.Field name="slug">
+                {(field) => (
+                  <ProblemSlugField
+                    label="题目标识"
+                    inputRef={slugInputRef}
+                    onKeyDown={advanceOnEnter}
+                    onGenerated={focusNext}
+                    getTitle={() => form.getFieldValue('title')}
+                    disabled={creating}
+                    value={field.state.value}
+                    error={errors.slug}
+                    onChange={(value) => {
+                      field.handleChange(value);
+                      clearError('slug');
+                    }}
+                  />
+                )}
+              </form.Field>
+              <div className="grid min-w-0 grid-cols-2 items-start gap-3 sm:gap-4">
+                <form.Field name="languageId">
+                  {(field) => (
+                    <div className="grid min-w-0 gap-1">
+                      <SelectField
+                        label="初始语言"
+                        required
+                        triggerRef={languageRef}
+                        error={loadError ?? errors.language}
+
+                        placeholder={
+                          loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
+                        }
+                        disabled={creating || unavailable || languageError}
+                        value={field.state.value}
+                        onValueChange={(value) => {
+                          field.handleChange(value);
+                          clearError('language');
+                        }}
+                        items={(languages ?? []).map((language) => ({
+                          value: language.id,
+                          label: language.displayName,
+                        }))}
+                      />
+                      {loadError && (
+                        <Button
+                          variant="ghost"
+                          isPending={loadingLanguages}
+                          onPress={() => void refetch()}
+                        >
+                          {loadingLanguages && <Spinner size="sm" color="current" />}
+                          重新加载语言
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </form.Field>
+                <form.Field name="difficulty">
+                  {(field) => (
+                    <SelectField
+                      label="初始难度"
+                      disabled={creating}
+                      value={field.state.value}
+                      onValueChange={(value) => field.handleChange(value as ProblemDifficulty)}
+                      items={[
+                        { value: 'UNRATED', label: '暂不评级' },
+                        { value: 'EASY', label: '简单' },
+                        { value: 'MEDIUM', label: '中等' },
+                        { value: 'HARD', label: '困难' },
+                      ]}
+                    />
+                  )}
+                </form.Field>
+              </div>
+              <form.Field name="codeMode">
+                {(field) => (
+                  <fieldset className="min-w-0" disabled={creating}>
+                    <legend className="text-sm font-semibold">
+                      代码模式{' '}
+                      <span className="text-muted ml-1 text-sm font-normal">创建后不可更改</span>
+                    </legend>
+                    <RadioGroup
+                      name="codeMode"
+                      aria-label="代码模式"
+                      value={field.state.value}
+                      isDisabled={creating}
+                      onChange={(value) => {
+                        if (value === 'ACM' || value === 'CORE') field.handleChange(value);
+                      }}
+                      className="mt-2 grid min-w-0 sm:grid-cols-2"
+                    >
+                      {(['ACM', 'CORE'] as const).map((mode) => (
+                        <Radio
+                          key={mode}
+                          value={mode}
+                          className="border-border data-selected:border-accent data-selected:bg-accent-soft hover:border-foreground/30 rounded-field border transition-colors"
+                        >
+                          <Radio.Content className="grid flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 p-2 text-sm font-semibold sm:p-3">
+                            <Radio.Control className="row-span-2 mt-1">
+                              <Radio.Indicator />
+                            </Radio.Control>
+                            <Label>{codeModeLabels[mode]}</Label>
+                            <span className="text-muted text-sm font-normal">
+                              {mode === 'ACM' ? '提交完整程序' : '只提交函数或类，由你提供判题驱动'}
+                            </span>
+                          </Radio.Content>
+                        </Radio>
+                      ))}
+                    </RadioGroup>
+                  </fieldset>
+                )}
+              </form.Field>
+              <form.Field name="start">
+                {(field) => (
+                  <Checkbox
+                    isSelected={field.state.value === 'test-data'}
+                    onChange={(checked) => field.handleChange(checked ? 'test-data' : 'statement')}
+                    isDisabled={creating}
+                  >
+                    <Checkbox.Content className="gap-2 py-1 text-sm">
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      创建后直接准备测试数据
+                    </Checkbox.Content>
+                  </Checkbox>
+                )}
+              </form.Field>
+              {errors.form ? (
+                <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
+                  {errors.form}
+                </p>
+              ) : null}
+              <Modal.Footer className="bg-overlay sticky -bottom-4 z-10 -mb-4 pt-3 pb-4 sm:-bottom-6 sm:-mb-6 sm:pt-4 sm:pb-6 max-sm:[&_button]:px-2">
+                <form.Subscribe selector={(state) => state.isDefaultValue}>
+                  {(pristine) => (
+                    <>
+                      {!pristine && (
+                        <Button
+                          variant="ghost"
+                          className="mr-auto"
+                          isDisabled={creating}
+                          onPress={() => {
+                            form.reset();
+                            setErrors({});
+                            titleInputRef.current?.focus();
+                          }}
+                          size="lg"
+                        >
+                          清空
+                        </Button>
+                      )}
+                      <Button slot="close" variant="outline" size="lg" isDisabled={creating}>
+                        {pristine ? '取消' : '暂时关闭'}
+                      </Button>
+                    </>
+                  )}
+                </form.Subscribe>
+                <Button
+                  type="submit"
+                  isDisabled={unavailable || languageError}
+                  isPending={creating}
+                  size="lg"
+                >
+                  {creating && <Spinner size="sm" color="current" aria-label="正在创建题目…" />}
+                  创建题目
+                </Button>
+              </Modal.Footer>
+            </Form>
+            <Modal.CloseTrigger aria-label="关闭" />
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   );
 }

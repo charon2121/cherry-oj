@@ -1,28 +1,17 @@
+import { Button, buttonVariants, cn, Dropdown, Header, Spinner } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation } from '@tanstack/react-router';
+import { Link, useLocation, useRouter } from '@tanstack/react-router';
 import {
   ArrowLeft,
   ChevronDown,
   KeyRound,
   LayoutDashboard,
-  LoaderCircle,
   LogIn,
   LogOut,
   RotateCcw,
   UserRound,
 } from 'lucide-react';
-import type { ReactElement } from 'react';
 
-import { Button, buttonVariants } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuLinkItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { logout } from '@/features/auth/api/auth-api';
 import { authKeys, sessionQueryOptions } from '@/features/auth/api/session-query';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
@@ -32,7 +21,6 @@ import {
   safeReturnPath,
 } from '@/features/auth/lib/safe-return-path';
 import { ApiError } from '@/lib/api/api-client';
-import { cn } from '@/lib/utils';
 
 type AccountMenuProps = Readonly<{
   className?: string;
@@ -44,35 +32,35 @@ type AccountMenuProps = Readonly<{
 }>;
 
 type AccountMenuViewProps = Readonly<{
-  adminLink: ReactElement;
+  adminHref: string;
   className?: string;
   defaultOpen?: boolean;
   logoutError: string | null;
   logoutState: 'error' | 'idle' | 'pending';
   onLogout: () => void;
   passwordChangeRequired: boolean;
-  passwordLink: ReactElement;
+  passwordHref: string;
   role: 'ADMIN' | 'USER';
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
-  siteLink: ReactElement;
+  siteHref: string;
   trigger?: 'account' | 'workspace';
   username: string;
 }>;
 
 function AccountMenuView({
-  adminLink,
+  adminHref,
   className,
   defaultOpen = false,
   logoutError,
   logoutState,
   onLogout,
   passwordChangeRequired,
-  passwordLink,
+  passwordHref,
   role,
   showAdminEntry = false,
   showSiteEntry = false,
-  siteLink,
+  siteHref,
   trigger = 'account',
   username,
 }: AccountMenuViewProps) {
@@ -96,94 +84,104 @@ function AccountMenuView({
 
   return (
     <div className={cn(trigger === 'account' && 'ml-auto shrink-0', 'min-w-0', className)}>
-      <DropdownMenu defaultOpen={defaultOpen}>
-        {trigger === 'workspace' ? (
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                className="text-foreground max-w-full justify-start gap-2 rounded-lg px-2 text-sm font-semibold"
-                aria-label={triggerLabel}
-              />
-            }
-          >
-            <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
-            <span className="truncate">Cherry OJ</span>
-            {triggerStatus ? (
-              <span
-                className={cn(
-                  'text-muted-foreground text-xs',
-                  hasLogoutError && 'text-destructive',
-                )}
-              >
-                {triggerStatus}
-              </span>
-            ) : null}
-            <ChevronDown aria-hidden="true" className="text-muted-foreground size-[14px]" />
-          </DropdownMenuTrigger>
-        ) : (
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" className="max-w-48 px-2" aria-label={triggerLabel} />}
-          >
-            <UserRound aria-hidden="true" />
-            {triggerStatus ? (
-              <span className={cn(hasLogoutError && 'text-destructive')}>{triggerStatus}</span>
-            ) : (
-              <span className="hidden max-w-28 truncate sm:inline" title={username}>
-                {username}
-              </span>
-            )}
-            <ChevronDown aria-hidden="true" className="hidden sm:block" />
-          </DropdownMenuTrigger>
-        )}
-        <DropdownMenuContent
-          side="bottom"
-          align="end"
-          className="w-auto max-w-(--available-width) min-w-44"
+      <Dropdown defaultOpen={defaultOpen}>
+        <Button
+          variant="ghost"
+          className={
+            trigger === 'workspace'
+              ? 'max-w-full justify-start px-2 font-semibold'
+              : 'max-w-full px-2'
+          }
+          aria-label={triggerLabel}
         >
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>
-              <span
-                className="text-foreground max-w-48 truncate text-sm font-semibold"
-                title={username}
+          {trigger === 'workspace' ? (
+            <>
+              <img src="/brand-mark.svg" alt="" className="size-5 shrink-0" />
+              <span className="truncate">Cherry OJ</span>
+              {triggerStatus ? (
+                <span
+                  className={cn(
+                    'text-muted text-xs',
+                    hasLogoutError && 'text-danger-soft-foreground',
+                  )}
+                >
+                  {triggerStatus}
+                </span>
+              ) : null}
+              <ChevronDown aria-hidden="true" className="text-muted" />
+            </>
+          ) : (
+            <>
+              <UserRound
+                aria-hidden="true"
+                className={triggerStatus ? 'max-sm:hidden' : undefined}
+              />
+              {triggerStatus ? (
+                <span className={cn(hasLogoutError && 'text-danger-soft-foreground')}>
+                  {triggerStatus}
+                </span>
+              ) : (
+                <span className="hidden max-w-28 truncate sm:inline" title={username}>
+                  {username}
+                </span>
+              )}
+              <ChevronDown aria-hidden="true" className="hidden sm:block" />
+            </>
+          )}
+        </Button>
+        <Dropdown.Popover placement="bottom end" className="max-w-[min(18rem,90vw)] min-w-44">
+          <Dropdown.Menu aria-label={triggerLabel}>
+            <Dropdown.Section>
+              <Header>
+                <span
+                  className="text-foreground block max-w-48 truncate text-sm font-semibold"
+                  title={username}
+                >
+                  {username}
+                </span>
+                {logoutError && (
+                  <span
+                    role="alert"
+                    className="text-danger-soft-foreground block py-1 text-sm wrap-anywhere"
+                  >
+                    {logoutError}
+                  </span>
+                )}
+              </Header>
+              {showSiteEntry && (
+                <Dropdown.Item id="site" href={siteHref} textValue="返回用户端">
+                  <ArrowLeft aria-hidden />
+                  返回用户端
+                </Dropdown.Item>
+              )}
+              <Dropdown.Item
+                id="password"
+                href={passwordHref}
+                textValue={passwordChangeRequired ? '请先修改密码' : '修改密码'}
               >
-                {username}
-              </span>
-            </DropdownMenuLabel>
-          </DropdownMenuGroup>
-          {logoutError ? (
-            <div role="alert" className="text-destructive px-2 py-1.5 text-xs">
-              {logoutError}
-            </div>
-          ) : null}
-          <DropdownMenuGroup>
-            {showSiteEntry ? (
-              <DropdownMenuLinkItem render={siteLink}>
-                <ArrowLeft aria-hidden="true" />
-                返回用户端
-              </DropdownMenuLinkItem>
-            ) : null}
-            <DropdownMenuLinkItem render={passwordLink}>
-              <KeyRound aria-hidden="true" />
-              {passwordChangeRequired ? '请先修改密码' : '修改密码'}
-            </DropdownMenuLinkItem>
-            {showAdminEntry && role === 'ADMIN' ? (
-              <DropdownMenuLinkItem render={adminLink}>
-                <LayoutDashboard aria-hidden="true" />
-                管理中心
-              </DropdownMenuLinkItem>
-            ) : null}
-          </DropdownMenuGroup>
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={logoutState === 'pending'}
-            onClick={onLogout}
-          >
-            <LogOut aria-hidden="true" />
-            {logoutState === 'pending' ? '退出中…' : hasLogoutError ? '重试退出' : '退出登录'}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+                <KeyRound aria-hidden />
+                {passwordChangeRequired ? '请先修改密码' : '修改密码'}
+              </Dropdown.Item>
+              {showAdminEntry && role === 'ADMIN' && (
+                <Dropdown.Item id="admin" href={adminHref} textValue="管理中心">
+                  <LayoutDashboard aria-hidden />
+                  管理中心
+                </Dropdown.Item>
+              )}
+            </Dropdown.Section>
+            <Dropdown.Item
+              id="logout"
+              textValue={hasLogoutError ? '重试退出' : '退出登录'}
+              variant="danger"
+              isDisabled={logoutState === 'pending'}
+              onAction={onLogout}
+            >
+              <LogOut aria-hidden />
+              {logoutState === 'pending' ? '退出中…' : hasLogoutError ? '重试退出' : '退出登录'}
+            </Dropdown.Item>
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
     </div>
   );
 }
@@ -196,6 +194,7 @@ function AccountMenu({
   trigger = 'account',
 }: AccountMenuProps) {
   const location = useLocation();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const session = useQuery(sessionQueryOptions());
   const mutation = useMutation({
@@ -217,14 +216,11 @@ function AccountMenu({
       <span
         role="status"
         className={cn(
-          'text-muted-foreground ml-auto inline-flex size-8 shrink-0 items-center justify-center',
+          'text-muted ml-auto inline-flex size-8 shrink-0 items-center justify-center',
           className,
         )}
       >
-        <LoaderCircle
-          aria-hidden="true"
-          className="size-4 animate-spin motion-reduce:animate-none"
-        />
+        <Spinner aria-hidden size="sm" color="current" />
         <span className="sr-only">正在检查登录状态…</span>
       </span>
     );
@@ -233,10 +229,11 @@ function AccountMenu({
   if (session.isError) {
     return (
       <Button
-        className={cn('ml-auto shrink-0', compact && 'size-9 px-0', className)}
+        className={cn('ml-auto shrink-0', className)}
+        isIconOnly={compact}
         variant="outline"
         aria-label="登录状态加载失败，重试"
-        onClick={() => void session.refetch()}
+        onPress={() => void session.refetch()}
       >
         <RotateCcw aria-hidden="true" />
         {compact ? null : <span className="max-sm:sr-only">重试</span>}
@@ -256,8 +253,8 @@ function AccountMenu({
         }}
         className={buttonVariants({
           variant: 'outline',
-          size: 'default',
-          className: cn('ml-auto no-underline', compact ? 'size-9 px-0' : 'px-3.5', className),
+          isIconOnly: compact,
+          className: cn('ml-auto no-underline', !compact && 'max-sm:px-3', className),
         })}
       >
         {compact ? <LogIn aria-hidden="true" /> : '登录'}
@@ -270,23 +267,23 @@ function AccountMenu({
   return (
     <AccountMenuView
       {...(className === undefined ? {} : { className })}
-      adminLink={<Link to="/admin" />}
+      adminHref={router.buildLocation({ to: '/admin' }).href}
       logoutError={mutation.isError ? authErrorMessage(mutation.error) : null}
       logoutState={mutation.isPending ? 'pending' : mutation.isError ? 'error' : 'idle'}
       onLogout={() => mutation.mutate()}
       passwordChangeRequired={user.passwordChangeRequired}
-      passwordLink={
-        <Link
-          to="/account/password"
-          search={passwordChangeSearch(
+      passwordHref={
+        router.buildLocation({
+          to: '/account/password',
+          search: passwordChangeSearch(
             isPasswordChangePath(location.href) ? location.search.returnTo : location.href,
-          )}
-        />
+          ),
+        }).href
       }
       role={user.role}
       showAdminEntry={showAdminEntry}
       showSiteEntry={showSiteEntry}
-      siteLink={<Link to="/" />}
+      siteHref={router.buildLocation({ to: '/' }).href}
       trigger={trigger}
       username={user.username}
     />

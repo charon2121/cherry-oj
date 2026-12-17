@@ -1,13 +1,14 @@
+import { cn } from '@heroui/react';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 
 import { ProblemHeaderTarget } from '@/features/problems/components/problem-header-context';
-import { cn } from '@/lib/utils';
 
 import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
 import { PhoneMenu } from '../phone-menu';
 import { QuickNavigation } from '../quick-navigation';
+import { ThemePalette } from '../theme-palette';
 import { ThemeSwitcher } from '../theme-switcher';
 import { siteNavigationItems } from './site-navigation';
 
@@ -26,7 +27,7 @@ function Destinations({ close }: { close?: () => void }) {
           activeOptions={{ exact: to === '/', includeSearch: false }}
           onClick={close}
           className={cn(
-            'text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground relative flex items-center text-sm after:absolute after:hidden after:border-current focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold aria-[current=page]:after:block',
+            'text-foreground/70 hover:text-foreground aria-[current=page]:text-foreground relative flex items-center text-sm after:absolute after:hidden after:border-current focus-visible:outline-offset-[-2px] aria-[current=page]:font-semibold aria-[current=page]:after:block',
             close
               ? 'min-h-11 rounded-lg px-3 after:inset-y-2 after:left-0 aria-[current=page]:after:border-l-2'
               : 'px-3 after:inset-x-2 after:bottom-0 aria-[current=page]:after:border-b-2',
@@ -64,7 +65,12 @@ export function Portal({ children }: { children?: ReactNode }) {
           )}
         >
           <PhoneMenu name="主导航" className="sm:hidden">
-            {(close) => <Destinations close={close} />}
+            {(close) => (
+              <>
+                <Destinations close={close} />
+                <ThemePalette mobile />
+              </>
+            )}
           </PhoneMenu>
           <AppBrand />
           <span aria-hidden className="bg-border hidden h-5 w-px rotate-12 sm:block" />
@@ -76,6 +82,7 @@ export function Portal({ children }: { children?: ReactNode }) {
 
           <div className="ml-auto flex min-w-0 items-center gap-0.5 sm:gap-2">
             <QuickNavigation scope="site" />
+            <ThemePalette className="max-sm:hidden" />
             <ThemeSwitcher />
             <AccountMenu className="ml-0" showAdminEntry />
           </div>

@@ -1,9 +1,8 @@
+import { Button, Tabs, Typography } from '@heroui/react';
 import { useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { AdminProblem } from '@/generated/api';
 
 import type { MaterialDraft } from '../api/problem-package-api';
@@ -70,23 +69,24 @@ export function ProblemMaterialsEditor({
     });
   }
   return (
-    <Tabs defaultValue="reference" className="min-w-0 gap-3">
-      <TabsList
-        aria-label="出题材料分类"
-        variant="line"
-        className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
-      >
-        <TabsTrigger value="reference" className="min-h-9 flex-none px-3">
-          标程
-        </TabsTrigger>
-        <TabsTrigger value="recipe" className="min-h-9 flex-none px-3">
-          生成方案
-        </TabsTrigger>
-        <TabsTrigger value="limits" className="min-h-9 flex-none px-3">
-          限额建议
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="reference" className="grid min-h-0 min-w-0 gap-3 text-sm">
+    <Tabs variant="secondary" defaultSelectedKey="reference" className="min-w-0 gap-3">
+      <Tabs.ListContainer className="max-w-full shrink-0">
+        <Tabs.List aria-label="出题材料分类">
+          <Tabs.Tab id="reference" className="w-auto">
+            标程
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab id="recipe" className="w-auto">
+            生成方案
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab id="limits" className="w-auto">
+            限额建议
+            <Tabs.Indicator />
+          </Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel id="reference" className="mt-0 grid min-h-0 min-w-0 gap-3 p-0 text-sm">
         <SelectField
           label="标程语言"
           value={language ?? ''}
@@ -111,14 +111,16 @@ export function ProblemMaterialsEditor({
           value={reference}
           onChange={changeSource}
         />
-      </TabsContent>
-      <TabsContent value="recipe" className="grid min-h-0 min-w-0 gap-3 text-sm">
+      </Tabs.Panel>
+      <Tabs.Panel id="recipe" className="mt-0 grid min-h-0 min-w-0 gap-3 p-0 text-sm">
         {value.authoring.trim() === 'null' && !readOnly ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-muted-foreground min-w-0 text-sm">尚未保存生成方案。</p>
+            <Typography type="body-sm" color="muted" className="min-w-0">
+              尚未保存生成方案。
+            </Typography>
             <Button
               variant="outline"
-              onClick={() => onChange({ ...value, authoring: emptyRecipe(problem) })}
+              onPress={() => onChange({ ...value, authoring: emptyRecipe(problem) })}
             >
               按题目生成模板
             </Button>
@@ -133,8 +135,8 @@ export function ProblemMaterialsEditor({
           value={value.authoring}
           onChange={(authoring) => onChange({ ...value, authoring })}
         />
-      </TabsContent>
-      <TabsContent value="limits" className="grid min-h-0 min-w-0 gap-3 text-sm">
+      </Tabs.Panel>
+      <Tabs.Panel id="limits" className="mt-0 grid min-h-0 min-w-0 gap-3 p-0 text-sm">
         <CodeBlockEditor
           mode="code"
           caption="限额建议 JSON · 时间 ns / 内存 B"
@@ -144,7 +146,7 @@ export function ProblemMaterialsEditor({
           value={value.limitHints}
           onChange={(limitHints) => onChange({ ...value, limitHints })}
         />
-      </TabsContent>
+      </Tabs.Panel>
     </Tabs>
   );
 }

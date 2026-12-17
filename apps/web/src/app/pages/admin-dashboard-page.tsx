@@ -1,3 +1,4 @@
+import { Button, Card, Chip, Skeleton, Spinner, Typography } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -11,9 +12,8 @@ import {
 } from 'lucide-react';
 
 import { RequestState } from '@/components/request-state';
-import { Button } from '@/components/ui/button';
 import { judgeNodeKeys, listJudgeNodes } from '@/features/admin-judging/api/judge-nodes-api';
-import { listAdminProblems, problemKeys } from '@/features/problems/api/problems-api';
+import { adminProblemListQuery } from '@/features/problems/api/problems-api';
 import { ProblemEntryActions } from '@/features/problems/components/problem-entry-actions';
 import {
   type AdminProblemSearch,
@@ -33,8 +33,7 @@ const draftTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 });
 const updateFormat = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium' });
-const panelHeading =
-  'flex flex-wrap items-center justify-between gap-3 border-b py-3 [&_h2]:font-semibold [&_h2]:text-base';
+const panelHeading = 'flex-row flex-wrap items-center justify-between gap-3 border-b py-3';
 
 const draftList = {
   ...defaultAdminProblemSearch,
@@ -43,29 +42,20 @@ const draftList = {
 } as const;
 
 function DraftQueue() {
-  const drafts = useQuery({
-    queryKey: problemKeys.adminList(
-      draftList.q,
-      draftList.status,
-      draftList.page,
-      draftList.visibility,
-    ),
-    queryFn: ({ signal }) =>
-      listAdminProblems(
-        draftList.q,
-        draftList.status,
-        draftList.page,
-        signal,
-        draftList.visibility,
-      ),
-  });
+  const drafts = useQuery(adminProblemListQuery(draftList));
   return (
-    <section className="min-w-0" aria-label="继续出题">
-      <div className={panelHeading}>
-        <h2>继续出题</h2>
+    <Card
+      render={(props) => <section {...props} />}
+      className="min-w-0 gap-0 self-start pt-1 pb-0 sm:px-6 sm:pt-2"
+      aria-label="继续出题"
+    >
+      <Card.Header className={panelHeading}>
+        <Typography type="h6" render={({ children, ...props }) => <h2 {...props}>{children}</h2>}>
+          继续出题
+        </Typography>
         <Link
           className={
-            'text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
+            'text-foreground inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline [&_svg]:size-4'
           }
           to="/admin/problems"
           search={draftList}
@@ -73,26 +63,30 @@ function DraftQueue() {
           全部私有题{drafts.isSuccess && ` · ${drafts.data.pagination.totalElements}`}{' '}
           <ArrowRight aria-hidden="true" />
         </Link>
-      </div>
+      </Card.Header>
       {drafts.isPending ? (
-        <p
-          className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
-          role="status"
-        >
-          正在读取私有题…
-        </p>
+        <div role="status" className="divide-separator divide-y">
+          <span className="sr-only">正在读取私有题…</span>
+          {Array.from({ length: 4 }, (_, index) => (
+            <div aria-hidden key={index} className="flex items-center gap-3 py-5">
+              <Skeleton className="size-10 rounded-xl" />
+              <Skeleton className="h-5 w-2/5 rounded-lg" />
+              <Skeleton className="ml-auto h-6 w-16 rounded-lg" />
+            </div>
+          ))}
+        </div>
       ) : drafts.isError ? (
         <div
-          className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
+          className="text-muted [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
           role="alert"
         >
           暂时无法读取私有题{' '}
-          <Button variant="outline" onClick={() => void drafts.refetch()}>
+          <Button variant="outline" onPress={() => void drafts.refetch()}>
             重试
           </Button>
         </div>
       ) : drafts.data.items.length === 0 ? (
-        <div className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6">
+        <div className="text-muted [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6">
           <FileText aria-hidden="true" />
           <strong>还没有在用的私有题</strong>
         </div>
@@ -106,7 +100,7 @@ function DraftQueue() {
                 params={{ problemId: problem.id }}
                 search={{ list: draftList }}
               >
-                <span className="bg-muted group-hover:bg-accent hidden size-10 shrink-0 place-items-center rounded-xl sm:grid">
+                <span className="bg-accent-soft text-accent-soft-foreground group-hover:bg-accent-soft-hover hidden size-10 shrink-0 place-items-center rounded-xl transition-colors sm:grid">
                   {problem.hasTestData ? (
                     <ListChecks className="size-5" aria-hidden="true" />
                   ) : (
@@ -125,7 +119,7 @@ function DraftQueue() {
               </Link>
               <Link
                 className={
-                  'text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
+                  'text-foreground inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline [&_svg]:size-4'
                 }
                 aria-label={`${problem.hasTestData ? '公开检查' : '准备数据'} · ${problem.title}`}
                 to="/admin/problems/$problemId"
@@ -139,7 +133,7 @@ function DraftQueue() {
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -149,18 +143,14 @@ function NodeList({ items }: { items: readonly JudgeNode[] }) {
   const languages = [...new Set(online.flatMap((item) => item.languages))].sort();
   return (
     <>
-      <div className="node-summary">
+      <div className="py-4 text-sm">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <strong>
             {online.length} / {items.length} 在线
           </strong>
           <span
             role="status"
-            className={
-              offline
-                ? 'text-amber-800 dark:text-amber-400'
-                : 'text-emerald-700 dark:text-emerald-400'
-            }
+            className={offline ? 'text-warning-soft-foreground' : 'text-success-soft-foreground'}
           >
             {online.length === 0
               ? '当前没有在线节点'
@@ -170,13 +160,21 @@ function NodeList({ items }: { items: readonly JudgeNode[] }) {
           </span>
         </div>
         {languages.length ? (
-          <ul aria-label="在线语言">
+          <ul aria-label="在线语言" className="mt-3 flex flex-wrap gap-2">
             {languages.map((language) => (
-              <li key={language}>{language}</li>
+              <li key={language}>
+                <Chip className="font-mono wrap-anywhere" variant="soft">
+                  {language}
+                </Chip>
+              </li>
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground mt-1 text-xs">暂无在线节点声明支持的语言</p>
+          online.length > 0 && (
+            <Typography type="body-sm" color="muted" className="mt-1">
+              在线节点尚未声明支持的语言
+            </Typography>
+          )
         )}
       </div>
       <ul className="activity-list">
@@ -189,9 +187,7 @@ function NodeList({ items }: { items: readonly JudgeNode[] }) {
                   {node.nodeId}{' '}
                   <span
                     className={
-                      node.online
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-amber-800 dark:text-amber-400'
+                      node.online ? 'text-success-soft-foreground' : 'text-warning-soft-foreground'
                     }
                   >
                     {node.online ? '在线' : '离线'}
@@ -221,49 +217,60 @@ function JudgeNodes() {
     staleTime: 0,
   });
   return (
-    <section className="service-line min-w-0" aria-label="判题服务">
-      <div className={panelHeading}>
-        <h2>判题节点</h2>
+    <Card
+      render={(props) => <section {...props} />}
+      className="min-w-0 gap-0 self-start pt-1 pb-0 sm:px-6 sm:pt-2"
+      aria-label="判题服务"
+    >
+      <Card.Header className={panelHeading}>
+        <Typography type="h6" render={({ children, ...props }) => <h2 {...props}>{children}</h2>}>
+          判题节点
+        </Typography>
         <Button
+          size="sm"
           variant="outline"
-          onClick={() => void nodes.refetch()}
-          loading={nodes.isFetching}
-          loadingLabel="正在刷新…"
+          onPress={() => void nodes.refetch()}
+          isPending={nodes.isFetching}
         >
-          <RefreshCw aria-hidden="true" />
-          刷新状态
+          {nodes.isFetching ? (
+            <Spinner color="current" size="sm" aria-hidden />
+          ) : (
+            <RefreshCw aria-hidden="true" />
+          )}
+          {nodes.isFetching ? '正在刷新…' : '刷新状态'}
         </Button>
-      </div>
+      </Card.Header>
       {nodes.isPending ? (
-        <p
-          className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6"
-          role="status"
-        >
-          正在检查判题节点…
-        </p>
+        <div role="status" className="grid gap-4 py-4">
+          <span className="sr-only">正在检查判题节点…</span>
+          <Skeleton className="h-6 w-2/3 rounded-lg" />
+          <Skeleton className="h-24 rounded-xl" />
+        </div>
       ) : nodes.isError ? (
         <RequestState variant="error" size="panel" title="暂时无法读取判题节点" live="polite">
           {apiErrorMessage(nodes.error, '请刷新后重试。')}
         </RequestState>
       ) : nodes.data.length === 0 ? (
-        <div className="text-muted-foreground [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6">
+        <div className="text-muted [&_strong]:text-foreground grid justify-items-center gap-2 border-b px-4 py-12 text-center text-sm [&_svg]:size-6">
           <Server aria-hidden="true" />
           <strong>还没有登记的判题节点</strong>
-          <p>启动节点并等待注册后，刷新状态查看可用语言。</p>
+          <Typography type="body-sm" color="muted" align="center">
+            启动节点并等待注册后，刷新状态查看可用语言。
+          </Typography>
         </div>
       ) : (
         <NodeList items={nodes.data} />
       )}
       {nodes.isSuccess && (
-        <p className="text-muted-foreground mt-1 py-3 text-xs">
+        <Typography type="body-xs" color="muted" className="mt-1 py-3 tabular-nums">
           更新于{' '}
           <time dateTime={new Date(nodes.dataUpdatedAt).toISOString()}>
             {updateFormat.format(nodes.dataUpdatedAt)}
           </time>{' '}
           · 每分钟自动刷新
-        </p>
+        </Typography>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -276,15 +283,21 @@ export function AdminDashboardPage({
 }) {
   if (returnProblemId)
     return (
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 py-6 sm:py-10">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">判题服务</h1>
+            <Typography
+              type="h3"
+              className="wrap-anywhere"
+              render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+            >
+              判题服务
+            </Typography>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Link
               className={
-                'text-primary inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
+                'text-foreground inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline [&_svg]:size-4'
               }
               to="/admin/problems/$problemId"
               params={{ problemId: returnProblemId }}
@@ -301,10 +314,16 @@ export function AdminDashboardPage({
       </div>
     );
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 py-6 sm:py-10">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">工作总览</h1>
+          <Typography
+            type="h3"
+            className="wrap-anywhere"
+            render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+          >
+            工作总览
+          </Typography>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ProblemEntryActions />

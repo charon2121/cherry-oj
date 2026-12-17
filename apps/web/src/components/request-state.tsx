@@ -1,9 +1,7 @@
+import { cn, Spinner, Typography } from '@heroui/react';
 import { Inbox, LockKeyhole, OctagonAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 
-import { Empty, EmptyTitle } from '@/components/ui/empty';
-import { Spinner } from '@/components/ui/spinner';
-import { cn } from '@/lib/utils';
 type Live = 'off' | 'assertive' | 'polite';
 function announce(live?: Live) {
   return live === 'assertive'
@@ -43,10 +41,10 @@ export function RequestState({
   const busy = retrying || variant === 'loading';
   const Icon = busy ? Spinner : indicators[variant];
   return (
-    <Empty
+    <div
       {...rest}
       className={cn(
-        'flex-row flex-wrap items-center justify-start gap-3 p-0 text-left text-sm',
+        'flex min-w-0 flex-row flex-wrap items-center justify-start gap-3 p-0 text-left',
         size === 'page' ? 'min-h-60 justify-center px-4 py-12' : size === 'inline' ? 'py-2' : 'p-5',
         className,
       )}
@@ -61,18 +59,29 @@ export function RequestState({
             aria-hidden
             className={cn(
               'mt-0.5 size-4',
-              variant === 'error' ? 'text-destructive' : 'text-muted-foreground',
-              busy && 'animate-spin motion-reduce:animate-none',
+              busy && 'motion-reduce:animate-none',
+              variant === 'error' ? 'text-danger-soft-foreground' : 'text-muted',
             )}
           />
         </span>
         <div className="min-w-0 wrap-anywhere">
-          <EmptyTitle>{title}</EmptyTitle>
+          <Typography type="body-sm" weight="medium" render={(props) => <div {...props} />}>
+            {title}
+          </Typography>
           {progressLabel && <span className="sr-only">{progressLabel}</span>}
-          <div className="text-muted-foreground mt-1 select-text">{children}</div>
+          {children != null && (
+            <Typography
+              type="body-sm"
+              color="muted"
+              render={(props) => <div {...props} />}
+              className="mt-1 select-text"
+            >
+              {children}
+            </Typography>
+          )}
         </div>
       </div>
       {action}
-    </Empty>
+    </div>
   );
 }

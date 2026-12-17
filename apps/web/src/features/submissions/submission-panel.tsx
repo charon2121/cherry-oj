@@ -1,14 +1,13 @@
+import { Button, cn, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { LoaderCircle, Play, Upload } from 'lucide-react';
+import { FileCode2, LoaderCircle, Play, Upload } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { languageName, problemLanguage } from '@/features/languages/language';
 import type { ProblemDetail, SubmissionData } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
-import { cn } from '@/lib/utils';
 import { verdictLabels } from '@/lib/verdict-labels';
 
 import {
@@ -33,6 +32,7 @@ export function SubmissionPanel({
   runControl,
   renderResults,
   onSubmissionStart,
+  onOpenHistory,
   className,
 }: {
   userId: string;
@@ -44,6 +44,7 @@ export function SubmissionPanel({
   /** 自己排版结果区；actions 是运行与提交按钮，放在哪一行由调用方决定。 */
   renderResults?: (results: ReactNode, actions: ReactNode) => ReactNode;
   onSubmissionStart?: () => void;
+  onOpenHistory?: (id: string) => void;
   /** 自己排版结果区时，外层容器的样式。 */
   className?: string | undefined;
 }) {
@@ -121,7 +122,7 @@ export function SubmissionPanel({
       const value = id
         ? await getSubmission(id, signal)
         : await findSubmission(requestKey ?? '', signal);
-      if (value.problemId !== problem.problemId)
+      if ((id && value.id !== id) || value.problemId !== problem.problemId)
         throw new Error('该提交不属于当前题目，请打开对应题目查看。');
       return value;
     },
@@ -204,35 +205,76 @@ export function SubmissionPanel({
         ? result.error.message
         : null;
   const idle = !shown && !id && !requestKey && !notice && !submit.isPending && !disabled;
+  // 链接可能指向别次提交。只有与本机冻结请求完全对应，才能判断编辑器是否又改过。
+  const original =
+    shown &&
+    recovery?.submissionId === shown.id &&
+    recovery.body.problemId === shown.problemId &&
+    recovery.body.languageId === shown.languageId
+      ? recovery.body.source
+      : undefined;
+  const difference =
+    shown && selectedLanguage.id !== shown.languageId
+      ? '当前作答语言与本次提交不同'
+      : original !== undefined && source !== original
+        ? '代码已修改，当前版本尚未提交'
+        : undefined;
   const results = (
     <>
       <div
         id="submission-notice"
-        className="text-secondary-foreground space-y-2 text-xs"
+        className="text-default-foreground space-y-2 text-xs"
         role="status"
         aria-live="polite"
       >
-        {disabled ? <p>登录状态暂时无法确认，提交与查询已暂停。</p> : null}
-        {invalidSource ? <p>请输入非空源码，最多 256 KiB。</p> : null}
-        {notice ? <p className="break-words">{notice}</p> : null}
-        {queryError && !submit.isPending ? <p className="break-words">{queryError}</p> : null}
-        {!shown && (id || requestKey) && result.isFetching ? <p>正在确认提交结果…</p> : null}
-        {shown ? (
+        {disabled ? (
+          <Typography type="body-sm">登录状态暂时无法确认，提交与查询已暂停。</Typography>
+        ) : null}
+        {invalidSource ? (
+          <Typography type="body-sm">请输入非空源码，最多 256 KiB。</Typography>
+        ) : null}
+        {notice ? (
+          <Typography type="body-sm" className="break-words">
+            {notice}
+          </Typography>
+        ) : null}
+        {queryError && !submit.isPending ? (
+          <Typography type="body-sm" className="break-words">
+            {queryError}
+          </Typography>
+        ) : null}
+        {!shown && (id || requestKey) && result.isFetching ? (
+          <Typography type="body-sm">正在确认提交结果…</Typography>
+        ) : null}
+        {shown && !disabled && !submit.isPending ? (
           <SubmissionResult
             value={shown}
             language={languageName({ allowedLanguages: resultLanguages }, shown.languageId)}
           />
         ) : null}
       </div>
+      {shown && !disabled && !submit.isPending && onOpenHistory ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {difference ? (
+            <span className="text-warning-soft-foreground text-sm">{difference}</span>
+          ) : null}
+          <Button size="sm" variant="secondary" onPress={() => onOpenHistory(shown.id)}>
+            <FileCode2 aria-hidden="true" />
+            查看提交代码
+          </Button>
+        </div>
+      ) : null}
       {idle && !invalidSource ? (
-        <p className="text-muted-foreground text-sm">暂无提交结果</p>
+        <Typography type="body-sm" color="muted">
+          暂无提交结果
+        </Typography>
       ) : null}
       {(unknown || result.isError) && !disabled && !submit.isPending ? (
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
-            disabled={result.isFetching || submit.isPending}
-            onClick={() => void result.refetch()}
+            isDisabled={result.isFetching || submit.isPending}
+            onPress={() => void result.refetch()}
           >
             确认原请求结果
           </Button>
@@ -240,7 +282,7 @@ export function SubmissionPanel({
           result.error instanceof ApiError &&
           result.error.status === 404 &&
           recovery ? (
-            <Button variant="outline" disabled={submit.isPending} onClick={() => send(recovery)}>
+            <Button variant="outline" isDisabled={submit.isPending} onPress={() => send(recovery)}>
               用原代码重试同一次提交
             </Button>
           ) : null}
@@ -257,28 +299,31 @@ export function SubmissionPanel({
   const actions = (
     <>
       {runControl ?? (
-        <Button variant="outline" disabled aria-describedby="run-unavailable">
+        <Button variant="outline" size="sm" isDisabled aria-describedby="run-unavailable">
           <Play aria-hidden="true" />
           运行
         </Button>
       )}
-      <Button
-        className="gap-1 px-1.5 @md/console:px-2.5 [&_svg]:hidden [&_svg]:size-3.5 @sm/console:[&_svg]:block"
-        disabled={submitDisabled}
-        onClick={() => send()}
-        aria-label={submit.isPending ? '正在提交…' : undefined}
-        aria-busy={submit.isPending || undefined}
-        aria-describedby="submission-notice"
-        aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
-        title={`提交（${modKey} Shift Enter）`}
-      >
-        {submit.isPending ? (
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-        ) : (
-          <Upload aria-hidden="true" />
-        )}
-        提交
-      </Button>
+      <Tooltip delay={500} closeDelay={0}>
+        <Button
+          size="sm"
+          className="@max-sm/console:[&_svg]:hidden"
+          isDisabled={submitDisabled}
+          onPress={() => send()}
+          aria-label={submit.isPending ? '正在提交…' : '提交'}
+          isPending={submit.isPending}
+          aria-describedby="submission-notice"
+          aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
+        >
+          {submit.isPending ? (
+            <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          ) : (
+            <Upload aria-hidden="true" />
+          )}
+          提交
+        </Button>
+        <Tooltip.Content>{`正式提交，计入提交记录（${modKey} Shift Enter）`}</Tooltip.Content>
+      </Tooltip>
     </>
   );
   if (renderResults) {
@@ -292,9 +337,9 @@ export function SubmissionPanel({
     <div className="max-h-1/2 shrink-0 space-y-3 overflow-y-auto px-4 py-3">
       <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>
       {!runControl ? (
-        <p id="run-unavailable" className="text-muted-foreground text-xs">
+        <Typography type="body-xs" color="muted" id="run-unavailable">
           自定义运行暂未开放。
-        </p>
+        </Typography>
       ) : null}
       {results}
     </div>
@@ -307,15 +352,17 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
   return (
     <section aria-label="本次提交结果" className="space-y-2">
       {/* 判定同时展示缩写与中文名称，并配形状点与有序生命周期阶段，不只靠颜色传达。 */}
-      <div className="bg-muted flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
-        <p
+      <div className="bg-surface-secondary flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
+        <Typography
+          type="body-sm"
+          weight="semibold"
           className={cn(
-            'flex min-w-0 items-center gap-2 text-sm font-semibold',
+            'flex min-w-0 items-center gap-2',
             !finished
-              ? 'text-secondary-foreground'
+              ? 'text-default-foreground'
               : accepted
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : 'text-destructive',
+                ? 'text-success-soft-foreground'
+                : 'text-danger-soft-foreground',
           )}
         >
           <span
@@ -323,10 +370,10 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
             className={cn(
               'size-2 shrink-0',
               !finished
-                ? 'rounded-full border border-amber-500 bg-transparent'
+                ? 'border-warning rounded-full border bg-transparent'
                 : accepted
-                  ? 'rounded-full bg-emerald-600'
-                  : 'bg-destructive rounded-[2px]',
+                  ? 'bg-success rounded-full'
+                  : 'bg-danger rounded-xs',
             )}
           />
           {finished && value.verdict
@@ -336,8 +383,8 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
                 ? `正在判题 ${value.executedTestcaseCount} / ${value.testcaseCount}`
                 : '正在判题'
               : '等待判题'}
-        </p>
-        <div className="text-muted-foreground ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
+        </Typography>
+        <div className="text-muted ml-auto flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs tabular-nums">
           <span className="wrap-anywhere">{language}</span>
           <span>
             提交于{' '}
@@ -347,7 +394,7 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
           </span>
         </div>
       </div>
-      <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
+      <div className="text-muted flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xs tabular-nums">
         <span title={value.id}>#{value.id.slice(-8)}</span>
         {value.passedTestcaseCount !== undefined && value.testcaseCount !== undefined ? (
           <span>
@@ -358,7 +405,7 @@ export function SubmissionResult({ value, language }: { value: SubmissionData; l
         {value.memoryBytes !== undefined ? <span>内存 {value.memoryBytes / 1024} KiB</span> : null}
       </div>
       {value.message && (value.verdict === 'CE' || value.verdict === 'SE') ? (
-        <pre className="border-border bg-muted max-h-40 overflow-auto rounded-md border p-3 font-mono text-xs break-words whitespace-pre-wrap">
+        <pre className="border-border bg-surface-secondary max-h-40 overflow-auto rounded-md border p-3 font-mono text-xs break-words whitespace-pre-wrap">
           {value.message}
         </pre>
       ) : null}

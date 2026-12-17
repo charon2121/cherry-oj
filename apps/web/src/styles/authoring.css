@@ -1,10 +1,10 @@
 @reference './globals.css';
 @layer components {
   .studio-header {
-    @apply bg-background sticky top-0 z-20 mb-5 md:mb-6;
+    @apply bg-background sticky top-0 z-20 mb-4 md:mb-5;
   }
   .studio-header .studio-bar {
-    @apply border-b;
+    @apply border-separator border-b;
   }
   .studio-bar {
     @apply flex h-11 min-w-0 items-center justify-between gap-1 sm:gap-3 md:h-14;
@@ -13,14 +13,45 @@
     @apply hover:text-foreground;
   }
   .studio-index {
-    @apply flex min-h-12 min-w-0 items-center border-b;
+    @apply border-separator flex min-h-12 min-w-0 items-center border-b;
+  }
+  .studio-steps button[aria-current] svg {
+    @apply text-accent-soft-foreground;
   }
   .studio-steps {
-    @apply grid min-w-0 flex-1 grid-cols-5 @xl:flex @xl:gap-1 @3xl:gap-2;
+    @apply relative grid min-w-0 flex-1 grid-cols-5;
+    max-width: 50rem;
   }
-  .studio-steps button[aria-current]::after {
+  /* 进度和选中态只在固定的五列内变化，避免下一个点击目标随输入移动。 */
+  .studio-steps::after {
     content: '';
-    @apply border-foreground absolute inset-x-1 -bottom-1.5 border-b-2;
+    @apply border-accent pointer-events-none absolute -bottom-1 left-1 border-b-2 md:-bottom-1.5;
+    width: calc(20% - 0.5rem);
+    transition: transform 150ms ease-out;
+  }
+  .studio-steps[data-stage='languages']::after {
+    transform: translateX(calc(100% + 0.5rem));
+  }
+  .studio-steps[data-stage='test-data']::after {
+    transform: translateX(calc(200% + 1rem));
+  }
+  .studio-steps[data-stage='calibration']::after {
+    transform: translateX(calc(300% + 1.5rem));
+  }
+  .studio-steps[data-stage='publish']::after {
+    transform: translateX(calc(400% + 2rem));
+  }
+  .studio-panel,
+  .studio-steps [data-slot='chip'] {
+    animation: studio-enter 150ms ease-out;
+  }
+  @keyframes studio-enter {
+    from {
+      opacity: 0.65;
+    }
+    to {
+      opacity: 1;
+    }
   }
   .studio {
     @apply grid min-w-0 grid-cols-[minmax(0,1fr)] items-start;
@@ -29,7 +60,7 @@
     @apply grid-cols-2;
   }
   .studio-preview {
-    @apply sticky top-32 h-[calc(100dvh-8rem)] min-w-0 overflow-y-auto overscroll-contain border-l pl-7 text-sm wrap-anywhere;
+    @apply border-separator sticky top-32 h-[calc(100dvh-8rem)] min-w-0 overflow-y-auto overscroll-contain border-l pl-7 text-sm wrap-anywhere;
   }
   .studio-paper {
     @apply min-w-0 pb-8;
@@ -42,7 +73,7 @@
     @apply scroll-mt-28 md:scroll-mt-32;
   }
   .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] {
-    @apply bg-muted/50 text-muted-foreground mb-2 rounded-t-[inherit] border-b pl-3 @sm:pl-4;
+    @apply bg-surface-secondary/50 text-muted mb-2 rounded-t-[inherit] border-b pl-3 @sm:pl-4;
   }
   .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] button {
     @apply hover:text-foreground hover:bg-foreground/5;
@@ -56,8 +87,22 @@
     }
   }
   @media (forced-colors: active) {
-    .studio-steps button[aria-current]::after {
+    .studio-steps::after {
       border-color: Highlight;
+    }
+  }
+  /* Tab 和样例排序会直接聚焦控件，给固定步骤栏和下一个输入区留出空间。 */
+  .studio-paper [data-basic-fields] :is([role='textbox'], button) {
+    @apply scroll-mt-32 scroll-mb-6 md:scroll-mt-36;
+  }
+  .studio-paper
+    [data-basic-fields]
+    :is([data-slot='rich-markdown-editor'], [data-slot='code-block-editor']) {
+    @apply scroll-mb-6;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .studio-paper [data-sample-target] {
+      animation: studio-enter 140ms ease-out;
     }
   }
 }

@@ -1,14 +1,9 @@
+import { Button, Checkbox, Input, Spinner, Tabs, TextArea, Typography } from '@heroui/react';
 import { useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Textarea } from '@/components/ui/textarea';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, LanguagePlan } from '@/generated/api';
 
@@ -205,43 +200,46 @@ export function BuildPlanEditor({
     <div ref={root} className="grid min-w-0 grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Tabs
-          value={panel}
-          onValueChange={(next: unknown) => {
+          variant="secondary"
+          selectedKey={panel}
+          onSelectionChange={(next: unknown) => {
             if (next === 'tools' || next === 'cases' || next === 'languages' || next === 'json')
               switchPanel(next);
           }}
           className="min-w-0"
         >
-          <TabsList
-            aria-label="构建计划编辑"
-            variant="line"
-            className="h-auto w-full min-w-0 flex-wrap justify-start border-b"
-          >
-            <TabsTrigger value="tools" className="min-h-9 flex-none px-3">
-              工具程序
-            </TabsTrigger>
-            <TabsTrigger value="cases" className="min-h-9 flex-none px-3">
-              测试点
-            </TabsTrigger>
-            <TabsTrigger value="languages" className="min-h-9 flex-none px-3">
-              语言与标程
-            </TabsTrigger>
-            <TabsTrigger value="json" className="min-h-9 flex-none px-3">
-              高级 JSON
-            </TabsTrigger>
-          </TabsList>
+          <Tabs.ListContainer className="max-w-full shrink-0">
+            <Tabs.List aria-label="构建计划编辑">
+              <Tabs.Tab id="tools" className="w-auto">
+                工具程序
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="cases" className="w-auto">
+                测试点
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="languages" className="w-auto">
+                语言与标程
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="json" className="w-auto">
+                高级 JSON
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
         </Tabs>
         {dirty && (
-          <Button variant="ghost" onClick={() => setRemove('plan')}>
+          <Button variant="ghost" onPress={() => setRemove('plan')}>
             放弃本次计划
           </Button>
         )}
       </div>
-      <p className="text-muted-foreground text-xs">
-        生成器产生输入，校验器检查输入，标程计算答案，独立核对解复核答案。每门验题语言还需一份标程和至少一份错误解法。临时计划仅在本页保留，长期保存请先转到出题材料。
-      </p>
+      <Typography type="body-sm" color="muted">
+        本次计划仅在当前页面保留。需要复用时，请保存到出题材料。
+      </Typography>
       {prerequisite && (
-        <p role="status" className="text-sm text-amber-800 dark:text-amber-400">
+        <p role="status" className="text-warning-soft-foreground text-sm">
           {prerequisite}请先调整题面，或从“准备测试数据”手填、导入 ZIP 或用标程生成答案。
         </p>
       )}
@@ -257,8 +255,10 @@ export function BuildPlanEditor({
             <Button
               key={issue.field}
               variant="ghost"
-              className="text-destructive h-auto w-full justify-start py-1 text-left text-xs whitespace-normal"
-              onClick={() => showError(issue)}
+              fullWidth
+              size="sm"
+              className="text-danger-soft-foreground h-auto justify-start py-1 text-left whitespace-normal"
+              onPress={() => showError(issue)}
             >
               {issue.message}
             </Button>
@@ -279,9 +279,12 @@ export function BuildPlanEditor({
       )}
       {panel === 'tools' && plan && (
         <div className="grid min-w-0 grid-cols-1 gap-3">
-          <p className="text-secondary-foreground text-sm">
-            使用 C++ 完整程序。生成器读取各测试点参数，校验器检查输入，独立核对解用于复核答案。
-          </p>
+          <details className="text-default-foreground text-sm">
+            <summary className="cursor-pointer">工具程序要求 · C++ 完整程序</summary>
+            <Typography type="body-sm" className="mt-2">
+              生成器读取各测试点参数并生成输入，校验器检查输入。标程计算答案，独立核对解复核答案。
+            </Typography>
+          </details>
           {(Object.keys(toolLabels) as (keyof typeof toolLabels)[]).map((field) => (
             <div key={field} data-plan-field={field}>
               <CodeBlockEditor
@@ -314,8 +317,8 @@ export function BuildPlanEditor({
             )}
             <Button
               variant="outline"
-              disabled={plan.cases.length >= 64}
-              onClick={() => {
+              isDisabled={plan.cases.length >= 64}
+              onPress={() => {
                 const cases = [...plan.cases, { name: '', generatorInput: '', oracle: true }];
                 update({ ...plan, cases });
                 setCaseIndex(cases.length - 1);
@@ -325,14 +328,14 @@ export function BuildPlanEditor({
               添加测试点
             </Button>
             {current && (
-              <Button variant="ghost" onClick={() => setRemove('case')} size="lg">
+              <Button variant="ghost" onPress={() => setRemove('case')} size="lg">
                 删除测试点
               </Button>
             )}
           </div>
-          <p className="text-muted-foreground text-xs">
+          <Typography type="body-sm" color="muted">
             最多 64 个测试点。每组公开样例须各绑定一次，至少一个测试点使用独立核对解。
-          </p>
+          </Typography>
           {current && (
             <>
               <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -363,22 +366,22 @@ export function BuildPlanEditor({
                 </div>
               </div>
               {sample && (
-                <details className="text-secondary-foreground text-xs">
+                <details className="text-default-foreground text-sm">
                   <summary className="cursor-pointer">
                     查看样例 {sample.ordinal} 的原始输入和输出
                   </summary>
-                  <p className="my-2">
+                  <Typography type="body-sm" className="my-2">
                     {current.expectedOutput === undefined
                       ? '未另填预期输出，将核对样例输出。'
                       : current.expectedOutput === sample.output
                         ? '预期输出与样例一致。'
                         : '预期输出与样例不同，请修正后再验题。'}
-                  </p>
+                  </Typography>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {[sample.input, sample.output].map((text, i) => (
                       <pre
                         key={i === 0 ? 'input' : 'output'}
-                        className="bg-muted max-h-32 overflow-auto rounded-lg p-2"
+                        className="bg-surface-secondary max-h-32 overflow-auto rounded-lg p-2"
                       >
                         {i === 0 ? '输入' : '输出'}
                         {'\n'}
@@ -393,27 +396,29 @@ export function BuildPlanEditor({
                 label="传给生成器的参数"
                 description="生成器输出的内容才是测试输入，关联样例时必须与样例输入完全一致。"
               >
-                <Textarea
+                <TextArea
                   value={current.generatorInput}
                   onChange={(e) => changeCase({ ...current, generatorInput: e.target.value })}
                 />
               </FormField>
-              <Label
+              <Checkbox
                 data-plan-field={casePath + 'oracle'}
-                className="flex items-center gap-2 text-sm"
+                isSelected={current.oracle}
+                onChange={(next) => changeCase({ ...current, oracle: next })}
               >
-                <Checkbox
-                  checked={current.oracle}
-                  onCheckedChange={(next) => changeCase({ ...current, oracle: next })}
-                />
-                使用独立核对解
-              </Label>
+                <Checkbox.Content className="gap-2 text-sm">
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  使用独立核对解
+                </Checkbox.Content>
+              </Checkbox>
               <FormField
                 data-plan-field={casePath + 'expectedOutput'}
                 label="预期输出"
                 description="留空时使用关联样例或独立核对解。"
               >
-                <Textarea
+                <TextArea
                   value={current.expectedOutput ?? ''}
                   onChange={(e) => {
                     const next = { ...current };
@@ -462,12 +467,12 @@ export function BuildPlanEditor({
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-secondary-foreground text-sm">
+            <Typography type="body-sm" className="text-default-foreground">
               {nameOf(language.languageId)} ·{' '}
               {problem.codeMode === 'CORE' ? '填写函数或类' : '填写完整程序'} · 以下限制仅用于验题
-            </p>
+            </Typography>
             {plan.languages.length > 1 && (
-              <Button variant="ghost" onClick={() => setRemove('language')}>
+              <Button variant="ghost" onPress={() => setRemove('language')}>
                 移除本次验题语言
               </Button>
             )}
@@ -502,7 +507,7 @@ export function BuildPlanEditor({
           <div className="flex flex-wrap items-end gap-2">
             <SelectField
               className="min-w-0 basis-full sm:flex-1"
-              label="错误解法"
+              label="错误解法（每门语言至少一份）"
               value={String(wrongIndex)}
               items={language.wrongSolutions.map((_, i) => ({
                 value: String(i),
@@ -512,8 +517,8 @@ export function BuildPlanEditor({
             />
             <Button
               variant="outline"
-              disabled={language.wrongSolutions.length >= 16}
-              onClick={() => {
+              isDisabled={language.wrongSolutions.length >= 16}
+              onPress={() => {
                 changeLanguage({
                   ...language,
                   wrongSolutions: [
@@ -528,7 +533,7 @@ export function BuildPlanEditor({
               添加错误解法
             </Button>
             {language.wrongSolutions.length > 1 && (
-              <Button variant="ghost" onClick={() => setRemove('wrong')} size="lg">
+              <Button variant="ghost" onPress={() => setRemove('wrong')} size="lg">
                 移除错误解法
               </Button>
             )}
@@ -579,17 +584,17 @@ export function BuildPlanEditor({
           )}
         </div>
       )}
-      <div className="bg-popover border-border sticky bottom-0 z-10 grid min-w-0 grid-cols-1 gap-2 border-t py-3">
+      <div className="bg-overlay border-border sticky bottom-0 z-10 grid min-w-0 grid-cols-1 gap-2 border-t py-3">
         {error && (
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <p className="text-destructive text-sm" role="alert">
+            <p className="text-danger-soft-foreground text-sm" role="alert">
               {error.message}
             </p>
             {issues.length > 1 && (
               <Button
                 variant="ghost"
-                className="text-primary"
-                onClick={() => {
+                className="text-accent-soft-foreground"
+                onPress={() => {
                   issueList.current?.focus({ preventScroll: true });
                   issueList.current?.scrollIntoView({ block: 'center' });
                 }}
@@ -602,18 +607,19 @@ export function BuildPlanEditor({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="outline"
-            disabled={transferBlocked || loading || !dirty}
-            onClick={() => submit('materials')}
+            isDisabled={transferBlocked || loading || !dirty}
+            onPress={() => submit('materials')}
             size="lg"
           >
             转到出题材料
           </Button>
           <Button
-            disabled={disabled || !!prerequisite}
-            loading={loading}
-            onClick={() => submit('build')}
+            isDisabled={disabled || !!prerequisite}
+            isPending={loading}
+            onPress={() => submit('build')}
             size="lg"
           >
+            {loading && <Spinner size="sm" color="current" />}
             生成并验题
           </Button>
         </div>

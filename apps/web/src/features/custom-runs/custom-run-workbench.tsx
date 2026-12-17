@@ -1,3 +1,14 @@
+import {
+  Button,
+  ButtonGroup,
+  Chip,
+  cn,
+  Dropdown,
+  Modal,
+  Tabs,
+  Tooltip,
+  Typography,
+} from '@heroui/react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -7,6 +18,7 @@ import {
   CircleAlert,
   CircleDot,
   Clock3,
+  FileCode2,
   LoaderCircle,
   Minus,
   Play,
@@ -19,32 +31,22 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
 import { TextEditor } from '@/components/editors/text-editor';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { authKeys } from '@/features/auth/api/session-query';
-import { problemLanguage } from '@/features/languages/language';
+import { editorSyntax, problemLanguage } from '@/features/languages/language';
 import type { AuthSessionData, CustomRunData, ProblemDetail } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { modKey, useModEnter } from '@/lib/use-mod-enter';
-import { cn } from '@/lib/utils';
 import { verdictLabels } from '@/lib/verdict-labels';
 
 import { createCustomRun } from './custom-run-api';
+import { CUSTOM, inputsChanged, type RunCase, runPlan, type RunScope } from './run-plan';
 import { type CaseVerdict, caseVerdict } from './sample-check';
 
 // 判定名称与正式提交同一套；只有自测才有的两种结论另起名字。
@@ -53,23 +55,22 @@ const caseLabels: Record<CaseVerdict, string> = {
   RAN: '运行完成',
   UNCHECKED: '运行完成（输出过长，未比对）',
 };
-type RunCase = { key: string; name: string; input: string; expected?: string };
 type Outcome = { value: CustomRunData; verdict: CaseVerdict };
 type Attempt = {
   source: string;
-  custom: string;
+  scope: RunScope;
+  scopeLabel: string;
+  languageId: string;
   cases: RunCase[];
   started: string;
   /** 运行时用的语言显示名，结果头部照它标出。 */
   languageName: string;
 };
-const CUSTOM = 'custom';
-const consoleTabClass =
-  'min-h-8 shrink-0 px-1 text-xs @md/console:px-3 @md/console:text-sm data-active:font-semibold focus-visible:outline-offset-[-2px]';
+const consoleTabClass = 'w-auto flex-none whitespace-nowrap';
 const casePillClass =
-  'min-h-7 border-transparent bg-transparent px-2 shadow-none aria-pressed:border-border aria-pressed:bg-accent';
+  'aria-pressed:bg-default aria-pressed:font-semibold forced-colors:aria-pressed:outline';
 const comparisonClass =
-  'border-border divide-border bg-muted rounded-md grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
+  'border-border divide-border bg-surface-secondary rounded-md grid min-w-0 grid-cols-2 divide-x overflow-hidden border [&>section]:rounded-none';
 
 function failed(verdict: CaseVerdict) {
   return verdict !== 'AC' && verdict !== 'RAN' && verdict !== 'UNCHECKED';
@@ -108,14 +109,19 @@ export function CustomRunWorkbench({
 }) {
   const client = useQueryClient();
   const [tab, setTab] = useState(() => (showSubmissionFirst() ? 'submission' : 'input'));
-  const samples: RunCase[] = problem.samples.map((sample) => ({
-    key: `sample-${sample.ordinal}`,
-    name: `样例 ${sample.ordinal}`,
-    input: sample.input,
-    expected: sample.output,
-  }));
+  const samples = useMemo<RunCase[]>(
+    () =>
+      problem.samples.map((sample) => ({
+        key: `sample-${sample.ordinal}`,
+        name: `样例 ${sample.ordinal}`,
+        input: sample.input,
+        expected: sample.output,
+      })),
+    [problem.samples],
+  );
   const [custom, setCustom] = useState('');
   const [caseKey, setCaseKey] = useState(() => samples[0]?.key ?? CUSTOM);
+  const [scope, setScope] = useState<RunScope>('all');
   const [replaceCustom, setReplaceCustom] = useState<string | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
@@ -151,24 +157,24 @@ export function CustomRunWorkbench({
     if (disabled) invalidate();
     return invalidate;
   }, [disabled]);
-  const body = cn('px-3 pb-3 @md/console:px-4', wide && 'min-h-0 flex-1 overflow-y-auto');
-  const inputLarge = new TextEncoder().encode(custom).length > 65536;
+  // 快速切换时旧面板可能还在等待入场动画结束。立即隐藏它，避免同时读到两份预期输出。
+  const body = cn(
+    'px-3 pb-3 data-exiting:hidden @md/console:px-4',
+    wide && 'min-h-0 flex-1 overflow-y-auto',
+  );
   const invalidSource = !source.trim() || new TextEncoder().encode(source).length > 262144;
-  const sample = samples.find((item) => item.key === caseKey);
-  const selectedCaseKey = sample?.key ?? CUSTOM;
+  const plan = useMemo(
+    () => runPlan(samples, custom, caseKey, scope),
+    [samples, custom, caseKey, scope],
+  );
+  const sample = plan.sample;
+  const selectedCaseKey = plan.current.key;
   useEffect(() => {
     if (tab !== 'input' || !focusInputAfterSwitch.current) return;
     focusInputAfterSwitch.current = false;
     const target = selectedCaseKey === CUSTOM ? customEditor.current : selectedCase.current;
     target?.focus();
   }, [tab, selectedCaseKey]);
-  const includesCustom = custom !== '' || samples.length === 0;
-  const runScope =
-    samples.length === 0
-      ? '运行自定义输入'
-      : includesCustom
-        ? '运行全部样例与自定义输入'
-        : '运行全部样例';
   function expandConsole() {
     if (collapsed) dock?.onCollapsedChange(false);
   }
@@ -181,23 +187,19 @@ export function CustomRunWorkbench({
       !session.user.passwordChangeRequired
     );
   };
-  // 运行一次跑全部样例；自定义输入写了内容才一起跑（题目没有样例时也跑它，哪怕是空输入）。
-  function runCases(): RunCase[] {
-    const own = { key: CUSTOM, name: '自定义', input: custom };
-    return includesCustom ? [...samples, own] : samples;
-  }
   async function run() {
     const language = problemLanguage(problem);
-    if (!language || active.current || disabled || inputLarge || invalidSource || !sameUser())
-      return;
+    if (!language || active.current || runDisabled || !sameUser()) return;
     const controller = new AbortController();
     active.current = controller;
     const current = ++sequence.current;
-    const cases = runCases();
+    const cases = plan.cases;
     resultSelectionEdited.current = false;
     setAttempt({
       source,
-      custom,
+      scope,
+      scopeLabel: plan.label,
+      languageId: language.id,
       cases,
       started: new Date().toLocaleTimeString('zh-CN', {
         hour: '2-digit',
@@ -259,17 +261,10 @@ export function CustomRunWorkbench({
     ? '当前题目或登录状态尚不可运行。'
     : invalidSource
       ? '请输入非空代码，最多 256 KiB。'
-      : inputLarge
-        ? '自定义输入超过 64 KiB，请缩减后运行。'
+      : plan.tooLarge
+        ? `${plan.tooLarge.name}输入超过 64 KiB，请缩减或切换运行范围。`
         : undefined;
   const runDisabled = busy || blocked !== undefined;
-  const excludesEmptyCustom = selectedCaseKey === CUSTOM && !includesCustom;
-  const scopeDescription = excludesEmptyCustom
-    ? '自定义输入为空，运行将执行全部样例。'
-    : `${runScope}。`;
-  const scopeLabel = samples.length
-    ? `${samples.length} 个样例${includesCustom ? ' + 自定义' : ''}`
-    : '自定义输入';
   // ⌘/Ctrl + Enter 运行：在代码编辑器里也能直接按，不用把手离开键盘。
   useModEnter(false, () => {
     if (!runDisabled) void run();
@@ -308,24 +303,77 @@ export function CustomRunWorkbench({
       expandConsole();
     },
     runControl: (
-      <Button
-        variant="outline"
-        className="gap-1 px-1.5 @md/console:px-2.5 [&_svg]:hidden [&_svg]:size-3.5 @sm/console:[&_svg]:block"
-        disabled={runDisabled}
-        onClick={() => void run()}
-        aria-label={busy && !disabled ? '正在运行…' : undefined}
-        aria-busy={busy || undefined}
-        aria-describedby={runHelp}
-        aria-keyshortcuts="Meta+Enter Control+Enter"
-        title={`${runScope}（${modKey} Enter）`}
-      >
-        {busy && !disabled ? (
-          <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
-        ) : (
-          <Play aria-hidden="true" />
-        )}
-        运行
-      </Button>
+      <ButtonGroup variant="outline" aria-label="自测" className="@max-sm/console:mr-auto">
+        <Tooltip delay={500} closeDelay={0}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="@max-sm/console:[&_svg]:hidden"
+            isDisabled={runDisabled}
+            onPress={() => void run()}
+            aria-label={busy && !disabled ? '正在运行…' : '运行'}
+            isPending={busy}
+            aria-describedby={runHelp}
+            aria-keyshortcuts="Meta+Enter Control+Enter"
+          >
+            {busy && !disabled ? (
+              <LoaderCircle
+                aria-hidden="true"
+                className="animate-spin motion-reduce:animate-none"
+              />
+            ) : (
+              <Play aria-hidden="true" />
+            )}
+            运行
+            {!samples.length ? <span>自定义</span> : null}
+          </Button>
+          <Tooltip.Content>{`${plan.description}（${modKey} Enter）`}</Tooltip.Content>
+        </Tooltip>
+        {samples.length ? (
+          <Dropdown>
+            <Button
+              variant="outline"
+              isDisabled={busy || disabled}
+              aria-label={`运行范围，${plan.label}`}
+              size="sm"
+              className="min-w-0 tabular-nums"
+            >
+              <ButtonGroup.Separator />
+              <span className="min-w-0 truncate">{plan.label}</span>
+              <ChevronDown aria-hidden="true" />
+            </Button>
+            <Dropdown.Popover placement="bottom end" className="max-h-[50dvh] min-w-44">
+              <Dropdown.Menu
+                aria-label="运行范围"
+                selectionMode="single"
+                disallowEmptySelection
+                selectedKeys={[scope === 'all' ? 'all' : selectedCaseKey]}
+                onSelectionChange={(keys) => {
+                  if (keys === 'all') return;
+                  const key = [...keys][0];
+                  if (typeof key !== 'string') return;
+                  setScope(key === 'all' ? 'all' : 'current');
+                  if (key !== 'all') setCaseKey(key);
+                }}
+              >
+                <Dropdown.Item id="all" textValue={plan.allLabel}>
+                  <Dropdown.ItemIndicator />
+                  {plan.allLabel}
+                </Dropdown.Item>
+                {samples.map((item) => (
+                  <Dropdown.Item key={item.key} id={item.key} textValue={`仅${item.name}`}>
+                    <Dropdown.ItemIndicator />仅{item.name}
+                  </Dropdown.Item>
+                ))}
+                <Dropdown.Item id={CUSTOM} textValue="仅自定义输入">
+                  <Dropdown.ItemIndicator />
+                  仅自定义输入{custom === '' ? '（空）' : ''}
+                </Dropdown.Item>
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown>
+        ) : null}
+      </ButtonGroup>
     ),
     className: wide
       ? 'flex max-h-none min-h-0 flex-1 flex-col overflow-hidden p-0'
@@ -333,68 +381,51 @@ export function CustomRunWorkbench({
     renderResults: (submission, actions) => (
       <>
         <Tabs
-          value={tab}
-          onValueChange={(value) => {
+          selectedKey={tab}
+          onSelectionChange={(value) => {
             setTab(String(value));
             expandConsole();
           }}
-          className={cn('min-w-0', '@container/console', wide && 'min-h-0 flex-1')}
+          className={cn('min-w-0', '@container/console gap-0', wide && 'min-h-0 flex-1')}
         >
-          <div className="border-border bg-muted flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b px-2 py-0.5 @md/console:gap-x-2 @md/console:px-3">
-            <TabsList
-              aria-label="测试与提交"
-              variant="line"
-              className="w-auto min-w-0 flex-nowrap justify-start gap-0 p-0"
-            >
-              <TabsTrigger
-                value="input"
-                onClick={tab === 'input' ? expandConsole : undefined}
-                className={cn('flex-none', consoleTabClass)}
-              >
-                测试用例
-              </TabsTrigger>
-              <TabsTrigger
-                value="run"
-                onClick={tab === 'run' ? expandConsole : undefined}
-                className={cn('flex-none', consoleTabClass)}
-              >
-                运行结果
-              </TabsTrigger>
-              <TabsTrigger
-                value="submission"
-                onClick={tab === 'submission' ? expandConsole : undefined}
-                className={cn('flex-none', consoleTabClass)}
-              >
-                提交结果
-              </TabsTrigger>
-            </TabsList>
-            <div className="ml-auto flex min-w-0 items-center gap-1 @md/console:gap-2">
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'text-foreground/75 hidden text-xs tabular-nums @lg/console:inline',
-                  busy && 'invisible',
-                )}
-              >
-                {scopeLabel}
-              </span>
+          <div className="border-border bg-surface-secondary flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b px-2 py-0.5 @md/console:gap-x-2 @md/console:px-3">
+            <Tabs.ListContainer className="max-w-full shrink-0">
+              <Tabs.List aria-label="测试与提交" className="flex-nowrap justify-start">
+                <Tabs.Tab id="input" onPress={expandConsole} className={consoleTabClass}>
+                  测试用例
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="run" onPress={expandConsole} className={consoleTabClass}>
+                  运行结果
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="submission" onPress={expandConsole} className={consoleTabClass}>
+                  提交结果
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
+            <div className="ml-auto flex min-w-0 items-center gap-1 @max-sm/console:w-full @max-sm/console:pb-1 @md/console:gap-2">
               {actions}
               {dock ? (
-                <Button
-                  aria-expanded={!collapsed}
-                  aria-controls={consoleBody}
-                  onClick={() => dock.onCollapsedChange(!collapsed)}
-                  aria-label={collapsed ? '展开测试区' : '收起测试区'}
-                  title={collapsed ? '展开测试区' : '收起测试区'}
-                  variant="ghost"
-                  size="icon"
-                >
-                  {collapsed ? (
-                    <ChevronUp aria-hidden="true" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" />
-                  )}
-                </Button>
+                <Tooltip delay={500} closeDelay={0}>
+                  <Button
+                    aria-expanded={!collapsed}
+                    aria-controls={consoleBody}
+                    onPress={() => dock.onCollapsedChange(!collapsed)}
+                    aria-label={collapsed ? '展开测试区' : '收起测试区'}
+                    variant="ghost"
+                    isIconOnly
+                    size="sm"
+                  >
+                    {collapsed ? (
+                      <ChevronUp aria-hidden="true" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" />
+                    )}
+                  </Button>
+                  <Tooltip.Content>{collapsed ? '展开测试区' : '收起测试区'}</Tooltip.Content>
+                </Tooltip>
               ) : null}
             </div>
           </div>
@@ -404,26 +435,16 @@ export function CustomRunWorkbench({
             inert={collapsed}
             className={collapsed ? 'hidden' : wide ? 'flex min-h-0 flex-1 flex-col' : undefined}
           >
-            <p
+            <Typography
+              type="body-xs"
+              color={blocked ? 'default' : 'muted'}
               id={runHelp}
-              className={cn(
-                'px-3 pt-2 text-xs @md/console:px-4',
-                blocked ? 'text-secondary-foreground' : 'text-muted-foreground',
-                !blocked && (tab !== 'input' || !excludesEmptyCustom) && 'sr-only',
-              )}
+              className={cn('px-3 pt-2 @md/console:px-4', !blocked && 'sr-only')}
             >
-              {blocked ?? scopeDescription}
-            </p>
-            {!busy && !blocked && !(tab === 'input' && excludesEmptyCustom) ? (
-              <p
-                className="text-muted-foreground px-3 pt-2 text-xs tabular-nums @lg/console:hidden"
-                aria-hidden="true"
-              >
-                {scopeLabel}
-              </p>
-            ) : null}
-            <TabsContent
-              value="input"
+              {blocked ?? plan.description}
+            </Typography>
+            <Tabs.Panel
+              id="input"
               className={cn('min-h-0 min-w-0 text-sm', 'space-y-2.5 pt-3', body)}
             >
               <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
@@ -436,25 +457,21 @@ export function CustomRunWorkbench({
                     <Button
                       key={item.key}
                       ref={selectedCaseKey === item.key ? selectedCase : undefined}
-                      onClick={() => setCaseKey(item.key)}
+                      onPress={() => setCaseKey(item.key)}
                       aria-pressed={selectedCaseKey === item.key}
                       variant="ghost"
-                      className={cn(
-                        'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
-                        casePillClass,
-                      )}
+                      size="sm"
+                      className={casePillClass}
                     >
                       {item.name}
                     </Button>
                   ))}
                   <Button
-                    onClick={() => setCaseKey(CUSTOM)}
+                    onPress={() => setCaseKey(CUSTOM)}
                     aria-pressed={selectedCaseKey === CUSTOM}
                     variant="ghost"
-                    className={cn(
-                      'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
-                      casePillClass,
-                    )}
+                    size="sm"
+                    className={casePillClass}
                   >
                     自定义
                   </Button>
@@ -462,9 +479,9 @@ export function CustomRunWorkbench({
                 {sample ? (
                   <Button
                     variant="ghost"
-                    className="text-muted-foreground"
-                    disabled={disabled}
-                    onClick={() => writeCustom(sample.input)}
+                    size="sm"
+                    isDisabled={disabled}
+                    onPress={() => writeCustom(sample.input)}
                   >
                     复制到自定义
                   </Button>
@@ -476,14 +493,17 @@ export function CustomRunWorkbench({
                   <OutputView label="预期输出" text={sample.expected ?? ''} />
                 </div>
               ) : (
-                <section aria-label="自定义输入" className="bg-muted min-w-0 rounded-md">
+                <section
+                  aria-label="自定义输入"
+                  className="bg-surface-secondary min-w-0 rounded-md"
+                >
                   <div className="flex min-h-8 items-center justify-between gap-2 px-3 py-1">
-                    <span className="text-secondary-foreground text-xs">标准输入</span>
+                    <span className="text-default-foreground text-xs">标准输入</span>
                     <Button
                       variant="ghost"
                       className="text-foreground/75 -mr-2"
-                      disabled={disabled || !custom}
-                      onClick={() => writeCustom('')}
+                      isDisabled={disabled || !custom}
+                      onPress={() => writeCustom('')}
                     >
                       清空
                     </Button>
@@ -501,15 +521,12 @@ export function CustomRunWorkbench({
                   />
                 </section>
               )}
-            </TabsContent>
-            <TabsContent
-              value="run"
-              className={cn('min-h-0 min-w-0 text-sm', 'space-y-3 pt-3', body)}
-            >
+            </Tabs.Panel>
+            <Tabs.Panel id="run" className={cn('min-h-0 min-w-0 text-sm', 'space-y-3 pt-3', body)}>
               {disabled ? (
-                <p className="text-muted-foreground">
+                <Typography type="body-sm" color="muted">
                   登录或题目状态暂时无法确认，运行结果已隐藏。
-                </p>
+                </Typography>
               ) : attempt ? (
                 <RunReport
                   attempt={attempt}
@@ -528,49 +545,56 @@ export function CustomRunWorkbench({
                         : (samples[0]?.key ?? CUSTOM),
                     )
                   }
-                  stale={source !== attempt.source || custom !== attempt.custom}
+                  stale={source !== attempt.source || inputsChanged(attempt, samples, custom)}
                 />
               ) : (
-                <p className="text-muted-foreground">尚未运行</p>
+                <Typography type="body-sm" color="muted">
+                  尚未运行
+                </Typography>
               )}
-            </TabsContent>
-            <TabsContent value="submission" className={cn('min-h-0 min-w-0 text-sm', 'pt-3', body)}>
+            </Tabs.Panel>
+            <Tabs.Panel id="submission" className={cn('min-h-0 min-w-0 text-sm', 'pt-3', body)}>
               {submission}
-            </TabsContent>
+            </Tabs.Panel>
           </div>
         </Tabs>
-        <Dialog
-          open={replaceCustom !== null && !disabled}
+        <Modal.Backdrop
+          isOpen={replaceCustom !== null && !disabled}
           onOpenChange={(open) => {
             if (!open) setReplaceCustom(null);
           }}
         >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {replaceCustom === '' ? '清空自定义输入？' : '替换自定义输入？'}
-              </DialogTitle>
-              <DialogDescription>需要保留当前输入时，请先取消并复制备份。</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setReplaceCustom(null)} size="lg">
-                取消
-              </Button>
-              <Button
-                onClick={() => {
-                  if (replaceCustom !== null && !disabled) {
-                    setCustom(replaceCustom);
-                    showInput(CUSTOM);
-                  }
-                  setReplaceCustom(null);
-                }}
-                size="lg"
-              >
-                {replaceCustom === '' ? '确认清空' : '确认替换'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          <Modal.Container>
+            <Modal.Dialog className="overflow-y-auto">
+              <Modal.CloseTrigger aria-label="关闭" />
+              <Modal.Header>
+                <Modal.Heading className="pe-6">
+                  {replaceCustom === '' ? '清空自定义输入？' : '替换自定义输入？'}
+                </Modal.Heading>
+                <Typography type="body-sm" color="muted">
+                  需要保留当前输入时，请先取消并复制备份。
+                </Typography>
+              </Modal.Header>
+              <Modal.Footer>
+                <Button variant="outline" onPress={() => setReplaceCustom(null)} size="md">
+                  取消
+                </Button>
+                <Button
+                  onPress={() => {
+                    if (replaceCustom !== null && !disabled) {
+                      setCustom(replaceCustom);
+                      showInput(CUSTOM);
+                    }
+                    setReplaceCustom(null);
+                  }}
+                  size="md"
+                >
+                  {replaceCustom === '' ? '确认清空' : '确认替换'}
+                </Button>
+              </Modal.Footer>
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
       </>
     ),
   });
@@ -613,23 +637,38 @@ function RunReport({
         ? `正在运行 ${running?.name ?? ''}`.trim()
         : checked.length === 0
           ? caseLabels[firstVerdict ?? 'RAN']
-          : passed === checked.length
-            ? '样例全部通过'
-            : `样例通过 ${passed} / ${checked.length}`;
-  const hasProblem = error || compile || (!busy && (anyFailed || passed < checked.length));
-  const SummaryIcon = busy ? LoaderCircle : hasProblem ? CircleAlert : Check;
+          : attempt.scope === 'current' && current && firstVerdict
+            ? `${current.name} · ${caseLabels[firstVerdict]}`
+            : passed === checked.length
+              ? '样例全部通过'
+              : `样例通过 ${passed} / ${checked.length}`;
+  const hasProblem = error || compile || (!busy && anyFailed);
+  const unchecked = !busy && passed < checked.length;
+  const SummaryIcon = busy
+    ? LoaderCircle
+    : hasProblem || unchecked
+      ? CircleAlert
+      : checked.length
+        ? Check
+        : CircleDot;
   return (
     <section aria-label="自定义运行结果" className="space-y-2.5">
-      <div className="bg-muted flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
-        <p
+      <div className="bg-surface-secondary flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2">
+        <Typography
+          type="body-sm"
+          weight="semibold"
           role="status"
           className={cn(
-            'flex min-w-0 items-center gap-2 text-sm font-semibold',
+            'flex min-w-0 items-center gap-2',
             busy
-              ? 'text-secondary-foreground'
+              ? 'text-default-foreground'
               : hasProblem
-                ? 'text-destructive'
-                : 'text-emerald-700 dark:text-emerald-400',
+                ? 'text-danger-soft-foreground'
+                : unchecked
+                  ? 'text-warning-soft-foreground'
+                  : checked.length
+                    ? 'text-success-soft-foreground'
+                    : 'text-default-foreground',
           )}
         >
           <SummaryIcon
@@ -642,21 +681,57 @@ function RunReport({
               {Math.min(done + 1, attempt.cases.length)} / {attempt.cases.length}
             </span>
           ) : null}
-        </p>
+        </Typography>
         {!busy && !error && checked.length > 0 && customVerdict && failed(customVerdict) ? (
-          <span className="text-destructive text-xs">自定义 · {caseLabels[customVerdict]}</span>
+          <span className="text-danger-soft-foreground text-xs">
+            自定义 · {caseLabels[customVerdict]}
+          </span>
         ) : null}
-        <span className="text-foreground/75 ml-auto min-w-0 text-xs tabular-nums">
-          {attempt.languageName} · {attempt.started}
+        <span className="text-foreground/75 ml-auto min-w-0 text-xs wrap-anywhere tabular-nums">
+          {attempt.scopeLabel} · {attempt.languageName} · {attempt.started}
         </span>
+        <Modal>
+          <Button size="sm" variant="ghost">
+            <FileCode2 aria-hidden="true" />
+            查看运行代码
+          </Button>
+          <Modal.Backdrop>
+            <Modal.Container>
+              <Modal.Dialog className="sm:max-w-3xl">
+                <Modal.CloseTrigger aria-label="关闭运行代码" />
+                <Modal.Header>
+                  <Modal.Heading>本次运行代码</Modal.Heading>
+                  <span className="text-muted text-sm">
+                    {attempt.languageName} · {attempt.started} · 只读
+                  </span>
+                </Modal.Header>
+                <Modal.Body>
+                  <TextEditor
+                    value={attempt.source}
+                    onChange={() => undefined}
+                    readOnly
+                    language={editorSyntax(attempt.languageId)}
+                    size="auto"
+                    aria-label="本次运行代码"
+                  />
+                </Modal.Body>
+                <Modal.Footer>
+                  <CopyButton value={attempt.source} label="复制运行代码" />
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal>
       </div>
       {error ? (
-        <p role="alert" className="text-secondary-foreground wrap-anywhere">
+        <Typography type="body-sm" role="alert" className="wrap-anywhere">
           {error}
-        </p>
+        </Typography>
       ) : null}
       {stale ? (
-        <p className="text-muted-foreground text-xs">代码或输入已修改，这些修改尚未运行。</p>
+        <Typography type="body-sm" className="text-warning-soft-foreground">
+          代码或输入已修改，这些修改尚未运行。
+        </Typography>
       ) : null}
       {compile ? (
         <OutputView label="编译诊断" text={compile.value.compileDiagnostic ?? ''} />
@@ -685,13 +760,11 @@ function RunReport({
                 return (
                   <Button
                     key={item.key}
-                    onClick={() => onSelect(item.key)}
+                    onPress={() => onSelect(item.key)}
                     aria-pressed={current?.key === item.key}
                     variant="ghost"
-                    className={cn(
-                      'aria-pressed:bg-muted aria-pressed:font-semibold forced-colors:aria-pressed:outline',
-                      casePillClass,
-                    )}
+                    size="sm"
+                    className={casePillClass}
                   >
                     <span className="flex items-center gap-1.5">
                       <Icon
@@ -699,10 +772,10 @@ function RunReport({
                         className={cn(
                           'size-3.5 shrink-0',
                           isFailure
-                            ? 'text-destructive'
+                            ? 'text-danger-soft-foreground'
                             : verdict === 'AC'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-muted-foreground',
+                              ? 'text-success-soft-foreground'
+                              : 'text-muted',
                         )}
                       />
                       {item.name}
@@ -742,9 +815,9 @@ function CaseResult({
 }) {
   if (!outcome) {
     return (
-      <p className="text-muted-foreground">
+      <Typography type="body-sm" color="muted">
         {running ? '等待程序输出…' : `${item.name}尚未运行。`}
-      </p>
+      </Typography>
     );
   }
   const { value, verdict } = outcome;
@@ -752,24 +825,34 @@ function CaseResult({
     <section aria-label={`${item.name}结果`} className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <Badge
-            variant={failed(verdict) ? 'destructive' : verdict === 'AC' ? 'success' : 'secondary'}
+          <Chip
+            size="sm"
+            variant="soft"
+            color={
+              failed(verdict)
+                ? 'danger'
+                : verdict === 'AC'
+                  ? 'success'
+                  : verdict === 'UNCHECKED'
+                    ? 'warning'
+                    : 'default'
+            }
           >
             {verdict === 'RAN' || verdict === 'UNCHECKED'
               ? caseLabels[verdict]
               : `${verdict} · ${caseLabels[verdict]}`}
-          </Badge>
-          <p className="text-foreground/75 text-xs tabular-nums">
+          </Chip>
+          <Typography type="body-xs" color="muted" className="tabular-nums">
             {value.cpuNs !== undefined && value.memoryBytes !== undefined ? (
-              <span className="text-secondary-foreground">
+              <span className="text-default-foreground">
                 CPU {value.cpuNs / 1000000} ms · 内存 {value.memoryBytes / 1024} KiB{' '}
               </span>
             ) : null}
             （限制 {value.effectiveLimits.cpuNs / 1000000} ms ·{' '}
             {value.effectiveLimits.memoryBytes / 1048576} MiB）
-          </p>
+          </Typography>
         </div>
-        <Button variant="ghost" onClick={onShowInput}>
+        <Button variant="ghost" onPress={onShowInput}>
           <ArrowLeft aria-hidden="true" />
           {item.key === CUSTOM ? '编辑自定义输入' : '查看测试用例'}
         </Button>
@@ -788,7 +871,7 @@ function CaseResult({
       </div>
       {item.expected !== undefined ? (
         <details className="border-border border-t pt-2">
-          <summary className="text-muted-foreground focus-visible:outline-ring my-1 w-fit cursor-pointer rounded-md text-xs focus-visible:outline-2">
+          <summary className="text-muted focus-visible:outline-focus my-1 w-fit cursor-pointer rounded-md text-xs focus-visible:outline-2">
             本次运行的输入
           </summary>
           <OutputView label="输入" text={item.input} />
@@ -813,9 +896,9 @@ function OutputView({
   truncated?: boolean | undefined;
 }) {
   return (
-    <section aria-label={label} className="bg-muted min-w-0 overflow-hidden rounded-md">
+    <section aria-label={label} className="bg-surface-secondary min-w-0 overflow-hidden rounded-md">
       <div className="flex min-h-8 flex-wrap items-center gap-1 px-3 py-0.5">
-        <span className="text-secondary-foreground min-w-0 text-xs font-semibold wrap-anywhere">
+        <span className="text-default-foreground min-w-0 text-xs font-semibold wrap-anywhere">
           {label}
         </span>
         {truncated ? <span className="text-foreground/75 text-xs">已截断</span> : null}
@@ -836,7 +919,9 @@ function OutputView({
           aria-label={editorLabel}
         />
       ) : (
-        <p className="text-foreground/75 px-3 pb-3 text-xs">无{label}</p>
+        <Typography type="body-xs" color="muted" className="px-3 pb-3">
+          无{label}
+        </Typography>
       )}
     </section>
   );

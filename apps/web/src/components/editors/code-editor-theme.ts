@@ -49,13 +49,13 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
     readColor(context, host, token, forced ? system : undefined);
   const foreground = color('--foreground');
   const background = color('--background', 'Canvas');
-  const muted = color('--muted-foreground', 'GrayText');
-  const panel = color('--muted', 'Canvas');
-  const surface = color('--popover', 'Canvas');
-  const border = color('--input');
-  const focus = color('--ring', 'Highlight');
-  const selection = color('--accent', 'Highlight');
-  const selectedText = color('--accent-foreground', 'HighlightText');
+  const muted = color('--muted', 'GrayText');
+  const panel = color('--surface-secondary', 'Canvas');
+  const surface = color('--overlay', 'Canvas');
+  const border = color('--border');
+  const focus = color('--focus', 'Highlight');
+  const selection = color('--default', 'Highlight');
+  const selectedText = color('--default-foreground', 'HighlightText');
   const secondary = color('--foreground');
 
   const theme: editor.IStandaloneThemeData = {
@@ -81,12 +81,12 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       },
       {
         token: 'comment',
-        foreground: color('--muted-foreground', 'GrayText'),
+        foreground: color('--muted', 'GrayText'),
         fontStyle: 'italic',
       },
       { token: 'metatag', foreground: muted },
       { token: 'delimiter', foreground: secondary },
-      { token: 'invalid', foreground: color('--destructive') },
+      { token: 'invalid', foreground: color('--danger') },
     ],
     colors: {
       focusBorder: focus,
@@ -123,7 +123,7 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       'editorSuggestWidget.border': border,
       'editorSuggestWidget.selectedBackground': selection,
       'editorSuggestWidget.selectedForeground': selectedText,
-      'editorSuggestWidget.highlightForeground': color('--primary'),
+      'editorSuggestWidget.highlightForeground': color('--accent-soft-foreground'),
       'input.background': background,
       'input.foreground': foreground,
       'input.border': border,
@@ -132,14 +132,14 @@ export function readCodeEditorTheme(host: HTMLElement, colorScheme: ColorScheme)
       'inputOption.activeForeground': selectedText,
       'inputOption.activeBorder': focus,
       'inputValidation.errorBackground': color('--background', 'Canvas'),
-      'inputValidation.errorForeground': color('--destructive'),
-      'inputValidation.errorBorder': color('--destructive'),
-      'button.background': color('--primary', 'ButtonFace'),
-      'button.foreground': color('--primary-foreground', 'ButtonText'),
-      'button.hoverBackground': color('--foreground', 'Highlight'),
+      'inputValidation.errorForeground': color('--danger'),
+      'inputValidation.errorBorder': color('--danger'),
+      'button.background': color('--accent', 'ButtonFace'),
+      'button.foreground': color('--accent-foreground', 'ButtonText'),
+      'button.hoverBackground': color('--accent-hover', 'Highlight'),
       'toolbar.hoverBackground': panel,
       'toolbar.activeBackground': selection,
-      'scrollbarSlider.background': color('--border'),
+      'scrollbarSlider.background': border,
       'scrollbarSlider.hoverBackground': muted,
       'scrollbarSlider.activeBackground': secondary,
       'scrollbar.shadow': background,

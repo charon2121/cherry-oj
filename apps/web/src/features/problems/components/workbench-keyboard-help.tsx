@@ -1,16 +1,6 @@
-import { type RefObject, useEffect, useRef } from 'react';
+import { Button, Kbd, Modal, Typography } from '@heroui/react';
+import { type RefObject, useCallback, useEffect, useRef } from 'react';
 
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Kbd } from '@/components/ui/kbd';
 import { modKey } from '@/lib/use-mod-enter';
 
 const helpShortcut = modKey === '⌘' ? '⌥ /' : 'Alt + /';
@@ -27,9 +17,20 @@ export function WorkbenchKeyboardHelp({
   setOpen: (next: boolean) => void;
   trigger: RefObject<HTMLButtonElement | null>;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLElement>(null);
 
+  const heading = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return;
+      node.focus();
+      return () => {
+        const target = origin.current;
+        origin.current = null;
+        requestAnimationFrame(() => (target?.isConnected ? target : trigger.current)?.focus());
+      };
+    },
+    [trigger],
+  );
   useEffect(() => {
     function showShortcuts(event: KeyboardEvent) {
       if (
@@ -52,7 +53,7 @@ export function WorkbenchKeyboardHelp({
             target.closest(
               'input, textarea, select, [role="textbox"], [role="combobox"], [role="dialog"], [role="menu"], [role="listbox"]',
             ))) ||
-        document.querySelector('[role="dialog"][data-open], dialog[open]')
+        document.querySelector('[role="dialog"], dialog[open]')
       )
         return;
 
@@ -78,45 +79,45 @@ export function WorkbenchKeyboardHelp({
   ];
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent
-        initialFocus={heading}
-        finalFocus={() => {
-          // 退出动画结束后才会读取返回目标。
-          const target = origin.current;
-          origin.current = null;
-          return target?.isConnected ? target : trigger.current;
-        }}
-        className="sm:max-w-sm"
-      >
-        <DialogHeader>
-          <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
-            工作台快捷键
-          </DialogTitle>
-          <DialogDescription>用 Tab 进入分区栏，再用方向键选择要编辑的部分。</DialogDescription>
-        </DialogHeader>
-        <dl className="divide-border divide-y">
-          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <dt className="text-secondary-foreground text-sm">查看此快捷键列表</dt>
-            <dd>
-              <Kbd>{helpShortcut}</Kbd>
-            </dd>
-          </div>
-          {shortcuts.map(({ label, keys }) => (
-            <div key={label} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <dt className="text-secondary-foreground text-sm">{label}</dt>
-              <dd className="flex flex-wrap gap-1">
-                {keys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
-                ))}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>知道了</DialogClose>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <Modal.Backdrop isOpen={open} onOpenChange={setOpen}>
+      <Modal.Container size="sm">
+        <Modal.Dialog>
+          <Modal.CloseTrigger aria-label="关闭" />
+          <Modal.Header>
+            <Modal.Heading ref={heading} tabIndex={-1} className="outline-none">
+              工作台快捷键
+            </Modal.Heading>
+            <Typography type="body-sm" color="muted">
+              用 Tab 进入分区栏，再用方向键选择要编辑的部分。
+            </Typography>
+          </Modal.Header>
+          <Modal.Body className="text-foreground">
+            <dl className="divide-border divide-y">
+              <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <dt className="text-default-foreground text-sm">查看此快捷键列表</dt>
+                <dd>
+                  <Kbd>{helpShortcut}</Kbd>
+                </dd>
+              </div>
+              {shortcuts.map(({ label, keys }) => (
+                <div key={label} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <dt className="text-default-foreground text-sm">{label}</dt>
+                  <dd className="flex flex-wrap gap-1">
+                    {keys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="outline" onPress={() => setOpen(false)}>
+              知道了
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
   );
 }

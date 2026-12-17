@@ -1,30 +1,27 @@
+import { Chip } from '@heroui/react';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { Badge } from '@/components/ui/badge';
-
-describe('Badge', () => {
+describe('Chip', () => {
   it('renders status meaning as readable text rather than color alone', () => {
-    render(<Badge variant="success">成功 · 样例全部通过</Badge>);
+    render(<Chip color="success">成功 · 样例全部通过</Chip>);
 
     expect(screen.getByText('成功 · 样例全部通过')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('renders as any element through the Base UI render prop', () => {
-    // 这是换成官方实现后拿到的能力：手写的 <span> 版本做不到，
-    // 想让徽章可点击必须再包一层。
+  it('exposes a navigable tag as a link', () => {
     render(
-      <Badge // eslint-disable-next-line jsx-a11y/anchor-has-content -- Base UI injects the badge children.
-        render={(anchorProps) => <a href="/problems?tag=dp" {...anchorProps} />}
-        variant="default"
+      <Chip<'a'>
+        href="/problems?tag=dp"
+        render={({ children, ...props }) => <a {...props}>{children}</a>}
       >
         动态规划
-      </Badge>,
+      </Chip>,
     );
 
-    const badge = screen.getByRole('link', { name: '动态规划' });
-    expect(badge).toHaveAttribute('data-slot', 'badge');
-    expect(badge).toHaveAttribute('href', '/problems?tag=dp');
+    const tag = screen.getByRole('link', { name: '动态规划' });
+    expect(tag).toHaveAttribute('data-slot', 'chip');
+    expect(tag).toHaveAttribute('href', '/problems?tag=dp');
   });
 });

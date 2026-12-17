@@ -1,11 +1,10 @@
+import { Input, TextArea } from '@heroui/react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 
 describe('FormField', () => {
   it('connects its real label and description to the control', async () => {
@@ -53,7 +52,7 @@ describe('FormField', () => {
     const user = userEvent.setup();
     render(
       <FormField label="题目说明">
-        <Textarea />
+        <TextArea />
       </FormField>,
     );
 
@@ -64,8 +63,7 @@ describe('FormField', () => {
 });
 
 describe('SelectField', () => {
-  it('connects the label to the Base UI trigger so clicking it focuses the control', async () => {
-    // 选择器把可交互的触发按钮直接交给 FormField 关联标签。
+  it('connects the label to the select trigger so clicking it focuses the control', async () => {
     const user = userEvent.setup();
     render(
       <SelectField
@@ -79,18 +77,14 @@ describe('SelectField', () => {
       />,
     );
 
-    const trigger = screen.getByRole('combobox', { name: '编程语言' });
+    const trigger = screen.getByRole('button', { name: /编程语言$/ });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-    // 点击标签必须激活它绑定的控件。Base UI 打开后会把焦点移进列表，
-    // 所以这里断言的是「被激活」，不是「trigger 保持焦点」。
     await user.click(screen.getByText('编程语言'));
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger).toHaveFocus();
   });
 
   it('shows the item label on the trigger, not the raw value', () => {
-    // items 必须交给 Base UI Root，否则 trigger 显示 EASY 而不是「简单」。
-    // 这个 bug 单测和类型检查都没抓到，是 E2E 发现的，补在这里免得再犯。
     render(
       <SelectField
         label="难度"
@@ -103,18 +97,16 @@ describe('SelectField', () => {
       />,
     );
 
-    expect(screen.getByRole('combobox', { name: '难度' })).toHaveTextContent('简单');
+    expect(screen.getByRole('button', { name: /难度$/ })).toHaveTextContent('简单');
   });
 
-  it('keeps focus separate from the field validation border', () => {
+  it('keeps focus separate from the field validation border', async () => {
     render(<SelectField label="难度" value="" onValueChange={() => {}} items={[]} />);
 
-    const trigger = screen.getByRole('combobox', { name: '难度' });
-    expect(trigger).toHaveClass(
-      'focus-visible:border-ring',
-      'focus-visible:ring-ring/50',
-      'aria-invalid:border-destructive',
-    );
+    const trigger = screen.getByRole('button', { name: /难度$/ });
+    await userEvent.setup().tab();
+    expect(trigger).toHaveFocus();
+    expect(trigger).not.toHaveAttribute('aria-invalid', 'true');
   });
 
   it('opens the listbox and reports the chosen value', async () => {
@@ -132,7 +124,7 @@ describe('SelectField', () => {
       />,
     );
 
-    await user.click(screen.getByRole('combobox', { name: '难度' }));
+    await user.click(screen.getByRole('button', { name: /难度$/ }));
     await user.click(await screen.findByRole('option', { name: '简单' }));
     expect(onValueChange).toHaveBeenCalledWith('EASY');
   });

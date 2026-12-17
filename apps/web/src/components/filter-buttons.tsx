@@ -1,7 +1,6 @@
+import { Button, ButtonGroup } from '@heroui/react';
 import type { ReactNode } from 'react';
 
-import { Button } from '@/components/ui/button';
-import { ButtonGroup } from '@/components/ui/button-group';
 export function FilterButtons<T extends string>({
   label,
   options,
@@ -18,10 +17,10 @@ export function FilterButtons<T extends string>({
       {options.map((option) => (
         <Button
           key={option.value}
-          variant={option.value === value ? 'default' : 'outline'}
+          variant={option.value === value ? 'primary' : 'outline'}
           aria-pressed={option.value === value}
           className="forced-colors:aria-pressed:outline"
-          onClick={() => onChange(option.value)}
+          onPress={() => onChange(option.value)}
         >
           {option.label}
         </Button>

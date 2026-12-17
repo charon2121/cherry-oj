@@ -11,7 +11,10 @@ export function ProblemEntryActions({ list }: { list?: AdminProblemSearch | unde
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const openCreated = async (created: { id: string }, panel?: 'test-data') => {
-    await queryClient.invalidateQueries({ queryKey: problemKeys.admin });
+    // 不让创建前就发出的搜索结果把新题覆盖掉，也不为即将离开的列表多等一次请求。
+    const queryKey = [...problemKeys.admin, 'list'];
+    await queryClient.cancelQueries({ queryKey });
+    await queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
     await navigate({
       to: '/admin/problems/$problemId',
       params: { problemId: created.id },
@@ -25,8 +28,11 @@ export function ProblemEntryActions({ list }: { list?: AdminProblemSearch | unde
       values: Parameters<typeof createProblem>[0];
       start: 'statement' | 'test-data';
     }) => createProblem(values),
-    onSuccess: (created, { start }) =>
-      openCreated(created, start === 'test-data' ? start : undefined),
+    onSuccess: (created, { start }) => {
+      // 创建接口返回完整题目，题包导入只返回标识，后者仍需读取详情。
+      queryClient.setQueryData(problemKeys.adminProblem(created.id), created);
+      return openCreated(created, start === 'test-data' ? start : undefined);
+    },
   });
   return (
     <>

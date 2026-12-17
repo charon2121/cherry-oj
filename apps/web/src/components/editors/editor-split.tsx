@@ -1,6 +1,5 @@
+import { cn } from '@heroui/react';
 import { type ReactNode, useState } from 'react';
-
-import { cn } from '@/lib/utils';
 
 type Tracks = {
   orientation: 'horizontal' | 'vertical';
@@ -77,7 +76,7 @@ export function EditorSplit({
         aria-valuemax={Math.round(max * 100)}
         aria-valuemin={Math.round(min * 100)}
         className={cn(
-          'bg-muted hover:bg-border focus-visible:bg-ring after:bg-input relative z-10 shrink-0 touch-none after:absolute after:rounded-full',
+          'bg-surface-secondary hover:bg-border focus-visible:bg-focus after:bg-field relative z-10 shrink-0 touch-none after:absolute after:rounded-full',
           row
             ? 'w-2 cursor-col-resize after:top-1/2 after:left-1/2 after:h-8 after:w-0.5 after:-translate-x-1/2 after:-translate-y-1/2'
             : 'h-2 cursor-row-resize after:top-1/2 after:left-1/2 after:h-0.5 after:w-8 after:-translate-x-1/2 after:-translate-y-1/2',

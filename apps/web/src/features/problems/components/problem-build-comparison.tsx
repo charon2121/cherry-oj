@@ -1,3 +1,5 @@
+import { Typography } from '@heroui/react';
+
 import type { ProblemPackageComparison } from '@/generated/api';
 
 const statuses = {
@@ -9,8 +11,13 @@ const statuses = {
 
 export function ProblemBuildComparison({ value }: { value: ProblemPackageComparison }) {
   return (
-    <section aria-label="测试数据比对" className="bg-muted grid min-w-0 gap-2 rounded-xl p-3">
-      <p className="min-w-0 text-sm font-semibold">{statuses[value.status]}</p>
+    <section
+      aria-label="测试数据比对"
+      className="bg-surface-secondary grid min-w-0 gap-2 rounded-xl p-3"
+    >
+      <Typography type="body-sm" weight="semibold" className="min-w-0">
+        {statuses[value.status]}
+      </Typography>
       {value.changes.length > 0 && (
         <ul className="max-h-48 overflow-y-auto text-sm">
           {value.changes.map((item) => {
@@ -32,7 +39,7 @@ export function ProblemBuildComparison({ value }: { value: ProblemPackageCompari
         </ul>
       )}
       <details>
-        <summary className="text-muted-foreground cursor-pointer text-xs">查看数据指纹</summary>
+        <summary className="text-muted cursor-pointer text-xs">查看数据指纹</summary>
         <dl className="mt-2 grid min-w-0 gap-1 text-xs">
           <dt>原数据</dt>
           <dd className="font-mono wrap-anywhere">{value.expectedDigest ?? '无'}</dd>

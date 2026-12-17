@@ -156,8 +156,11 @@ export function useProblemCalibration(
     },
   });
 
-  function selectLanguage(nextLanguageId: string) {
-    if (calibration.isPending || nextLanguageId === languageId) return;
+  function selectLanguage(nextLanguageId: string, nextKind?: CalibrationKind) {
+    if (calibration.isPending) return;
+    if (nextKind && nextKind !== kindFor(nextLanguageId)) {
+      setKinds((previous) => ({ ...previous, [nextLanguageId]: nextKind }));
+    } else if (nextLanguageId === languageId) return;
     setCalibrationLanguageId(nextLanguageId);
     calibration.reset();
   }
@@ -196,6 +199,7 @@ export function useProblemCalibration(
     language,
     kind,
     kindFor,
+    languageLimits: problem.testData && effective.isSuccess ? effective.data : undefined,
     limits,
     limitsContext,
     referenceSource,

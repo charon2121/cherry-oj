@@ -1,12 +1,13 @@
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FormField } from '@/components/form-field';
 import { ThemeProvider } from '@/lib/theme';
 
-import { TextEditor } from './text-editor';
+import { TextEditor, type TextEditorHandle } from './text-editor';
 
 function pressEditorShortcut(editor: HTMLElement, key: 'f' | 'z') {
   const isMac = /Mac/.test(navigator.platform);
@@ -268,6 +269,38 @@ describe('TextEditor', () => {
     expect(view.state.selection.main.head).toBe(8);
     pressEditorShortcut(editor, 'z');
     expect(onChange).toHaveBeenLastCalledWith('return;');
+  });
+
+  it('restores a reversed selection when moving the editor clears the native range before selectionchange', () => {
+    const ref = createRef<TextEditorHandle>();
+    render(
+      <ThemeProvider>
+        <TextEditor
+          ref={ref}
+          value="class Solution {};"
+          onChange={vi.fn()}
+          mode="code"
+          language="cpp"
+        />
+      </ThemeProvider>,
+    );
+    const node = screen.getByRole('textbox');
+    const view = EditorView.findFromDOM(node);
+    if (!view) throw new Error('CodeMirror view was not mounted');
+    const selection = document.getSelection();
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: 14, head: 6 } });
+    });
+    expect(selection?.toString()).toBe('Solution');
+    act(() => {
+      // 移动挂载点会先清空 DOM 选区，selectionchange 通知可能晚于弹窗的初始聚焦。
+      selection?.removeAllRanges();
+      ref.current?.focus();
+    });
+    expect(node).toHaveFocus();
+    expect(selection?.toString()).toBe('Solution');
+    expect(view.state.selection.main).toMatchObject({ anchor: 14, head: 6 });
   });
 
   it('leaves the find shortcut to the browser in code mode', () => {

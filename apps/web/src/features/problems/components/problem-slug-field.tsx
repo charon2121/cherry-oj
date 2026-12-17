@@ -1,8 +1,5 @@
+import { Button, FieldError, InputGroup, Label, TextField } from '@heroui/react';
 import { type KeyboardEventHandler, type Ref, useRef, useState } from 'react';
-
-import { FormField } from '@/components/form-field';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 
 import { problemSlugLimit, suggestProblemSlug, validProblemSlug } from '../lib/problem-identity';
 
@@ -42,24 +39,29 @@ export function ProblemSlugField({
     onChange(result);
     onGenerated?.();
   }
+  const issue = error || (invalid ? '请用小写字母或数字，单词间用一个连字符分隔。' : undefined);
   return (
-    <div className="relative min-w-0">
-      <FormField
-        label={label}
-        required
-        invalid={!!error || invalid}
-        error={error || (invalid ? '请用小写字母或数字，单词间用一个连字符分隔。' : undefined)}
-        description={
-          !invalid &&
-          !error && <span className="block truncate font-mono">/problems/{value || '…'}</span>
-        }
-      >
-        <Input
+    <TextField
+      className="@container min-w-0 gap-1.5"
+      isRequired
+      isInvalid={!!issue}
+      isDisabled={disabled}
+      validationBehavior="aria"
+      value={value}
+      onChange={(next) => {
+        generated.current = null;
+        onChange(next.toLowerCase());
+      }}
+    >
+      <Label>{label}</Label>
+      <InputGroup fullWidth isInvalid={!!issue}>
+        <InputGroup.Prefix className="font-mono text-sm @max-[22rem]:sr-only">
+          /problems/
+        </InputGroup.Prefix>
+        <InputGroup.Input
           ref={inputRef}
-          value={value}
-          disabled={disabled}
-          className="font-mono"
-          placeholder="例如 range-sum"
+          className="pl-0.5 font-mono"
+          placeholder="range-sum"
           enterKeyHint={onKeyDown ? 'next' : undefined}
           onKeyDown={onKeyDown}
           autoCapitalize="none"
@@ -68,20 +70,21 @@ export function ProblemSlugField({
           maxLength={problemSlugLimit}
           onFocus={() => setEditing(true)}
           onBlur={() => setEditing(false)}
-          onChange={(event) => {
-            generated.current = null;
-            onChange(event.target.value.toLowerCase());
-          }}
         />
-      </FormField>
-      <Button
-        variant="ghost"
-        className="text-primary absolute -top-1.5 right-0 px-1"
-        disabled={disabled}
-        onClick={generate}
-      >
-        {value ? '换一个标识' : '生成标识'}
-      </Button>
-    </div>
+        <InputGroup.Suffix>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-accent-soft-foreground"
+            isDisabled={disabled}
+            onPress={generate}
+          >
+            {value ? '换一个标识' : '生成标识'}
+          </Button>
+        </InputGroup.Suffix>
+      </InputGroup>
+      <FieldError>{issue}</FieldError>
+    </TextField>
   );
 }

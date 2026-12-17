@@ -1,7 +1,6 @@
+import { cn, descriptionVariants, errorMessageVariants, Label } from '@heroui/react';
 import { cloneElement, type ComponentProps, type ReactElement, type ReactNode, useId } from 'react';
 
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
-import { cn } from '@/lib/utils';
 type InputAttributes = Pick<
   ComponentProps<'input'>,
   'id' | 'disabled' | 'required' | 'aria-describedby' | 'aria-invalid'
@@ -28,6 +27,7 @@ export function FormField({
   children,
   className,
 }: FieldProps) {
+  // 这里也能绑定独立编辑器。使用静态样式，避免提示文字接入外层 Modal 的描述插槽。
   const uid = useId();
   const control = children.props;
   const id = control.id ?? uid;
@@ -35,7 +35,7 @@ export function FormField({
     .filter(Boolean)
     .join(' ');
   return (
-    <Field
+    <div
       data-invalid={invalid || !!error || undefined}
       className={cn(
         'grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5',
@@ -43,10 +43,9 @@ export function FormField({
         className,
       )}
     >
-      <FieldLabel htmlFor={id} className={compact ? 'sr-only' : undefined}>
+      <Label isRequired={!!required} htmlFor={id} className={compact ? 'sr-only' : undefined}>
         {label}
-        {required && <span aria-hidden> *</span>}
-      </FieldLabel>
+      </Label>
       {cloneElement(children, {
         id,
         disabled: disabled || control.disabled,
@@ -54,8 +53,16 @@ export function FormField({
         'aria-invalid': invalid || !!error || control['aria-invalid'],
         'aria-describedby': details || undefined,
       })}
-      {description && <FieldDescription id={id + '-hint'}>{description}</FieldDescription>}
-      {error && <FieldError id={id + '-error'}>{error}</FieldError>}
-    </Field>
+      {description && (
+        <p className={descriptionVariants()} id={id + '-hint'}>
+          {description}
+        </p>
+      )}
+      {error && (
+        <p className={errorMessageVariants()} role="alert" id={id + '-error'}>
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

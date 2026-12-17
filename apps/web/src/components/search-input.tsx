@@ -1,26 +1,24 @@
+import { cn, InputGroup, Kbd } from '@heroui/react';
 import { Search } from 'lucide-react';
 import type { ComponentProps } from 'react';
-
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { Kbd } from '@/components/ui/kbd';
 
 export function SearchInput({
   containerClassName,
   shortcut,
   ...props
-}: ComponentProps<'input'> & { containerClassName?: string; shortcut?: string }) {
+}: ComponentProps<typeof InputGroup.Input> & { containerClassName?: string; shortcut?: string }) {
   return (
-    <InputGroup className={containerClassName}>
-      <InputGroupInput type="search" placeholder="搜索…" {...props} />
-      <InputGroupAddon>
-        <Search aria-hidden />
-      </InputGroupAddon>
+    <InputGroup className={cn('min-w-0', containerClassName)}>
+      <InputGroup.Prefix>
+        <Search className="size-4" aria-hidden />
+      </InputGroup.Prefix>
+      <InputGroup.Input className="min-w-0" type="search" placeholder="搜索…" {...props} />
       {shortcut && (
-        <InputGroupAddon align="inline-end">
-          <Kbd aria-hidden className="rounded border px-1.5 font-mono text-xs">
-            {shortcut}
+        <InputGroup.Suffix>
+          <Kbd aria-hidden>
+            <Kbd.Content>{shortcut}</Kbd.Content>
           </Kbd>
-        </InputGroupAddon>
+        </InputGroup.Suffix>
       )}
     </InputGroup>
   );

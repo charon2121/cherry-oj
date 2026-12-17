@@ -1,13 +1,12 @@
+import { Button, Chip, cn, Typography } from '@heroui/react';
 import { ArrowDown, ArrowRight, FlaskConical } from 'lucide-react';
 import { type ReactNode, type Ref, useRef } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import type { ProblemDetail } from '@/generated/api';
-import { cn } from '@/lib/utils';
+import type { ProblemDetail, ProblemSummary } from '@/generated/api';
 
 import { codeModeLabels } from '../lib/code-mode';
+import { ConfiguredLanguages } from './configured-languages';
 import { DifficultyBadge } from './difficulty-icon';
 import { SafeMarkdown } from './safe-markdown';
 
@@ -25,9 +24,6 @@ export type StatementContent = Pick<
   | 'samples'
 >;
 
-const titleClasses =
-  'text-foreground font-semibold tracking-tight text-pretty text-2xl leading-tight';
-
 function focusStatementSection(heading: HTMLHeadingElement | null) {
   if (!heading) return;
   const pane = heading.closest('[role="tabpanel"]');
@@ -44,11 +40,13 @@ function focusStatementSection(heading: HTMLHeadingElement | null) {
 
 export function ProblemStatement({
   data,
+  languages,
   className,
   inDialog = false,
   onChooseSample,
 }: {
   data: StatementContent;
+  languages?: ProblemSummary['allowedLanguages'];
   className?: string;
   inDialog?: boolean;
   onChooseSample?: ((ordinal: number) => void) | undefined;
@@ -63,21 +61,27 @@ export function ProblemStatement({
   return (
     <article
       className={cn(
-        'text-secondary-foreground @container mx-auto w-full max-w-prose min-w-0 px-4 pt-5 pb-12 sm:px-8 sm:pt-8',
+        'text-default-foreground @container mx-auto w-full max-w-prose min-w-0 px-4 pt-5 pb-12 sm:px-8 sm:pt-8',
         className,
       )}
     >
       <header className="border-border border-b pb-4">
-        {inDialog ? (
-          <h3 className={cn('text-base font-semibold tracking-tight', titleClasses)}>
-            {data.title}
-          </h3>
-        ) : (
-          // 学生工作台模板已经为该标题提供了页面级 h1。
-          <p aria-hidden="true" className={titleClasses}>
-            {data.title}
-          </p>
-        )}
+        <Typography
+          type="h4"
+          className="text-pretty wrap-anywhere"
+          render={({ children, ...props }) =>
+            // 作答页已有页面级 h1，预览抽屉中沿用 h3。
+            inDialog ? (
+              <h3 {...props}>{children}</h3>
+            ) : (
+              <p {...props} aria-hidden="true">
+                {children}
+              </p>
+            )
+          }
+        >
+          {data.title}
+        </Typography>
         <ul
           aria-label="题目属性"
           className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5"
@@ -86,21 +90,29 @@ export function ProblemStatement({
             <DifficultyBadge difficulty={data.difficulty} />
           </li>
           <li>
-            <Badge variant="secondary">{codeModeLabels[data.codeMode]}</Badge>
+            <Chip size="sm" variant="secondary">
+              {codeModeLabels[data.codeMode]}
+            </Chip>
           </li>
           {data.tags.map((tag) => (
-            <li key={tag} className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
+            <li key={tag} className="text-muted min-w-0 text-xs wrap-anywhere">
               {tag}
             </li>
           ))}
+          {languages?.length ? (
+            <li className="text-muted flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="shrink-0">配置语言</span>
+              <ConfiguredLanguages languages={languages} />
+            </li>
+          ) : null}
         </ul>
         {!inDialog && (hasInputOutput || data.constraintsMarkdown || hasSamples) ? (
           <nav aria-label="题面章节" className="mt-3 flex min-w-0 flex-wrap items-center gap-1.5">
             {hasInputOutput ? (
               <Button
                 variant="ghost"
-                className="px-2"
-                onClick={() => focusStatementSection(inputHeading.current)}
+                size="sm"
+                onPress={() => focusStatementSection(inputHeading.current)}
               >
                 输入输出
               </Button>
@@ -108,8 +120,8 @@ export function ProblemStatement({
             {data.constraintsMarkdown ? (
               <Button
                 variant="ghost"
-                className="px-2"
-                onClick={() => focusStatementSection(constraintsHeading.current)}
+                size="sm"
+                onPress={() => focusStatementSection(constraintsHeading.current)}
               >
                 数据范围
               </Button>
@@ -117,18 +129,18 @@ export function ProblemStatement({
             {hasSamples ? (
               <Button
                 variant="secondary"
-                className="px-2.5"
-                onClick={() => focusStatementSection(sampleHeading.current)}
+                size="sm"
+                onPress={() => focusStatementSection(sampleHeading.current)}
               >
-                查看样例 <ArrowDown className="size-3.5" aria-hidden="true" />
+                查看样例 <ArrowDown aria-hidden="true" />
               </Button>
             ) : null}
           </nav>
         ) : null}
       </header>
 
-      <SafeMarkdown className="mt-6" value={data.statementMarkdown} />
-      <div className="border-border bg-muted divide-border mt-6 grid min-w-0 divide-y rounded-xl border @sm:grid-cols-2 @sm:divide-x @sm:divide-y-0">
+      <SafeMarkdown className="mt-5" value={data.statementMarkdown} />
+      <div className="border-border bg-surface-secondary divide-border mt-5 grid min-w-0 divide-y rounded-xl border @sm:grid-cols-2 @sm:divide-x @sm:divide-y-0">
         <StatementSection
           level={sectionLevel}
           title="输入说明"
@@ -165,7 +177,7 @@ export function ProblemStatement({
               className="border-border min-w-0 overflow-hidden rounded-xl border"
             >
               <div className="border-border flex min-h-9 items-center gap-2 border-b px-3">
-                <FlaskConical className="text-muted-foreground size-3.5" aria-hidden="true" />
+                <FlaskConical className="text-muted size-3.5" aria-hidden="true" />
                 <span className="text-foreground text-sm font-semibold tabular-nums">
                   样例 {sample.ordinal}
                 </span>
@@ -175,13 +187,13 @@ export function ProblemStatement({
                     size="sm"
                     className="ml-auto"
                     aria-label={'在测试区查看样例 ' + sample.ordinal}
-                    onClick={() => onChooseSample(sample.ordinal)}
+                    onPress={() => onChooseSample(sample.ordinal)}
                   >
                     在测试区查看 <ArrowRight aria-hidden="true" />
                   </Button>
                 )}
               </div>
-              <div className="bg-muted divide-border grid min-w-0 divide-y @sm:grid-cols-2 @sm:divide-x @sm:divide-y-0">
+              <div className="bg-surface-secondary divide-border grid min-w-0 divide-y @sm:grid-cols-2 @sm:divide-x @sm:divide-y-0">
                 <SampleBlock
                   caption="输入"
                   value={sample.input}
@@ -195,7 +207,9 @@ export function ProblemStatement({
               </div>
               {sample.explanationMarkdown ? (
                 <div className="border-border space-y-1 border-t px-3 py-3">
-                  <p className="text-muted-foreground min-w-0 text-xs font-medium">样例说明</p>
+                  <Typography type="body-xs" color="muted" weight="medium" className="min-w-0">
+                    样例说明
+                  </Typography>
                   <SafeMarkdown value={sample.explanationMarkdown} />
                 </div>
               ) : null}
@@ -228,13 +242,18 @@ function StatementSection({
   const Heading = level === 2 ? 'h2' : 'h4';
   return (
     <section className={className}>
-      <Heading
-        ref={headingRef}
-        tabIndex={headingRef ? -1 : undefined}
-        className="focus-visible:outline-ring mb-2 w-fit scroll-mt-4 rounded-md text-base leading-tight font-semibold tracking-tight focus-visible:outline-2"
+      <Typography
+        type="body-sm"
+        weight="semibold"
+        render={({ children, ...props }) => (
+          <Heading {...props} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+            {children}
+          </Heading>
+        )}
+        className="focus-visible:outline-focus mb-2 w-fit scroll-mt-4 rounded-md focus-visible:outline-2"
       >
         {title}
-      </Heading>
+      </Typography>
       {children}
     </section>
   );
@@ -251,14 +270,16 @@ function SampleBlock({
 }) {
   return (
     <div className="min-w-0 px-3 pt-1.5 pb-3">
-      <div className="flex h-8 items-center justify-between gap-2">
+      <div className="flex min-h-8 items-center justify-between gap-2">
         <span className="text-foreground/75 text-xs font-medium">{caption}</span>
         <CopyButton compact value={value} label={copyLabel} />
       </div>
       {value === '' ? (
-        <p className="text-foreground/75 min-w-0 pt-0.5 text-xs">空{caption}</p>
+        <Typography type="body-xs" color="muted" className="min-w-0 pt-0.5">
+          空{caption}
+        </Typography>
       ) : (
-        <pre className="text-secondary-foreground overflow-x-auto pt-0.5 font-mono text-xs leading-relaxed">
+        <pre className="text-default-foreground overflow-x-auto pt-0.5 font-mono text-xs leading-relaxed">
           <code>{value}</code>
         </pre>
       )}

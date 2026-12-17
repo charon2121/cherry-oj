@@ -1,10 +1,8 @@
+import { Button, Card, Form, Spinner, Typography } from '@heroui/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { FieldError } from '@/components/ui/field';
 import { changePassword } from '@/features/auth/api/auth-api';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
@@ -55,17 +53,22 @@ function ChangePasswordPage() {
 
   return (
     <div className="mx-auto flex min-h-[75dvh] w-full max-w-md flex-col justify-center px-4 py-10">
-      <Card className="gap-6 py-6">
-        <CardHeader className="gap-4 px-6">
+      <Card className="gap-6 p-5 sm:p-6">
+        <Card.Header className="gap-4">
           <img src="/brand-mark.svg" alt="" className="size-8" />
           <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-tight">修改登录密码</h1>
-            <p className="text-muted-foreground min-w-0 text-sm">
+            <Typography
+              type="h3"
+              render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+            >
+              修改登录密码
+            </Typography>
+            <Typography type="body-sm" color="muted" className="min-w-0">
               设置新密码后将自动退出当前及所有已登录会话，请使用新密码重新登录。
-            </p>
+            </Typography>
           </div>
-        </CardHeader>
-        <CardContent className="min-w-0 px-6">
+        </Card.Header>
+        <Card.Content className="min-w-0">
           <ErrorNotice
             message={
               mutation.isError && !invalidCurrentPassword
@@ -73,14 +76,14 @@ function ChangePasswordPage() {
                 : undefined
             }
           />
-          <form
+          <Form
             onSubmit={(event) => {
               event.preventDefault();
               if (!mismatch && !mutation.isPending)
                 mutation.mutate({ currentPassword, newPassword });
             }}
           >
-            <div className="grid min-w-0 gap-4">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
               <PasswordField
                 id="current-password"
                 label="当前密码"
@@ -91,12 +94,8 @@ function ChangePasswordPage() {
                 }}
                 autoComplete="current-password"
                 inputRef={currentPasswordRef}
-                invalid={invalidCurrentPassword}
-                errorDescriptionId="current-password-error"
+                error={invalidCurrentPassword ? '当前密码验证失败，请重新输入。' : undefined}
               />
-              {invalidCurrentPassword ? (
-                <FieldError id="current-password-error">当前密码验证失败，请重新输入。</FieldError>
-              ) : null}
               <PasswordField
                 id="new-password"
                 label="新密码（至少 12 位）"
@@ -112,25 +111,21 @@ function ChangePasswordPage() {
                 onChange={setConfirmation}
                 autoComplete="new-password"
                 minLength={12}
-                invalid={mismatch}
-                errorDescriptionId="password-mismatch"
+                error={mismatch ? '两次输入的新密码不一致。' : undefined}
               />
-              {mismatch ? (
-                <FieldError id="password-mismatch">两次输入的新密码不一致。</FieldError>
-              ) : null}
               <Button
                 type="submit"
                 className="mt-1 w-full"
-                disabled={mismatch}
-                loading={mutation.isPending}
-                loadingLabel="正在修改…"
+                isDisabled={mismatch}
+                isPending={mutation.isPending}
                 size="lg"
               >
-                修改密码并退出
+                {mutation.isPending && <Spinner color="current" size="sm" aria-hidden />}
+                {mutation.isPending ? '正在修改…' : '修改密码并退出'}
               </Button>
             </div>
-          </form>
-        </CardContent>
+          </Form>
+        </Card.Content>
       </Card>
     </div>
   );

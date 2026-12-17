@@ -23,11 +23,12 @@ export function moveBetweenFields(event: KeyboardEvent<HTMLFormElement>) {
   )
     return;
   const target = event.target;
+  // 收起的选填项让出快捷键顺序。展开后，按它们在题面中的实际位置遍历。
   const fields = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>(
       '[data-basic-fields] :is(textarea, [role="textbox"], [data-add-sample]):not(:disabled)',
     ),
-  );
+  ).filter((field) => !field.closest('[hidden], [inert], [aria-hidden="true"]'));
   const index = fields.findIndex((field) => field.contains(target));
   if (index < 0) return;
   const next = fields[index + (event.shiftKey ? -1 : 1)];
@@ -46,7 +47,12 @@ export function useWorkbenchStage(
   const formRef = useRef<HTMLFormElement>(null);
   const positions = useRef<Partial<Record<WorkbenchStage, number>>>({});
   const editors = useRef<Partial<Record<WorkbenchStage, HTMLElement>>>({});
-  const destination = useRef<HTMLElement | null>(null);
+  const destination = useRef<(() => HTMLElement | null) | null>(null);
+
+  // 切换分区后再解析目标，按需加载的编辑器和检查项此时才挂载。
+  function focusOnArrival(resolve: () => HTMLElement | null) {
+    destination.current = resolve;
+  }
 
   function rememberEditor(target: HTMLElement) {
     if (target.matches('textarea, [role="textbox"]') && formRef.current?.contains(target)) {
@@ -59,7 +65,7 @@ export function useWorkbenchStage(
       if (target) focusField(target);
       return;
     }
-    destination.current = target ?? null;
+    destination.current = target ? () => target : null;
     onChange(next === 'languages' ? 'languages' : undefined);
   }
 
@@ -81,7 +87,7 @@ export function useWorkbenchStage(
   useLayoutEffect(() => {
     const viewport = formRef.current?.closest('main');
     if (!viewport) return;
-    const target = destination.current;
+    const target = destination.current?.();
     destination.current = null;
     if (target) {
       focusField(target);
@@ -107,5 +113,5 @@ export function useWorkbenchStage(
       selected?.focus({ preventScroll: true });
   }, [stage, languagesId]);
 
-  return { formRef, openStage, locateField, rememberEditor };
+  return { formRef, openStage, locateField, rememberEditor, focusOnArrival };
 }

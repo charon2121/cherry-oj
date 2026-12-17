@@ -18,7 +18,14 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language';
 import { closeSearchPanel, openSearchPanel, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, type Extension, Prec, Transaction } from '@codemirror/state';
+import {
+  Compartment,
+  EditorState,
+  type Extension,
+  Prec,
+  StateEffect,
+  Transaction,
+} from '@codemirror/state';
 import {
   crosshairCursor,
   dropCursor,
@@ -31,21 +38,25 @@ import {
   placeholder as placeholderExtension,
   rectangularSelection,
 } from '@codemirror/view';
+import { cn } from '@heroui/react';
 import { tags } from '@lezer/highlight';
 import { basicSetup, minimalSetup } from 'codemirror';
 import {
   type AriaAttributes,
   type Ref,
   useEffect,
+  useEffectEvent,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
   useRef,
 } from 'react';
 
 import { useTheme } from '@/lib/theme';
-import { cn } from '@/lib/utils';
 
 import { codeHighlighting, codeStyles } from './code-block-theme';
+import type { EditorSession } from './editor-sessions';
 import { editorSearch } from './text-editor-search';
 
 type TextEditorLanguage = 'plain' | 'markdown' | 'cpp' | 'python' | 'java';
@@ -119,9 +130,13 @@ const syntaxTheme = syntaxHighlighting(
       tag: [tags.number, tags.bool, tags.atom],
       color: 'light-dark(var(--color-sky-700), var(--color-sky-400))',
     },
-    { tag: [tags.comment, tags.meta], color: 'var(--muted-foreground)', fontStyle: 'italic' },
-    { tag: [tags.invalid, tags.deleted], color: 'var(--destructive)' },
-    { tag: [tags.link, tags.url], color: 'var(--primary)', textDecoration: 'underline' },
+    { tag: [tags.comment, tags.meta], color: 'var(--muted)', fontStyle: 'italic' },
+    { tag: [tags.invalid, tags.deleted], color: 'var(--danger)' },
+    {
+      tag: [tags.link, tags.url],
+      color: 'var(--accent-soft-foreground)',
+      textDecoration: 'underline',
+    },
   ]),
 );
 
@@ -133,16 +148,22 @@ function languageExtension(language: TextEditorLanguage): Extension {
   return [];
 }
 
+// 每次调用 EditorView.theme 都会生成新的样式类。不同文档复用有限的布局组合。
+const themes = new Map<string, Extension>();
+
 function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode): Extension {
+  const key = `${size}:${bare}:${mode}`;
+  const cached = themes.get(key);
+  if (cached) return cached;
   const auto = size === 'auto';
   const expanded = size === 'expanded';
   const sample = mode === 'sample';
   const defaultPadding = bare && !expanded ? '0 0.75rem' : '0.75rem';
-  return EditorView.theme({
+  const theme = EditorView.theme({
     '&': {
       height: editorHeights[size],
-      backgroundColor: bare ? 'transparent' : 'var(--background)',
-      color: 'var(--foreground)',
+      backgroundColor: bare ? 'transparent' : 'var(--surface)',
+      color: bare ? 'var(--foreground)' : 'var(--surface-foreground)',
       fontSize: 'var(--text-sm)',
     },
     '&.cm-focused': { outline: 'none' },
@@ -152,7 +173,7 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
         ? { minHeight: '52px', maxHeight: mode === 'code' ? 'min(22rem, 45svh)' : '504px' }
         : {}),
       ...(auto && sample ? { flex: '1 1 auto', height: 'auto' } : {}),
-      fontFamily: 'var(--font-geist-mono)',
+      fontFamily: 'var(--font-mono)',
       lineHeight: '1.5rem',
     },
     '.cm-content': {
@@ -161,19 +182,19 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
       ...(sample ? { alignSelf: 'stretch' } : {}),
     },
     '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
-    ...(mode === 'code'
+    ...(mode === 'code' || mode === 'test-data'
       ? codeStyles
       : {
           '.cm-selectionBackground, ::selection': {
-            backgroundColor: 'var(--accent) !important',
-            color: 'var(--accent-foreground)',
+            backgroundColor: 'var(--default) !important',
+            color: 'var(--default-foreground)',
           },
           '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'transparent' },
-          '&.cm-focused .cm-activeLine': { backgroundColor: 'var(--muted)' },
+          '&.cm-focused .cm-activeLine': { backgroundColor: 'var(--surface-secondary)' },
           '&.cm-focused .cm-activeLineGutter': { color: 'var(--foreground)' },
           '.cm-gutters': {
             backgroundColor: 'transparent',
-            color: 'var(--muted-foreground)',
+            color: 'var(--muted)',
             border: 'none',
             ...(expanded ? { fontVariantNumeric: 'tabular-nums' } : {}),
           },
@@ -194,41 +215,60 @@ function editorTheme(size: TextEditorSize, bare: boolean, mode: TextEditorMode):
             backgroundColor: 'color-mix(in oklch, var(--color-amber-500) 25%,transparent)',
           },
           '.cm-searchMatch.cm-searchMatch-selected': {
-            backgroundColor: 'var(--accent)',
-            outline: '2px solid var(--ring)',
+            backgroundColor: 'var(--default)',
+            outline: '2px solid var(--focus)',
             outlineOffset: '-2px',
           },
         }
       : {}),
-    '.cm-highlightSpace::before, .cm-highlightTab::before': { color: 'var(--muted-foreground)' },
+    '.cm-highlightSpace::before, .cm-highlightTab::before': { color: 'var(--muted)' },
     '.cm-panels': {
-      backgroundColor: 'var(--popover)',
-      color: 'var(--foreground)',
+      backgroundColor: 'var(--overlay)',
+      color: 'var(--overlay-foreground)',
     },
     '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)' },
     '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
     '.cm-textfield': {
-      backgroundColor: 'var(--background)',
-      color: 'var(--foreground)',
-      border: '1px solid var(--input)',
+      backgroundColor: 'var(--field-background)',
+      color: 'var(--field-foreground)',
+      border: '1px solid var(--border)',
+      borderRadius: 'var(--field-radius)',
     },
     '.cm-button': {
       backgroundImage: 'none',
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-      border: '1px solid var(--input)',
+      backgroundColor: 'var(--default)',
+      color: 'var(--default-foreground)',
+      border: '1px solid var(--border)',
+      borderRadius: 'var(--radius)',
+    },
+    '.cm-button:hover, .cm-button:active': {
+      backgroundImage: 'none',
+      backgroundColor: 'var(--default-hover)',
+      color: 'var(--default-foreground)',
     },
     '.cm-textfield:focus-visible, .cm-button:focus-visible': {
-      outline: '2px solid var(--ring)',
+      outline: '2px solid var(--focus)',
       outlineOffset: '-2px',
     },
     '.cm-tooltip': {
-      backgroundColor: 'var(--popover)',
-      color: 'var(--foreground)',
-      border: '1px solid var(--input)',
+      backgroundColor: 'var(--overlay)',
+      color: 'var(--overlay-foreground)',
+      border: '1px solid var(--border)',
+      borderRadius: 'var(--radius)',
     },
-    '.cm-placeholder': { color: 'var(--muted-foreground)' },
+    '.cm-tooltip-autocomplete ul li[aria-selected]': {
+      backgroundColor: 'var(--default)',
+      color: 'var(--default-foreground)',
+      outline: '1px solid transparent',
+      outlineOffset: '-1px',
+    },
+    '.cm-tooltip-autocomplete:not(.cm-tooltip-autocomplete-disabled) ul li[aria-selected]': {
+      boxShadow: 'inset 2px 0 var(--accent)',
+    },
+    '.cm-placeholder': { color: 'var(--muted)' },
   });
+  themes.set(key, theme);
+  return theme;
 }
 
 function captureCodeScroll(view: EditorView) {
@@ -257,6 +297,7 @@ type TextEditorProps = Readonly<{
   wrap?: boolean;
   showWhitespace?: boolean;
   ref?: Ref<TextEditorHandle>;
+  session?: EditorSession | undefined;
   placeholder?: string;
   className?: string;
   id?: string;
@@ -280,6 +321,7 @@ function TextEditor({
   wrap = true,
   showWhitespace = false,
   ref,
+  session,
   appearance = 'boxed',
   placeholder,
   className,
@@ -296,7 +338,8 @@ function TextEditor({
   const contentId = id ?? `text-editor-${generatedId}`;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | undefined>(undefined);
-  const initialValueRef = useRef(value);
+  const sessions = session?.sessions;
+  const documentId = session?.id;
   const changeRef = useRef(onChange);
   const blurRef = useRef(onBlur);
   const applyingExternalValue = useRef(false);
@@ -312,9 +355,18 @@ function TextEditor({
       focus() {
         const view = viewRef.current;
         if (!view) return false;
-        // 移动挂载点后，CodeMirror 会在聚焦时把内部选区同步到浏览器，并保留滚动位置。
         view.focus();
-        return view.hasFocus;
+        if (!view.hasFocus) return false;
+        // 弹窗移动挂载点会清空浏览器选区。若聚焦早于 selectionchange，CodeMirror
+        // 仍以为原生选区和内部一致。只补齐丢失的范围，不派发编辑或改写撤销历史。
+        const range = view.state.selection.main;
+        const selection = view.contentDOM.ownerDocument.getSelection();
+        if (!range.empty && selection?.isCollapsed && !view.compositionStarted) {
+          const anchor = view.domAtPos(range.anchor, range.anchor === range.from ? 1 : -1);
+          const head = view.domAtPos(range.head, range.head === range.from ? 1 : -1);
+          selection.setBaseAndExtent(anchor.node, anchor.offset, head.node, head.offset);
+        }
+        return true;
       },
       openSearch() {
         if (viewRef.current) openSearchPanel(viewRef.current);
@@ -332,89 +384,12 @@ function TextEditor({
     [mode, size],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     changeRef.current = onChange;
     blurRef.current = onBlur;
   }, [onBlur, onChange]);
 
-  useEffect(() => {
-    if (!hostRef.current) return;
-
-    let compositionFrame: number | undefined;
-    const notifyChange = (view: EditorView) => {
-      const source = view.state.doc.toString();
-      if (source === lastReportedValueRef.current) return;
-      lastReportedValueRef.current = source;
-      changeRef.current(source);
-    };
-    const beginComposition = () => {
-      composingRef.current = true;
-      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
-      compositionFrame = undefined;
-    };
-    const finishComposition = () => {
-      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
-      // CodeMirror flushes the final DOM mutation after compositionend (on the next
-      // animation frame on Android). Report after that flush, not the last candidate.
-      compositionFrame = window.requestAnimationFrame(() => {
-        compositionFrame = undefined;
-        const view = viewRef.current;
-        if (!view || view.compositionStarted) return;
-        composingRef.current = false;
-        notifyChange(view);
-      });
-    };
-    const view = new EditorView({
-      parent: hostRef.current,
-      doc: initialValueRef.current,
-      extensions: [
-        EditorView.updateListener.of((update) => {
-          if (
-            update.docChanged &&
-            !applyingExternalValue.current &&
-            !composingRef.current &&
-            !update.view.compositionStarted
-          ) {
-            notifyChange(update.view);
-          }
-        }),
-        EditorView.domEventHandlers({
-          compositionstart() {
-            beginComposition();
-            return false;
-          },
-          compositionend() {
-            finishComposition();
-            return false;
-          },
-          blur() {
-            blurRef.current?.();
-            return false;
-          },
-        }),
-        settings.current.of([]),
-      ],
-    });
-    viewRef.current = view;
-    // New Android browsers can deliver IME events to the standard EditContext
-    // instead of the content element. Observe that native EventTarget as well.
-    const nativeContext: unknown = Reflect.get(view.contentDOM, 'editContext');
-    const editContext = nativeContext instanceof EventTarget ? nativeContext : null;
-    editContext?.addEventListener('compositionstart', beginComposition);
-    editContext?.addEventListener('compositionend', finishComposition);
-    return () => {
-      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
-      editContext?.removeEventListener('compositionstart', beginComposition);
-      editContext?.removeEventListener('compositionend', finishComposition);
-      composingRef.current = false;
-      view.destroy();
-      viewRef.current = undefined;
-    };
-  }, []);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
+  const configuration = useMemo(() => {
     const attributes: Record<string, string> = {
       id: contentId,
       tabindex: disabled ? '-1' : '0',
@@ -442,11 +417,7 @@ function TextEditor({
     if (wrap) extensions.push(EditorView.lineWrapping);
     if (showWhitespace) extensions.push(highlightWhitespace());
     if (placeholder) extensions.push(placeholderExtension(placeholder));
-    const effects = [settings.current.reconfigure(extensions)];
-    // 按新字号和行距恢复滚动位置，避免先按原编辑区的高度定位。
-    if (scrollAfterResize.current) effects.push(scrollAfterResize.current);
-    scrollAfterResize.current = undefined;
-    view.dispatch({ effects });
+    return extensions;
   }, [
     appearance,
     ariaDescribedBy,
@@ -464,16 +435,111 @@ function TextEditor({
     size,
     wrap,
   ]);
+  const readInitial = useEffectEvent(() => ({ value, configuration }));
+
+  useLayoutEffect(() => {
+    if (!hostRef.current) return;
+
+    let compositionFrame: number | undefined;
+    const notifyChange = (view: EditorView) => {
+      const source = view.state.doc.toString();
+      if (source === lastReportedValueRef.current) return;
+      lastReportedValueRef.current = source;
+      changeRef.current(source);
+    };
+    const beginComposition = () => {
+      composingRef.current = true;
+      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
+      compositionFrame = undefined;
+    };
+    const finishComposition = () => {
+      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
+      // CodeMirror flushes the final DOM mutation after compositionend (on the next
+      // animation frame on Android). Report after that flush, not the last candidate.
+      compositionFrame = window.requestAnimationFrame(() => {
+        compositionFrame = undefined;
+        const view = viewRef.current;
+        if (!view || view.compositionStarted) return;
+        composingRef.current = false;
+        notifyChange(view);
+      });
+    };
+    const initial = readInitial();
+    lastReportedValueRef.current = initial.value;
+    const snapshot = documentId ? sessions?.take(documentId, initial.value) : undefined;
+    const extensions = [
+      EditorView.updateListener.of((update) => {
+        if (
+          update.docChanged &&
+          !applyingExternalValue.current &&
+          !composingRef.current &&
+          !update.view.compositionStarted
+        ) {
+          notifyChange(update.view);
+        }
+      }),
+      EditorView.domEventHandlers({
+        compositionstart() {
+          beginComposition();
+          return false;
+        },
+        compositionend() {
+          finishComposition();
+          return false;
+        },
+        blur() {
+          blurRef.current?.();
+          return false;
+        },
+      }),
+      settings.current.of(initial.configuration),
+    ];
+    // 首次挂载就携带完整设置，避免绘制一份无样式、无行号的中间文档。
+    const state = snapshot
+      ? snapshot.state.update({ effects: StateEffect.reconfigure.of(extensions) }).state
+      : EditorState.create({ doc: initial.value, extensions });
+    const view = new EditorView({
+      parent: hostRef.current,
+      state,
+      ...(snapshot ? { scrollTo: snapshot.scroll } : {}),
+    });
+    viewRef.current = view;
+    // New Android browsers can deliver IME events to the standard EditContext
+    // instead of the content element. Observe that native EventTarget as well.
+    const nativeContext: unknown = Reflect.get(view.contentDOM, 'editContext');
+    const editContext = nativeContext instanceof EventTarget ? nativeContext : null;
+    editContext?.addEventListener('compositionstart', beginComposition);
+    editContext?.addEventListener('compositionend', finishComposition);
+    return () => {
+      if (compositionFrame !== undefined) window.cancelAnimationFrame(compositionFrame);
+      editContext?.removeEventListener('compositionstart', beginComposition);
+      editContext?.removeEventListener('compositionend', finishComposition);
+      if (documentId && !composingRef.current) sessions?.put(documentId, view);
+      composingRef.current = false;
+      view.destroy();
+      viewRef.current = undefined;
+    };
+  }, [sessions, documentId]);
+
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view || settings.current.get(view.state) === configuration) return;
+    const effects = [settings.current.reconfigure(configuration)];
+    // 按新字号和行距恢复滚动位置，避免先按原编辑区的高度定位。
+    if (scrollAfterResize.current) effects.push(scrollAfterResize.current);
+    scrollAfterResize.current = undefined;
+    view.dispatch({ effects });
+  }, [configuration]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view || composingRef.current || view.compositionStarted) return;
-    const currentValue = view.state.doc.toString();
-    if (currentValue === value) return;
+    // 表单回传刚刚上报的值时，不再为每次按键拼接整份文档。
+    if (lastReportedValueRef.current === value) return;
     applyingExternalValue.current = true;
     try {
       view.dispatch({
-        changes: { from: 0, to: currentValue.length, insert: value },
+        changes: { from: 0, to: view.state.doc.length, insert: value },
         ...(mode === 'default' ? {} : { annotations: Transaction.addToHistory.of(false) }),
       });
       lastReportedValueRef.current = value;
@@ -490,7 +556,7 @@ function TextEditor({
       data-invalid={ariaInvalid === true || ariaInvalid === 'true' ? '' : undefined}
       className={cn(
         appearance === 'boxed'
-          ? 'focus-within:border-ring border-input dark:bg-input/30 data-invalid:border-destructive focus-within:ring-ring/50 overflow-hidden rounded-lg border bg-transparent focus-within:ring-3'
+          ? 'bg-surface text-surface-foreground border-border focus-within:border-focus data-invalid:border-danger focus-within:ring-focus/20 rounded-field overflow-hidden border focus-within:ring-3'
           : 'min-w-0',
         className,
       )}

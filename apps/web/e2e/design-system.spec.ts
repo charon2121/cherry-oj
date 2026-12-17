@@ -3,7 +3,14 @@
 import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { wcagContrast } from 'culori';
 
+import {
+  defaultPalette,
+  fromHex,
+  paletteStorageKey,
+  presets as themePresets,
+} from '../src/lib/theme/palette.js';
 import {
   defaultThemeId,
   fallbackThemeId,
@@ -173,6 +180,12 @@ for (const [name, setup, expectedTheme, clearsInvalid] of firstPaintCases) {
 
 test('the blocking bootstrap applies a saved theme without the React bundle', async ({ page }) => {
   await installPreferenceAndFirstFrameProbe(page, { value: alternateTheme.id });
+  await page.addInitScript((key) => {
+    localStorage.setItem(
+      key,
+      JSON.stringify({ accent: '#308FC5', tone: 'accent', radius: 5, fieldRadius: 8 }),
+    );
+  }, paletteStorageKey);
   await page.route('**/assets/*.js', (route) => route.abort());
 
   await page.goto('/', { waitUntil: 'domcontentloaded' });
@@ -181,6 +194,8 @@ test('the blocking bootstrap applies a saved theme without the React bundle', as
   expect(firstFrame.themeId).toBe(alternateTheme.id);
   expect(firstFrame.colorScheme).toBe(alternateTheme.colorScheme);
   await expectTheme(page, alternateTheme.id);
+  await expect(page.locator('html')).toHaveAttribute('data-tone', 'accent');
+  await expect(page.locator('html')).toHaveCSS('--accent', '#308FC5');
   await expect(page.locator('#root')).toBeEmpty();
 });
 
@@ -250,6 +265,232 @@ test('the global theme switcher persists its choice and synchronizes another tab
   await page.getByRole('button', { name: `切换到 ${defaultTheme.label}` }).click();
   await expectTheme(page, defaultTheme.id);
   await expectTheme(otherPage, defaultTheme.id);
+});
+
+async function openAccentPicker(page: Page) {
+  await page.getByRole('button', { name: '自定义强调色' }).click();
+  return page
+    .getByRole('dialog', { name: '自定义强调色' })
+    .getByRole('textbox', { name: '强调色 HEX' });
+}
+
+async function expectAccent(button: Locator, rgba: readonly number[]) {
+  // 画板输入的是 sRGB，控件样式使用 OKLCH。按实际绘制的像素比较，避免依赖 CSS 序列化精度。
+  await expect
+    .poll(() =>
+      button.evaluate((element) => {
+        const context = document.createElement('canvas').getContext('2d');
+        if (!context) throw new Error('Missing canvas color conversion');
+        context.fillStyle = getComputedStyle(element).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+        return Array.from(context.getImageData(0, 0, 1, 1).data);
+      }),
+    )
+    .toEqual(rgba);
+}
+
+test('existing palettes retain their accent and radii when changing fonts', async ({ page }) => {
+  await mockAnonymousShell(page);
+  await page.goto('/login');
+  await page.evaluate((key) => {
+    localStorage.setItem(
+      key,
+      JSON.stringify({ accent: '#308FC5', tone: 'accent', radius: 5, fieldRadius: 8 }),
+    );
+  }, paletteStorageKey);
+  await page.reload();
+  const submit = page.locator('form button[type="submit"]');
+  const checkSavedValues = async () => {
+    await expectAccent(submit, [48, 143, 197, 255]);
+    await expect(submit).toHaveCSS('border-radius', '15px');
+    await expect(page.getByLabel('用户名')).toHaveCSS('border-radius', '8px');
+  };
+  await checkSavedValues();
+  await expect(submit).toHaveCSS('font-family', /^system-ui/);
+  await page.getByRole('button', { name: '主题画板', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: '主题画板' });
+  await panel.getByRole('button', { name: /字体/ }).click();
+  await page.getByRole('option', { name: 'Figtree' }).click();
+  await expect(submit).toHaveCSS('font-family', /Figtree/);
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(panel).toBeHidden();
+  await page.reload();
+  await checkSavedValues();
+  await expect(submit).toHaveCSS('font-family', /Figtree/);
+});
+
+test('palette previews locally, saves across shells, survives a reload and resets independently of mode', async ({
+  page,
+  context,
+}) => {
+  const admin = await context.newPage();
+  await mockAdminShell(admin);
+  await admin.goto('/admin');
+  const create = admin.getByRole('button', { name: '新建题目' });
+  await expect(create).toBeVisible();
+  await mockAnonymousShell(page);
+  await page.goto('/login');
+  const submit = page.locator('form button[type="submit"]');
+  const original = await submit.evaluate((button) => getComputedStyle(button).backgroundColor);
+  const input = page.getByLabel('用户名');
+  await input.fill('draft-user');
+  const trigger = page.getByRole('button', { name: '主题画板', exact: true });
+  const panel = page.getByRole('dialog', { name: '主题画板' });
+  await trigger.press('Enter');
+  const hex = await openAccentPicker(page);
+  await hex.fill('#402080');
+  await hex.press('Enter');
+  await hex.press('Escape');
+  await expect(hex).toBeHidden();
+  const purple = [64, 32, 128, 255];
+  await expectAccent(submit, purple);
+  const base = panel.getByRole('slider', { name: '底色' });
+  await base.press('Home');
+  const neutral = await page
+    .locator('body')
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
+  await base.press('End');
+  await expect(page.locator('body')).not.toHaveCSS('background-color', neutral);
+  await panel.getByRole('button', { name: '通用圆角' }).click();
+  await page.getByRole('option', { name: '无圆角', exact: true }).click();
+  await panel.getByRole('button', { name: '表单圆角' }).click();
+  await page.getByRole('option', { name: '超大', exact: true }).click();
+  await expectAccent(submit, purple);
+  await expect(submit).toHaveCSS('color', 'oklch(1 0 0)');
+  await expect(submit).toHaveCSS('border-radius', '0px');
+  await expect(input).toHaveCSS('border-radius', '16px');
+  await expect(page.locator('html')).not.toHaveAttribute('data-preset');
+  await expect(create).toHaveCSS('background-color', original);
+  expect(await page.evaluate((key) => localStorage.getItem(key), paletteStorageKey)).toBeNull();
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(trigger).toBeFocused();
+  await expect(input).toHaveValue('draft-user');
+  await expectAccent(create, purple);
+  await page.reload();
+  await expectAccent(submit, purple);
+  await expect(input).toHaveCSS('border-radius', '16px');
+  await page.getByRole('button', { name: '切换到 浅色' }).click();
+  await expectTheme(admin, lightTheme.id);
+  await expectAccent(create, purple);
+
+  await trigger.click();
+  await panel.getByRole('button', { name: '恢复默认' }).click();
+  await expect(submit).toHaveCSS('background-color', original);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expectAccent(submit, purple);
+  await admin.getByRole('button', { name: '主题画板', exact: true }).click();
+  const adminPanel = admin.getByRole('dialog', { name: '主题画板' });
+  await adminPanel.getByRole('button', { name: '恢复默认' }).click();
+  await adminPanel.getByRole('button', { name: '保存' }).click();
+  await expect(submit).toHaveCSS('background-color', original);
+  await expectTheme(page, lightTheme.id);
+  await expect(page.locator('html')).toHaveAttribute('data-preset', 'default');
+  expect(await page.evaluate((key) => localStorage.getItem(key), paletteStorageKey)).toBeNull();
+});
+
+test('the palette applies complete HeroUI presets and keeps the random shortcut inside the panel', async ({
+  page,
+}) => {
+  await mockAnonymousShell(page);
+  await page.goto('/login');
+  const root = page.locator('html');
+  const trigger = page.getByRole('button', { name: '主题画板', exact: true });
+  const panel = page.getByRole('dialog', { name: '主题画板' });
+  const presets = panel.getByRole('button', { name: '主题预设' });
+  const field = page.getByLabel('用户名');
+  const submit = page.locator('form button[type="submit"]');
+  const names = [
+    'Default',
+    'Sky',
+    'Lavender',
+    'Mint',
+    'Netflix',
+    'Uber',
+    'Spotify',
+    'Coinbase',
+    'Airbnb',
+    'Discord',
+    'Rabbit',
+  ];
+  await trigger.click();
+  await presets.click();
+  await expect(page.getByRole('option')).toHaveCount(names.length);
+  for (const name of names) {
+    await expect(page.getByRole('option', { name, exact: true })).toBeVisible();
+  }
+  const vibrant = page.getByRole('switch', { name: '鲜艳配色' });
+  await expect(vibrant).not.toBeChecked();
+  await vibrant.press('Space');
+  await expect(root).toHaveAttribute('data-vibrant-palette', 'true');
+  await page.getByRole('option', { name: 'Netflix' }).click();
+  await expect(root).toHaveAttribute('data-preset', 'netflix');
+  await expect(field).toHaveCSS('border-radius', '2px');
+  await expect(submit).toHaveCSS('border-radius', '6px');
+  await presets.click();
+  await page.getByRole('option', { name: 'Rabbit' }).click();
+  await expect(root).toHaveAttribute('data-preset', 'rabbit');
+  await expect(field).toHaveCSS('border-radius', '16px');
+  await expect(submit).toHaveCSS('border-radius', '24px');
+  await panel.getByRole('button', { name: '保存' }).click();
+  await expect(trigger).toBeFocused();
+  await page.reload();
+  await expect(root).toHaveAttribute('data-preset', 'rabbit');
+  await expect(root).toHaveAttribute('data-vibrant-palette', 'true');
+  await field.press('t');
+  await expect(field).toHaveValue('t');
+  await expect(root).toHaveAttribute('data-preset', 'rabbit');
+
+  // 从自定义状态开始，随机命中任意预设都能确定快捷键是否生效。
+  await trigger.click();
+  await panel.getByRole('slider', { name: '底色' }).press('End');
+  await expect(root).not.toHaveAttribute('data-preset');
+  await presets.press('t');
+  await expect(root).toHaveAttribute('data-preset', new RegExp('^(' + names.join('|') + ')$', 'i'));
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(root).toHaveAttribute('data-preset', 'rabbit');
+  await expect(field).toHaveValue('t');
+});
+
+test('narrow navigation can try the palette and dismiss it even when saving is blocked', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await installPreferenceAndFirstFrameProbe(page, { failStorageRead: true });
+  await mockAnonymousShell(page);
+  await page.goto('/login');
+  await page.getByRole('button', { name: '打开主导航' }).click();
+  const trigger = page.getByRole('button', { name: '主题画板', exact: true });
+  await trigger.click();
+  const panel = page.getByRole('dialog', { name: '主题画板' });
+  const hex = await openAccentPicker(page);
+  await expect(hex).toBeInViewport({ ratio: 1 });
+  const original = await hex.inputValue();
+  await hex.press('Escape');
+  await panel.getByRole('button', { name: '主题预设' }).click();
+  const lavender = page.getByRole('option', { name: 'Lavender' });
+  await expect(lavender).toBeInViewport();
+  await lavender.click();
+  await expect(page.locator('html')).toHaveAttribute('data-preset', 'lavender');
+  await openAccentPicker(page);
+  await expect(hex).not.toHaveValue(original);
+  const preset = await hex.inputValue();
+  await hex.press('Escape');
+  await panel.getByRole('slider', { name: '色相' }).press('ArrowRight');
+  await openAccentPicker(page);
+  await expect(hex).not.toHaveValue(preset);
+  await hex.press('Escape');
+  const save = panel.getByRole('button', { name: '保存' });
+  await expect(save).toBeInViewport();
+  await save.click();
+  await expect(panel.getByRole('alert')).toBeInViewport();
+  await expect(panel.getByRole('alert')).toContainText('浏览器无法保存主题');
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await openAccentPicker(page);
+  await expect(hex).toHaveValue(original);
 });
 
 test('the theme switcher still applies a choice when preference storage rejects writes', async ({
@@ -332,10 +573,8 @@ test('forced colors keeps keyboard navigation and theme metadata usable', async 
 
   await page.goto('/login');
   const username = page.getByLabel('用户名');
-  for (let index = 0; index < 8; index += 1) {
-    if (await username.evaluate((element) => element === document.activeElement)) break;
-    await page.keyboard.press('Tab');
-  }
+  // 从页头末项进入表单，避免把导航中的工具数量写死在用例中。
+  await loginLink.press('Tab');
   await expect(username).toBeFocused();
   const fieldFocusIndicator = await username.evaluate((element) => {
     const styles = getComputedStyle(element);
@@ -354,7 +593,83 @@ test('the router keeps a semantic not-found recovery path', async ({ page }) => 
   await expect(page.getByRole('link', { name: '返回首页' })).toHaveAttribute('href', '/');
 });
 
+// 在同一个生产页面上测量 HeroUI 的各个变体。半透明底色先叠加到画布，再按实际 sRGB 像素验算。
+async function buttonContrasts(submit: Locator) {
+  return submit.evaluate((button) => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Missing canvas color conversion');
+    const paint = (color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return `rgb(${r}, ${g}, ${b})`;
+    };
+    const base = getComputedStyle(document.body).backgroundColor;
+    const colors = [];
+    for (const variant of [
+      'primary',
+      'secondary',
+      'danger',
+      'danger-soft',
+      'ghost',
+      'tertiary',
+      'outline',
+    ]) {
+      const probe = button.cloneNode(false) as HTMLButtonElement;
+      if (!probe.classList.replace('button--primary', 'button--' + variant)) {
+        throw new Error('Expected the HeroUI primary button variant');
+      }
+      document.body.append(probe);
+      for (const state of ['rest', 'hovered', 'pressed']) {
+        delete probe.dataset.hovered;
+        if (state !== 'rest') probe.dataset[state] = 'true';
+        const style = getComputedStyle(probe);
+        paint(base);
+        const background = paint(style.backgroundColor);
+        const text = paint(style.color);
+        colors.push({ variant, state, background, text });
+      }
+      probe.remove();
+    }
+    return colors;
+  });
+}
+
 for (const theme of themeRegistry) {
+  test(`${theme.label} keeps button text legible across palette changes`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await installPreferenceAndFirstFrameProbe(page, { value: theme.id });
+    await mockAnonymousShell(page);
+    await page.goto('/login');
+    const submit = page.locator('form button[type="submit"]');
+    await expect(submit).toHaveCSS('color', 'oklch(1 0 0)');
+    const custom = ['#000033', '#ffffff', '#00ff00'].map((name) => ({
+      name,
+      palette: { ...defaultPalette, ...fromHex(name, 0) },
+    }));
+    for (const { name, palette } of [...themePresets, ...custom]) {
+      for (const vibrant of [false, true]) {
+        // 走实际的跨标签同步路径，避免把主题计算逻辑重复到测试里。
+        await page.evaluate(
+          ({ key, value }) => {
+            localStorage.setItem(key, value);
+            window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+          },
+          { key: paletteStorageKey, value: JSON.stringify({ ...palette, vibrant }) },
+        );
+        const root = page.locator('html');
+        if (vibrant) await expect(root).toHaveAttribute('data-vibrant-palette', 'true');
+        else await expect(root).not.toHaveAttribute('data-vibrant-palette');
+        for (const { variant, state, background, text } of await buttonContrasts(submit)) {
+          expect(
+            wcagContrast(background, text),
+            [name, vibrant, variant, state, background, text].join(' '),
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
   test(`${theme.label} uses the same action, fields and typography on both sides`, async ({
     page,
   }) => {
@@ -367,44 +682,57 @@ for (const theme of themeRegistry) {
     const appearance = await submit.evaluate((button) => {
       const styles = getComputedStyle(button);
       const probe = document.createElement('span');
-      probe.style.cssText =
-        'background-color:var(--primary);color:var(--primary-foreground);border-color:var(--ring)';
+      probe.style.borderRadius = 'calc(var(--radius) * 3)';
+      probe.style.fontFamily = 'var(--font-sans)';
       document.body.append(probe);
-      const reference = getComputedStyle(probe);
-      const primary = reference.backgroundColor;
-      const primaryForeground = reference.color;
-      const ring = reference.borderTopColor;
+      const readColor = (variable: string) => {
+        probe.style.color = `var(${variable})`;
+        return getComputedStyle(probe).color;
+      };
+      const tokens = {
+        accent: readColor('--accent'),
+        accentForeground: readColor('--accent-foreground'),
+        focusBorder: readColor('--field-border-focus'),
+        focus: readColor('--focus'),
+        buttonRadius: getComputedStyle(probe).borderRadius,
+        font: getComputedStyle(probe).fontFamily,
+      };
+      probe.style.borderRadius = 'var(--field-radius)';
+      const field = {
+        fieldHover: readColor('--field-hover'),
+        fieldRadius: getComputedStyle(probe).borderRadius,
+      };
       probe.remove();
       return {
         background: styles.backgroundColor,
         color: styles.color,
         radius: styles.borderRadius,
         font: styles.fontFamily,
-        primary,
-        primaryForeground,
-        ring,
-        fontLoaded: Array.from(document.fonts).some(
-          (font) => font.family === 'Geist' && font.status === 'loaded',
-        ),
+        tokens: { ...tokens, ...field },
       };
     });
-    expect(appearance.fontLoaded).toBe(true);
-    expect(appearance.font).toContain('Geist');
-    expect(appearance.background).toEqual(appearance.primary);
-    expect(appearance.color).toEqual(appearance.primaryForeground);
-    await expect(submit).toHaveCSS('height', '36px');
+    expect(appearance.font).toBe(appearance.tokens.font);
+    expect(appearance.background).toEqual(appearance.tokens.accent);
+    expect(appearance.color).toEqual(appearance.tokens.accentForeground);
+    expect(appearance.radius).toBe(appearance.tokens.buttonRadius);
+    await expect(submit).toHaveCSS('height', '40px');
     const field = page.getByLabel('用户名');
-    await expect(field).toHaveCSS('border-radius', appearance.radius);
-    await expect(field).toHaveCSS('height', '32px');
+    await expect(field).toHaveCSS('border-radius', appearance.tokens.fieldRadius);
+    await expect(field).toHaveCSS('height', '36px');
 
-    const group = page.locator('[data-slot=field]').filter({ has: field });
+    const group = page.locator('[data-slot=textfield]').filter({ has: field });
+    const restingShadow = await field.evaluate((input) => getComputedStyle(input).boxShadow);
     await field.hover();
-    await expect(field).toHaveCSS('box-shadow', 'none');
+    await expect(field).toHaveCSS('background-color', appearance.tokens.fieldHover);
+    await expect(field).toHaveCSS('box-shadow', restingShadow);
     await expect(group).toHaveCSS('box-shadow', 'none');
     await field.focus();
     await expect(field).toBeFocused();
-    await expect(field).toHaveCSS('border-color', appearance.ring);
-    await expect(field).toHaveCSS('box-shadow', /0px 0px 0px 3px/);
+    expect(appearance.tokens.focus).toBe(appearance.tokens.accent);
+    await expect(field).toHaveCSS('border-color', appearance.tokens.focusBorder);
+    await expect
+      .poll(() => field.evaluate((input) => getComputedStyle(input).boxShadow))
+      .toContain(`${appearance.tokens.focus} 0px 0px 0px 2px`);
     await expect(group).toHaveCSS('box-shadow', 'none');
 
     // Read the production button after each state change, including the actual transition.
@@ -431,7 +759,7 @@ for (const theme of themeRegistry) {
     await expect(create).toHaveCSS('background-color', appearance.background);
     await expect(create).toHaveCSS('color', appearance.color);
     await expect(create).toHaveCSS('border-radius', appearance.radius);
-    await expect(create).toHaveCSS('height', '32px');
+    await expect(create).toHaveCSS('height', '36px');
     await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('font-size', '24px');
   });
 }
