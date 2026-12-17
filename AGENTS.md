@@ -29,7 +29,7 @@
 | 写 Java（`apps/server`）                   | [`coding-standards/languages/java.md`](./docs/coding-standards/languages/java.md) + [`coding-standards/frameworks/spring.md`](./docs/coding-standards/frameworks/spring.md) + [`apps/server/TOOLCHAIN.md`](./apps/server/TOOLCHAIN.md) |
 | 写 TypeScript                              | [`coding-standards/languages/typescript.md`](./docs/coding-standards/languages/typescript.md) + [`apps/web/TOOLCHAIN.md`](./apps/web/TOOLCHAIN.md) |
 | 写 Python（`scripts/`、`deploy/`）         | [`coding-standards/languages/python.md`](./docs/coding-standards/languages/python.md)                                               |
-| 动任何 Web UI、组件、样式或主题 | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md) 和 [Web UI 开发约定](./docs/design-system.md)。直接组合 shadcn/ui 组件，交付前核对自检八问。 |
+| 动任何 Web UI、组件、样式或主题 | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md)、[Web UI 开发约定](./docs/design-system.md) 和 [DESIGN.md](./DESIGN.md)。按下方索引查 HeroUI v3 文档，交付前核对自检八问。 |
 | 写任何代码前                               | [`coding-standards/general.md`](./docs/coding-standards/general.md)：通用编码指令与优先级规则                              |
 | 本项目自己踩出来的跨语言约定               | [`coding-standards/project-conventions.md`](./docs/coding-standards/project-conventions.md)：命名、单位与契约、零值陷阱、错误边界、资源、依赖方向、待办锚点、测试 |
 | 提交、hooks、CI 细节                       | [`docs/git-workflow.md`](./docs/git-workflow.md)                                                  |
@@ -38,6 +38,15 @@
 顶层每个目录 = 一套构建工具 / 一种技术栈，互不侵入。跨服务与跨语言的共享 DTO 只在 `contracts/`
 定义；`docs/` 只接收已确认、长期有效的全局事实与协议；开发过程的记录留在提交说明里。
 `tutorial/`、`notes/`、`test/`、`draft/`、`dev-dependency/` 在 `.gitignore` 中，新克隆不保证存在。
+
+### HeroUI v3 文档索引
+
+- 在 `apps/web` 安装依赖后，先读 `node_modules/@heroui/react/docs/llms.txt`，再按索引打开同版的
+  `components/<组件名>.md` 和相关 `guides/`。未安装时可先查 [React 在线索引](https://heroui.com/react/llms.txt)。
+- 直接组合 `@heroui/react` 导出的组件。组件与主题分别使用仓库 `.agents/skills/` 下的
+  `heroui-react` 和 `heroui-theming`。从 `apps/web` 运行技能脚本，让它们找到当前项目的依赖。
+- 需要在线文档、源码或样式时使用项目 MCP 服务 `heroui-react`。版本差异以项目实际安装的类型、文档和 CSS 为准。
+  [开发环境与示例命令](./apps/web/README.md#heroui-代理工具)
 
 ### 开发与体验反馈的处理流程
 

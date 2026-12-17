@@ -7,7 +7,7 @@
 > **文档状态**：已确定，作为 `apps/web` 技术栈与工程边界的唯一真源；视觉和组件合同以
 > [`design-system.md`](./design-system.md) 为唯一入口。未在本文列出的库不因为出现在聊天、示例或
 > 脚手架推荐中就自动进入项目。初始化依赖时使用当时最新稳定版，锁定 `package-lock.json`；不在
-> 设计文档里维护容易过期的 patch 版本号。UI 配置位于 `apps/web/components.json`。
+> 设计文档里维护容易过期的 patch 版本号。主题样式与本机偏好见下文 §2.4。
 
 ## 1. 目标与边界
 
@@ -29,8 +29,8 @@
 - **网络边界**：原生 `fetch` 薄封装、RFC 9457 Problem Details、`AbortSignal`、Request ID、
   Cookie/CSRF；不使用 Axios。
 - **本地持久化**：`localStorage` 保存按用户、题目、语言隔离的代码草稿和提交恢复记录。
-  主题偏好通过 `cherry-oj.theme` 保存 light 或 dark，长期鉴权令牌不进入任何 Web Storage。
-- **UI 与样式**：Tailwind CSS、shadcn/ui、Base UI、Geist、Lucide React、`cn`、`class-variance-authority`。
+  明暗模式和画板设置仅保存在当前浏览器，长期鉴权令牌不进入任何 Web Storage。
+- **UI 与样式**采用 Tailwind CSS v4、HeroUI React v3、Lucide React、Culori 和 Fontsource。
 - **编辑与内容**：Monaco Editor、CodeMirror、Tiptap、react-markdown、remark-gfm、rehype-sanitize。
 - **组件工作台**：Storybook 与 `@storybook/addon-a11y`。页面构图见 [设计系统规范](./design-system.md)。
 - **测试**：Vitest、React Testing Library、user-event、MSW、Playwright。
@@ -65,22 +65,22 @@ TanStack 工具采用 headless 模式，只提供行为、状态和类型，不�
 ### 2.3 UI 与样式
 
 - **Tailwind CSS**：布局、设计 token 和组件样式。
-- **shadcn/ui** 使用 Base Nova 预设，组件源码在 `src/components/ui/`。官方 `geist` 包提供字体。
-- **Base UI**：作为当前唯一的无样式交互 primitive，承载 Dialog、Popover、Select、Tabs、Tooltip
-  等复杂组件的焦点管理、键盘交互和 ARIA 行为；已有 primitive 时不从 `div` 手写一套交互，也不同时
-  引入 Radix 形成双栈。
+- **HeroUI React v3** 提供组件、交互和无障碍行为。`@heroui/styles` 提供语义变量与组件样式。
+- **Culori** 负责主题画板的颜色空间转换。**Fontsource** 提供随站点分发的界面字体，默认使用 Inter。代码区保留系统等宽字体栈。
+- **React Aria Components** 是 HeroUI 的交互基础。使用 `@heroui/react` 导出的 `RouterProvider` 对接 TanStack Router，维持站内导航行为。
 - **Lucide React**：统一图标集。
-- **`cn`**：只通过项目级 `cn()` 合并条件 class 和处理 Tailwind 冲突。
+- 使用 `@heroui/react` 导出的 `cn()` 合并条件 class 和处理 Tailwind 冲突。
 - **Monaco Editor**：代码编辑器，负责语言模式、行号、快捷键和编辑体验。
 - **react-markdown + remark-gfm + rehype-sanitize**：安全渲染题面 Markdown 和 GFM。
   Markdown 中的原始 HTML 默认不执行。
 
 ### 2.4 设计系统
 
-- 用户端、认证流程和后台共用默认暗色的中性主题、排版和控件。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
+- 用户端、认证流程和后台共用 HeroUI 主题、排版和控件。宽屏作答区分为题面与提交记录、编辑器、测试与结果三个可调节面板。
   视觉规范与页面构图见 [`design-system.md`](./design-system.md)。
-- `src/styles/globals.css` 引入 shadcn/ui、Tailwind 与 Geist 字体。`public/theme-init.js` 在 React 启动前读取 `cherry-oj.theme`。`src/lib/theme/` 处理浅色与深色模式、跨标签页同步和存储失败。主题独立于操作系统偏好。
-- `src/components/ui/` 提供 shadcn/ui 组件，`src/components/editors/` 隔离编辑器适配。`Portal` 提供站点导航，`Console` 提供后台侧栏与移动导航。后台按路由加载 `workspace.css`、`authoring.css`。
+- `src/styles/globals.css` 依次引入 Tailwind、`@heroui/styles`、本地字体和画板样式。`public/theme-init.js` 在 React 启动前应用主题，默认深色，独立于操作系统偏好。
+- `src/lib/theme/` 分别管理明暗模式（`cherry-oj.theme`）与[主题画板](../apps/web/README.md#主题画板)设置（`cherry-oj.palette`），兼容旧偏好，处理跨标签页同步和存储失败。预览只改变当前页面，保存后由同源页面共用。
+- 直接组合 `@heroui/react` 导出的组件，`src/components/editors/` 隔离编辑器适配。`src/app/shells/` 提供站点导航、后台侧栏与移动导航。后台按路由加载 `workspace.css`、`authoring.css`。
 - 题目工作台在同一编辑页切换基础信息、语言配置、测试数据、标定和公开检查。分区写入路由查询参数，切换时保留当前题目的编辑会话。题面与语言配置共用保存操作，语言列表分别标记已配置、缺项和可添加项。测试数据先显示文件列表，手写和成对文件追加共用独立的显式保存。标定、公开和应用生成结果前须先处理未保存的测试数据。
 - 通过 Storybook 查看不同交互状态，使用浏览器检查明暗模式、键盘、窄屏和可访问性。
 
@@ -209,7 +209,6 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 ```text
 apps/web/
 ├── .storybook/             # Storybook 全局配置与主题装配
-├── components.json        # shadcn/ui 配置
 ├── public/theme-init.js    # 首屏偏好
 ├── scripts/                # OpenAPI 漂移检查
 ├── src/
@@ -222,8 +221,7 @@ apps/web/
 │   │   ├── custom-runs/
 │   │   └── admin-users/    # 管理端业务之一
 │   ├── components/
-│   │   ├── editors/         # 编辑器适配与正文排版
-│   │   └── ui/              # shadcn/ui 源码
+│   │   └── editors/         # 编辑器适配与正文排版
 │   ├── generated/
 │   │   └── api/             # OpenAPI 生成类型，禁止手改
 │   ├── lib/
@@ -244,8 +242,8 @@ apps/web/
 
 ### 阶段 1：应用骨架
 
-React、TypeScript、Vite、TanStack Router、TanStack Query、Tailwind CSS、基础
-shadcn/ui、Base UI、Geist、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
+React、TypeScript、Vite、TanStack Router、TanStack Query、Tailwind CSS、
+HeroUI React、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
 
 交付登录、题库、题目详情、代码编辑和提交结果闭环。
 
@@ -266,8 +264,7 @@ Gateway OpenAPI 类型生成和 Playwright 关键路径。
 - **TanStack DB**：MVP 的 REST 数据规模和实时需求由 Query 足以覆盖。
 - **TanStack Store / Zustand / Redux Toolkit**：当前没有独立的全局客户端状态问题。
 - **Axios**：原生 `fetch` 已满足需求。
-- **Radix、MUI、Ant Design、HeroUI 等第二套 primitive/组件库**：shadcn/ui 与 Base UI 已承担组件
-  与视觉边界，再引入完整 UI 套件会形成两套设计语言。
+- **并行的通用组件库**会引入额外的交互与视觉约定。现有需求统一由 HeroUI 及其底层 React Aria 组件承担。
 - **Dexie / `idb`**：当前单文件草稿使用 `localStorage`，有明确存储需求时再评估 IndexedDB。
 - **SSE / WebSocket 判题推送**：MVP 先用 Query 轮询，性能或实时性数据证明需要后再升级。
 - **Create React App**：已不适合新项目。

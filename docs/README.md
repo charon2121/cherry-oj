@@ -31,7 +31,7 @@
 - [`backend.md`](./backend.md)：Java 服务工程与实现边界；
 - [`logging.md`](./logging.md)：Java/Go 统一日志字段、Trace 传播与文件滚动规范；
 - [`frontend.md`](./frontend.md)：Web 架构、状态、组件和工程规则；
-- [`design-system.md`](./design-system.md)：shadcn/ui、Geist 字体、主题切换与交付自检；
+- [`design-system.md`](./design-system.md) 说明 HeroUI v3 接入和交付自检，[`DESIGN.md`](../DESIGN.md) 规定主题、排版和交互状态。
 - [`prd-background.md`](./prd-background.md)：产品缘起与长期背景；
 - [`coding-standards/`](./coding-standards/README.md)：编码规范，分通用 / 语言 / 框架三层；
 - [`git-workflow.md`](./git-workflow.md)：提交拆分、hooks 与 CI 门禁；

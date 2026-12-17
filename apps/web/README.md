@@ -4,6 +4,12 @@
 
 管理端提供账号、语言和题目管理。管理员在题目工作台配置测试数据、标定限制、检查并公开题目。私有题可在配置执行器后使用自动验题和产物审核，启用条件见 [`problem-build`](../judge-engine/cmd/problem-build/README.md#管理工作台)。
 
+出题与作答有几处容易混淆的状态，验收时可以对照检查。
+
+- 题目配置的语言会显示在题库和题面。学生只能选择当前可作答的语言。后台「语言配置」分别显示配置数和就绪数，检查失败或缺少逐语言结果时不推断就绪数。
+- 测试数据从文件列表开始。手写、成对导入和 ZIP 导入沿用各自的确认流程。在用私有题也能把单独的 `.in` 文件转给标程生成答案。此路径只生成候选，应用前仍需比对并确认，公开前仍要完成检查。临时标程留在当前页面内存。
+- 自测默认运行全部样例，有非空自定义输入时一并运行。也可以仅运行当前样例或自定义输入，单独运行时允许空输入。按钮和快捷键使用同一范围。运行中继续编辑不影响当次结果，结果区可查看当时的代码。
+
 如果你只想知道“这些 npm 包为什么存在”，直接看 [`TOOLCHAIN.md`](./TOOLCHAIN.md)。本页负责回答另一件事：开发或验收一个页面时，应该怎样把项目跑起来。
 
 ## 先把页面跑起来
@@ -20,11 +26,38 @@ npm run dev
 
 前端访问 `/api` 时，开发服务器会把请求转发到 `ports.env` 里的网关端口（当前为 9080），也就是 Java Gateway。只查看静态页面不需要启动后端；需要真实接口时，再启动 Gateway 和对应业务服务。
 
+运行 `npm run dev` 期间，`apps/web/package-lock.json` 变化会触发 Vite 自动重启并重新预打包依赖。如果重装依赖后浏览器仍报告 `504 Outdated Optimize Dep`，可在依赖安装完成后停止当前开发服务，运行 `npm run dev -- --force` 重建缓存。
+
 ## 组件和主题
 
-[shadcn/ui](https://ui.shadcn.com/docs/installation/vite) 的配置在 `components.json`，采用 Base Nova 和 neutral。组件源码在 `src/components/ui/`。直接导入所需组件，用 `npx shadcn add <组件名>` 增加缺少的组件。更新前先检查与本地修改的差异。参见 [Web UI 开发约定](../../docs/design-system.md)。
+直接从 [HeroUI React v3](https://heroui.com/en/docs/react/getting-started/quick-start) 导入组件和子部件。视觉约定见 [DESIGN.md](../../DESIGN.md)，实现和验收见 [Web UI 开发约定](../../docs/design-system.md)。
 
-`src/styles/globals.css` 引入 Tailwind、shadcn/ui 和 Vercel 的 `geist` 包。Geist Sans 和 Geist Mono 由 Vite 本地打包。默认深色，`public/theme-init.js` 在 React 启动前读取 `cherry-oj.theme` 并兼容旧偏好。切换与跨标签页同步由 `src/lib/theme/` 负责。
+`src/styles/globals.css` 依次引入 Tailwind CSS v4 和 `@heroui/styles`。首次访问使用深色模式和 Default 预设。明暗模式与画板设置分别保存在当前浏览器，由 `src/lib/theme/` 负责切换与跨标签页同步。
+
+### 主题画板
+
+1. 在明暗切换按钮旁打开「主题画板」。画板从页面底部展开。窄屏下先打开导航抽屉。
+2. 打开「主题预设」，可选 Default、Sky、Lavender、Mint、Netflix、Uber、Spotify、Coinbase、Airbnb、Discord 和 Rabbit。点击「随机主题」或在画板内按 `T` 可随机预览一套。
+3. 拖动色相条或打开取色器选色、输入 HEX 值，再用滑块调整底色。通用圆角和表单圆角可以分别选择档位。预设均使用 Inter，可切换到其他本地字体或系统字体。代码编辑器保留等宽字体。设置与所有预设都不匹配时，画板显示「自定义」。
+4. 「主题预设」里的「鲜艳配色」默认关闭。开启后部分文字的饱和度更高，对比度可能降低。
+5. 调整时页面实时预览。点击「保存」保留设置，点击「取消」或在画板上按 Esc 放弃改动。要回到 Default 预设，点击「恢复默认」后保存。
+
+站内画板的[预设参数](https://github.com/heroui-inc/heroui/blob/v3.2.9/apps/docs/src/app/%5Blang%5D/themes/theme-values.ts)和[配色公式](https://github.com/heroui-inc/heroui/blob/v3.2.9/apps/docs/src/app/%5Blang%5D/themes/utils/generate-theme-colors.ts)取自 HeroUI v3.2.9 开源实现。开发时可与 [HeroUI Theme Builder](https://heroui.com/en/themes) 对照。配色在浏览器内计算，字体随站点分发。深色实底配白字，亮色实底配黑字。为保证文字清晰，显示用强调色可能比画板中的颜色略深，已保存的取色值保持不变。
+
+### HeroUI 代理工具
+
+这些工具供开发时查文档，应用构建和运行均不依赖它们。
+
+- **同版文档** 随 `npm ci` 安装。按 [AGENTS.md](../../AGENTS.md#heroui-v3-文档索引) 先读 `node_modules/@heroui/react/docs/llms.txt`，再查组件和指南。需要对照最新发布时可查官方 [索引](https://heroui.com/react/llms.txt)、[完整文档](https://heroui.com/react/llms-full.txt)、[组件](https://heroui.com/react/llms-components.txt) 和 [常用模式](https://heroui.com/react/llms-patterns.txt)。
+- **[MCP Server](https://heroui.com/en/docs/react/getting-started/mcp-server)** 由仓库根目录的 `.codex/config.toml` 和 `.mcp.json` 分别为 Codex 和 Claude Code 配置。打开受信任的项目，重启客户端后用 `/mcp` 检查 `heroui-react`。首次启动通过 `npx` 下载指定版本，在线工具可用 `list_components` 验证。查询官方接口时只传组件名或文档路径。
+- **[组件技能](https://heroui.com/en/docs/react/getting-started/agent-skills) 和 [主题技能](https://heroui.com/en/docs/react/getting-started/theming-for-agents)** 随项目保存在 `.agents/skills/`，保留各自的许可证。更新时按官方项目级安装方式检查差异。使用本地脚本时从 `apps/web` 运行，确保能解析此目录下的包。
+
+```bash
+node ../../.agents/skills/heroui-react/scripts/get_component_docs.mjs Button Modal
+node ../../.agents/skills/heroui-react/scripts/get_docs.mjs /docs/react/getting-started/theming
+node ../../.agents/skills/heroui-theming/scripts/list_tokens.mjs
+node ../../.agents/skills/heroui-theming/scripts/list_component_classes.mjs button
+```
 
 ## 开发一个页面时会经过什么
 
@@ -33,7 +66,7 @@ npm run dev
 1. 在 `src/routes/` 新建路由文件，定义页面地址、URL 参数和页面入口。
 2. 把该页面独有的查询、交互和展示放进 `src/features/`；可跨业务复用的基础组件放进 `src/components/`，通用函数放进 `src/lib/`。
 3. 用 TanStack Query 请求 `/api`，明确 loading、empty、error、unauthorized 和 success 状态。
-4. 直接使用 shadcn/ui 组件和 Tailwind 工具类组织页面。
+4. 直接使用 HeroUI 组件和 Tailwind 工具类组织页面。按[排版与布局](../../DESIGN.md#排版与布局)选择 Typography 层级与组件尺寸。
 5. 为组件或交互补 Vitest + Testing Library 测试，需要隔离接口时用 MSW。
 6. 需要让产品经理单独审核组件状态时补 Storybook；关键用户链路补 Playwright。
 7. 提交前运行 `npm run check` 和 `npm run build`。
@@ -79,8 +112,8 @@ npm run build
 npm run test:e2e
 ```
 
-- Storybook 默认运行在 `http://127.0.0.1:6006`，适合脱离完整页面审核按钮、表单及其各种状态。
-- 日常 Web CI 执行 `npm run check`、`npm run build` 和 `npm run test:e2e -- e2e/design-system.spec.ts --workers=2`。登录页与语言管理页使用固定视口及模拟数据，在双主题下运行 axe-core 并比对截图。主动调整布局时先检查差异图，确认变化符合设计后再用 `npm run test:e2e -- e2e/design-system.spec.ts --grep "login and language list" --update-snapshots` 更新基线。
+- Storybook 默认运行在 `http://127.0.0.1:6006`，适合脱离完整页面审核按钮、表单及其各种状态。打开「HeroUI / 题目表单 / 排版与按钮尺寸」可在两种主题下对照字号和按钮大小。
+- 日常 Web CI 执行 `npm run check`、`npm run build` 和 `npm run test:e2e -- e2e/development-origin.spec.ts e2e/design-system.spec.ts --workers=2`。开发入口测试使用独立的 Vite 缓存，验证地址跳转和依赖变化前后的首页渲染。登录页与语言管理页使用固定视口及模拟数据，在双主题下运行 axe-core 并比对截图。主动调整布局时先检查差异图，确认变化符合设计后再用 `npm run test:e2e -- e2e/design-system.spec.ts --grep "login and language list" --update-snapshots` 更新基线。
 - 完整 Playwright 回归会启动或复用生产预览服务器。多数场景使用模拟接口，`judge-node.spec.ts` 需要用 `E2E_DIRECTORY` 指向 `scripts/e2e.py --keep` 保留的隔离栈目录。整栈验收范围见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
 
 ## 目录怎么分工
@@ -89,7 +122,7 @@ npm run test:e2e
 - `src/routes/`：页面入口、布局和 URL 状态。
 - `src/features/`：按业务能力组织的查询、交互和组件。
 - `src/components/`：不依赖具体业务的共享组件。
-- `src/components/ui/` 存放 shadcn/ui 组件源码。
+- `src/components/editors/` 存放编辑器适配和正文排版。
 - `src/lib/` 存放通用工具，`src/lib/theme/` 负责主题偏好。
 - `src/styles/` 包含全局样式和按路由加载的业务布局。
 - `public/theme-init.js` 在首屏绘制前应用主题。

@@ -50,12 +50,12 @@ Vite 整合 Router、React、Tailwind 并生成 dist/
 ### `@tanstack/react-table`
 
 负责 ADMIN 题目管理表的列定义、行模型和语义表格渲染。它是 headless table，分页与筛选仍归 Router 和
-服务端 API，视觉样式使用 shadcn/ui。
+服务端 API，表格沿用 HeroUI 主题。
 
 ### `codemirror`、`@codemirror/*` 与 `@lezer/highlight`
 
 为后台的起始代码、参考程序、样例和用户端的自测输入提供可访问的编辑区域。代码编辑支持行号、撤销和语法高亮。
-项目直接使用 CodeMirror 6 官方模块，并维护一层很薄的 React 受控适配和shadcn/ui 主题适配；不 fork
+项目直接使用 CodeMirror 6 官方模块，维护 React 受控适配与 HeroUI 主题适配。不 fork
 编辑器内核，也不依赖第三方 React wrapper 或运行时 CDN。参考源码不得写入 Query、URL 或 storage。
 
 `@codemirror/state` 管编辑状态与可重配置扩展，`@codemirror/view` 管浏览器视图，`@codemirror/autocomplete`
@@ -69,7 +69,7 @@ Python 与 Java 语法使用官方 CodeMirror 模块，为管理端与触控编�
 
 做题页编码区在用户明确要求后引入精确锁定的 0.56.0，为用户端题目工作台提供 C++、Python、Java 高亮、行号、查找、
 缩进和撤销。`components/editors/code-editor*` 薄适配使用本地 ESM 子入口、C++/Python/Java grammar 与 Vite worker，
-运行时异步加载，不使用 CDN、全语言入口或语言服务器；从 shadcn/ui 主题和 Tailwind 调色板读取颜色并转换成 sRGB。
+运行时异步加载，不使用 CDN、全语言入口或语言服务器。从 HeroUI 主题和 Tailwind 调色板读取颜色并转换成 sRGB。
 业务组件持有代码与草稿身份，适配负责释放 editor/model/观察器。Tab 默认移出，手机改用 CodeMirror。
 源码下载文件名在构建时直接读取仓库 `contracts/languages.json`：ACM 使用程序文件名，CORE 使用用户文件名，
 前端不再复制文件名表；未知语言仍可编辑和导出纯文本。这是与 API 类型生成一样的契约依赖，不读取设计说明目录。
@@ -97,39 +97,39 @@ ProseMirror；`@tiptap/markdown` 负责 Markdown 与文档之间的双向转换�
 在浏览器收到不可信 JSON 时校验 ApiSuccess、ApiProblem、request ID 和 endpoint 关键字段。OpenAPI
 生成类型只在编译期生效，不能替代这层运行时检查。响应 schema 容忍新增的未知可选字段，以支持兼容演进。
 
-### `@base-ui/react`
+### `@heroui/react`
 
-shadcn/ui 的 Base Nova 预设使用 Base UI 处理键盘、焦点、ARIA 和浮层。编辑器工具栏与快速跳转还直接使用 Base UI 的 Toolbar 和 Autocomplete。
+HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria 实现焦点管理、键盘操作和无障碍语义。项目从 `@heroui/react` 导入 `RouterProvider` 对接 TanStack Router。npm 按 HeroUI 的 peer 依赖安装 `react-aria-components`。升级组件包时同步核对样式包、同版文档和类型，并复测键盘、表单、浮层及路由跳转。
 
 ### `lucide-react`
 
 提供 React 图标组件。它用于表达搜索、关闭、状态提示等辅助语义；重要结论不能只靠图标或颜色传达。
 
-### Geist Sans 和 Geist Mono
-
-Vercel 官方 `geist` 包通过 `geist/css/sans.css` 和 `geist/css/mono.css` 注册可变字体。Vite 生成带指纹的本地 WOFF2，中文使用系统字体回退。许可证在 `public/legal/`。
-
 ## 样式与组件拼装
 
 ### `tailwindcss`
 
-读取源码中的工具类并生成实际 CSS，也是项目颜色、字号和间距 token 的载体。它参与构建，不是浏览器里的 JavaScript 框架。
+读取源码中的工具类并生成实际 CSS。正文通过 `font-sans` 跟随主题画板的字体选择，代码通过 `font-mono` 使用系统等宽字体。
+
+### `@fontsource-variable/*` 与 `@fontsource/*`
+
+为[主题画板](./README.md#主题画板)提供 13 种本地字体。Inter 等 11 种使用可变字体包，IBM Plex Mono 和 Varela Round 使用静态字体包。`src/styles/fonts.css` 声明拉丁字形，中文回退到系统字体。Vite 将 WOFF2 资源随站点分发，浏览器按需请求，运行时无需访问外部字体服务。字体包变更时核对[版权声明和许可](./public/legal/LICENSE.ofl-1.1)。
+
+### `culori` 与 `@types/culori`
+
+`culori` 在浏览器中转换取色器的 HEX 值和 HeroUI 配色所用的 OKLCH 值。`@types/culori` 只提供 TypeScript 类型声明。
 
 ### `@tailwindcss/vite`
 
 把 Tailwind 接入 Vite，使开发服务器和生产构建都能处理 Tailwind 语法。配置入口是 `vite.config.ts`。
 
-### `shadcn`
+### `@heroui/styles`
 
-开发依赖提供 CLI 和 `shadcn/tailwind.css`。在 Web 目录运行 `npx shadcn add <组件名>`，CLI 按 `components.json` 的 Base Nova 预设写入 `src/components/ui/`。升级时核对上游变化，保留中文可访问名称、加载状态、长文本和小屏适配。全局样式在 `src/styles/globals.css`。
+提供 HeroUI 的主题变量、Tailwind 映射、组件样式与动画。在 `src/styles/globals.css` 中紧跟 Tailwind CSS v4 导入。项目的视觉选择见 [DESIGN.md](../../DESIGN.md)。
 
-### `tw-animate-css`
+### `cn`
 
-提供与 Tailwind 配合的动画类，供弹窗、折叠等交互使用。它由全局样式导入，若移除需要先确认没有组件依赖这些类。
-
-### `cn` 和 `class-variance-authority`
-
-组件用 `class-variance-authority` 定义变体，用 `cn` 合并有条件的 Tailwind 类。业务代码通过 `@/lib/utils` 使用同一个 `cn`。
+直接从 `@heroui/react` 导入 `cn` 合并有条件的 Tailwind 类。按钮层级、尺寸等通用选项采用 HeroUI 公布的组件变体。
 
 ## 开发服务器与生产构建
 
@@ -147,7 +147,7 @@ Vercel 官方 `geist` 包通过 `geist/css/sans.css` 和 `geist/css/mono.css` �
 
 ### 首屏主题
 
-`index.html` 默认携带 `dark` 类。`public/theme-init.js` 在首屏绘制前读取 `cherry-oj.theme` 并迁移旧偏好。`src/lib/theme/` 同步 DOM、React 与其他标签页的明暗状态。存储不可用时仍允许切换。前后端接口不参与主题选择。
+`index.html` 默认携带 `dark` 类。`public/theme-init.js` 在首屏绘制前读取明暗模式并兼容旧偏好。`src/lib/theme/` 管理明暗模式和[主题画板](./README.md#主题画板)设置，同步 DOM、React 与同源标签页的状态。存储不可用时仍允许切换。主题偏好只在本机保存。
 
 ## TypeScript 与类型声明
 

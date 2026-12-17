@@ -20,7 +20,7 @@
 | 只影响一个组件树的临时交互 | `useState` / `useReducer` |
 
 - 组件里的编辑器值是当前会话副本，**不把整段源码塞进 Query cache 或全局 store**。
-- 主题偏好存储在 `cherry-oj.theme`。首屏脚本与 `src/lib/theme` 统一处理 `light` 和 `dark`，无效值和读取异常回退深色。
+- `cherry-oj.theme` 保存明暗模式。首屏脚本与 `src/lib/theme` 统一处理 `light` 和 `dark`，无效值和读取异常回退深色。`cherry-oj.palette` 单独保存画板设置，读取时校验并兼容旧值，缺省或无效时使用 HeroUI 的 Default 预设。
 - **鉴权令牌不进入 Web Storage。** 浏览器对源码的本地持久化限于草稿和提交恢复，详见
   [前端方案](../../frontend.md#44-代码草稿)。
 - 能从其它状态算出来的值不单独存储，在使用处派生。
@@ -56,13 +56,13 @@
   刷新、分享、前进、后退保持一致。
 - 每个路由明确实现 pending、empty、error、unauthorized、not-found、success；**页面错误不能只在
   控制台出现**。
-- 页面按任务组合 shadcn/ui 组件，本地参考 Storybook（`cd apps/web && npm run storybook`）。
+- 页面按任务组合 HeroUI v3 组件，本地参考 Storybook（`cd apps/web && npm run storybook`）。
 
 ## 5. 样式、组件与可访问性
 
-- 条件 class 统一走项目 `cn()`，class 顺序交给 `prettier-plugin-tailwindcss`。
-- 直接使用 shadcn/ui 组件和主题变量，使用 Tailwind 处理布局。优先匹配前景和背景，错误文字使用 `text-destructive`。共享编辑器见 `src/components/editors/`。
-- 将操作层级、尺寸和状态映射集中定义在共享组件中，**不在调用处复制长 class 串**。
+- 条件 class 使用 `@heroui/react` 导出的 `cn()`，class 顺序交给 `prettier-plugin-tailwindcss`。
+- 直接使用 HeroUI v3 组件和主题变量，使用 Tailwind 处理布局。按 [DESIGN.md](../../../DESIGN.md) 配对前景和背景，错误文字使用 `text-danger`。共享编辑器见 `src/components/editors/`。
+- 优先选择组件自带的尺寸和语义变体，使用 `onPress` 处理按钮动作。共享视觉设置放在主题中，**不在调用处复制长 class 串**。
 - `style` 只用于必须运行时计算的连续值，静态视觉规则放 Tailwind / CSS。
 - 优先语义化 HTML：可点击元素用 `button` / `a`，**不拿 `div` 模拟**。
 - 所有交互必须能用键盘完成，并有可访问名称、正确 label、焦点态和错误提示关联。
