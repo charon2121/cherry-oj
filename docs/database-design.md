@@ -1218,6 +1218,8 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 - 我的提交：`idx_submission_user_created(user_id, created_at, id)`。
 - 某题尝试历史/通过状态：`idx_submission_user_problem_created(user_id, problem_id, created_at, id)`；通过状态
   用是否存在 `verdict = 'AC'` 派生，规模增长后再根据 EXPLAIN 决定是否增加专用索引或投影表。
+  当前实现使用 [V3 迁移](../apps/server/submission-service/src/main/resources/db/migration/V3__index_submission_owner_problem.sql)
+  的 `submission_owner_problem(user_id, problem_id)` 查询题库个人进度，按题聚合正式提交，只有已完成的 AC 计为通过。
 - 题目结果分布：`idx_submission_problem_created(problem_id, created_at, id)`。
 - 状态巡检：`idx_submission_status_created(status, created_at, id)`。
 - Outbox Relay：`idx_outbox_delivery(status, next_attempt_at, created_at, event_id)`；过期 Relay 租约使用

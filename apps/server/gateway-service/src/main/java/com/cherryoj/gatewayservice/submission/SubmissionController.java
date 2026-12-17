@@ -7,14 +7,22 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.net.URI;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 
 @RestController
 public final class SubmissionController {
+    // UUID.fromString also accepts abbreviated or unevenly padded groups.
+    private static final java.util.regex.Pattern UUID_FORMAT =
+            java.util.regex.Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final SubmissionGatewayAccess access;
     private final SubmissionServiceClient client;
 
@@ -40,7 +48,7 @@ public final class SubmissionController {
     }
 
     @GetMapping("/api/submissions")
-    Mono<ResponseEntity<ApiSuccess<java.util.List<View>>>> history(
+    Mono<ResponseEntity<ApiSuccess<List<View>>>> history(
             @RequestParam UUID problemId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size,
@@ -51,13 +59,10 @@ public final class SubmissionController {
                 || size < 1
                 || size > 100
                 || (verdict != null
-                        && !java.util.Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
+                        && !Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
                                 .contains(verdict))) {
             return Mono.error(new ApiProblemException(
-                    org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "INVALID_HISTORY_QUERY",
-                    "查询条件不合法",
-                    "请检查提交记录查询条件。"));
+                    HttpStatus.BAD_REQUEST, "INVALID_HISTORY_QUERY", "查询条件不合法", "请检查提交记录查询条件。"));
         }
         String requestId = ApiRequestContext.requestId(exchange);
         return access.identity(exchange, requestId, expectedUserId)
@@ -69,6 +74,33 @@ public final class SubmissionController {
                                 requestId,
                                 new PagePagination(
                                         result.page(), result.size(), result.totalElements(), result.totalPages()))));
+    }
+
+    @GetMapping("/api/submissions/progress")
+    Mono<ResponseEntity<ApiSuccess<Progress>>> progress(
+            @RequestHeader("X-Expected-User-Id") String expectedUserId, ServerWebExchange exchange) {
+        if (!UUID_FORMAT.matcher(expectedUserId).matches()) {
+            return Mono.error(new ServerWebInputException("Invalid X-Expected-User-Id"));
+        }
+        var ids = exchange.getRequest().getQueryParams().get("problemId");
+        if (ids == null || ids.isEmpty() || ids.size() > 100) return Mono.error(invalidProgressQuery());
+        var problems = new LinkedHashSet<UUID>();
+        for (String value : ids) {
+            if (value == null || !UUID_FORMAT.matcher(value).matches() || !problems.add(UUID.fromString(value))) {
+                return Mono.error(invalidProgressQuery());
+            }
+        }
+        String requestId = ApiRequestContext.requestId(exchange);
+        return access.identity(exchange, requestId, UUID.fromString(expectedUserId))
+                .flatMap(identity -> client.progress(identity, List.copyOf(problems)))
+                .map(progress -> ResponseEntity.ok()
+                        .header("Cache-Control", "no-store")
+                        .body(ApiSuccess.of(progress, requestId)));
+    }
+
+    private static ApiProblemException invalidProgressQuery() {
+        return new ApiProblemException(
+                HttpStatus.BAD_REQUEST, "INVALID_PROGRESS_QUERY", "查询条件不合法", "请提供 1 到 100 个不同的题目 ID。");
     }
 
     @GetMapping("/api/submissions/{id}/source")
@@ -101,7 +133,11 @@ public final class SubmissionController {
                         ResponseEntity.ok().header("Cache-Control", "no-store").body(ApiSuccess.of(view, requestId)));
     }
 
-    public record HistoryPage(java.util.List<View> items, int page, int size, long totalElements, int totalPages) {}
+    public record Progress(List<ProblemProgress> items) {}
+
+    public record ProblemProgress(UUID problemId, String status) {}
+
+    public record HistoryPage(List<View> items, int page, int size, long totalElements, int totalPages) {}
 
     public record Source(UUID submissionId, UUID problemId, String languageId, String source) {
         @Override

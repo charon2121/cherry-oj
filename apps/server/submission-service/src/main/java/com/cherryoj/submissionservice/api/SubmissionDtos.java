@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public final class SubmissionDtos {
@@ -37,7 +38,11 @@ public final class SubmissionDtos {
             String message,
             Instant finishedAt) {}
 
-    public record HistoryPage(java.util.List<View> items, int page, int size, long totalElements, int totalPages) {}
+    public record Progress(List<ProblemProgress> items) {}
+
+    public record ProblemProgress(UUID problemId, String status) {}
+
+    public record HistoryPage(List<View> items, int page, int size, long totalElements, int totalPages) {}
 
     public record SubmissionSource(String submissionId, String problemId, String languageId, String source) {
         @Override

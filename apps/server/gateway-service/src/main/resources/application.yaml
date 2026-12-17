@@ -23,6 +23,9 @@ spring:
       timeout: 2s
 server:
   port: "${CHERRY_GATEWAY_PORT:8080}"
+  netty:
+    # 100 个独立的 problemId 参数约占 4.7 KiB，超过 Netty 默认的 4 KiB 请求行。
+    max-initial-line-length: 8KB
   reactive:
     session:
       cookie:

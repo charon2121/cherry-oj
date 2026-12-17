@@ -2,6 +2,7 @@ package com.cherryoj.submissionservice.persistence;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.apache.ibatis.annotations.*;
 
 @Mapper
@@ -32,6 +33,21 @@ public interface SubmissionMapper {
 
     @Select("SELECT id,problem_id,read_model,source FROM submission WHERE id=#{id} AND user_id=#{user}")
     SourceRow source(@Param("user") String user, @Param("id") String id);
+
+    record ProgressRow(String problemId, boolean solved) {}
+
+    @Select("""
+            <script>
+            SELECT problem_id,
+                   MAX(CASE WHEN status = 'DONE' AND JSON_UNQUOTE(JSON_EXTRACT(read_model, '$.verdict')) = 'AC'
+                            THEN 1 ELSE 0 END) AS solved
+            FROM submission
+            WHERE user_id = #{user} AND problem_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            GROUP BY problem_id
+            </script>
+            """)
+    List<ProgressRow> progress(@Param("user") String user, @Param("ids") Set<String> ids);
 
     record RequestRow(String requestDigest, String submissionId) {}
 

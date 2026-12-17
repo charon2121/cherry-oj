@@ -10,9 +10,14 @@ import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
+import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -23,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SubmissionService {
+    private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final SubmissionMapper store;
     private final SubmissionPrerequisites prerequisites;
     private final ObjectMapper json;
@@ -168,6 +174,29 @@ public class SubmissionService {
                 .map(model -> json.readValue(model, View.class))
                 .toList();
         return new HistoryPage(items, page, size, total, (int) Math.min(Integer.MAX_VALUE, (total + size - 1) / size));
+    }
+
+    public Progress progress(String user, List<String> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > 100) throw invalidProgressQuery();
+        var problems = new LinkedHashSet<String>();
+        for (String value : ids) {
+            if (value == null
+                    || !UUID_FORMAT.matcher(value).matches()
+                    || !problems.add(value.toLowerCase(Locale.ROOT))) {
+                throw invalidProgressQuery();
+            }
+        }
+        var statuses = new HashMap<String, String>();
+        for (var row : store.progress(user, problems)) {
+            statuses.put(row.problemId(), row.solved() ? "SOLVED" : "ATTEMPTED");
+        }
+        return new Progress(problems.stream()
+                .map(id -> new ProblemProgress(UUID.fromString(id), statuses.getOrDefault(id, "UNATTEMPTED")))
+                .toList());
+    }
+
+    private static SubmissionException invalidProgressQuery() {
+        return problem(HttpStatus.BAD_REQUEST, "INVALID_PROGRESS_QUERY", "请提供 1 到 100 个不同的题目 ID。");
     }
 
     public SubmissionSource source(String user, String id) {

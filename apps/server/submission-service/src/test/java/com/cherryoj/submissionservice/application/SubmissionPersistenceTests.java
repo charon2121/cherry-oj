@@ -1,8 +1,18 @@
 package com.cherryoj.submissionservice.application;
 
+import static com.cherryoj.identity.token.ServiceNames.GATEWAY;
+import static com.cherryoj.identity.token.ServiceNames.JUDGING;
+import static com.cherryoj.identity.token.ServiceNames.SUBMISSION;
+import static com.cherryoj.identity.token.testing.TestCallTokens.authorization;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
@@ -16,6 +26,7 @@ import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,7 +34,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -293,6 +306,90 @@ class SubmissionPersistenceTests {
     }
 
     @Test
+    void progressUsesOnlyOwnFormalSubmissionsAndKeepsAnyAcceptedResult() {
+        String accepted = service.create(user, UUID.randomUUID().toString(), request("// accepted"))
+                .view()
+                .id();
+        var unseen = UUID.randomUUID();
+        var ids = List.of(unseen.toString(), problem.toString().toUpperCase(Locale.ROOT));
+        assertEquals(
+                List.of(new ProblemProgress(unseen, "UNATTEMPTED"), new ProblemProgress(problem, "ATTEMPTED")),
+                readService.progress(user, ids).items());
+        complete(accepted, "AC", 3);
+        String newer = service.create(user, UUID.randomUUID().toString(), request("// newer attempt"))
+                .view()
+                .id();
+        complete(newer, "WA", 1);
+        reset(prerequisites);
+        assertEquals(
+                List.of(new ProblemProgress(unseen, "UNATTEMPTED"), new ProblemProgress(problem, "SOLVED")),
+                readService.progress(user, ids).items());
+        assertEquals(
+                "UNATTEMPTED",
+                readService
+                        .progress(UUID.randomUUID().toString(), ids)
+                        .items()
+                        .getLast()
+                        .status());
+        verifyNoInteractions(prerequisites);
+    }
+
+    @Test
+    void progressRouteUsesTheSignedUserAndDoesNotCacheOrExposeSubmissionDetails(
+            @Autowired WebApplicationContext context) throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+        String path = "/api/submissions/progress";
+        var owner = new CallUser(user, CallUser.USER);
+        var id = service.create(user, UUID.randomUUID().toString(), request("// private"))
+                .view()
+                .id();
+        complete(id, "WA", 1);
+        String unseen = UUID.randomUUID().toString();
+        mvc.perform(get(path)
+                        .param("problemId", problem.toString(), unseen)
+                        .header("Authorization", authorization(GATEWAY, SUBMISSION, owner)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.items[0].status").value("ATTEMPTED"))
+                .andExpect(jsonPath("$.items[0].problemId").value(problem.toString()))
+                .andExpect(jsonPath("$.items[0].length()").value(2))
+                .andExpect(jsonPath("$.items[1].status").value("UNATTEMPTED"));
+        mvc.perform(get(path)
+                        .param("problemId", unseen)
+                        .header("Authorization", authorization(GATEWAY, SUBMISSION, null)))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(path)
+                        .param("problemId", unseen)
+                        .header("Authorization", authorization(JUDGING, SUBMISSION, owner)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void progressRejectsMalformedAndDuplicateIdsAndAcceptsOneFullIndexedPage() {
+        var ids =
+                IntStream.range(0, 101).mapToObj(i -> new UUID(0, i).toString()).toList();
+        assertEquals(
+                100, readService.progress(user, ids.subList(0, 100)).items().size());
+        String id = "019c8e42-7f70-7000-8000-000000000001";
+        for (var invalid : List.of(
+                List.<String>of(),
+                List.of("019c8e4-27f70-7000-8000-000000000001"),
+                List.of(id, id.toUpperCase(Locale.ROOT)),
+                ids)) {
+            var rejected = assertThrows(SubmissionException.class, () -> readService.progress(user, invalid));
+            assertEquals("INVALID_PROGRESS_QUERY", rejected.code());
+        }
+        assertEquals("user_id,problem_id", jdbc.queryForObject("""
+                SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index)
+                FROM information_schema.statistics
+                WHERE table_schema = DATABASE() AND table_name = 'submission'
+                  AND index_name = 'submission_owner_problem'
+                """, String.class));
+    }
+
+    @Test
     void historyIsOwnerAndProblemScopedStableAndNeverIncludesSource() {
         String first = service.create(user, UUID.randomUUID().toString(), request("// first original\nint main() {} "))
                 .view()
@@ -348,22 +445,7 @@ class SubmissionPersistenceTests {
         assertFalse(json.writeValueAsString(page).contains("original"));
         assertEquals(
                 0, readService.history(user, problem.toString(), 1, 20, "AC").totalElements());
-        lifecycle.apply(
-                first,
-                event(
-                        first,
-                        UUID.randomUUID().toString(),
-                        "JudgeCompleted",
-                        1,
-                        Map.of(
-                                "verdict",
-                                "AC",
-                                "passedTestcaseCount",
-                                3,
-                                "executedTestcaseCount",
-                                3,
-                                "testcaseCount",
-                                3)));
+        complete(first, "AC", 3);
         assertEquals(
                 first,
                 readService
@@ -397,6 +479,12 @@ class SubmissionPersistenceTests {
                 user,
                 problem.toString());
         assertTrue(plan.getFirst().get("possible_keys").toString().contains("submission_owner"));
+    }
+
+    private void complete(String id, String verdict, int passed) {
+        Map<String, Object> result = Map.of(
+                "verdict", verdict, "passedTestcaseCount", passed, "executedTestcaseCount", 3, "testcaseCount", 3);
+        lifecycle.apply(id, event(id, UUID.randomUUID().toString(), "JudgeCompleted", 1, result));
     }
 
     String event(String id, String task, String type, int attempt, Map<String, Object> result) {

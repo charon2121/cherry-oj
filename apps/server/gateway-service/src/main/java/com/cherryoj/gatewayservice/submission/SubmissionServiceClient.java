@@ -7,6 +7,7 @@ import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +20,7 @@ import reactor.core.publisher.Mono;
 
 @Component
 final class SubmissionServiceClient {
+    private static final Set<String> PROGRESS_STATUSES = Set.of("SOLVED", "ATTEMPTED", "UNATTEMPTED");
     private final WebClient client;
     private final InternalRequests requests;
 
@@ -94,6 +96,38 @@ final class SubmissionServiceClient {
                 .switchIfEmpty(Mono.error(unavailable()))
                 .timeout(Duration.ofSeconds(10))
                 .onErrorMap(SubmissionServiceClient::map);
+    }
+
+    Mono<SubmissionController.Progress> progress(ActingUser identity, List<UUID> ids) {
+        var request = client.get()
+                .uri(builder -> builder.path("/api/submissions/progress")
+                        .queryParam("problemId", ids)
+                        .build());
+        return requests.authenticated(request, identity)
+                .exchangeToMono(response -> {
+                    if (response.statusCode().value() != 200) return failure(response);
+                    return response.bodyToMono(SubmissionController.Progress.class)
+                            .map(result -> validateProgress(result, ids));
+                })
+                .switchIfEmpty(Mono.error(unavailable()))
+                .timeout(Duration.ofSeconds(10))
+                .onErrorMap(SubmissionServiceClient::map);
+    }
+
+    private static SubmissionController.Progress validateProgress(
+            SubmissionController.Progress result, List<UUID> ids) {
+        var items = result.items();
+        if (items == null || items.size() != ids.size()) throw unavailable();
+        for (int i = 0; i < items.size(); i++) {
+            var item = items.get(i);
+            if (item == null
+                    || !ids.get(i).equals(item.problemId())
+                    || item.status() == null
+                    || !PROGRESS_STATUSES.contains(item.status())) {
+                throw unavailable();
+            }
+        }
+        return result;
     }
 
     Mono<SubmissionController.Source> source(ActingUser identity, UUID id) {

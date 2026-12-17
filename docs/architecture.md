@@ -210,6 +210,11 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 
 前端不能直接访问 Kafka、内部微服务或 judge。
 
+公开题库与个人进度分开查询。登录后，浏览器通过 `GET /api/submissions/progress` 查询当前页的进度，
+每个题目使用一个 `problemId` 参数，每次传入 1–100 个不同的 UUID。Gateway 用 `X-Expected-User-Id`
+核对会话账号，submission-service 只按调用令牌中的用户汇总本人正式提交。Gateway 按请求顺序在
+`data.items` 中逐题返回 `problemId` 和 `status`，并设置 `Cache-Control: no-store`。
+
 浏览器请求 body 直接使用 endpoint DTO，不增加通用 wrapper。普通 JSON 成功响应统一为
 `{ data, meta: { requestId, pagination? } }`；失败使用 RFC 9457 `application/problem+json`，在标准
 字段之外携带稳定 `code`、`meta.requestId` 和可选 `violations`。Gateway 返回的 `X-Request-Id`

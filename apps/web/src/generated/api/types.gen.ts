@@ -4,6 +4,23 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type ProblemProgress = {
+    problemId: string;
+    /**
+     * 本人正式提交中曾有 AC 为 SOLVED，有提交但未通过为 ATTEMPTED，无提交为 UNATTEMPTED。自测不计入。
+     */
+    status: 'SOLVED' | 'ATTEMPTED' | 'UNATTEMPTED';
+};
+
+export type ProblemProgressData = {
+    items: Array<ProblemProgress>;
+};
+
+export type ProblemProgressSuccess = {
+    data: ProblemProgressData;
+    meta: ApiMeta;
+};
+
 export type SubmissionSourceData = {
     submissionId: string;
     problemId: string;
@@ -1291,6 +1308,39 @@ export type CreateSubmissionResponses = {
 };
 
 export type CreateSubmissionResponse = CreateSubmissionResponses[keyof CreateSubmissionResponses];
+
+export type GetProblemProgressData = {
+    body?: never;
+    headers: {
+        /**
+         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path?: never;
+    query: {
+        problemId: Array<string>;
+    };
+    url: '/api/submissions/progress';
+};
+
+export type GetProblemProgressErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type GetProblemProgressError = GetProblemProgressErrors[keyof GetProblemProgressErrors];
+
+export type GetProblemProgressResponses = {
+    /**
+     * 仅本人正式提交的进度，按请求顺序每题一项，不返回题目内容或提交详情。
+     */
+    200: ProblemProgressSuccess;
+};
+
+export type GetProblemProgressResponse = GetProblemProgressResponses[keyof GetProblemProgressResponses];
 
 export type GetSubmissionSourceData = {
     body?: never;

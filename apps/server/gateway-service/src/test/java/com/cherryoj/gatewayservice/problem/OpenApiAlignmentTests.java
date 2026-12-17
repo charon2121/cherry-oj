@@ -2,6 +2,7 @@ package com.cherryoj.gatewayservice.problem;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cherryoj.gatewayservice.submission.SubmissionController;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,12 @@ class OpenApiAlignmentTests {
         assertAligned("ProblemDetail", ProblemDtos.ProblemDetail.class);
         assertAligned("AdminLanguageSetting", ProblemDtos.AdminLanguageSetting.class);
         assertAligned("AdminLanguageSettingListData", ProblemDtos.AdminLanguageSettingListData.class);
+    }
+
+    @Test
+    void problemProgressMatchesTheContract() {
+        assertAligned("ProblemProgress", SubmissionController.ProblemProgress.class);
+        assertAligned("ProblemProgressData", SubmissionController.Progress.class);
     }
 
     @Test

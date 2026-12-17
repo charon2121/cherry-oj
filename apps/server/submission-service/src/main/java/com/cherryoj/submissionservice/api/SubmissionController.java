@@ -6,6 +6,7 @@ import com.cherryoj.submissionservice.judging.JudgeInput;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -34,6 +35,13 @@ public class SubmissionController {
         return ResponseEntity.ok()
                 .header("Cache-Control", "no-store")
                 .body(service.history(userId(), problemId.toString(), page, size, verdict));
+    }
+
+    @GetMapping("/api/submissions/progress")
+    public ResponseEntity<SubmissionDtos.Progress> progress(@RequestParam MultiValueMap<String, String> params) {
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .body(service.progress(userId(), params.get("problemId")));
     }
 
     @GetMapping("/api/submissions/{id}/source")
