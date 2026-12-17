@@ -180,6 +180,12 @@ export function createThemeController(options: ThemeControllerOptions): ThemeCon
         stopListening = null;
       };
       stopListening = cleanup;
+
+      // 另一个标签可能在首屏脚本执行后、监听器挂载前换肤。先监听再读取，补上这段空窗。
+      const latest = readStoredTheme(options.getStorage);
+      if (latest.status !== 'unavailable' && latest.themeId !== snapshot.themeId) {
+        commit(latest.themeId);
+      }
       return cleanup;
     },
     subscribe: (listener) => {

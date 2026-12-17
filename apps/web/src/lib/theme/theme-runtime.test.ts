@@ -119,6 +119,35 @@ describe('theme controller', () => {
     expect(controller.getSnapshot().themeId).toBe(alternateThemeId);
   });
 
+  it('picks up a change between first paint and the storage subscription', () => {
+    const memory = createMemoryStorage(alternateThemeId);
+    applyTheme(document.documentElement, alternateThemeId);
+    const controller = createThemeController({
+      root: document.documentElement,
+      getStorage: () => memory.storage,
+    });
+    const changes: string[] = [];
+    const unsubscribe = controller.subscribe(() => changes.push(controller.getSnapshot().themeId));
+
+    memory.storage.setItem(themeStorageKey, defaultThemeId);
+    const stop = controller.start();
+    expect(changes).toEqual([defaultThemeId]);
+    expect(document.documentElement).toHaveAttribute(themeSelectorAttribute, defaultThemeId);
+    stop();
+    unsubscribe();
+  });
+
+  it('keeps the first paint if preferences are unavailable at subscription time', () => {
+    applyTheme(document.documentElement, alternateThemeId);
+    const controller = createThemeController({
+      root: document.documentElement,
+      getStorage: () => null,
+    });
+    const stop = controller.start();
+    expect(controller.getSnapshot().themeId).toBe(alternateThemeId);
+    stop();
+  });
+
   it('applies a theme even when persistence fails and reports the failure', () => {
     const unwritableStorage: ThemeStorage = {
       getItem: () => null,
