@@ -13,11 +13,9 @@ function focusPreviewHeading(node: HTMLHeadingElement | null) {
 export function ProblemStatementPreview({
   problem,
   draft,
-  variant = 'outline',
 }: {
   problem: AdminProblem;
   draft: StatementContent | undefined;
-  variant?: 'outline' | 'secondary';
 }) {
   const [saved, setSaved] = useState(false);
   const showDraft = draft && !saved;
@@ -28,13 +26,14 @@ export function ProblemStatementPreview({
       }}
     >
       <Button
-        variant={variant}
+        variant="outline"
         isIconOnly
-        className="sm:w-32 sm:px-4"
+        size="sm"
+        className="@2xl:w-28 @2xl:px-3"
         render={(props) => <button {...props} title={draft ? '预览本次修改' : '预览题面'} />}
       >
         <Eye aria-hidden="true" />
-        <span className="max-sm:sr-only">{draft ? '预览本次修改' : '预览题面'}</span>
+        <span className="@max-2xl:sr-only">{draft ? '预览本次修改' : '预览题面'}</span>
       </Button>
       <Modal.Backdrop>
         <Modal.Container size="lg">

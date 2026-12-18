@@ -54,7 +54,7 @@ export function Console() {
       <main
         tabIndex={-1}
         id="admin-main"
-        className="bg-background relative min-h-0 min-w-0 overflow-auto outline-none"
+        className="relative min-h-0 min-w-0 overflow-auto outline-none"
       >
         <div className="mx-auto w-full max-w-7xl px-4 sm:px-8">
           <Outlet />

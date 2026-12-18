@@ -63,10 +63,14 @@ test('an administrator opens a language from the list, edits its prefix and conf
     .getByRole('listitem')
     .filter({ hasText: 'C++' });
   await expect(row).toContainText('cpp');
+  await expect(row.getByRole('link', { name: 'C++' })).toHaveAccessibleDescription(
+    /cpp.*公共前缀\s*2 行/,
+  );
   await row.getByRole('link', { name: 'C++' }).click();
 
   await expect(page).toHaveURL(/\/admin\/languages\/cpp$/);
   await expect(page.getByRole('heading', { level: 1, name: 'C++' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '核心代码题共用的前缀代码' })).toBeVisible();
   const breadcrumb = page.getByRole('navigation', { name: /breadcrumb|面包屑/i });
   await expect(breadcrumb.getByRole('link', { name: '语言' })).toBeVisible();
   const save = page
@@ -181,4 +185,56 @@ test('leaving with an unsaved prefix asks first, and a stale window is told to r
   await editor.getByRole('button', { name: '放弃改动并重新加载' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(editor.getByRole('button', { name: '还原' })).toBeDisabled();
+});
+
+test('a large language catalog stays searchable across editing, switching and returning', async ({
+  page,
+}) => {
+  const items = Array.from({ length: 50 }, (_, i) => ({
+    id: 'lang-' + i,
+    displayName: 'Runtime ' + i,
+    solutionPrefix: i === 49 ? '\n' : prefix,
+    updatedAt: timestamp,
+  }));
+  await mockAdmin(page);
+  await page.route('**/api/admin/languages', (route) => success(route, { items }));
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto('/admin/languages');
+  const search = page.getByRole('searchbox', { name: '搜索语言' });
+  await search.pressSequentially('LANG-4');
+  await expect(page.getByText('匹配 11 / 50 门')).toBeVisible();
+  await page.reload();
+  await expect(search).toHaveValue('LANG-4');
+  const last = page.getByRole('link', { name: 'Runtime 49' });
+  await expect(last).toHaveAccessibleDescription(/lang-49.*公共前缀\s*仅空白/);
+  await expect(last.getByText('—')).toBeVisible();
+  await last.click();
+  const editor = page.getByRole('textbox', { name: 'Runtime 49 前缀代码' });
+  await editor.click();
+  await page.keyboard.insertText('draft');
+  const change = async () => {
+    await page.getByRole('button', { name: '切换语言' }).click();
+    await expect(search).toBeFocused();
+    await search.fill('lang-42');
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
+    await search.press('ArrowDown');
+    await page.keyboard.press('Enter');
+  };
+  await change();
+  const leave = page.getByRole('dialog', { name: '离开前确认未保存内容' });
+  await leave.getByRole('button', { name: '留在此页' }).click();
+  await expect(editor).toContainText('draft');
+  await change();
+  await leave.getByRole('button', { name: '放弃并离开' }).click();
+  await expect(page.getByRole('heading', { name: 'Runtime 42' })).toBeVisible();
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '语言' })
+    .click();
+  await expect(search).toHaveValue('LANG-4');
+  await expect(page.getByRole('link', { name: 'Runtime 42' })).toBeFocused();
+  await search.fill('absent');
+  await page.getByRole('button', { name: '清除搜索' }).click();
+  await expect(page).toHaveURL(/\/admin\/languages$/);
+  await expect(page.getByRole('region', { name: '语言' }).getByRole('listitem')).toHaveCount(50);
 });

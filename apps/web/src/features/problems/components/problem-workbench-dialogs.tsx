@@ -6,6 +6,7 @@ import {
   Input,
   Label,
   Modal,
+  SearchField,
   Spinner,
   TextField,
   Typography,
@@ -17,12 +18,14 @@ import {
   ChevronRight,
   CircleDashed,
   Database,
+  Play,
   RotateCcw,
   XCircle,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { OptionFilter } from '@/components/option-filter';
 import { RequestState } from '@/components/request-state';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, ProblemLanguageLimits, PublishCheckItem } from '@/generated/api';
@@ -127,12 +130,12 @@ export function LoadReference({
   }
   return (
     <>
-      <Button variant="outline" isPending={loading} onPress={() => void load()}>
+      <Button variant="outline" size="sm" isPending={loading} onPress={() => void load()}>
         {loading && <Spinner size="sm" color="current" />}
         载入已保存标程
       </Button>
       {error && (
-        <span className="text-danger-soft-foreground text-xs" role="alert">
+        <span className="text-danger-soft-foreground text-sm" role="alert">
           {error}
         </span>
       )}
@@ -142,6 +145,7 @@ export function LoadReference({
 
 export function CalibrationPanel({
   problem,
+  dataNotice,
   answerSource,
   planSource,
   limits,
@@ -166,6 +170,7 @@ export function CalibrationPanel({
   onRun,
 }: {
   problem: AdminProblem;
+  dataNotice: ReactNode;
   limits: CalibrationLimits;
   limitsContext: CalibrationLimitsContext;
   onLimitsChange: (limits: CalibrationLimits) => void;
@@ -193,16 +198,36 @@ export function CalibrationPanel({
   const showForm = hasTestData || hasReferenceSource || running;
   const canEditLimits = editable && !running && !limitsContext.loading;
   const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
+  const actions = useRef<HTMLDivElement>(null);
+  const submittedHere = useRef(false);
+
+  // 结果会改变操作区高度。只在本次运行结束且仍停留在操作区时，补齐被挤出视口的部分。
+  useEffect(() => {
+    if (!submittedHere.current || running || !(resultMessage || errorMessage)) return;
+    submittedHere.current = false;
+    const area = actions.current;
+    if (
+      !area ||
+      (document.activeElement !== document.body && !area.contains(document.activeElement))
+    )
+      return;
+    const bounds = area.getBoundingClientRect();
+    if (bounds.top < window.innerHeight && bounds.bottom > 0)
+      area.scrollIntoView({ block: 'nearest' });
+  }, [running, resultMessage, errorMessage]);
   return (
-    <section aria-label="标定" className="studio-panel grid min-w-0 gap-5 pb-8">
+    <section aria-label="标定" className="studio-panel grid min-w-0 gap-4 pb-8">
+      {dataNotice}
       {onReturnToCheck && !resultMessage && (
         <Button variant="ghost" className="-ml-2 w-fit" onPress={onReturnToCheck}>
           <ArrowLeft aria-hidden="true" />
-          返回公开检查
+          {problem.visibility === 'PUBLIC' ? '返回公开设置' : '返回公开检查'}
         </Button>
       )}
-      {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-      {!hasTestData ? (
+      {!showForm && blockedReason && !dataNotice ? (
+        <BlockedReason>{blockedReason}</BlockedReason>
+      ) : null}
+      {!hasTestData && !dataNotice ? (
         <div className="bg-surface flex min-w-0 flex-wrap items-center gap-3 rounded-xl border p-4 sm:p-5">
           <Database aria-hidden className="text-muted size-5" />
           <Typography type="body-sm" weight="medium" className="mr-auto">
@@ -214,18 +239,23 @@ export function CalibrationPanel({
         </div>
       ) : null}
       {showForm ? (
-        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-8">
+        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(19rem,2fr)] lg:gap-6">
           <section aria-label="标定用正确解法" className="grid min-w-0 gap-3">
             {configuration}
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
+            <div className="flex min-h-9 flex-wrap items-center gap-2">
+              <h3
+                className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
+                  class: 'mr-auto',
+                })}
+              >
                 标定用正确解法
               </h3>
-              <span className="text-muted text-sm">
-                {codeMode === 'CORE' ? '函数或类' : '完整程序'} · 仅本次使用
-              </span>
               {editable && !running && !referenceSource && answerSource?.trim() && (
-                <Button variant="outline" onPress={() => onReferenceSourceChange(answerSource)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onPress={() => onReferenceSourceChange(answerSource)}
+                >
                   使用生成答案的标程
                 </Button>
               )}
@@ -234,7 +264,11 @@ export function CalibrationPanel({
                 !referenceSource &&
                 planSource?.trim() &&
                 planSource !== answerSource && (
-                  <Button variant="outline" onPress={() => onReferenceSourceChange(planSource)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onPress={() => onReferenceSourceChange(planSource)}
+                  >
                     使用本次计划标程
                   </Button>
                 )}
@@ -250,7 +284,7 @@ export function CalibrationPanel({
             <CodeBlockEditor
               key={languageId}
               mode="code"
-              caption={languageName}
+              caption={codeMode === 'CORE' ? '函数或类 · 仅本次使用' : '完整程序 · 仅本次使用'}
               language={editorSyntax(languageId)}
               size="compact"
               value={referenceSource}
@@ -261,13 +295,13 @@ export function CalibrationPanel({
           </section>
           <section
             aria-label="运行限制"
-            className="bg-surface text-surface-foreground shadow-surface grid min-w-0 gap-4 rounded-xl p-4 md:p-5"
+            className="bg-surface text-surface-foreground shadow-surface @container/limits grid min-w-0 gap-3 rounded-xl p-4 md:p-5"
           >
             <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
               运行限制
             </h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="min-w-0 text-sm">
+            <div className="grid min-w-0 justify-items-start gap-1">
+              <p role="status" className="min-w-0 text-sm wrap-anywhere">
                 {limitsContext.current}
               </p>
               {limitsContext.retry ? (
@@ -275,13 +309,13 @@ export function CalibrationPanel({
                   重试读取当前限制
                 </Button>
               ) : null}
+              {!limitsContext.loading && !resultMessage ? (
+                <Typography type="body-sm" color="muted" className="min-w-0">
+                  {limitsContext.origin}
+                </Typography>
+              ) : null}
             </div>
-            {!limitsContext.loading ? (
-              <Typography type="body-sm" color="muted" className="min-w-0">
-                {limitsContext.origin}
-              </Typography>
-            ) : null}
-            <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-2 gap-2 @min-[21rem]/limits:grid-cols-3 [&>:last-child]:col-span-full @min-[21rem]/limits:[&>:last-child]:col-span-1">
               <LimitInput
                 label="CPU 时间"
                 unit="秒"
@@ -305,13 +339,17 @@ export function CalibrationPanel({
                 onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
               />
             </div>
-            {hasTestData && editable ? (
+            {hasTestData && editable && !resultMessage ? (
               <Typography type="body-sm" color="muted" className="min-w-0">
                 {limitsContext.impact}
               </Typography>
             ) : null}
-            <div className="grid min-w-0 gap-2 border-t pt-4">
-              {resultMessage ? (
+            <div
+              ref={actions}
+              className="border-separator grid min-w-0 scroll-mt-[var(--studio-top,8rem)] scroll-mb-4 gap-3 border-t pt-3"
+            >
+              {blockedReason && !dataNotice ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+              {resultMessage && !dataNotice ? (
                 <p
                   role="status"
                   className="bg-success-soft text-success-soft-foreground flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 text-sm"
@@ -321,29 +359,40 @@ export function CalibrationPanel({
                 </p>
               ) : null}
               {errorMessage ? (
-                <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
+                <p
+                  role="alert"
+                  className="bg-danger-soft text-danger-soft-foreground flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 text-sm wrap-anywhere"
+                >
+                  <XCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
                   {errorMessage}
                 </p>
               ) : null}
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                {!running && resultMessage && (
-                  <Button variant="primary" onPress={onReturnToCheck ?? onReview} size="lg">
-                    检查与公开
-                  </Button>
-                )}
+              {!running && resultMessage && !dataNotice ? (
+                <Button fullWidth onPress={onReview} size="lg">
+                  {problem.visibility === 'PUBLIC' ? '公开设置' : '检查与公开'}
+                  <ChevronRight aria-hidden />
+                </Button>
+              ) : (
                 <Button
-                  variant={resultMessage ? 'outline' : 'primary'}
+                  fullWidth
+                  variant={blockedReason ? 'outline' : 'primary'}
                   isPending={running}
                   isDisabled={
-                    blockedReason !== undefined || !canEditLimits || !referenceSource.trim()
+                    blockedReason !== undefined ||
+                    !hasTestData ||
+                    !canEditLimits ||
+                    !referenceSource.trim()
                   }
-                  onPress={onRun}
+                  onPress={() => {
+                    submittedHere.current = true;
+                    onRun();
+                  }}
                   size="lg"
                 >
-                  {running && <Spinner size="sm" color="current" />}
-                  运行{referenceLabel}标定
+                  {running ? <Spinner size="sm" color="current" /> : <Play aria-hidden />}
+                  {running ? '正在标定…' : `运行${referenceLabel}标定`}
                 </Button>
-              </div>
+              )}
             </div>
           </section>
         </div>
@@ -394,30 +443,53 @@ function PublishCheckGroup({
   draftIssues,
   onResolve,
   basePicker,
+  languageName,
+  dataPending,
 }: {
   title: string;
+  languageName: string | undefined;
+  dataPending: boolean;
   basePicker?: ReactNode;
   checks: PublishCheckItem[];
   draftIssues: PublishDraftIssues;
   onResolve: ResolvePublishCheck;
 }) {
   if (checks.length === 0) return null;
+  const passed = checks.every((item) => item.passed);
 
   return (
-    <section className="bg-surface text-surface-foreground shadow-surface grid min-w-0 overflow-hidden rounded-xl">
-      <h3
-        className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
-          class:
-            'bg-surface-secondary text-surface-secondary-foreground border-separator border-b px-4 py-3',
-        })}
+    <section
+      className={cn(
+        '@container grid min-w-0 gap-2 rounded-xl py-4',
+        !passed && 'bg-surface text-surface-foreground shadow-surface px-4',
+      )}
+    >
+      <div className={cn('flex items-center gap-2', passed && 'text-muted')}>
+        <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
+          {title}
+        </h3>
+        <span className={cn('text-sm tabular-nums', !passed && 'text-danger-soft-foreground')}>
+          {checks.length}
+        </span>
+      </div>
+      <ul
+        className={cn(
+          'grid min-w-0',
+          passed ? 'gap-x-4 gap-y-2 @lg:grid-cols-2' : 'divide-separator divide-y',
+        )}
       >
-        {title}
-      </h3>
-      <ul className="divide-separator grid min-w-0 divide-y px-4">
         {checks.map((item) => {
+          const languageCheck =
+            item.code === 'CALIBRATION' ||
+            item.code === 'ONLINE_JUDGE_NODE' ||
+            item.code === 'LANGUAGE';
+          const needsSavedData = item.code === 'TEST_DATA' || item.code === 'CALIBRATION';
           const details = detailedPublishActions(item, draftIssues);
           const action =
-            item.passed || details.length || (item.code === 'SAMPLES' && draftIssues.hasSamples)
+            item.passed ||
+            (needsSavedData && dataPending) ||
+            details.length ||
+            (item.code === 'SAMPLES' && draftIssues.hasSamples)
               ? undefined
               : publishCheckActions.get(item.code);
           return (
@@ -425,9 +497,12 @@ function PublishCheckGroup({
               key={item.code}
               tabIndex={-1}
               data-check-origin={item.code}
-              className="focus-visible:outline-focus grid min-w-0 scroll-mt-36 rounded-lg py-1.5 focus-visible:outline-2"
+              className={cn(
+                'focus-visible:outline-focus grid min-w-0 scroll-mt-[var(--studio-top,8rem)] focus-visible:outline-2',
+                !item.passed && 'py-1.5',
+              )}
             >
-              <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 text-sm">
+              <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2 text-sm @sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                 {item.passed ? (
                   <CheckCircle2
                     className="text-success-soft-foreground size-4 shrink-0"
@@ -441,19 +516,25 @@ function PublishCheckGroup({
                 )}
                 <span
                   className={cn(
-                    'min-w-0 flex-1',
+                    'min-w-0 wrap-anywhere',
                     item.passed ? 'text-muted' : 'text-default-foreground',
                   )}
                 >
                   <span className="sr-only">{item.passed ? '已通过。' : '未通过。'}</span>
+                  {languageCheck &&
+                    languageName &&
+                    !(item.code === 'CALIBRATION' && basePicker) && (
+                      <span className="font-medium">{languageName} · </span>
+                    )}
                   {item.message}
                 </span>
-                {item.code === 'CALIBRATION' && basePicker ? (
-                  basePicker
+                {item.code === 'CALIBRATION' && basePicker && !dataPending ? (
+                  <div className="col-start-2 justify-self-start @sm:col-start-3">{basePicker}</div>
                 ) : action ? (
                   <Button
-                    className="text-foreground hover:bg-default hover:text-default-foreground"
-                    variant="ghost"
+                    className="col-start-2 justify-self-start @sm:col-start-3"
+                    size="sm"
+                    variant="secondary"
                     onPress={() => onResolve(item.code)}
                   >
                     {action}
@@ -462,12 +543,12 @@ function PublishCheckGroup({
                 ) : null}
               </div>
               {details.length > 0 ? (
-                <ul className="flex flex-wrap gap-1 pl-4">
+                <ul className="mt-2 flex flex-wrap gap-2 pl-6">
                   {details.map(({ label, target }) => (
                     <li key={target}>
                       <Button
-                        className="text-foreground hover:bg-default hover:text-default-foreground"
-                        variant="ghost"
+                        size="sm"
+                        variant="secondary"
                         onPress={() => onResolve(item.code, target)}
                       >
                         {label}
@@ -485,8 +566,51 @@ function PublishCheckGroup({
   );
 }
 
+function BaseLanguagePicker({
+  languages,
+  disabled,
+  onChoose,
+}: {
+  languages: readonly { id: string; name: string }[];
+  disabled: boolean;
+  onChoose: (id: string) => void;
+}) {
+  const searchable = languages.length > 7;
+  const menu = (
+    <Dropdown.Menu
+      aria-label="选择基准语言"
+      className="max-h-72"
+      renderEmptyState={() => (
+        <Typography type="body-sm" color="muted" role="status" className="px-3 py-2">
+          没有匹配的语言
+        </Typography>
+      )}
+    >
+      {languages.map(({ id, name }) => (
+        <Dropdown.Item key={id} id={id} textValue={name} onAction={() => onChoose(id)}>
+          <Label className="wrap-anywhere">{name}</Label>
+        </Dropdown.Item>
+      ))}
+    </Dropdown.Menu>
+  );
+  return (
+    <Dropdown>
+      <Button size="sm" variant="secondary" isDisabled={disabled}>
+        选择基准语言 · {languages.length} 门
+      </Button>
+      <Dropdown.Popover
+        placement="bottom end"
+        className={cn('max-w-[calc(100vw-1.5rem)]', searchable && 'w-64')}
+      >
+        {searchable ? <OptionFilter label="搜索基准语言">{menu}</OptionFilter> : menu}
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}
+
 export function PublishPanel({
   problem,
+  dataNotice,
   check,
   draftIssues,
   codeMode,
@@ -502,11 +626,13 @@ export function PublishPanel({
   onPublish,
   onUnpublish,
   onResolve,
+  onInspectNodes,
   onRepairLanguage,
   calibrating,
   languageLimits,
 }: {
   problem: AdminProblem;
+  dataNotice: ReactNode;
   check: WorkbenchPublishCheck | undefined;
   draftIssues: PublishDraftIssues;
   codeMode: AdminProblem['codeMode'];
@@ -521,6 +647,7 @@ export function PublishPanel({
   actionError: string | undefined;
   onPublish: () => void;
   onUnpublish: () => void;
+  onInspectNodes: (id: string) => void;
   onRepairLanguage: (id: string, action: 'configure' | 'calibrate' | 'base') => void;
   calibrating: boolean;
   languageLimits: ProblemLanguageLimits[] | undefined;
@@ -531,6 +658,8 @@ export function PublishPanel({
   const waitsForTestData =
     check?.checks.some((item) => item.code === 'TEST_DATA' && !item.passed) ?? false;
   const candidate = check && getPublishCheckLanguage(check, languages);
+  const checkedLanguageName =
+    languages.length > 1 && check?.languages?.length ? candidate?.displayName : undefined;
   const languageIssue = hasLocalLanguageIssue(codeMode, candidate);
   const groups: Record<ReturnType<typeof getPublishCheckStatus>, PublishCheckItem[]> = {
     failed: [],
@@ -554,10 +683,22 @@ export function PublishPanel({
         (item) => getPublishCheckStatus(item, waitsForTestData, hasIssue) === 'waiting',
       );
     const status = language.ready ? '可作答' : waits ? '待检查' : '尚未就绪';
+    // 长列表直接显示唯一的阻塞原因，避免逐行展开才能找到同类问题。
+    const failure = failures.length === 1 ? failures[0]?.code : undefined;
+    const reason =
+      failure === 'ONLINE_JUDGE_NODE'
+        ? '无在线节点'
+        : failure === 'CALIBRATION'
+          ? '待标定'
+          : failure === 'LANGUAGE'
+            ? '待配置'
+            : status;
     return {
       id: language.languageId,
       name: settings?.displayName ?? language.languageId,
       label: `${settings?.displayName ?? language.languageId} · ${status}`,
+      reason,
+      ready: language.ready,
       failures,
       hasIssue,
       waits,
@@ -578,20 +719,30 @@ export function PublishPanel({
   const readyNames =
     checkError || checkPending
       ? []
-      : (check?.languages ?? [])
-          .filter((item) => item.ready)
-          .map(
-            (item) =>
-              languages.find((lang) => lang.id === item.languageId)?.displayName ?? item.languageId,
-          );
+      : languageRows.filter((row) => row.ready).map((row) => row.name);
   const waitingLanguages = languageRows.filter((row) => row.waits);
   // 只有一种已就绪语言时，摘要已说明结果，保留有差异的逐语言明细。
-  const checkedLanguages = languageRows.filter(
-    (row) =>
-      !(sharedBase && missingBase.includes(row)) &&
-      !row.waits &&
-      (languageRows.length > 1 || row.failures.length > 0 || !readyNames.length),
-  );
+  const checkedLanguages = languageRows
+    .filter(
+      (row) =>
+        !(sharedBase && missingBase.includes(row)) &&
+        !row.waits &&
+        (languageRows.length > 1 || row.failures.length > 0 || !readyNames.length),
+    )
+    .sort((a, b) => Number(b.failures.length > 0) - Number(a.failures.length > 0));
+  const allReady = checkedLanguages.every((row) => row.ready);
+  const [languageQuery, setLanguageQuery] = useState('');
+  const searchLanguages = checkedLanguages.length > 7;
+  const query = languageQuery.trim().toLowerCase();
+  const matches =
+    !searchLanguages || !query
+      ? checkedLanguages
+      : checkedLanguages.filter(
+          (row) =>
+            row.id.includes(query) ||
+            row.label.toLowerCase().includes(query) ||
+            row.reason.includes(query),
+        );
   const waitingLabels = groups.waiting
     .filter((item) => item.code !== 'LANGUAGE' || waitingLanguages.length === 0)
     .map((item) => waitingCheckLabels[item.code]);
@@ -599,203 +750,309 @@ export function PublishPanel({
   return (
     <section
       aria-label={isPublic ? '公开设置' : '检查与公开'}
-      className="studio-panel grid min-w-0 items-start gap-5 pb-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-8"
+      className="studio-panel grid min-w-0 gap-4 pb-8"
     >
-      <div className="grid min-w-0 gap-4">
-        {checkPending ? (
-          <RequestState
-            variant="loading"
-            size="inline"
-            title="正在运行公开检查…"
-            progressLabel="正在运行公开检查…"
-          >
-            {null}
-          </RequestState>
-        ) : null}
-        <PublishCheckGroup
-          title="待处理"
-          checks={groups.failed}
-          basePicker={
-            sharedBase && (
-              <Dropdown>
-                <Button size="sm" variant="secondary" isDisabled={calibrating}>
-                  选择基准语言 · {missingBase.length} 门
-                </Button>
-                <Dropdown.Popover placement="bottom end">
-                  <Dropdown.Menu aria-label="选择基准语言">
-                    {missingBase.map(({ id, name }) => (
-                      <Dropdown.Item
-                        key={id}
-                        id={id}
-                        textValue={name}
-                        onAction={() => onRepairLanguage(id, 'base')}
-                      >
-                        <Label>{name}</Label>
-                      </Dropdown.Item>
-                    ))}
-                  </Dropdown.Menu>
-                </Dropdown.Popover>
-              </Dropdown>
-            )
-          }
-          draftIssues={draftIssues}
-          onResolve={onResolve}
-        />
-        {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
-          <section
-            aria-label="待检查"
-            className="text-default-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-dashed px-4 py-3 text-sm"
-          >
-            <h3
-              className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
-                class: 'inline-flex items-center gap-2',
-              })}
+      {dataNotice}
+      {dataNotice && (
+        <h2 className={typographyVariants({ type: 'h6' }).base()}>按已保存的测试数据检查</h2>
+      )}
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-x-6">
+        <div className="grid min-w-0 gap-4 empty:hidden">
+          {checkPending ? (
+            <RequestState
+              variant="loading"
+              size="inline"
+              title="正在运行公开检查…"
+              progressLabel="正在运行公开检查…"
             >
-              <CircleDashed aria-hidden className="size-4" />
-              待检查
-            </h3>
-            <Typography type="body-sm" className="min-w-0 break-words">
-              {[...waitingLanguages.map((language) => language.name), ...waitingLabels].join('、')}
-            </Typography>
-            <Typography type="body-sm" color="muted" className="sm:ml-auto">
-              测试数据就绪后检查
-            </Typography>
-          </section>
-        ) : null}
-        <PublishCheckGroup
-          title="已通过"
-          checks={groups.passed}
-          draftIssues={draftIssues}
-          onResolve={onResolve}
-        />
-        {checkError && (
-          <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
-            {checkError}
-          </p>
-        )}
-      </div>
-      <div className="bg-surface text-surface-foreground shadow-surface grid min-w-0 gap-3 rounded-xl p-4 lg:sticky lg:top-32 lg:p-5">
-        <h2 className={typographyVariants({ type: 'h6' }).base()}>
-          {isPublic ? '公开设置' : '检查与公开'}
-        </h2>
-        <Typography type="body-sm" color="muted" className="wrap-anywhere">
-          {problem.testData?.testcaseCount ?? 0} 组测试数据
-          {readyNames.length > 0 && ` · 可作答语言 ${readyNames.join('、')}`}
-        </Typography>
-        {checkedLanguages.length > 0 ? (
-          <ul aria-label="各语言检查" className="grid gap-1">
-            {checkedLanguages.map(({ id, name, label, failures, hasIssue }) => (
-              <li
-                key={id}
-                data-check-origin={id}
-                tabIndex={-1}
-                className="text-default-foreground focus-visible:outline-focus scroll-mt-36 rounded-lg text-sm focus-visible:outline-2"
+              {null}
+            </RequestState>
+          ) : null}
+          <PublishCheckGroup
+            title="待处理"
+            checks={groups.failed}
+            languageName={checkedLanguageName}
+            dataPending={!!dataNotice}
+            basePicker={
+              sharedBase && (
+                <BaseLanguagePicker
+                  languages={missingBase}
+                  disabled={calibrating}
+                  onChoose={(id) => onRepairLanguage(id, 'base')}
+                />
+              )
+            }
+            draftIssues={draftIssues}
+            onResolve={onResolve}
+          />
+          {waitingLabels.length > 0 || waitingLanguages.length > 0 ? (
+            <section
+              aria-label="待检查"
+              className="text-default-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-dashed px-4 py-3 text-sm"
+            >
+              <h3
+                className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
+                  class: 'inline-flex items-center gap-2',
+                })}
               >
-                {failures.length === 0 ? (
-                  <span className="text-success-soft-foreground flex items-center gap-2 px-2.5 py-1.5">
-                    <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-                    {label}
-                  </span>
-                ) : (
-                  <Disclosure>
-                    <Disclosure.Heading level={3}>
-                      <Button
-                        slot="trigger"
-                        variant="ghost"
-                        size="sm"
-                        fullWidth
-                        className="justify-between text-start whitespace-normal"
-                      >
-                        {label}
-                        <Disclosure.Indicator />
-                      </Button>
-                    </Disclosure.Heading>
-                    <Disclosure.Content>
-                      <Disclosure.Body className="grid justify-items-start gap-2">
-                        <ul className="text-muted grid gap-1 wrap-anywhere">
-                          {failures.map((item) => (
-                            <li key={item.code}>{item.message}</li>
-                          ))}
-                        </ul>
-                        {hasIssue ||
-                        (failures.some((item) => item.code === 'LANGUAGE') &&
-                          !failures.some((item) => item.code === 'ONLINE_JUDGE_NODE')) ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onPress={() => onRepairLanguage(id, 'configure')}
-                          >
-                            配置 {name}
-                          </Button>
-                        ) : failures.some((item) => item.code === 'ONLINE_JUDGE_NODE') ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onPress={() => onResolve('ONLINE_JUDGE_NODE')}
-                          >
-                            查看 {name} 判题节点
-                          </Button>
-                        ) : failures.some((item) => item.code === 'CALIBRATION') &&
-                          !waitsForTestData ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            isDisabled={calibrating}
-                            onPress={() => onRepairLanguage(id, 'calibrate')}
-                          >
-                            标定 {name}
-                          </Button>
-                        ) : null}
-                      </Disclosure.Body>
-                    </Disclosure.Content>
-                  </Disclosure>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <Typography type="body-sm" className="text-default-foreground">
-          {isPublic
-            ? '题目已公开。取消公开后变回私有，已有提交记录保留。'
-            : '公开后，任何人都能立即查看题面。'}
-        </Typography>
-        {blockedReason ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-        {actionError ? (
-          <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
-            {actionError}
-          </p>
-        ) : null}
+                <CircleDashed aria-hidden className="size-4" />
+                待检查
+              </h3>
+              <Typography type="body-sm" className="min-w-0 wrap-anywhere">
+                {[
+                  ...(waitingLanguages.length > 4
+                    ? [waitingLanguages.length + ' 门语言']
+                    : waitingLanguages.map((language) => language.name)),
+                  ...waitingLabels,
+                ].join('、')}
+              </Typography>
+              <Typography type="body-sm" color="muted" className="sm:ml-auto">
+                测试数据就绪后检查
+              </Typography>
+            </section>
+          ) : null}
+          {checkError && (
+            <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
+              {checkError}
+            </p>
+          )}
+        </div>
+        <div
+          data-publication-summary
+          tabIndex={-1}
+          className="bg-surface text-surface-foreground shadow-surface focus-visible:outline-focus grid min-w-0 scroll-mt-[var(--studio-top,8rem)] gap-3 rounded-xl p-4 focus-visible:outline-2 lg:sticky lg:top-[var(--studio-top,8rem)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:p-5"
+        >
+          <h2 className={typographyVariants({ type: 'h6' }).base()}>
+            {isPublic ? '公开设置' : '检查与公开'}
+          </h2>
+          <Typography type="body-sm" color="muted" className="wrap-anywhere">
+            {dataNotice && '已保存 '}
+            {problem.testData?.testcaseCount ?? 0} 组测试数据
+            {readyNames.length === 1 && ` · 可作答语言 ${readyNames[0]}`}
+            {readyNames.length > 1 && ` · ${readyNames.length} 门语言可作答`}
+          </Typography>
+          {!isPublic && <Typography type="body-sm">公开后，任何人都能立即查看题面。</Typography>}
+          {blockedReason && !dataNotice ? <BlockedReason>{blockedReason}</BlockedReason> : null}
+          {actionError ? (
+            <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
+              {actionError}
+            </p>
+          ) : null}
 
-        <div className="flex min-w-0 flex-wrap items-center gap-2 border-t pt-4">
-          <Button variant="outline" isPending={checkFetching} onPress={onRecheck}>
-            {checkFetching && <Spinner size="sm" color="current" />}
-            <RotateCcw aria-hidden="true" />
-            重新检查
-          </Button>
-          {isPublic ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Button
               variant="outline"
-              isPending={acting}
-              isDisabled={blockedReason !== undefined}
-              onPress={onUnpublish}
-              size="lg"
+              className="grow"
+              isPending={checkFetching}
+              onPress={onRecheck}
             >
-              {acting && <Spinner size="sm" color="current" />}
-              取消公开
+              {checkFetching && <Spinner size="sm" color="current" />}
+              <RotateCcw aria-hidden="true" />
+              重新检查
             </Button>
-          ) : (
-            <Button
-              isPending={acting}
-              isDisabled={
-                blockedReason !== undefined || !!checkError || checkFetching || !check?.ready
-              }
-              onPress={onPublish}
-              size="lg"
-            >
-              {acting && <Spinner size="sm" color="current" />}
-              公开题目
-            </Button>
+            {!isPublic && (
+              <Button
+                variant={blockedReason || checkError || !check?.ready ? 'outline' : 'primary'}
+                isPending={acting}
+                isDisabled={
+                  blockedReason !== undefined || !!checkError || checkFetching || !check?.ready
+                }
+                onPress={onPublish}
+                className="grow"
+              >
+                {acting && <Spinner size="sm" color="current" />}
+                公开题目
+              </Button>
+            )}
+          </div>
+          {isPublic && (
+            <div className="border-separator grid gap-3 border-t pt-3">
+              <Typography type="body-sm" color="muted">
+                转为私有后保留已有提交记录。
+              </Typography>
+              <Button
+                variant="danger-soft"
+                isDisabled={acting || blockedReason !== undefined}
+                onPress={onUnpublish}
+                fullWidth
+              >
+                取消公开
+              </Button>
+            </div>
           )}
+        </div>
+        <div className="grid min-w-0 gap-4 empty:hidden">
+          {checkedLanguages.length > 0 ? (
+            <section
+              className={cn(
+                'bg-surface text-surface-foreground shadow-surface @container grid min-w-0 gap-2 rounded-xl p-4',
+                allReady && 'order-last',
+              )}
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
+                  各语言检查
+                </h3>
+                {searchLanguages && (
+                  <>
+                    <span role="status" className="text-muted text-sm tabular-nums">
+                      {query
+                        ? `${matches.length} / ${checkedLanguages.length}`
+                        : `${checkedLanguages.filter((row) => !row.ready).length} 门未就绪`}
+                    </span>
+                    <SearchField
+                      aria-label="筛选检查语言"
+                      variant="secondary"
+                      className="ml-auto w-full min-w-0 @md:w-52"
+                      value={languageQuery}
+                      onChange={setLanguageQuery}
+                    >
+                      <SearchField.Group>
+                        <SearchField.SearchIcon />
+                        <SearchField.Input className="min-w-0" placeholder="语言名称、ID 或状态" />
+                        <SearchField.ClearButton aria-label="清除语言筛选" />
+                      </SearchField.Group>
+                    </SearchField>
+                  </>
+                )}
+              </div>
+              {!matches.length && (
+                <Typography type="body-sm" color="muted">
+                  没有匹配的检查项
+                </Typography>
+              )}
+              <ul
+                aria-label="各语言检查"
+                className="grid min-w-0 items-start gap-1 @lg:grid-cols-2"
+              >
+                {matches.map(({ id, name, label, reason, failures, hasIssue, ready }) => (
+                  <li
+                    key={id}
+                    data-check-origin={id}
+                    tabIndex={-1}
+                    className="text-default-foreground focus-visible:outline-focus min-w-0 scroll-mt-[var(--studio-top,8rem)] rounded-lg text-sm wrap-anywhere focus-visible:outline-2"
+                  >
+                    {failures.length === 0 ? (
+                      <span className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+                        {ready ? (
+                          <CheckCircle2
+                            className="text-success-soft-foreground size-4 shrink-0"
+                            aria-hidden
+                          />
+                        ) : (
+                          <CircleDashed className="text-muted size-4 shrink-0" aria-hidden />
+                        )}
+                        <span className="min-w-0">
+                          {ready && searchLanguages ? (
+                            <>
+                              {name}
+                              <span className="sr-only"> · 可作答</span>
+                            </>
+                          ) : (
+                            label
+                          )}
+                        </span>
+                        {searchLanguages && (
+                          <code
+                            className="text-muted ml-auto max-w-1/3 truncate text-xs"
+                            title={id}
+                          >
+                            {id}
+                          </code>
+                        )}
+                      </span>
+                    ) : (
+                      <Disclosure>
+                        <Disclosure.Heading level={4}>
+                          <Button
+                            slot="trigger"
+                            variant="ghost"
+                            size="sm"
+                            fullWidth
+                            className="h-auto min-h-8 justify-start py-1.5 text-start wrap-anywhere whitespace-normal"
+                          >
+                            <XCircle
+                              aria-hidden
+                              className="text-danger-soft-foreground size-4 shrink-0"
+                            />
+                            <span className="min-w-0">
+                              {searchLanguages ? (
+                                <>
+                                  {name} <span className="inline-block">· {reason}</span>
+                                </>
+                              ) : (
+                                label
+                              )}
+                            </span>
+                            {searchLanguages && (
+                              <code
+                                className="text-muted min-w-0 flex-1 truncate text-right text-xs"
+                                title={id}
+                              >
+                                {id}
+                              </code>
+                            )}
+                            <Disclosure.Indicator className="ml-auto shrink-0" />
+                          </Button>
+                        </Disclosure.Heading>
+                        <Disclosure.Content>
+                          <Disclosure.Body className="grid min-w-0 justify-items-start gap-2">
+                            <ul className="text-muted grid gap-1 wrap-anywhere">
+                              {failures.map((item) => (
+                                <li key={item.code}>{item.message}</li>
+                              ))}
+                            </ul>
+                            {hasIssue ||
+                            (failures.some((item) => item.code === 'LANGUAGE') &&
+                              !failures.some((item) => item.code === 'ONLINE_JUDGE_NODE')) ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-auto min-h-8 max-w-full py-1.5 wrap-anywhere whitespace-normal"
+                                onPress={() => onRepairLanguage(id, 'configure')}
+                              >
+                                配置 {name}
+                              </Button>
+                            ) : failures.some((item) => item.code === 'ONLINE_JUDGE_NODE') ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-auto min-h-8 max-w-full py-1.5 wrap-anywhere whitespace-normal"
+                                onPress={() => onInspectNodes(id)}
+                              >
+                                查看 {name} 判题节点
+                              </Button>
+                            ) : failures.some((item) => item.code === 'CALIBRATION') &&
+                              !waitsForTestData &&
+                              !dataNotice ? (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-auto min-h-8 max-w-full py-1.5 wrap-anywhere whitespace-normal"
+                                isDisabled={calibrating}
+                                onPress={() => onRepairLanguage(id, 'calibrate')}
+                              >
+                                标定 {name}
+                              </Button>
+                            ) : null}
+                          </Disclosure.Body>
+                        </Disclosure.Content>
+                      </Disclosure>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <PublishCheckGroup
+            title="已通过"
+            checks={groups.passed}
+            languageName={checkedLanguageName}
+            dataPending={!!dataNotice}
+            draftIssues={draftIssues}
+            onResolve={onResolve}
+          />
         </div>
       </div>
     </section>

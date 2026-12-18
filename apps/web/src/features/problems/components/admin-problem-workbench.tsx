@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   buttonVariants,
   Chip,
@@ -11,7 +12,6 @@ import {
   Spinner,
   Toolbar,
   Typography,
-  typographyVariants,
 } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
@@ -50,6 +50,7 @@ import { packageUrl } from '../api/problem-package-api';
 import { archiveProblem, deleteProblem, getAdminProblem, problemKeys } from '../api/problems-api';
 import { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useProblemPublication } from '../hooks/use-problem-publication';
+import { useStatementPreview } from '../hooks/use-statement-preview';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import {
@@ -100,7 +101,12 @@ export function AdminProblemWorkbench({
 }) {
   const problem = useQuery({
     queryKey: problemKeys.adminProblem(problemId),
-    queryFn: ({ signal }) => getAdminProblem(problemId, signal),
+    queryFn: async ({ signal }) => {
+      // 同一轮导航中可能马上取消订阅，只为仍打开的工作台读取完整题目。
+      await Promise.resolve();
+      signal.throwIfAborted();
+      return getAdminProblem(problemId, signal);
+    },
     // 编辑中的表单与打开时的行版本配对。切回窗口或重新联网时，不能只刷新版本而留下旧内容。
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -182,6 +188,7 @@ function WorkbenchEditor({
   const calibrationId = `${ids}-calibration`;
   const publishId = `${ids}-publish`;
   const wide = useWorkbenchMedia('(min-width: 1152px)');
+  const calibrationLanguage = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const statementError = useRef<HTMLDivElement>(null);
   const languageError = useRef<HTMLDivElement>(null);
@@ -199,14 +206,11 @@ function WorkbenchEditor({
   const basic = stage === 'basics';
   const configuring = stage === 'languages';
   const checkOrigin = useRef<string | null>(null);
-  const { formRef, openStage, locateField, rememberEditor, focusOnArrival } = useWorkbenchStage(
-    stage,
-    languagesId,
-    openPanel,
-  );
+  const { formRef, openStage, locateField, rememberEditor, focusOnArrival, titleInView } =
+    useWorkbenchStage(stage, languagesId, openPanel);
   const [livePreview, setLivePreview] = useState(false);
   const split = wide && livePreview && basic;
-  const [confirming, setConfirming] = useState<'archive' | 'delete'>();
+  const [confirming, setConfirming] = useState<'archive' | 'delete' | 'unpublish'>();
   const [driverStatus, setDriverStatus] = useState<string>();
   const [hasBuildDraft, setHasPlanDraft] = useState(false);
   const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
@@ -214,7 +218,8 @@ function WorkbenchEditor({
   const [authoringView, setAuthoringView] = useState<AuthoringView>('jobs');
   const hasPlanDraft = hasBuildDraft || !!answerDraft;
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
-  const [hasTestDataDraft, setHasTestDataDraft] = useState(false);
+  const [dataChanges, setDataChanges] = useState<string>();
+  const hasTestDataDraft = dataChanges !== undefined;
   const [dataActivity, setDataActivity] = useState<TestDataActivity>();
 
   function openPanel(next: ProblemWorkbenchPanel | undefined) {
@@ -249,7 +254,7 @@ function WorkbenchEditor({
     ]);
   };
 
-  const publication = useProblemPublication(problem.id, problem.rowVersion, refresh);
+  const publication = useProblemPublication(problem, refresh);
   const { nodeUnavailable, calibrationReady } = publication;
   const calibration = useProblemCalibration(problem, publication.check, refresh);
   const {
@@ -300,6 +305,31 @@ function WorkbenchEditor({
     : (dataActivity ?? (hasTestDataDraft ? 'dirty' : undefined));
   const dataBlock = dataState && testDataStatus[dataState];
   const dependencyBlock = unsavedReason ?? dataBlock?.reason;
+  const dataNotice = dataBlock && (
+    <Alert
+      status={dataState === 'dirty' ? 'warning' : 'default'}
+      className="flex-wrap items-center gap-x-2 gap-y-2"
+      data-test-data-notice
+    >
+      <Alert.Indicator>
+        {dataState === 'dirty' ? (
+          <Database aria-hidden className="size-4" />
+        ) : (
+          <Spinner size="sm" color="current" />
+        )}
+      </Alert.Indicator>
+      <Alert.Content className="h-auto min-w-0 flex-1 basis-40">
+        <Alert.Title role="status">
+          {dataState === 'dirty' ? '测试数据尚未保存' : dataBlock.reason}
+        </Alert.Title>
+        {dataChanges && <Alert.Description>{dataChanges}</Alert.Description>}
+      </Alert.Content>
+      <Button className="ml-auto" size="sm" onPress={() => resolveCheck('TEST_DATA')}>
+        <ArrowLeft aria-hidden />
+        返回测试数据
+      </Button>
+    </Alert>
+  );
   const activePlan =
     stage === 'calibration' && typeof editedPlan === 'string'
       ? readPlan(editedPlan).data
@@ -356,14 +386,17 @@ function WorkbenchEditor({
     outputDescriptionMarkdown: `${ids}-outputDescriptionMarkdown`,
   };
 
+  function inspectNodes(nodeLanguage?: string) {
+    void navigate({ to: '/admin', search: { problemId: problem.id, list, nodeLanguage } });
+  }
+
   const resolveCheck = (code: PublishCheckItem['code'], target?: PublishContentField | number) => {
     if (panel === 'publish') checkOrigin.current = code;
     if (code === 'TEST_DATA') openPrerequisite('test-data');
     else if (code === 'CALIBRATION') {
       calibration.selectLanguage(calibrationTarget.id);
       openPrerequisite('calibration');
-    } else if (code === 'ONLINE_JUDGE_NODE')
-      void navigate({ to: '/admin', search: { problemId: problem.id, list } });
+    } else if (code === 'ONLINE_JUDGE_NODE') inspectNodes();
     else if (code === 'SAMPLES') {
       const ordinal = typeof target === 'number' ? target : draftIssues.emptySampleOrdinals[0];
       const sample = ordinal === undefined ? undefined : formValues.samples[ordinal - 1];
@@ -435,6 +468,7 @@ function WorkbenchEditor({
       openPrerequisite('languages');
     } else {
       calibration.selectLanguage(id, action === 'base' ? 'BASE' : undefined);
+      focusOnArrival(() => calibrationLanguage.current);
       openPrerequisite('calibration');
     }
   }
@@ -470,23 +504,25 @@ function WorkbenchEditor({
       : canCalibrate && problem.testData && problem.allowedLanguages.length > 1
         ? `标定 ${calibrationTarget.displayName}`
         : '开始标定';
-  const calibrationStatus = !problem.testData
-    ? '等待数据'
-    : calibration.isRunning
-      ? '正在标定…'
-      : publication.checkError
-        ? '状态未确认'
-        : !check
-          ? '检查中'
-          : calibrationReady
-            ? '已标定'
-            : nodeUnavailable && !canCalibrate
-              ? '节点离线'
-              : incompleteLanguages
-                ? '待配置语言'
-                : canCalibrate
-                  ? '待标定'
-                  : '待检查';
+  const calibrationStatus =
+    dataBlock?.reason ??
+    (!problem.testData
+      ? '等待数据'
+      : calibration.isRunning
+        ? '正在标定…'
+        : publication.checkError
+          ? '状态未确认'
+          : !check
+            ? '检查中'
+            : calibrationReady
+              ? '已标定'
+              : nodeUnavailable && !canCalibrate
+                ? '无在线节点'
+                : incompleteLanguages
+                  ? '待配置语言'
+                  : canCalibrate
+                    ? '待标定'
+                    : '待检查');
   function goToStep(id: string) {
     if (id === dataId) openPanel('test-data');
     else if (id === publishId) openPanel('publish');
@@ -513,7 +549,10 @@ function WorkbenchEditor({
     if (dataBlock) return;
     if (!problem.testData) return { id: dataId, hint: '待准备' };
     if (calibration.isRunning) return { id: calibrationId, hint: '标定中' };
-    if (!calibrationReady && canCalibrate) return { id: calibrationId, hint: '待标定' };
+    if (!calibrationReady && canCalibrate)
+      return configuring || stage === 'calibration'
+        ? undefined
+        : { id: calibrationId, hint: '待标定' };
     if (publication.checkError) return { id: publishId, hint: '待重试' };
     if (readyToPublish) return { id: publishId, hint: '可公开' };
     if (showCheckCount) return { id: publishId, hint: `${passedChecks}/${totalChecks}` };
@@ -581,6 +620,8 @@ function WorkbenchEditor({
 
   const deferredStatement = useDeferredValue(split ? (previewDraft ?? problem) : problem);
 
+  const { previewRef, followField } = useStatementPreview(split ? deferredStatement : undefined);
+
   const navigation = (
     <nav
       aria-label="工作台分区"
@@ -613,7 +654,11 @@ function WorkbenchEditor({
               key={step.id}
               fullWidth
               variant="ghost"
-              className="text-muted hover:text-foreground aria-[current]:text-foreground min-w-0 flex-col justify-start gap-0 px-0 focus-visible:ring-inset aria-[current]:font-semibold @max-[38rem]/steps:leading-4 @[38rem]/steps:flex-row @[38rem]/steps:justify-center @[38rem]/steps:gap-1.5"
+              className={cn(
+                'text-muted hover:text-foreground aria-[current]:text-foreground min-w-0 justify-center gap-1.5 px-0 text-sm focus-visible:ring-inset aria-[current]:font-semibold',
+                (dataBlock || next) &&
+                  '@max-[38rem]/steps:flex-col @max-[38rem]/steps:justify-start @max-[38rem]/steps:gap-0 @max-[38rem]/steps:leading-4',
+              )}
               aria-label={step.name ?? step.label}
               {...(step.id === currentStep ? { 'aria-current': 'location' as const } : {})}
               aria-describedby={step.id + '-status'}
@@ -633,9 +678,9 @@ function WorkbenchEditor({
                       ? 'warning'
                       : step.id === publishId && readyToPublish
                         ? 'success'
-                        : 'accent'
+                        : 'default'
                   }
-                  className="tabular-nums @max-md/steps:px-0.5 @max-md/steps:tracking-tight"
+                  className="shrink-0 tabular-nums @max-[38rem]/steps:px-1"
                 >
                   {hint}
                 </Chip>
@@ -670,45 +715,6 @@ function WorkbenchEditor({
           );
         })}
       </Toolbar>
-      <Button
-        variant="ghost"
-        size="sm"
-        isIconOnly
-        className="ml-auto shrink-0 @2xl:w-auto @2xl:px-3"
-        render={(props) => <button {...props} title="自动出题" />}
-        aria-haspopup="dialog"
-        isDisabled={panel === 'authoring' && answerTool}
-        onPress={() => {
-          setAnswerTool(false);
-          openPrerequisite('authoring');
-        }}
-      >
-        <FlaskConical aria-hidden="true" />
-        <span className="sr-only @2xl:not-sr-only">
-          自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
-        </span>
-      </Button>
-      {editable &&
-        stage !== 'publish' &&
-        problem.testData &&
-        !canCalibrate &&
-        !publication.checkError &&
-        (nodeUnavailable ||
-          check?.checks.some(
-            (item) => item.code === 'LANGUAGE' && !item.passed && !incompleteLanguages,
-          )) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            className="text-warning-soft-foreground shrink-0"
-            render={(props) => <button {...props} title="查看判题节点" />}
-            onPress={() => resolveCheck('ONLINE_JUDGE_NODE')}
-          >
-            <Server aria-hidden="true" />
-            <span className="sr-only">查看判题节点</span>
-          </Button>
-        )}
     </nav>
   );
 
@@ -716,8 +722,16 @@ function WorkbenchEditor({
     <div className="studio-workbench flex min-h-full min-w-0 flex-col">
       <div className="studio-header @container">
         <div className="studio-bar">
-          <ObjectPath name={problem.slug} />
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <ObjectPath titleInView={titleInView}>
+            <h1
+              aria-current="page"
+              title={problem.slug}
+              className={cn('truncate font-semibold', titleInView && 'sr-only')}
+            >
+              {title || problem.title}
+            </h1>
+          </ObjectPath>
+          <div className="ml-auto flex shrink-0 items-center @sm:gap-1">
             {isPublic && editable ? (
               <Link
                 to="/problems/$slug"
@@ -730,23 +744,25 @@ function WorkbenchEditor({
                   variant: 'ghost',
                   size: 'sm',
                   isIconOnly: true,
-                  class: 'text-success-soft-foreground sm:w-auto sm:px-3',
+                  class: 'text-success-soft-foreground @2xl:w-auto @2xl:px-3',
                 })}
               >
                 <ExternalLink aria-hidden className="size-3.5" />
-                <span className="hidden sm:inline">已公开</span>
+                <span className="hidden @2xl:inline">已公开</span>
               </Link>
             ) : (
-              <span className="text-muted flex shrink-0 items-center gap-1.5 text-xs sm:mr-2 sm:border-r sm:pr-3 max-sm:[&_svg]:hidden">
+              <span className="text-muted mr-1 flex shrink-0 items-center gap-1.5 text-xs @lg:pr-2">
                 {editable ? (
                   <Lock aria-hidden className="size-3.5" />
                 ) : (
                   <Archive aria-hidden className="size-3.5" />
                 )}
-                {editable ? '私有' : '已归档'}
+                <span className={editable ? '@max-lg:sr-only' : undefined}>
+                  {editable ? '私有' : '已归档'}
+                </span>
               </span>
             )}
-            {(basic || configuring || hasUnsavedEdits || isSaving) && (
+            {editable && (basic || configuring || hasUnsavedEdits || isSaving) && (
               <SaveStatus
                 autosave={autosave}
                 isDirty={hasUnsavedEdits}
@@ -766,8 +782,14 @@ function WorkbenchEditor({
             )}
             {autosave || !editable || (!basic && !configuring && !hasUnsavedEdits) ? null : (
               <Button
+                size="sm"
                 isIconOnly
-                className="sm:w-auto sm:px-4"
+                variant={hasUnsavedEdits ? 'primary' : 'outline'}
+                className={cn(
+                  '@2xl:w-auto @2xl:px-3',
+                  hasUnsavedEdits && !saveError && !languageSaveFailure && 'w-auto px-2',
+                )}
+                aria-label={saveLabel}
                 render={(props) => <button {...props} title={sampleBlockReason ?? saveLabel} />}
                 {...(basic || configuring ? { 'aria-keyshortcuts': 'Meta+S Control+S' } : {})}
                 isDisabled={
@@ -777,15 +799,58 @@ function WorkbenchEditor({
                 onPress={requestSave}
               >
                 {isSaving ? <Spinner size="sm" color="current" /> : <Save aria-hidden="true" />}
-                {/* 窄屏顶栏放不下文字（导航、品牌、保存、更多、主题、账号），只留图标；名字仍给读屏。 */}
-                <span className="max-sm:sr-only">{saveLabel}</span>
+                <span className="hidden @2xl:inline">{saveLabel}</span>
+                {hasUnsavedEdits && !saveError && !languageSaveFailure && (
+                  <span className="@2xl:hidden">保存生效</span>
+                )}
               </Button>
             )}
 
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              className="shrink-0 @3xl:w-auto @3xl:px-3"
+              render={(props) => <button {...props} title="自动出题" />}
+              aria-haspopup="dialog"
+              isDisabled={panel === 'authoring' && answerTool}
+              onPress={() => {
+                setAnswerTool(false);
+                openPrerequisite('authoring');
+              }}
+            >
+              <FlaskConical aria-hidden="true" />
+              <span className="sr-only @3xl:not-sr-only">
+                自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
+              </span>
+            </Button>
+            {editable &&
+              stage !== 'publish' &&
+              problem.testData &&
+              !canCalibrate &&
+              !publication.checkError &&
+              (nodeUnavailable ||
+                check?.checks.some(
+                  (item) => item.code === 'LANGUAGE' && !item.passed && !incompleteLanguages,
+                )) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  isIconOnly
+                  className="text-warning-soft-foreground shrink-0"
+                  render={(props) => <button {...props} title="查看判题节点" />}
+                  onPress={() => resolveCheck('ONLINE_JUDGE_NODE')}
+                >
+                  <Server aria-hidden="true" />
+                  <span className="sr-only">查看判题节点</span>
+                </Button>
+              )}
             {wide && basic && (
               <Button
                 isIconOnly
                 variant="ghost"
+                size="sm"
+                className="aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground"
                 aria-label={livePreview ? '关闭分屏' : '边写边看'}
                 render={(props) => (
                   <button {...props} title={livePreview ? '关闭分屏' : '边写边看'} />
@@ -796,14 +861,11 @@ function WorkbenchEditor({
                 <Columns2 aria-hidden />
               </Button>
             )}
-            <ProblemStatementPreview
-              problem={problem}
-              draft={previewDraft}
-              variant={autosave ? 'secondary' : 'outline'}
-            />
+            <ProblemStatementPreview problem={problem} draft={previewDraft} />
             <Dropdown>
               <Button
                 ref={more}
+                size="sm"
                 aria-label="更多操作"
                 render={(props) => <button {...props} title="更多操作" />}
                 variant="ghost"
@@ -835,6 +897,7 @@ function WorkbenchEditor({
                   <Dropdown.Item
                     id="archive"
                     textValue="归档题目"
+                    variant="danger"
                     isDisabled={hasUnsavedContent || !editable || isPublic}
                     onAction={() => setConfirming('archive')}
                   >
@@ -872,8 +935,11 @@ function WorkbenchEditor({
           onCompositionEndCapture={() => setComposing(false)}
           onBlurCapture={() => setComposing(false)}
           onKeyDownCapture={editable && basic ? moveBetweenFields : undefined}
-          onFocusCapture={(event) => rememberEditor(event.target)}
-          className={cn('studio-paper', !basic && !configuring && 'pb-3')}
+          onFocusCapture={(event) => {
+            rememberEditor(event.target);
+            followField(event.target);
+          }}
+          className={cn('studio-paper', !basic && !configuring && 'pb-0')}
           onSubmit={(event) => {
             event.preventDefault();
             requestSave();
@@ -889,16 +955,9 @@ function WorkbenchEditor({
                 onPress={returnToPreviousTool}
               >
                 <ArrowLeft aria-hidden />
-                返回公开检查
+                {isPublic ? '返回公开设置' : '返回公开检查'}
               </Button>
             )}
-            <h1
-              className={typographyVariants({ type: 'h3' }).base({
-                class: basic ? 'sr-only' : 'mb-2 py-1 wrap-anywhere max-md:text-xl',
-              })}
-            >
-              {title || '题目工作台'}
-            </h1>
             {sampleBlockReason && !basic && (
               <p role="alert" className="text-warning-soft-foreground mb-2 text-sm">
                 {sampleBlockReason}
@@ -926,7 +985,8 @@ function WorkbenchEditor({
                 codeMode={problem.codeMode}
                 onSamples={goToSamples}
                 incompleteSamples={incompleteSamples}
-                sampleCount={formValues.samples.length}
+                samples={formValues.samples}
+                onPickSample={(ordinal) => resolveCheck('SAMPLES', ordinal)}
               />
             </div>
             {!editable && (
@@ -934,21 +994,6 @@ function WorkbenchEditor({
                 这道题已归档，当前为只读状态
               </Typography>
             )}
-            {isPublic &&
-              editable &&
-              !showPublishReceipt &&
-              (hasUnsavedEdits || basic || configuring) && (
-                <p
-                  role="status"
-                  className={cn(
-                    'mt-2 flex items-center gap-2 text-sm',
-                    hasUnsavedEdits ? 'text-warning-soft-foreground' : 'text-muted',
-                  )}
-                >
-                  <ExternalLink aria-hidden className="size-4" />
-                  修改保存后立即生效
-                </p>
-              )}
             {showPublishReceipt && (
               <p role="status" className="text-success-soft-foreground mt-2 text-sm">
                 题目已公开，可在题库查看。
@@ -1050,7 +1095,7 @@ function WorkbenchEditor({
         </form>
 
         {split && (
-          <aside aria-label="题面预览" className="studio-preview">
+          <aside ref={previewRef} aria-label="题面预览" className="studio-preview">
             <LiveStatement data={deferredStatement} inDialog className="px-0 sm:px-0" />
           </aside>
         )}
@@ -1063,7 +1108,12 @@ function WorkbenchEditor({
         returnAction={
           panel === 'test-data' && previousTool
             ? {
-                label: previousTool === 'calibration' ? '返回标定' : '返回公开检查',
+                label:
+                  previousTool === 'calibration'
+                    ? '返回标定'
+                    : isPublic
+                      ? '返回公开设置'
+                      : '返回公开检查',
                 onReturn: returnToPreviousTool,
               }
             : undefined
@@ -1071,7 +1121,7 @@ function WorkbenchEditor({
         problem={problem}
         blockedReason={unsavedReason}
         refresh={refresh}
-        onDirtyChange={setHasTestDataDraft}
+        onDirtyChange={setDataChanges}
         isUploading={upload.isUploading}
         uploadMessage={upload.uploadMessage}
         onUpload={upload.startUpload}
@@ -1116,11 +1166,15 @@ function WorkbenchEditor({
       {stage === 'calibration' && (
         <CalibrationPanel
           problem={problem}
+          dataNotice={dataNotice}
           hasTestData={Boolean(problem.testData)}
           configuration={
-            <div className="grid min-w-0 grid-cols-2 gap-2 sm:w-fit">
+            <div className="grid w-full max-w-sm min-w-0 grid-cols-2 gap-3">
               <SelectField
                 label="标定语言"
+                triggerRef={calibrationLanguage}
+                searchLabel="搜索语言"
+                searchKeys
                 value={calibration.language.id}
                 disabled={calibration.isRunning}
                 items={problem.allowedLanguages.map((item) => ({
@@ -1162,7 +1216,10 @@ function WorkbenchEditor({
           onReturnToCheck={
             panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
           }
-          onReview={() => openPanel('publish')}
+          onReview={() => {
+            focusOnArrival(() => document.querySelector<HTMLElement>('[data-publication-summary]'));
+            openPanel('publish');
+          }}
           running={calibration.isRunning}
           resultMessage={calibration.resultMessage}
           errorMessage={calibration.errorMessage}
@@ -1172,6 +1229,7 @@ function WorkbenchEditor({
       {stage === 'publish' && (
         <PublishPanel
           problem={problem}
+          dataNotice={dataNotice}
           check={check}
           draftIssues={draftIssues}
           codeMode={problem.codeMode}
@@ -1185,13 +1243,27 @@ function WorkbenchEditor({
           acting={publication.isChangingVisibility}
           actionError={publication.actionError}
           onPublish={() => publication.publish(() => openPanel(undefined))}
-          onUnpublish={() => publication.unpublish(() => openPanel(undefined))}
+          onUnpublish={() => setConfirming('unpublish')}
           languageLimits={calibration.languageLimits}
           calibrating={calibration.isRunning}
+          onInspectNodes={inspectNodes}
           onRepairLanguage={repairLanguage}
           onResolve={resolveCheck}
         />
       )}
+      <ConfirmationDialog
+        open={confirming === 'unpublish'}
+        onOpenChange={(open) => setConfirming(open ? 'unpublish' : undefined)}
+        title={`取消公开「${problem.title}」`}
+        description="题目将转为私有，其他人无法再查看题面或提交代码。已有提交记录保留。"
+        confirmLabel="确认取消公开"
+        confirmDisabled={!isPublic || dependencyBlock !== undefined}
+        loading={publication.isChangingVisibility}
+        onConfirm={async () => {
+          await publication.unpublish();
+          openPanel(undefined);
+        }}
+      />
       <ConfirmationDialog
         open={confirming === 'archive'}
         onOpenChange={(open) => setConfirming(open ? 'archive' : undefined)}
@@ -1274,7 +1346,7 @@ function SaveStatus({
         type="button"
         variant="ghost"
         size="sm"
-        className="text-danger-soft-foreground underline"
+        className="text-danger-soft-foreground underline @max-xs:min-w-0 @max-xs:px-0 @max-xs:text-xs"
         onPress={onErrorClick}
       >
         保存失败
@@ -1288,20 +1360,27 @@ function SaveStatus({
       minute: '2-digit',
     })}`;
   } else if (autosave) content = '自动保存';
+  else content = '修改保存后立即生效';
   return (
     <p
       role="status"
       aria-live="polite"
       className={cn(
         'text-muted inline-flex min-w-0 items-center justify-end gap-1.5 text-xs tabular-nums',
-        'w-20 sm:mr-2 sm:w-28',
-        !autosave && !onErrorClick && 'max-sm:sr-only',
+        '@lg:mr-1 @lg:w-28',
+        !onErrorClick && !autosave && '@max-lg:sr-only',
+        !onErrorClick && autosave && '@max-lg:mr-1 @max-lg:w-5',
       )}
     >
-      {!isSaving && !isDirty && !onErrorClick && (autosave || lastSavedAt) && (
-        <CloudCheck aria-hidden className="text-muted hidden size-4 shrink-0 sm:block" />
-      )}
-      {content}
+      {!onErrorClick &&
+        (isSaving ? (
+          <Spinner size="sm" color="current" className="@lg:hidden" />
+        ) : isDirty ? (
+          <Save aria-hidden className="text-warning-soft-foreground size-4 @lg:hidden" />
+        ) : (
+          (autosave || lastSavedAt) && <CloudCheck aria-hidden className="size-4 shrink-0" />
+        ))}
+      {onErrorClick ? content : <span className="@max-lg:sr-only">{content}</span>}
     </p>
   );
 }

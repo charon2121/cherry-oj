@@ -705,7 +705,7 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   ).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('共 42 道题', { exact: true })).toBeVisible();
   await expect(table.getByRole('columnheader', { name: '操作' })).toBeVisible();
-  await expect(table.getByRole('link', { name: '公开检查 · 样例题目 1', exact: true })).toHaveCSS(
+  await expect(table.getByRole('link', { name: '公开设置 · 样例题目 1', exact: true })).toHaveCSS(
     'opacity',
     '1',
   );
@@ -740,8 +740,15 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
       checks: [{ code: 'CALIBRATION', passed: false, message: '待标定' }],
     }),
   );
-  await table.getByRole('button', { name: '检查进度 · 样例题目 1', exact: true }).click();
-  const checkedProgress = table.getByRole('button', { name: '待标定 · 样例题目 1', exact: true });
+  const checkedRow = table.getByRole('row').filter({
+    has: page.getByRole('link', { name: '样例题目 1', exact: true }),
+  });
+  const checkedProgress = checkedRow.getByRole('button', {
+    name: '检查进度 · 样例题目 1',
+    exact: true,
+  });
+  await checkedProgress.click();
+  await expect(checkedRow.getByRole('status')).toHaveText('待标定');
   await expect(checkedProgress).toBeVisible();
   await expect(checkedProgress).toHaveAccessibleDescription(/^检查于 /);
   await expect(
@@ -1187,7 +1194,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(checks.getByRole('button', { name: '打开标定' })).toHaveCount(0);
   await checks.getByRole('button', { name: '管理测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
-  await testData.getByRole('button', { name: '添加数据', exact: true }).click();
+  await testData.getByRole('button', { name: '更多添加方式', exact: true }).click();
   await page.getByRole('menuitem', { name: 'ZIP 导入', exact: true }).click();
   const dropZone = testData.getByRole('region', { name: 'ZIP 拖放区' });
   await expect(dropZone.getByRole('button', { name: '选择 ZIP', exact: true })).toBeEnabled();
@@ -2051,12 +2058,11 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
   await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
   const testData = page.getByRole('region', { name: '测试数据', exact: true });
-  const addData = testData.getByRole('button', { name: '添加数据', exact: true });
+  const moreMethods = testData.getByRole('button', { name: '更多添加方式', exact: true });
   const zip = page.getByRole('menuitem', { name: 'ZIP 导入', exact: true });
   await expect(calibration).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await addData.press('Enter');
-  await page.getByRole('menuitem', { name: '手写测试点', exact: true }).press('Enter');
+  await testData.getByRole('button', { name: '手写测试点', exact: true }).press('Enter');
   const addTestcase = page.getByRole('dialog', { name: '新增测试点', exact: true });
   await addTestcase.getByLabel('测试点名称').fill('draft');
   await addTestcase.getByRole('button', { name: '确定', exact: true }).click();
@@ -2069,11 +2075,10 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(dataStep.getByText('待准备')).toHaveCount(0);
   await testData.getByRole('button', { name: '返回标定', exact: true }).press('Enter');
   await expect(unsaved).toBeVisible();
-  await expect(calibration.getByRole('status')).toHaveText(
-    '测试数据尚未保存，请先保存或放弃修改。',
-  );
+  await expect(calibration.getByRole('status')).toHaveText('测试数据尚未保存');
+  await expect(calibration.getByText('新增 1 组 · 保存后共 1 组')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
+  await calibration.getByRole('button', { name: '返回测试数据' }).press('Enter');
   await expect(draft).toHaveText('3 4');
   const discard = testData.getByRole('button', { name: '放弃修改', exact: true });
   const discardTestData = page.getByRole('dialog', { name: '放弃测试数据修改', exact: true });
@@ -2086,7 +2091,7 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(unsaved).toHaveCount(0);
   await expect(dataStep.getByText('待准备').filter({ visible: true })).toBeInViewport();
   await expect(testData.getByRole('tab', { name: 'draft.in', exact: true })).toHaveCount(0);
-  await addData.click();
+  await moreMethods.click();
   await zip.click();
   await expect(testData.getByText('01.in', { exact: true })).toBeVisible();
   await basics.click();
@@ -2095,7 +2100,7 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await steps.getByRole('button', { name: '准备测试数据', exact: true }).click();
   await expect(testData.getByRole('button', { name: '选择 ZIP' })).toBeVisible();
   await testData.getByRole('button', { name: '返回文件列表' }).click();
-  await expect(addData).toBeVisible();
+  await expect(moreMethods).toBeVisible();
   await basics.click();
   await expect(testData).toBeHidden();
 
@@ -2153,7 +2158,7 @@ test('at 320px preparation offers a next step and requires confirmation before a
     .getByRole('button', { name: '管理测试数据', exact: true })
     .click();
   await expect(testData.getByRole('button', { name: '01.in', exact: true })).toBeVisible();
-  await addData.click();
+  await testData.getByRole('button', { name: '添加数据', exact: true }).click();
   await zip.click();
   await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
   await testData.getByLabel('测试数据 ZIP').setInputFiles({

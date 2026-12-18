@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useLayoutEffect, useRef } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
 export type WorkbenchStage = 'basics' | 'languages' | 'test-data' | 'calibration' | 'publish';
 
@@ -7,7 +7,9 @@ function focusField(target: HTMLElement, alignment: ScrollLogicalPosition = 'sta
   target.focus({ preventScroll: true });
   const block =
     target.closest('[data-slot="rich-markdown-editor"], [data-slot="code-block-editor"]') ?? target;
-  block.scrollIntoView({ block: alignment });
+  // 从样例菜单或检查项跳转时，把组号和操作也带进视口。
+  const group = alignment === 'start' ? block.closest('[data-statement-part^="sample-"]') : null;
+  (group ?? block).scrollIntoView({ block: alignment });
 }
 
 // 只遍历基础信息的正文输入区，保留普通 Enter、Tab 和弹窗编辑器各自的原生行为。
@@ -45,6 +47,8 @@ export function useWorkbenchStage(
   onChange: (panel: 'languages' | undefined) => void,
 ) {
   const formRef = useRef<HTMLFormElement>(null);
+  const [titleVisible, setTitleVisible] = useState(true);
+  const lastStage = useRef(stage);
   const positions = useRef<Partial<Record<WorkbenchStage, number>>>({});
   const editors = useRef<Partial<Record<WorkbenchStage, HTMLElement>>>({});
   const destination = useRef<(() => HTMLElement | null) | null>(null);
@@ -77,18 +81,43 @@ export function useWorkbenchStage(
     const form = formRef.current;
     const viewport = form?.closest('main');
     if (!form || !viewport) return;
+    // 标题滚过固定步骤栏后，才需要在顶栏显示题名。
+    const title = stage === 'basics' ? form.querySelector('[data-statement-part="title"]') : null;
+    const header = viewport.querySelector('.studio-header');
+    const observer =
+      title && header && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(([entry]) => setTitleVisible(Boolean(entry?.isIntersecting)), {
+            root: viewport,
+            rootMargin: '-' + header.clientHeight + 'px 0px 0px',
+          })
+        : null;
+    if (title) observer?.observe(title);
     const savePosition = () => {
       positions.current[stage] = viewport.scrollTop;
     };
     viewport.addEventListener('scroll', savePosition);
-    return () => viewport.removeEventListener('scroll', savePosition);
+    return () => {
+      observer?.disconnect();
+      viewport.removeEventListener('scroll', savePosition);
+    };
   }, [stage]);
 
   useLayoutEffect(() => {
     const viewport = formRef.current?.closest('main');
     if (!viewport) return;
+    const changed = lastStage.current !== stage;
+    lastStage.current = stage;
     const target = destination.current?.();
     destination.current = null;
+    // 之前可能已滚到运行限制或语言明细。进入受阻分区时先呈现可操作的前置条件。
+    const prerequisite = viewport.querySelector<HTMLButtonElement>(
+      '[data-test-data-notice] button',
+    );
+    if (changed && prerequisite) {
+      viewport.scrollTop = 0;
+      prerequisite.focus({ preventScroll: true });
+      return;
+    }
     if (target) {
       focusField(target);
       return;
@@ -106,12 +135,16 @@ export function useWorkbenchStage(
       }
     }
     if (stage === 'languages') document.getElementById(languagesId)?.focus({ preventScroll: true });
-    else if (
-      stage !== 'basics' ||
-      (document.activeElement === document.body && positions.current.basics !== undefined)
-    )
+    else if (changed && (stage !== 'basics' || document.activeElement === document.body))
       selected?.focus({ preventScroll: true });
   }, [stage, languagesId]);
 
-  return { formRef, openStage, locateField, rememberEditor, focusOnArrival };
+  return {
+    formRef,
+    openStage,
+    locateField,
+    rememberEditor,
+    focusOnArrival,
+    titleInView: stage === 'basics' && titleVisible,
+  };
 }

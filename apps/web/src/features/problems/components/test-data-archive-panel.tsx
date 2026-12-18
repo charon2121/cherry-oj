@@ -44,7 +44,7 @@ export function TestDataArchivePanel({
     <section
       aria-label="ZIP 拖放区"
       className={cn(
-        'border-border bg-surface-secondary flex min-w-0 flex-col items-center gap-3 rounded-md border border-dashed p-5 text-center',
+        'bg-surface text-surface-foreground grid min-w-0 justify-items-center gap-3 rounded-xl border border-dashed px-3 py-6 text-center @xl:py-12',
         dragging && !disabled && 'border-accent bg-default',
       )}
       onDragEnter={(event) => {
@@ -66,32 +66,26 @@ export function TestDataArchivePanel({
       onDrop={handleDrop}
     >
       <div className="grid justify-items-center gap-1.5">
-        <FileArchive className="text-muted size-5" aria-hidden="true" />
-        <Typography type="body-sm" weight="medium" className="min-w-0">
-          {testData ? '拖入 ZIP 替换测试数据' : '拖入测试数据 ZIP'}
-        </Typography>
-        <Typography type="body-xs" className="text-foreground/75 min-w-0">
+        <span className="bg-accent-soft text-accent-soft-foreground grid size-12 place-items-center rounded-full">
+          <FileArchive className="size-6" aria-hidden />
+        </span>
+        <h3 className="mt-1 text-base font-medium">
+          {testData ? '拖入 ZIP 替换全部测试数据' : '拖入测试数据 ZIP'}
+        </h3>
+        <Typography type="body-sm" color="muted" className="min-w-0">
           同名配对，如 <code className="font-mono">01.in</code> 和{' '}
           <code className="font-mono">01.out</code>
         </Typography>
-        <Typography type="body-xs" className="text-foreground/75 min-w-0">
-          {isPublic || testData
-            ? '选择后需确认，确认将替换整份数据。'
-            : '选择或拖入文件后立即导入。'}
+        <Typography type="body-sm" color="muted" className="min-w-0">
+          {isPublic || testData ? '确认后导入整份数据。' : '选择或拖入文件后立即导入。'}
         </Typography>
         {testData ? (
-          <Typography type="body-sm" className="text-foreground/75 min-w-0">
+          <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
             更换为不同内容后，旧标定将过期。
           </Typography>
         ) : null}
       </div>
-      <Button
-        ref={chooseRef}
-        variant="outline"
-        isDisabled={disabled}
-        onPress={() => inputRef.current?.click()}
-        size="lg"
-      >
+      <Button ref={chooseRef} isDisabled={disabled} onPress={() => inputRef.current?.click()}>
         选择 ZIP
       </Button>
     </section>

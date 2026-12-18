@@ -251,6 +251,7 @@ const SampleBlock = memo(function SampleBlock({
   return (
     <section
       id={id}
+      data-statement-part={'sample-' + (index + 1)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) onFirstLeave?.();
       }}
@@ -330,7 +331,16 @@ const SampleBlock = memo(function SampleBlock({
           </Toolbar>
         )}
       </div>
-      <div className="grid min-w-0 gap-x-5 gap-y-3 @md:grid-cols-2">
+      {message && (
+        <p
+          id={id + '-message'}
+          role={blocked ? 'alert' : 'status'}
+          className="text-warning-soft-foreground text-sm"
+        >
+          {message}
+        </p>
+      )}
+      <div className="grid min-w-0 gap-x-4 gap-y-3 @3xl:grid-cols-2">
         <CodeBlockEditor
           className={sampleEditorClass}
           mode="sample"
@@ -354,18 +364,7 @@ const SampleBlock = memo(function SampleBlock({
           onChange={(output) => update({ output })}
         />
       </div>
-      <div className="mt-2 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-        <span className="text-sm font-medium">样例解释</span>
-        {message && (
-          <p
-            id={id + '-message'}
-            role={blocked ? 'alert' : 'status'}
-            className="text-warning-soft-foreground text-xs @sm:text-sm"
-          >
-            {message}
-          </p>
-        )}
-      </div>
+      <span className="mt-2 text-sm font-medium">样例解释</span>
       <RichMarkdownEditor
         aria-label={`${label}解释`}
         className="bg-surface dark:bg-surface text-surface-foreground hover:not-focus-within:border-foreground/25 focus-within:border-focus transition-colors duration-[120ms] focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:min-h-14 [&_.tiptap]:px-3.5 [&_.tiptap]:py-3"

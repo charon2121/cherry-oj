@@ -96,182 +96,186 @@ async function backend(page: Page, role: 'ADMIN' | 'USER') {
     executedTestcaseCount: 1,
     testcaseCount: 1,
   });
-  await page.route('**/api/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const method = route.request().method();
-    if (path === '/api/auth/session')
-      return success(route, {
-        authenticated: true,
-        user: {
-          id: userId,
-          username: 'multi-user',
-          role,
-          status: 'ACTIVE',
-          passwordChangeRequired: false,
+  await page.route(
+    (url) => url.pathname.startsWith('/api/'),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const method = route.request().method();
+      if (path === '/api/auth/session')
+        return success(route, {
+          authenticated: true,
+          user: {
+            id: userId,
+            username: 'multi-user',
+            role,
+            status: 'ACTIVE',
+            passwordChangeRequired: false,
+            createdAt: time,
+            updatedAt: time,
+            rowVersion: 0,
+          },
+        });
+      if (path === '/api/auth/csrf')
+        return success(route, {
+          token: 'csrf-token-that-is-long-enough',
+          headerName: 'X-CSRF-Token',
+        });
+      if (path === '/api/admin/languages')
+        return success(route, {
+          items: [c, cpp, pypy, java].map((language) => ({
+            id: language.id,
+            displayName: language.displayName,
+            solutionPrefix: '#include <stdio.h>\n',
+            updatedAt: time,
+          })),
+        });
+      if (path === `/api/admin/problems/${problemId}/languages`) {
+        const body = route.request().postDataJSON() as {
+          allowedLanguages: ProblemLanguageInput[];
+          rowVersion: number;
+        };
+        expect(body.rowVersion).toBe(state.problem.rowVersion);
+        state.problem = {
+          ...state.problem,
+          rowVersion: body.rowVersion + 1,
+          allowedLanguages: body.allowedLanguages.map((input) => ({
+            ...input,
+            displayName:
+              [c, cpp, pypy, java].find((language) => language.id === input.id)?.displayName ??
+              input.id,
+            solutionPrefix: null,
+          })),
+        };
+        return success(route, state.problem);
+      }
+      if (path === `/api/admin/problems/${problemId}/limits`)
+        return success(route, {
+          languages: state.problem.allowedLanguages.map((language) => ({
+            languageId: language.id,
+            limitSource:
+              language.id === 'cpp'
+                ? 'BASE'
+                : state.calibration.kind === 'OVERRIDE'
+                  ? 'OVERRIDE'
+                  : 'DERIVED',
+            cpuNs: 1000000000,
+            memoryBytes: 268435456,
+            clockNs: null,
+            calibrationId,
+            cpuCapped: false,
+            memoryCapped: false,
+            unavailableReason: null,
+          })),
+        });
+      if (path === `/api/admin/problems/${problemId}/calibration`) {
+        const body = route.request().postDataJSON() as {
+          languageId: string;
+          kind: string;
+          cpuNs: number;
+          memoryBytes: number;
+          clockNs: number | null;
+        };
+        state.calibration = body;
+        return success(route, {
+          id: calibrationId,
+          problemId,
+          languageId: body.languageId,
+          kind: body.kind,
+          status: 'VALID',
+          cpuNs: body.cpuNs,
+          memoryBytes: body.memoryBytes,
+          clockNs: body.clockNs,
+          testDataDigest: 'a'.repeat(64),
+          benchmarkSummary: null,
+          errorMessage: null,
           createdAt: time,
           updatedAt: time,
           rowVersion: 0,
-        },
-      });
-    if (path === '/api/auth/csrf')
-      return success(route, {
-        token: 'csrf-token-that-is-long-enough',
-        headerName: 'X-CSRF-Token',
-      });
-    if (path === '/api/admin/languages')
-      return success(route, {
-        items: [c, cpp, pypy, java].map((language) => ({
-          id: language.id,
-          displayName: language.displayName,
-          solutionPrefix: '#include <stdio.h>\n',
-          updatedAt: time,
-        })),
-      });
-    if (path === `/api/admin/problems/${problemId}/languages`) {
-      const body = route.request().postDataJSON() as {
-        allowedLanguages: ProblemLanguageInput[];
-        rowVersion: number;
-      };
-      expect(body.rowVersion).toBe(state.problem.rowVersion);
-      state.problem = {
-        ...state.problem,
-        rowVersion: body.rowVersion + 1,
-        allowedLanguages: body.allowedLanguages.map((input) => ({
-          ...input,
-          displayName:
-            [c, cpp, pypy, java].find((language) => language.id === input.id)?.displayName ??
-            input.id,
-          solutionPrefix: null,
-        })),
-      };
-      return success(route, state.problem);
-    }
-    if (path === `/api/admin/problems/${problemId}/limits`)
-      return success(route, {
-        languages: state.problem.allowedLanguages.map((language) => ({
-          languageId: language.id,
-          limitSource:
-            language.id === 'cpp'
-              ? 'BASE'
-              : state.calibration.kind === 'OVERRIDE'
-                ? 'OVERRIDE'
-                : 'DERIVED',
-          cpuNs: 1000000000,
-          memoryBytes: 268435456,
-          clockNs: null,
-          calibrationId,
-          cpuCapped: false,
-          memoryCapped: false,
-          unavailableReason: null,
-        })),
-      });
-    if (path === `/api/admin/problems/${problemId}/calibration`) {
-      const body = route.request().postDataJSON() as {
-        languageId: string;
-        kind: string;
-        cpuNs: number;
-        memoryBytes: number;
-        clockNs: number | null;
-      };
-      state.calibration = body;
-      return success(route, {
-        id: calibrationId,
-        problemId,
-        languageId: body.languageId,
-        kind: body.kind,
-        status: 'VALID',
-        cpuNs: body.cpuNs,
-        memoryBytes: body.memoryBytes,
-        clockNs: body.clockNs,
-        testDataDigest: 'a'.repeat(64),
-        benchmarkSummary: null,
-        errorMessage: null,
-        createdAt: time,
-        updatedAt: time,
-        rowVersion: 0,
-      });
-    }
-    if (path === `/api/admin/problems/${problemId}/publish-check`)
-      return success(route, {
-        ready: true,
-        checks: [
-          'CONTENT',
-          'SAMPLES',
-          'LANGUAGE',
-          'TEST_DATA',
-          'ONLINE_JUDGE_NODE',
-          'CALIBRATION',
-        ].map((code) => ({ code, passed: true, message: `${code} 已通过` })),
-        languages: state.problem.allowedLanguages.map((language) => ({
-          languageId: language.id,
-          ready: state.ready.includes(language.id),
-          checks: [
-            { code: 'LANGUAGE', passed: state.ready.includes(language.id), message: '语言状态' },
-            { code: 'ONLINE_JUDGE_NODE', passed: true, message: '节点状态' },
-            { code: 'CALIBRATION', passed: true, message: '标定状态' },
-          ],
-        })),
-      });
-    if (path === `/api/admin/problems/${problemId}/publish`) {
-      state.problem = {
-        ...state.problem,
-        visibility: 'PUBLIC',
-        publishedAt: time,
-        rowVersion: state.problem.rowVersion + 1,
-      };
-      return success(route, state.problem);
-    }
-    if (path === `/api/admin/problems/${problemId}` && method === 'PATCH') {
-      const body = route.request().postDataJSON() as { title: string; rowVersion: number };
-      expect(body.rowVersion).toBe(state.problem.rowVersion);
-      state.problem = { ...state.problem, title: body.title, rowVersion: body.rowVersion + 1 };
-      return success(route, state.problem);
-    }
-    if (path === `/api/admin/problems/${problemId}`) return success(route, state.problem);
-    if (path === '/api/problems/multi-sum/languages') {
-      if (state.failReadiness)
-        return route.fulfill({
-          status: 503,
-          contentType: 'application/problem+json',
-          headers: { 'X-Request-Id': requestId },
-          body: JSON.stringify({
-            type: 'about:blank',
-            title: '服务不可用',
-            status: 503,
-            code: 'SERVICE_UNAVAILABLE',
-            meta: { requestId },
-          }),
         });
-      return success(route, {
-        items: state.problem.allowedLanguages
-          .filter((language) => state.ready.includes(language.id))
-          .map(({ id, displayName, starterCode }) => ({ id, displayName, starterCode })),
-      });
-    }
-    if (path === '/api/problems/multi-sum') return success(route, { ...state.problem, problemId });
-    if (path === '/api/custom-runs') {
-      const body = route.request().postDataJSON() as { languageId: string; source: string };
-      state.runs.push(body);
-      return success(route, {
-        problemId,
-        languageId: body.languageId,
-        status: 'COMPLETED',
-        cpuNs: 1_000_000,
-        memoryBytes: 28 << 20,
-        stdout: { text: '3', capturedBytes: 1, truncated: false },
-        stderr: { text: '', capturedBytes: 0, truncated: false },
-        effectiveLimits: { cpuNs: 1000000000, memoryBytes: 268435456, clockNs: 10000000000 },
-      });
-    }
-    if (path === '/api/submissions' && method === 'POST') {
-      const body = route.request().postDataJSON() as { languageId: string; source: string };
-      state.submissions.push(body);
-      return success(route, row(body.languageId));
-    }
-    if (path === `/api/submissions/${calibrationId}`)
-      return success(route, row(state.submissions.at(-1)?.languageId ?? 'cpp'));
-    throw new Error(`Unexpected API ${method} ${path}`);
-  });
+      }
+      if (path === `/api/admin/problems/${problemId}/publish-check`)
+        return success(route, {
+          ready: true,
+          checks: [
+            'CONTENT',
+            'SAMPLES',
+            'LANGUAGE',
+            'TEST_DATA',
+            'ONLINE_JUDGE_NODE',
+            'CALIBRATION',
+          ].map((code) => ({ code, passed: true, message: `${code} 已通过` })),
+          languages: state.problem.allowedLanguages.map((language) => ({
+            languageId: language.id,
+            ready: state.ready.includes(language.id),
+            checks: [
+              { code: 'LANGUAGE', passed: state.ready.includes(language.id), message: '语言状态' },
+              { code: 'ONLINE_JUDGE_NODE', passed: true, message: '节点状态' },
+              { code: 'CALIBRATION', passed: true, message: '标定状态' },
+            ],
+          })),
+        });
+      if (path === `/api/admin/problems/${problemId}/publish`) {
+        state.problem = {
+          ...state.problem,
+          visibility: 'PUBLIC',
+          publishedAt: time,
+          rowVersion: state.problem.rowVersion + 1,
+        };
+        return success(route, state.problem);
+      }
+      if (path === `/api/admin/problems/${problemId}` && method === 'PATCH') {
+        const body = route.request().postDataJSON() as { title: string; rowVersion: number };
+        expect(body.rowVersion).toBe(state.problem.rowVersion);
+        state.problem = { ...state.problem, title: body.title, rowVersion: body.rowVersion + 1 };
+        return success(route, state.problem);
+      }
+      if (path === `/api/admin/problems/${problemId}`) return success(route, state.problem);
+      if (path === '/api/problems/multi-sum/languages') {
+        if (state.failReadiness)
+          return route.fulfill({
+            status: 503,
+            contentType: 'application/problem+json',
+            headers: { 'X-Request-Id': requestId },
+            body: JSON.stringify({
+              type: 'about:blank',
+              title: '服务不可用',
+              status: 503,
+              code: 'SERVICE_UNAVAILABLE',
+              meta: { requestId },
+            }),
+          });
+        return success(route, {
+          items: state.problem.allowedLanguages
+            .filter((language) => state.ready.includes(language.id))
+            .map(({ id, displayName, starterCode }) => ({ id, displayName, starterCode })),
+        });
+      }
+      if (path === '/api/problems/multi-sum')
+        return success(route, { ...state.problem, problemId });
+      if (path === '/api/custom-runs') {
+        const body = route.request().postDataJSON() as { languageId: string; source: string };
+        state.runs.push(body);
+        return success(route, {
+          problemId,
+          languageId: body.languageId,
+          status: 'COMPLETED',
+          cpuNs: 1_000_000,
+          memoryBytes: 28 << 20,
+          stdout: { text: '3', capturedBytes: 1, truncated: false },
+          stderr: { text: '', capturedBytes: 0, truncated: false },
+          effectiveLimits: { cpuNs: 1000000000, memoryBytes: 268435456, clockNs: 10000000000 },
+        });
+      }
+      if (path === '/api/submissions' && method === 'POST') {
+        const body = route.request().postDataJSON() as { languageId: string; source: string };
+        state.submissions.push(body);
+        return success(route, row(body.languageId));
+      }
+      if (path === `/api/submissions/${calibrationId}`)
+        return success(route, row(state.submissions.at(-1)?.languageId ?? 'cpp'));
+      throw new Error(`Unexpected API ${method} ${path}`);
+    },
+  );
   return state;
 }
 
@@ -383,7 +387,7 @@ test('publishing can repair a secondary language and return to its check', async
     .getByRole('list', { name: '各语言检查' })
     .getByRole('listitem')
     .filter({ hasText: 'C · 尚未就绪' });
-  await row.getByText('C · 尚未就绪').press('Enter');
+  await row.getByRole('button', { name: 'C · 尚未就绪', exact: true }).press('Enter');
   await row.getByRole('button', { name: '配置 C', exact: true }).press('Enter');
   await expect(page.getByRole('textbox', { name: 'C 驱动代码', exact: true })).toBeFocused();
   await expect(page.getByRole('button', { name: '编辑 C', exact: true })).toHaveAttribute(
@@ -733,6 +737,155 @@ test('a narrow published workbench distinguishes pending languages and saves the
   await expect(javaOption).toHaveAccessibleDescription('待检查');
   expect(state.problem.title).toBe('求和修订');
   expect(state.problem.allowedLanguages.map((item) => item.id)).toEqual(['cpp', 'c', 'java']);
+});
+
+test('admin searches configured and available languages without pushing code out of view', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const longName = 'CompilerWithAVeryLongNameAndVersionNumberForPortableToolchains';
+  const extra = Array.from({ length: 48 }, (_, i) => ({
+    ...cpp,
+    id: 'tool-' + i,
+    displayName: i === 9 ? longName : '语言 ' + i,
+  }));
+  state.problem = {
+    ...state.problem,
+    visibility: 'PUBLIC',
+    publishedAt: time,
+    allowedLanguages: [cpp, c, ...extra.slice(0, 10)],
+  };
+  await page.route('**/api/admin/languages', (route) =>
+    success(route, {
+      items: [cpp, c, ...extra].map(({ id, displayName }) => ({
+        id,
+        displayName,
+        solutionPrefix: '\n',
+        updatedAt: time,
+      })),
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`/admin/problems/${problemId}?panel=languages`);
+  const section = page.getByRole('region', { name: '题目语言配置', exact: true });
+  const switcher = section.getByRole('button', { name: /^本题语言 / });
+  const add = section.getByRole('button', { name: '添加语言', exact: true });
+  await expect(add).toBeVisible();
+  await expect(section.getByRole('textbox', { name: 'C++ 起始代码' })).toBeInViewport();
+  await switcher.press('Enter');
+  const search = page.getByRole('searchbox', { name: '搜索本题语言' });
+  await expect(search).toBeFocused();
+  await search.fill('tool-47');
+  await expect(page.getByText('没有匹配的语言')).toBeVisible();
+  await search.fill('tool-9');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(section.getByRole('textbox', { name: longName + ' 起始代码' })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 520 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
+  await add.click();
+  const available = page.getByRole('searchbox', { name: '搜索可添加语言' });
+  const last = page.getByRole('option', { name: '语言 47' });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await expect(available).toBeInViewport();
+  await available.press('Escape');
+  await expect(add).toBeFocused();
+  await expect(switcher).toContainText(longName);
+  await add.click();
+  await available.fill('语言 47');
+  await last.click();
+  await expect(section.getByRole('textbox', { name: '语言 47 起始代码' })).toBeVisible();
+  await expect(section.getByText('已保存 12 门 · 待新增 1 门')).toBeVisible();
+  expect(state.problem.allowedLanguages).toHaveLength(12);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+    .toBeLessThanOrEqual(1);
+});
+
+test('a large catalog keeps small configurations visible and isolates issues across 32 languages', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const extras = Array.from({ length: 48 }, (_, i) => ({
+    ...cpp,
+    id: 'lang-' + i,
+    displayName: '语言 ' + i,
+  }));
+  const catalog = [cpp, c, ...extras].map((item) => ({
+    ...item,
+    solutionPrefix: '\n',
+    judgeTemplate: item.id === 'c' ? null : 'int main() {}',
+  }));
+  await page.route('**/api/admin/languages', (route) =>
+    success(route, {
+      items: catalog.map(({ id, displayName, solutionPrefix }) => ({
+        id,
+        displayName,
+        solutionPrefix,
+        updatedAt: time,
+      })),
+    }),
+  );
+  state.problem = {
+    ...state.problem,
+    codeMode: 'CORE',
+    visibility: 'PUBLIC',
+    publishedAt: time,
+    allowedLanguages: catalog.slice(0, 3),
+  };
+  state.ready = catalog
+    .slice(0, 32)
+    .map(({ id }) => id)
+    .filter((id) => !['c', 'lang-0', 'lang-22'].includes(id));
+  await page.goto(`/admin/problems/${problemId}?panel=languages`);
+  const section = page.getByRole('region', { name: '题目语言配置' });
+  await expect(section.getByRole('button', { name: '添加语言', exact: true })).toBeVisible();
+  await expect(
+    section.getByRole('button', { name: '编辑 C', exact: true }),
+  ).toHaveAccessibleDescription('缺驱动');
+  await expect(
+    section.getByRole('button', { name: '编辑 语言 0', exact: true }),
+  ).toHaveAccessibleDescription('待检查');
+  state.problem = { ...state.problem, allowedLanguages: catalog.slice(0, 32) };
+  await page.setViewportSize({ width: 320, height: 530 });
+  await page.reload();
+  await expect(section.getByText('已配置 32 门 · 可作答 29 门')).toBeVisible();
+  await expect(section.getByText('已达 32 门上限')).toBeVisible();
+  await expect(section.getByRole('button', { name: '添加语言', exact: true })).toHaveCount(0);
+  await section.getByRole('button', { name: '对比限制' }).click();
+  const comparison = page.getByRole('dialog', { name: '各语言运行限制' });
+  await comparison.getByRole('searchbox', { name: '搜索对比语言' }).fill('lang-29');
+  const rows = comparison.getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await expect(rows.last()).toContainText('语言 29');
+  await page.keyboard.press('Escape');
+  const issues = section.getByRole('button', { name: '3 门待处理' });
+  await issues.press('Enter');
+  await expect(page.getByRole('option')).toHaveCount(3);
+  const target = page.getByRole('option', { name: /语言 22/ });
+  await expect(target).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(issues).toBeFocused();
+  await expect(section.getByRole('textbox', { name: 'C++ 驱动代码' })).toBeInViewport();
+  await issues.click();
+  await target.click();
+  await expect(section.getByRole('textbox', { name: '语言 22 驱动代码' })).toBeVisible();
+  await section.getByRole('button', { name: /^本题语言 / }).click();
+  const search = page.getByRole('searchbox', { name: '搜索本题语言' });
+  await search.fill('缺驱动');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.getByRole('option').click();
+  await section.getByRole('button', { name: '填入骨架' }).click();
+  await expect(issues).toBeVisible();
+  await issues.click();
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await expect(target).toContainText('待检查');
+  expect(state.problem.allowedLanguages[1]?.judgeTemplate).toBeNull();
 });
 
 test('CORE keeps unselected language gaps visible and can undo a pending removal', async ({

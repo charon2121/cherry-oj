@@ -8,10 +8,11 @@ import {
   Tooltip,
   typographyVariants,
 } from '@heroui/react';
-import { ArrowDown, Check, ChevronDown, Plus, X } from 'lucide-react';
+import { ArrowDown, Check, ChevronDown, Pencil, Plus, X } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useState } from 'react';
 
 import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
+import { OptionFilter } from '@/components/option-filter';
 import type { AdminProblem, ProblemDifficulty } from '@/generated/api';
 
 import { codeModeLabels } from '../lib/code-mode';
@@ -36,14 +37,35 @@ type BasicProps = {
 export function ProblemBasicHeader({
   onSamples,
   incompleteSamples,
-  sampleCount,
+  samples,
+  onPickSample,
   ...props
 }: BasicProps & {
   onSamples: () => void;
   incompleteSamples: boolean;
-  sampleCount: number;
+  samples: readonly EditableProblemSample[];
+  onPickSample: (ordinal: number) => void;
 }) {
   const statusId = props.ids + '-samples-status';
+  const sampleCount = samples.length;
+  const chooseSample = sampleCount > 1 && !incompleteSamples;
+  const shortcut = (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="ml-auto shrink-0 px-1.5"
+      aria-label="样例"
+      aria-describedby={statusId}
+      {...(!chooseSample && { onPress: onSamples })}
+    >
+      <span className="tabular-nums">{sampleCount} 组样例</span>
+      {chooseSample ? (
+        <ChevronDown aria-hidden className="text-muted" />
+      ) : (
+        <ArrowDown aria-hidden className="text-muted size-3.5" />
+      )}
+    </Button>
+  );
   return (
     <>
       <ProblemTitle {...props} />
@@ -53,22 +75,66 @@ export function ProblemBasicHeader({
         className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm"
       >
         <ProblemProperties {...props} />
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          aria-label="样例"
-          aria-describedby={statusId}
-          onPress={onSamples}
-        >
-          <span className="tabular-nums">{sampleCount} 组样例</span>
-          <ArrowDown aria-hidden className="text-muted size-3.5" />
-        </Button>
+        {chooseSample ? (
+          <Dropdown>
+            {shortcut}
+            <Dropdown.Popover placement="bottom end" className="w-64 max-w-[calc(100vw-1.5rem)]">
+              <SampleMenu samples={samples} onPickSample={onPickSample} />
+            </Dropdown.Popover>
+          </Dropdown>
+        ) : (
+          shortcut
+        )}
         <span className="sr-only" id={statusId}>
           {!sampleCount ? '未添加' : incompleteSamples ? '待填写' : sampleCount + ' 组'}
         </span>
       </div>
     </>
+  );
+}
+
+function SampleMenu({
+  samples,
+  onPickSample,
+}: {
+  samples: readonly EditableProblemSample[];
+  onPickSample: (ordinal: number) => void;
+}) {
+  const menu = (
+    <Dropdown.Menu
+      aria-label="定位样例"
+      className="max-h-64"
+      renderEmptyState={() => (
+        <p role="status" className="text-muted px-3 py-2 text-sm">
+          没有匹配的样例
+        </p>
+      )}
+    >
+      {samples.map((sample, index) => {
+        const label = '样例 ' + (index + 1);
+        const snippet = (sample.input || sample.output).slice(0, 80);
+        return (
+          <Dropdown.Item
+            key={sample.editorId}
+            id={sample.editorId}
+            textValue={label + ' ' + snippet}
+            onAction={() => window.requestAnimationFrame(() => onPickSample(index + 1))}
+          >
+            <Label className="shrink-0">{label}</Label>
+            <span aria-hidden className="text-muted min-w-0 truncate font-mono text-xs">
+              {snippet}
+            </span>
+          </Dropdown.Item>
+        );
+      })}
+    </Dropdown.Menu>
+  );
+  return samples.length > 7 ? (
+    <OptionFilter includeKeys={false} label="搜索样例">
+      {menu}
+    </OptionFilter>
+  ) : (
+    menu
   );
 }
 
@@ -80,48 +146,66 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
         const title = field.state.value;
         const missing = editable && !title.trim();
         return (
-          <div className="relative min-w-0">
-            <TextArea
-              maxLength={problemTitleLimit}
-              required={editable}
-              aria-invalid={missing}
-              aria-describedby={missing ? titleId + '-error' : undefined}
-              id={titleId}
-              aria-label="题目标题"
-              rows={1}
-              value={title}
-              readOnly={!editable}
-              placeholder="题目标题"
-              onChange={(event) => {
-                // 标题是一行，粘贴时保留换行两侧的词界。
-                field.handleChange(event.target.value.replace(/\s*\n\s*/g, ' '));
-                onChange();
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== 'Enter' ||
-                  event.nativeEvent.isComposing ||
-                  event.nativeEvent.keyCode === 229
-                )
-                  return;
-                event.preventDefault();
-                if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-                document.getElementById(ids + '-statement')?.focus();
-              }}
-              className="hover:not-focus-visible:read-write:border-foreground/30 focus-visible:border-focus @sm:aria-invalid:placeholder:text-muted field-sizing-content resize-none rounded-none border-0 border-b border-transparent bg-transparent py-1 pr-18 pl-0 text-xl leading-tight font-semibold tracking-tight shadow-none focus-visible:ring-0 aria-invalid:ring-0 aria-invalid:placeholder:text-transparent sm:text-xl md:text-2xl dark:bg-transparent"
-            />
+          <div className="min-w-0" data-statement-part="title">
+            <label
+              htmlFor={titleId}
+              className={cn(
+                'group/title flex min-w-0 items-center gap-2 border-b border-transparent transition-colors motion-reduce:transition-none',
+                editable &&
+                  'hover:not-focus-within:border-foreground/30 focus-within:border-focus cursor-text',
+                missing && 'border-danger',
+              )}
+            >
+              <TextArea
+                fullWidth={false}
+                maxLength={problemTitleLimit}
+                required={editable}
+                aria-invalid={missing}
+                aria-describedby={missing ? titleId + '-error' : undefined}
+                id={titleId}
+                aria-label="题目标题"
+                rows={1}
+                value={title}
+                readOnly={!editable}
+                placeholder="题目标题"
+                onChange={(event) => {
+                  // 标题是一行，粘贴时保留换行两侧的词界。
+                  field.handleChange(event.target.value.replace(/\s*\n\s*/g, ' '));
+                  onChange();
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== 'Enter' ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229
+                  )
+                    return;
+                  event.preventDefault();
+                  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+                  document.getElementById(ids + '-statement')?.focus();
+                }}
+                className="field-sizing-content min-w-0 resize-none border-0 bg-transparent px-0 py-1 text-xl leading-tight font-semibold tracking-tight shadow-none focus:grow focus:ring-0 aria-invalid:ring-0 sm:text-xl md:text-2xl dark:bg-transparent"
+              />
+              {editable &&
+                (title.length >= problemTitleLimit - 50 ? (
+                  <span aria-hidden className="text-muted ml-auto shrink-0 text-xs tabular-nums">
+                    {title.length} / {problemTitleLimit}
+                  </span>
+                ) : (
+                  <Pencil
+                    aria-hidden
+                    className="text-muted group-hover/title:text-foreground size-4 shrink-0 group-focus-within/title:invisible"
+                  />
+                ))}
+            </label>
             {missing ? (
               <p
                 id={titleId + '-error'}
                 role="alert"
-                className="text-danger-soft-foreground pointer-events-none absolute inset-y-0 right-0 flex items-center text-sm"
+                className="text-danger-soft-foreground mt-1 text-sm"
               >
                 标题不能为空，填写之前修改不会保存。
               </p>
-            ) : editable && title.length >= problemTitleLimit - 50 ? (
-              <span className="text-muted pointer-events-none absolute right-0 bottom-2 text-xs tabular-nums">
-                {title.length} / {problemTitleLimit}
-              </span>
             ) : null}
           </div>
         );
@@ -187,7 +271,7 @@ const ProblemProperties = memo(function ProblemProperties({
       </form.Field>
       <form.Field name="tags">
         {(field) => (
-          <div className="order-last w-full min-w-0 @md:order-none @md:w-auto @md:flex-1">
+          <div className="order-last w-full min-w-0 @lg:order-none @lg:w-auto @lg:flex-1">
             <ProblemTagProperty
               value={field.state.value}
               disabled={!editable}
@@ -243,7 +327,7 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
           {editable && required && (
             <span
               aria-hidden
-              className={cn('text-accent-soft-foreground ml-1', value.trim() && 'invisible')}
+              className={cn('text-danger-soft-foreground ml-1', value.trim() && 'invisible')}
             >
               *
             </span>
@@ -300,10 +384,11 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
           }
           return (
             <div
+              data-statement-part={name}
               className={cn(
                 'min-w-0',
                 !primary && 'grid grid-rows-[auto_1fr] gap-2',
-                !required && 'grow basis-full @md:basis-[45%]',
+                !required && 'grow basis-full @3xl:basis-[45%]',
               )}
             >
               {!primary && (
@@ -367,10 +452,10 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
 
   return (
     <>
-      <section aria-label="题面" className="mt-5 grid min-w-0 gap-4">
+      <section aria-label="题面" className="mt-4 grid min-w-0 gap-4">
         <h2 className="sr-only">题面</h2>
         {markdownField('statementMarkdown')}
-        <div className="grid min-w-0 gap-4 @md:grid-cols-2">
+        <div className="grid min-w-0 gap-4 @3xl:grid-cols-2">
           {markdownField('inputDescriptionMarkdown')}
           {markdownField('outputDescriptionMarkdown')}
         </div>

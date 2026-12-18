@@ -1,10 +1,23 @@
-import { Button, Chip, Modal, Spinner, ToggleButton, Tooltip, Typography } from '@heroui/react';
+import {
+  Button,
+  Chip,
+  cn,
+  Dropdown,
+  Label,
+  Modal,
+  Spinner,
+  ToggleButton,
+  Tooltip,
+  Typography,
+  typographyVariants,
+} from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useBlocker } from '@tanstack/react-router';
-import { LockKeyhole } from 'lucide-react';
+import { useBlocker, useLocation, useRouter, useSearch } from '@tanstack/react-router';
+import { Check, ChevronsUpDown, LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
+import { OptionFilter } from '@/components/option-filter';
 import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
 import { editorSyntax } from '@/features/languages/language';
@@ -75,17 +88,12 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   });
 
   return (
-    <section aria-labelledby={headingId} className="prefix-editor min-w-0">
+    <section aria-labelledby={headingId} className="grid min-w-0 grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
-          <Typography
-            type="h6"
-            id={headingId}
-            render={({ children, ...props }) => <h2 {...props}>{children}</h2>}
-          >
-            前缀代码
-          </Typography>
-          <span className="text-muted text-xs">核心代码题共用</span>
+          <h2 id={headingId} className={typographyVariants({ type: 'h6' }).base()}>
+            核心代码题共用的前缀代码
+          </h2>
           {dirty ? (
             <Chip role="status" variant="soft" color="warning">
               未保存
@@ -97,19 +105,15 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
         </ToggleButton>
       </div>
 
-      <div className="code-comparison" data-compare={compare}>
+      <div className={cn('grid min-w-0 grid-cols-1 gap-4', compare && '@3xl:grid-cols-2')}>
         {compare && (
           <CodeBlockEditor
+            className="min-h-[clamp(12rem,40svh,25rem)]"
             caption={
-              <Typography
-                type="body-sm"
-                weight="medium"
-                className="flex items-center gap-1.5"
-                render={({ children, ...props }) => <h3 {...props}>{children}</h3>}
-              >
+              <h3 className="flex items-center gap-1.5 font-medium">
                 <LockKeyhole className="text-muted size-3.5" aria-hidden />
                 已保存版本
-              </Typography>
+              </h3>
             }
             dialogTitle={`${language.displayName} 前缀代码 · 已保存版本`}
             mode="code"
@@ -121,19 +125,9 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
           />
         )}
         <CodeBlockEditor
-          caption={
-            compare ? (
-              <Typography
-                type="body-sm"
-                weight="medium"
-                render={({ children, ...props }) => <h3 {...props}>{children}</h3>}
-              >
-                当前编辑
-              </Typography>
-            ) : (
-              language.displayName
-            )
-          }
+          className="min-h-[clamp(12rem,40svh,25rem)]"
+          caption={compare ? <h3 className="font-medium">当前编辑</h3> : undefined}
+          dialogTitle={`${language.displayName} · 核心代码题共用的前缀代码`}
           key={language.id}
           mode="code"
           language={editorSyntax(language.id)}
@@ -213,7 +207,9 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
         <Modal.Container size="sm">
           <Modal.Dialog>
             <Modal.Header>
-              <Modal.Heading>保存 {language.displayName} 前缀代码</Modal.Heading>
+              <Modal.Heading className="wrap-anywhere">
+                保存 {language.displayName} 前缀代码
+              </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
               {advanced && (
@@ -271,12 +267,77 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   );
 }
 
+function LanguageSwitcher({
+  languages,
+  current,
+}: {
+  languages: AdminLanguageSetting[];
+  current: string;
+}) {
+  const router = useRouter();
+  const search = useSearch({ from: '/admin/languages' });
+  const menu = (
+    <Dropdown.Menu
+      aria-label="切换语言"
+      className="max-h-72"
+      renderEmptyState={() => (
+        <Typography type="body-sm" color="muted" role="status" className="px-3 py-2">
+          没有匹配的语言
+        </Typography>
+      )}
+    >
+      {languages.map((item) => (
+        <Dropdown.Item
+          key={item.id}
+          id={item.id}
+          textValue={item.displayName}
+          className="min-h-12 shrink-0"
+          href={
+            router.buildLocation({
+              to: '/admin/languages/$languageId',
+              params: { languageId: item.id },
+              search,
+            }).href
+          }
+          aria-current={item.id === current ? 'page' : undefined}
+        >
+          <div className="min-w-0">
+            <Label className="wrap-anywhere">{item.displayName}</Label>
+            <code className="text-muted block font-mono text-xs wrap-anywhere">{item.id}</code>
+          </div>
+          {item.id === current && (
+            <Check className="text-accent ml-auto size-4 shrink-0" aria-hidden />
+          )}
+        </Dropdown.Item>
+      ))}
+    </Dropdown.Menu>
+  );
+  return (
+    <Dropdown>
+      <Button variant="secondary" className="shrink-0">
+        切换语言
+        <ChevronsUpDown className="size-4" aria-hidden />
+      </Button>
+      <Dropdown.Popover placement="bottom end" className="w-80 max-w-[calc(100vw-1.5rem)]">
+        {languages.length > 7 ? (
+          <OptionFilter label="搜索语言" placeholder="搜索语言名称或标识">
+            {menu}
+          </OptionFilter>
+        ) : (
+          menu
+        )}
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}
+
 export function AdminLanguageEditPage({ languageId }: { languageId: string }) {
   const languages = useQuery({
     queryKey: adminLanguageKeys.all,
     queryFn: ({ signal }) => listLanguageSettings(signal),
   });
-  useRedirectWhenSignedOut(languages.error, `/admin/languages/${languageId}`);
+  const href = useLocation({ select: (location) => location.href });
+  useRedirectWhenSignedOut(languages.error, href);
   const language = languages.data?.find((item) => item.id === languageId);
 
   const state = languages.isPending ? (
@@ -303,58 +364,26 @@ export function AdminLanguageEditPage({ languageId }: { languageId: string }) {
   ) : undefined;
 
   return (
-    <>
-      <div className="studio-bar">
-        <ObjectPath name={language?.displayName ?? languageId} />
-      </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
-        <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <Typography
-              type="h3"
-              className="wrap-anywhere"
-              render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
+    <div className="@container grid grid-cols-[minmax(0,1fr)] gap-5 py-6 sm:py-8">
+      <header className="flex min-w-0 items-center justify-between gap-3">
+        <ObjectPath>
+          <div className="flex min-w-0 flex-col gap-x-3 @sm:flex-row @sm:items-center">
+            <h1
+              aria-current="page"
+              className={typographyVariants({ type: 'h3' }).base({
+                class: 'min-w-0 wrap-anywhere',
+              })}
             >
               {language?.displayName ?? '语言'}
-            </Typography>
-            <Typography type="body-sm" color="muted" className="mt-1">
-              公共前缀会影响这门语言的所有核心代码题。保存后，自测、提交和标定立即使用新代码。
-            </Typography>
+            </h1>
+            <code className="text-muted min-w-0 font-mono text-sm wrap-anywhere">{languageId}</code>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Link
-              className={
-                'text-accent-soft-foreground inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline [&_svg]:size-4'
-              }
-              to="/admin/languages"
-            >
-              返回语言列表
-            </Link>
-          </div>
-        </header>
-        <div className="min-w-0">
-          {state ??
-            (language && (
-              <div className="language-settings">
-                <nav className="language-picker min-w-0" aria-label="切换语言">
-                  {languages.data?.map((item) => (
-                    <Link
-                      key={item.id}
-                      to="/admin/languages/$languageId"
-                      params={{ languageId: item.id }}
-                    >
-                      {item.displayName}
-                      <code>{item.id}</code>
-                    </Link>
-                  ))}
-                </nav>
-                <div className="min-w-0">
-                  <PrefixEditor key={language.id} language={language} />
-                </div>
-              </div>
-            ))}
-        </div>
-      </div>
-    </>
+        </ObjectPath>
+        {language && languages.data && languages.data.length > 1 && (
+          <LanguageSwitcher languages={languages.data} current={language.id} />
+        )}
+      </header>
+      {state ?? (language && <PrefixEditor key={language.id} language={language} />)}
+    </div>
   );
 }

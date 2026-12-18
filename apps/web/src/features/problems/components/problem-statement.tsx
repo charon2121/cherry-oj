@@ -88,8 +88,8 @@ export function ProblemStatement({
         className,
       )}
     >
-      <div className="space-y-3 @md/statement:space-y-4">
-        <header>
+      <div data-statement-part="statementMarkdown" className="space-y-3 @md/statement:space-y-4">
+        <header data-statement-part="title">
           <Title
             className={cn(titleStyle, 'text-pretty wrap-anywhere')}
             aria-hidden={!inDialog || undefined}
@@ -121,16 +121,16 @@ export function ProblemStatement({
       </div>
 
       <div className="space-y-4 @md/statement:space-y-5">
-        <section className="space-y-1.5">
+        <section data-statement-part="inputDescriptionMarkdown" className="space-y-1.5">
           <Heading className={sectionHeading}>输入说明</Heading>
           <SafeMarkdown value={data.inputDescriptionMarkdown} />
         </section>
-        <section className="space-y-1.5">
+        <section data-statement-part="outputDescriptionMarkdown" className="space-y-1.5">
           <Heading className={sectionHeading}>输出说明</Heading>
           <SafeMarkdown value={data.outputDescriptionMarkdown} />
         </section>
         {data.constraintsMarkdown ? (
-          <section className="space-y-1.5">
+          <section data-statement-part="constraintsMarkdown" className="space-y-1.5">
             <Heading className={sectionHeading}>数据范围</Heading>
             <SafeMarkdown value={data.constraintsMarkdown} />
           </section>
@@ -138,7 +138,12 @@ export function ProblemStatement({
       </div>
 
       {data.samples.map((sample) => (
-        <section key={sample.ordinal} aria-label={`样例 ${sample.ordinal}`} className="space-y-2">
+        <section
+          key={sample.ordinal}
+          data-statement-part={'sample-' + sample.ordinal}
+          aria-label={`样例 ${sample.ordinal}`}
+          className="space-y-2"
+        >
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <Heading className={sectionHeading}>样例 {sample.ordinal}</Heading>
             {onChooseSample && (
@@ -172,7 +177,7 @@ export function ProblemStatement({
         </section>
       ))}
       {data.hintMarkdown ? (
-        <section className="space-y-2">
+        <section data-statement-part="hintMarkdown" className="space-y-2">
           <Heading className={sectionHeading}>提示</Heading>
           <SafeMarkdown value={data.hintMarkdown} />
         </section>

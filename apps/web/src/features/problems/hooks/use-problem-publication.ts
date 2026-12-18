@@ -1,19 +1,19 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 
+import type { AdminProblem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import { getPublishCheck, problemKeys, publish, unpublish } from '../api/problems-api';
+import { publish, publishCheckOptions, unpublish } from '../api/problems-api';
 
 export function useProblemPublication(
-  problemId: string,
-  rowVersion: number,
+  problem: AdminProblem,
   onVisibilityChanged: () => Promise<void>,
 ) {
+  const { id: problemId, rowVersion } = problem;
   const check = useQuery({
-    queryKey: problemKeys.publishCheck(problemId),
-    queryFn: ({ signal }) => getPublishCheck(problemId, signal),
+    ...publishCheckOptions(problem),
+    refetchOnMount: 'always',
     refetchInterval: 10_000,
-    retry: false,
   });
 
   const publishing = useMutation({
@@ -46,11 +46,10 @@ export function useProblemPublication(
       publishing.data.rowVersion === rowVersion &&
       publishing.submittedAt > unpublishing.submittedAt,
     isChangingVisibility: publishing.isPending || unpublishing.isPending,
-    actionError:
-      publishing.isError || unpublishing.isError
-        ? apiErrorMessage(publishing.error ?? unpublishing.error, '操作失败，题目状态保持不变。')
-        : undefined,
+    actionError: publishing.isError
+      ? apiErrorMessage(publishing.error, '公开失败，请重新检查题目状态。')
+      : undefined,
     publish: (onSuccess: () => void) => publishing.mutate(undefined, { onSuccess }),
-    unpublish: (onSuccess: () => void) => unpublishing.mutate(undefined, { onSuccess }),
+    unpublish: () => unpublishing.mutateAsync(),
   };
 }

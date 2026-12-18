@@ -42,10 +42,15 @@ function useTestDataFile(problemId: string, digest: string | null, name: string,
           enabled: enabled && file === name,
           staleTime: Infinity,
           gcTime: 0,
-          queryFn: async ({ signal }) =>
-            digest
-              ? (decodeTestDataText(await getTestDataFile(problemId, file, digest, signal)) ?? null)
-              : null,
+          queryFn: async ({ signal }) => {
+            if (!digest) return null;
+            // 同一轮切换或重复挂载可能立刻取消订阅，避免为已离开的文件发起下载。
+            await Promise.resolve();
+            signal.throwIfAborted();
+            return (
+              decodeTestDataText(await getTestDataFile(problemId, file, digest, signal)) ?? null
+            );
+          },
         }),
       ),
     [digest, enabled, name, recent, problemId],
@@ -56,6 +61,7 @@ function useTestDataFile(problemId: string, digest: string | null, name: string,
 }
 
 export function TestDataFilePane({
+  compact,
   sessions,
   editorRef,
   problemId,
@@ -67,6 +73,7 @@ export function TestDataFilePane({
   onChange,
   onRefresh,
 }: {
+  compact?: boolean;
   sessions: EditorSessions;
   editorRef: RefObject<TextEditorHandle | null>;
   problemId: string;
@@ -99,6 +106,7 @@ export function TestDataFilePane({
   const download = source && baseDigest ? testDataFileUrl(problemId, originalName, baseDigest) : '';
   const revisionChanged =
     remote.error instanceof ApiError && remote.error.code === 'TEST_DATA_CHANGED';
+  const exceedsLimit = !!edit && visibleSize > TEST_DATA_EDIT_FILE_MAX_BYTES;
   const fileContent = (
     <>
       <div className="min-h-0 min-w-0 grow overflow-auto">
@@ -162,7 +170,8 @@ export function TestDataFilePane({
         align="end"
         className={cn(
           'bg-surface-secondary/40 min-w-0 shrink-0 border-t px-3 py-1.5 tabular-nums',
-          visibleSize > TEST_DATA_EDIT_FILE_MAX_BYTES && edit && 'text-danger-soft-foreground',
+          exceedsLimit && 'text-danger-soft-foreground',
+          compact && !exceedsLimit && 'sr-only',
         )}
       >
         {formatBytes(visibleSize)}
@@ -173,18 +182,19 @@ export function TestDataFilePane({
 
   return (
     <div className="flex min-h-0 min-w-0 grow flex-col">
-      <div className="border-border flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 border-b px-3">
-        <div className="min-w-0 grow basis-40">{fileTabs}</div>
+      <div className="bg-surface-secondary/40 flex min-w-0 shrink-0 flex-wrap items-center gap-x-1 border-b px-1 @sm:px-2 @xl:gap-x-3">
+        <div className="min-w-0 grow basis-24 @xl:basis-40">{fileTabs}</div>
         {original || download ? (
           <Toolbar
             aria-label="当前文件工具"
-            className="text-muted ml-auto flex shrink-0 items-center gap-0.5 py-1"
+            className="text-muted ml-auto flex shrink-0 items-center py-1 @xl:gap-1"
           >
             {original ? (
               <>
                 <Button
                   onPress={() => editorRef.current?.openSearch()}
                   aria-label="查找"
+                  size="sm"
                   render={(props) => <button {...props} title="查找" />}
                   variant="ghost"
                   isIconOnly
@@ -196,6 +206,7 @@ export function TestDataFilePane({
                   className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
                   onPress={() => setShowWhitespace(!showWhitespace)}
                   aria-label="显示空白字符"
+                  size="sm"
                   render={(props) => <button {...props} title="显示空白字符" />}
                   variant="ghost"
                   isIconOnly
@@ -207,6 +218,7 @@ export function TestDataFilePane({
                   className="aria-pressed:bg-default aria-pressed:text-default-foreground forced-colors:aria-pressed:border-current"
                   onPress={() => setWrap(!wrap)}
                   aria-label="自动换行"
+                  size="sm"
                   render={(props) => <button {...props} title="自动换行" />}
                   variant="ghost"
                   isIconOnly
@@ -221,7 +233,7 @@ export function TestDataFilePane({
                 download={originalName}
                 aria-label="下载原文件"
                 title="下载原文件"
-                className={buttonVariants({ variant: 'ghost', isIconOnly: true })}
+                className={buttonVariants({ variant: 'ghost', isIconOnly: true, size: 'sm' })}
               >
                 <Download aria-hidden="true" />
               </a>

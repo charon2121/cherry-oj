@@ -1,17 +1,15 @@
-import { Button, Dropdown, Input, Label } from '@heroui/react';
-import { Files, MoreHorizontal, Pencil, Search, Trash2 } from 'lucide-react';
-import { memo, type ReactNode } from 'react';
+import { Button, Dropdown, Label, ListBox, SearchField, Select } from '@heroui/react';
+import { Files, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { memo, type ReactNode, useLayoutEffect, useRef } from 'react';
 
-import { SelectField } from '@/components/select-field';
+import { OptionFilter } from '@/components/option-filter';
 
 import type { DraftTestcase } from '../lib/test-data-draft';
 
 type TestDataCasePickerProps = {
   testcases: DraftTestcase[];
-  selectedKey: string | undefined;
-  filter: string;
+  selectedKey: string;
   canEdit: boolean;
-  onFilterChange: (value: string) => void;
   onChoose: (key: string) => void;
   onRename: () => void;
   onRemove: () => void;
@@ -32,6 +30,7 @@ export function TestDataCaseActions({
         aria-label={label}
         render={(props) => <button {...props} title={label} />}
         variant="ghost"
+        size="sm"
         isIconOnly
       >
         <MoreHorizontal aria-hidden="true" />
@@ -52,7 +51,45 @@ export function TestDataCaseActions({
   );
 }
 
+// 文件列表与编辑区都可粘贴完整文件名，输入和输出始终按同一测试点匹配。
+export function matchesTestcase(name: string, filter: string) {
+  const value = name.toLowerCase();
+  const query = filter.toLowerCase().trim();
+  return (
+    value.includes(query) ||
+    (query.includes('.') && ((value + '.in').includes(query) || (value + '.out').includes(query)))
+  );
+}
+
+export function hasCaseEdits(item: DraftTestcase) {
+  return !item.source || item.name !== item.source.name || !!item.input || !!item.output;
+}
+
 export function TestDataCasePicker({
+  testcases,
+  selectedKey,
+  canEdit,
+  onChoose,
+  onRename,
+  onRemove,
+}: TestDataCasePickerProps) {
+  return (
+    <div className="flex min-w-0 grow basis-36 items-center gap-1 @xl:hidden">
+      <div className="min-w-0 grow">
+        <CaseSelect
+          value={selectedKey}
+          items={testcases.map((item) => ({ label: item.name, value: item.key }))}
+          onChoose={onChoose}
+        />
+      </div>
+      {canEdit && (
+        <TestDataCaseActions label="测试点操作" onRename={onRename} onRemove={onRemove} />
+      )}
+    </div>
+  );
+}
+
+export function TestDataCaseList({
   testcases,
   selectedKey,
   filter,
@@ -61,67 +98,71 @@ export function TestDataCasePicker({
   onChoose,
   onRename,
   onRemove,
-}: TestDataCasePickerProps) {
-  const query = filter.toLowerCase();
-  const visibleCases = query
-    ? testcases.filter((item) => item.name.toLowerCase().includes(query))
+}: TestDataCasePickerProps & {
+  filter: string;
+  onFilterChange: (value: string) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const container = list.current;
+    const active = container?.querySelector<HTMLElement>('li[data-selected]');
+    if (!container || !active) return;
+    // 只滚动文件列表，避免切换文件或横竖屏时带动整个工作台。
+    const showActive = () => {
+      const bottom = active.offsetTop + active.offsetHeight;
+      if (active.offsetTop < container.scrollTop) container.scrollTop = active.offsetTop;
+      else if (bottom > container.scrollTop + container.clientHeight) {
+        container.scrollTop = bottom - container.clientHeight;
+      }
+    };
+    showActive();
+    const observer = new ResizeObserver(showActive);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [selectedKey, filter]);
+  const visibleCases = filter
+    ? testcases.filter((item) => matchesTestcase(item.name, filter))
     : testcases;
   const actions = (
     <TestDataCaseActions label="测试点操作" onRename={onRename} onRemove={onRemove} />
   );
   return (
-    <>
-      <aside
-        aria-label="测试点列表"
-        className="bg-surface-secondary/30 hidden min-h-0 min-w-0 flex-col border-r @2xl:flex"
+    <aside
+      aria-label="测试点列表"
+      className="bg-surface-secondary/40 border-separator hidden min-h-0 min-w-0 flex-col border-r @xl:flex"
+    >
+      <SearchField
+        aria-label="筛选测试点"
+        variant="secondary"
+        value={filter}
+        onChange={onFilterChange}
+        className="shrink-0 p-2"
       >
-        <div className="grid shrink-0 gap-2 px-3 pt-2.5 pb-2">
-          <div className="relative">
-            <Search
-              aria-hidden="true"
-              className="text-muted pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
-            />
-            <Input
-              aria-label="筛选测试点"
-              placeholder="筛选测试点"
-              value={filter}
-              className="pl-9"
-              onChange={(event) => onFilterChange(event.currentTarget.value)}
-            />
-          </div>
-        </div>
-        <ul className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-2">
-          {visibleCases.map((item) => (
-            <CaseRow
-              key={item.key}
-              item={item}
-              isSelected={item.key === selectedKey}
-              onChoose={onChoose}
-              actions={item.key === selectedKey && canEdit ? actions : null}
-            />
-          ))}
-          {testcases.length > 0 && visibleCases.length === 0 ? (
-            <li className="px-2 py-2">
-              <p role="status" className="text-muted min-w-0 text-sm">
-                未找到匹配的测试点
-              </p>
-            </li>
-          ) : null}
-        </ul>
-      </aside>
-      {selectedKey ? (
-        <div className="bg-surface-secondary/30 flex shrink-0 items-center gap-1 border-b px-3 py-2 @2xl:hidden">
-          <div className="min-w-0 grow">
-            <CaseSelect
-              value={selectedKey}
-              items={testcases.map((item) => ({ label: item.name, value: item.key }))}
-              onChoose={onChoose}
-            />
-          </div>
-          {canEdit ? actions : null}
-        </div>
-      ) : null}
-    </>
+        <SearchField.Group>
+          <SearchField.SearchIcon />
+          <SearchField.Input className="min-w-0" placeholder="搜索文件名" />
+          <SearchField.ClearButton aria-label="清除筛选" />
+        </SearchField.Group>
+      </SearchField>
+      <ul ref={list} className="relative min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-2">
+        {visibleCases.map((item) => (
+          <CaseRow
+            key={item.key}
+            item={item}
+            isSelected={item.key === selectedKey}
+            onChoose={onChoose}
+            actions={item.key === selectedKey && canEdit ? actions : null}
+          />
+        ))}
+        {testcases.length > 0 && visibleCases.length === 0 ? (
+          <li className="px-2 py-2">
+            <p role="status" className="text-muted min-w-0 text-sm">
+              未找到匹配的测试点
+            </p>
+          </li>
+        ) : null}
+      </ul>
+    </aside>
   );
 }
 
@@ -136,16 +177,48 @@ const CaseSelect = memo(
     items: { value: string; label: string }[];
     onChoose: (key: string) => void;
   }) {
+    const list = (
+      <ListBox
+        className="max-h-72"
+        renderEmptyState={() => (
+          <p role="status" className="text-muted px-2 py-2 text-sm">
+            未找到匹配的测试点
+          </p>
+        )}
+      >
+        {items.map(({ label, value: id }) => (
+          <ListBox.Item key={id} id={id} textValue={label}>
+            <Label className="font-mono wrap-anywhere">{label}</Label>
+            <ListBox.ItemIndicator />
+          </ListBox.Item>
+        ))}
+      </ListBox>
+    );
     return (
-      <SelectField
-        label="测试点"
-        labelPlacement="hidden"
+      <Select
+        aria-label="测试点"
+        fullWidth
+        className="min-w-0"
         value={value}
-        items={items}
-        onValueChange={(next) => {
-          if (next) onChoose(next);
+        onChange={(next) => {
+          if (typeof next === 'string' && next !== value) onChoose(next);
         }}
-      />
+      >
+        <Select.Trigger className="w-full min-w-0">
+          <Files aria-hidden className="text-muted size-4 shrink-0" />
+          <Select.Value className="min-w-0 truncate font-mono" />
+          <Select.Indicator />
+        </Select.Trigger>
+        <Select.Popover className="max-w-[calc(100vw-1.5rem)]">
+          {items.length > 7 ? (
+            <OptionFilter label="筛选测试点" includeKeys={false} matchesName={matchesTestcase}>
+              {list}
+            </OptionFilter>
+          ) : (
+            list
+          )}
+        </Select.Popover>
+      </Select>
     );
   },
   (prev, next) =>
@@ -169,24 +242,21 @@ const CaseRow = memo(function CaseRow({
   onChoose: (key: string) => void;
   actions: ReactNode;
 }) {
-  const isModified = !item.source || item.name !== item.source.name || item.input || item.output;
+  const isModified = hasCaseEdits(item);
   return (
     <li
       data-selected={isSelected || undefined}
-      className="data-selected:bg-default data-selected:text-default-foreground flex min-w-0 items-center gap-0.5 rounded-md forced-colors:data-selected:outline"
+      className="data-selected:bg-accent-soft data-selected:text-accent-soft-foreground flex min-w-0 items-center gap-0.5 rounded-lg forced-colors:data-selected:outline"
     >
       <Button
         variant="ghost"
         aria-pressed={isSelected}
         aria-label={isModified ? `${item.name}，已修改` : item.name}
-        className="aria-pressed:hover:text-default-foreground min-w-0 flex-1 justify-start aria-pressed:font-semibold aria-pressed:hover:bg-transparent"
+        className="aria-pressed:text-accent-soft-foreground aria-pressed:hover:text-accent-soft-foreground min-w-0 flex-1 justify-start aria-pressed:font-semibold aria-pressed:hover:bg-transparent"
         onPress={() => onChoose(item.key)}
-        size="md"
+        size="sm"
       >
-        <Files
-          className="text-muted group-aria-pressed/button:text-accent-soft-foreground size-4"
-          aria-hidden="true"
-        />
+        <Files className="size-4 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate font-mono" title={item.name}>
           {item.name}
         </span>

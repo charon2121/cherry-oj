@@ -193,7 +193,13 @@ export function useProblemCalibration(
     return calibrationBlocked;
   };
 
-  const result = calibration.data;
+  // 数据替换后，上一轮的成功回执不能盖住新数据的标定入口。
+  const result =
+    calibration.data?.languageId === languageId &&
+    (calibration.data.status === 'FAILED' ||
+      calibration.data.testDataDigest === problem.testData?.digest)
+      ? calibration.data
+      : undefined;
   const failure = result?.status === 'FAILED' ? failedCalibration(result) : undefined;
   return {
     language,
