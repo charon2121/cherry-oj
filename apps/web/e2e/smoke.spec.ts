@@ -369,11 +369,11 @@ test('account pagination preserves rows and locks previous actions until the nex
   await next.press('Enter');
   await expect(page.getByText('正在加载第 2 页…')).toBeVisible();
   await expect(first).toBeVisible();
-  await expect(page.getByRole('button', { name: '停用账号 user-1' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'user-1 的更多操作' })).toHaveCount(0);
   await expect(next).toBeDisabled();
   await expect(page.getByRole('heading', { name: '账号' })).toBeFocused();
   release();
-  await expect(page.getByRole('button', { name: '停用账号 user-2' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'user-2 的更多操作' })).toBeEnabled();
   await expect(first).toHaveCount(0);
   await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled();
 });
@@ -406,12 +406,14 @@ test('keeps the desktop admin navigation fixed and scrolls only the main content
   await expect(page.getByRole('button', { name: '新建账号' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'user-00' })).toBeVisible();
   await expect(page.getByRole('navigation', { name: '管理主导航' })).toBeVisible();
-  await page.getByRole('button', { name: '停用账号 user-04' }).click();
+  await page.getByRole('button', { name: 'user-04 的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '停用' }).click();
   await page
     .getByRole('dialog', { name: '停用账号 user-04' })
     .getByRole('button', { name: '取消' })
     .click();
-  await page.getByRole('button', { name: '重置 user-04 的密码' }).click();
+  await page.getByRole('button', { name: 'user-04 的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '重置密码' }).click();
   await page
     .getByRole('dialog', { name: '重置 user-04 的密码' })
     .getByRole('button', { name: '取消' })
@@ -818,4 +820,42 @@ test('redirects a signed-in non-admin away from user management', async ({ page 
 
   await expect(page).toHaveURL('/forbidden');
   await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible();
+});
+
+test('a stale account action stays in context until the admin refreshes the filtered list', async ({
+  page,
+}) => {
+  const admin = account({ username: 'root-admin', role: 'ADMIN' });
+  await mockSession(page, () => ({ authenticated: true, user: admin }));
+  await mockCsrf(page);
+  let user = account({ id: 'a8412346-edf1-47d5-8eca-ceb29837b2ac' });
+  await page.route('**/api/admin/users?page=1&size=20', (route) =>
+    apiSuccess(
+      route,
+      { items: [admin, user] },
+      {
+        meta: { pagination: { kind: 'page', page: 1, size: 20, totalElements: 2, totalPages: 1 } },
+      },
+    ),
+  );
+  await page.route(`**/api/admin/users/${user.id}/status`, (route) => {
+    user = account({ id: user.id, status: 'DISABLED', rowVersion: 1 });
+    return apiProblem(route, 409, 'USER_VERSION_CONFLICT', '账号状态已变化');
+  });
+  await page.goto('/admin/users?page=1');
+  const search = page.getByRole('searchbox', { name: '查找本页用户名' });
+  await search.fill('ali');
+  await page.getByRole('button', { name: 'alice 的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '停用' }).click();
+  const dialog = page.getByRole('dialog', { name: '停用账号 alice' });
+  await dialog.getByRole('button', { name: '确认停用' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('账号已变化');
+  await expect(dialog.getByRole('button', { name: '确认停用' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '刷新列表' }).click();
+  await expect(search).toHaveValue('ali');
+  await page.getByRole('button', { name: 'alice 的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '恢复' }).click();
+  await expect(page.getByRole('dialog', { name: '恢复账号 alice' }).getByRole('alert')).toHaveCount(
+    0,
+  );
 });
