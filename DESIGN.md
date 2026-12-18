@@ -16,6 +16,7 @@ source: apps/web/src/styles/globals.css
 | 用途 | HeroUI 语义 |
 | --- | --- |
 | 画布与后台侧栏 | `bg-background text-foreground` |
+| 后台工作区与固定步骤栏 | 浅色用 `--background`，深色在 `--background` 与 `--surface` 之间取色，正文用 `text-foreground` |
 | 题目列表、正文、代码编辑区 | `bg-surface text-surface-foreground` |
 | 工具栏和次级分区 | `bg-surface-secondary text-surface-secondary-foreground` |
 | 弹窗与菜单 | `bg-overlay text-overlay-foreground` |
