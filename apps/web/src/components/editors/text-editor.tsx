@@ -345,6 +345,7 @@ function TextEditor({
   const contentId = id ?? `text-editor-${generatedId}`;
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | undefined>(undefined);
+  const focusedDocument = useRef<{ id: string | undefined } | null>(null);
   const sessions = session?.sessions;
   const documentId = session?.id;
   const changeRef = useRef(onChange);
@@ -554,6 +555,15 @@ function TextEditor({
       ...(snapshot ? { scrollTo: snapshot.scroll } : {}),
     });
     viewRef.current = view;
+    // 同一文档重新安装视图时保留表单交给编辑器的焦点（包括开发模式的重复挂载）。
+    if (
+      focusedDocument.current &&
+      focusedDocument.current.id === documentId &&
+      document.activeElement === document.body
+    ) {
+      view.contentDOM.focus({ preventScroll: true });
+    }
+    focusedDocument.current = null;
     // New Android browsers can deliver IME events to the standard EditContext
     // instead of the content element. Observe that native EventTarget as well.
     const nativeContext: unknown = Reflect.get(view.contentDOM, 'editContext');
@@ -566,6 +576,7 @@ function TextEditor({
       editContext?.removeEventListener('compositionend', finishComposition);
       if (documentId && !composingRef.current) sessions?.put(documentId, view);
       composingRef.current = false;
+      if (document.activeElement === view.contentDOM) focusedDocument.current = { id: documentId };
       view.destroy();
       viewRef.current = undefined;
     };

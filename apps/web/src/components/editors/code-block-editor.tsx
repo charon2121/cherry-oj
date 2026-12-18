@@ -1,4 +1,4 @@
-import { Button, cn, Modal, Toolbar, Tooltip, Typography } from '@heroui/react';
+import { Button, cn, Modal, Toolbar, Tooltip, typographyVariants } from '@heroui/react';
 import { FileCode2, Maximize2, Space, WrapText, X } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -142,15 +142,15 @@ function CodeBlockEditor({
           )}
         >
           {caption === undefined ? null : (
-            <Typography
-              type="body-sm"
-              weight={isCode ? 'semibold' : 'medium'}
-              truncate={!isCode}
-              className="min-w-0 flex-1 wrap-anywhere"
-              render={(props) => <div {...props} />}
+            <div
+              className={typographyVariants({
+                type: 'body-sm',
+                weight: isCode ? 'semibold' : 'medium',
+                truncate: !isCode,
+              }).base({ class: 'min-w-0 flex-1 wrap-anywhere' })}
             >
               {caption}
-            </Typography>
+            </div>
           )}
           <Toolbar
             aria-label={ariaLabel + '工具'}

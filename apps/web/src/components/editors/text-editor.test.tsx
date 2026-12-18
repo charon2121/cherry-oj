@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { EditorView } from '@codemirror/view';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, StrictMode, useLayoutEffect, useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FormField } from '@/components/form-field';
@@ -37,6 +37,34 @@ function renderEditor(onChange = vi.fn()) {
 }
 
 describe('TextEditor', () => {
+  it('retains a single focus request when a newly inserted editor remounts', () => {
+    function Sample() {
+      const input = useRef<TextEditorHandle>(null);
+      const requested = useRef(false);
+      useLayoutEffect(() => {
+        if (!requested.current) input.current?.focus();
+        requested.current = true;
+      }, []);
+      return (
+        <TextEditor
+          ref={input}
+          size="compact"
+          aria-label="样例 1 输入"
+          value=""
+          onChange={vi.fn()}
+        />
+      );
+    }
+    render(
+      <StrictMode>
+        <ThemeProvider>
+          <Sample />
+        </ThemeProvider>
+      </StrictMode>,
+    );
+    expect(screen.getByRole('textbox', { name: '样例 1 输入' })).toHaveFocus();
+  });
+
   it('marks the differing output without changing the selection or original text', () => {
     const onChange = vi.fn();
     const output = (value: string, from: number) => (
