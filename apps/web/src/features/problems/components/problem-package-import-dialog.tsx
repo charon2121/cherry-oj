@@ -36,9 +36,14 @@ export function ProblemPackageImportDialog(actions: ImportActions) {
         if (!submitting) setOpen(next);
       }}
     >
-      <Button variant="outline">
+      <Button
+        variant="outline"
+        isIconOnly
+        className="sm:w-auto sm:px-4"
+        render={(props) => <button {...props} title="导入题包" />}
+      >
         <FileUp aria-hidden="true" />
-        导入题包
+        <span className="max-sm:sr-only">导入题包</span>
       </Button>
       {open && (
         <ImportForm {...actions} onSubmitting={setSubmitting} onComplete={() => setOpen(false)} />

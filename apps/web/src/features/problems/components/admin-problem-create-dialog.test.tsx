@@ -72,6 +72,20 @@ test('the starting section is retained and reset with the draft', async () => {
   expect(testData()).not.toBeChecked();
 });
 
+test('the slug example is a placeholder and each code mode can be selected through its explanation', async () => {
+  const { user, slug } = await openCreateDialog();
+  expect(slug).toHaveValue('');
+  expect(slug).toHaveAttribute('placeholder', '例如 range-sum');
+  const acm = screen.getByRole('radio', { name: /ACM/ });
+  const core = screen.getByRole('radio', { name: /核心代码/ });
+  expect(acm).toBeChecked();
+  await user.click(screen.getByText('提交函数或类，需配置判题驱动'));
+  expect(core).toBeChecked();
+  await user.click(screen.getByText('提交完整程序，自行读写'));
+  expect(acm).toBeChecked();
+  expect(core).not.toBeChecked();
+});
+
 test('generating an identifier explicitly advances to the language selector', async () => {
   const { user, title, slug, language } = await openCreateDialog();
   await user.type(title, 'Two Sum');

@@ -1,4 +1,4 @@
-import { cn, Spinner, Typography } from '@heroui/react';
+import { cn, Spinner, typographyVariants } from '@heroui/react';
 import { Inbox, LockKeyhole, OctagonAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 
@@ -65,19 +65,18 @@ export function RequestState({
           />
         </span>
         <div className="min-w-0 wrap-anywhere">
-          <Typography type="body-sm" weight="medium" render={(props) => <div {...props} />}>
+          <div className={typographyVariants({ type: 'body-sm', weight: 'medium' }).base()}>
             {title}
-          </Typography>
+          </div>
           {progressLabel && <span className="sr-only">{progressLabel}</span>}
           {children != null && (
-            <Typography
-              type="body-sm"
-              color="muted"
-              render={(props) => <div {...props} />}
-              className="mt-1 select-text"
+            <div
+              className={typographyVariants({ type: 'body-sm', color: 'muted' }).base({
+                class: 'mt-1 select-text',
+              })}
             >
               {children}
-            </Typography>
+            </div>
           )}
         </div>
       </div>

@@ -342,6 +342,14 @@ export async function replaceTestData(problemId: string, file: File, signal?: Ab
 export async function calibrate(problemId: string, request: CalibrateProblemRequestWritable) {
   return problemRequest(problemId, '/calibration', calibrationSchema, 'POST', request);
 }
+// 同一版题目的列表与工作台共用结果。标定、节点变化不会更新题目时间。
+export function publishCheckOptions({ id, updatedAt }: Pick<AdminProblem, 'id' | 'updatedAt'>) {
+  return queryOptions({
+    queryKey: [...problemKeys.publishCheck(id), updatedAt] as const,
+    queryFn: ({ signal }) => getPublishCheck(id, signal),
+    retry: false,
+  });
+}
 export async function getPublishCheck(problemId: string, signal?: AbortSignal) {
   return (
     await requestJson(`/api/admin/problems/${problemId}/publish-check`, publishCheckSchema, {

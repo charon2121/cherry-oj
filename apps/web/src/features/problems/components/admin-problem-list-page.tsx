@@ -43,6 +43,10 @@ export function AdminProblemListPage({
   const pagination = data?.pagination;
   const updating = problems.isPlaceholderData;
   const loading = problems.isPending || ((updating || problems.isFetching) && items.length === 0);
+  function clearFilters() {
+    setKeyword({ applied: search.q, value: '' });
+    navigate(defaultAdminProblemSearch);
+  }
   const state = loading ? (
     <div role="status" className="bg-surface divide-separator divide-y rounded-xl">
       <span className="sr-only">正在加载题目…</span>
@@ -82,13 +86,7 @@ export function AdminProblemListPage({
       title={hasFilters ? '没有符合条件的题目' : '还没有题目'}
       action={
         hasFilters ? (
-          <Button
-            variant="outline"
-            onPress={() => {
-              setKeyword({ applied: search.q, value: '' });
-              navigate(defaultAdminProblemSearch);
-            }}
-          >
+          <Button variant="outline" onPress={clearFilters}>
             清除筛选
           </Button>
         ) : undefined
@@ -99,9 +97,9 @@ export function AdminProblemListPage({
   ) : undefined;
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
+    <div className="@container grid grid-cols-[minmax(0,1fr)] gap-5 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-col gap-x-3 @sm:flex-row @sm:items-center">
           <h1
             ref={heading}
             tabIndex={-1}
@@ -109,39 +107,46 @@ export function AdminProblemListPage({
           >
             题目管理
           </h1>
+          <span role="status" className="text-muted text-sm tabular-nums empty:hidden">
+            {pagination && !loading
+              ? updating
+                ? '正在加载题目…'
+                : `共 ${pagination.totalElements} 道题`
+              : null}
+          </span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ProblemEntryActions list={list} />
         </div>
       </header>
-      <div className="min-w-0">
-        <div className="min-w-0">
-          <div className="list-toolbar border-b-0 pb-0">
-            <Form
-              validationBehavior="aria"
-              role="search"
-              className="list-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                navigate({ ...search, page: 1, q: keyword.value.trim() });
-              }}
+      <div className="grid min-w-0 gap-4">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 @xl:flex-nowrap @xl:gap-3">
+          <Form
+            validationBehavior="aria"
+            role="search"
+            className="flex w-full min-w-0 items-center gap-2 @xl:max-w-96 @xl:flex-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              navigate({ ...search, page: 1, q: keyword.value.trim() });
+            }}
+          >
+            <SearchInput
+              aria-label="搜索题目"
+              value={keyword.value}
+              maxLength={100}
+              placeholder="搜索标题或标识"
+              containerClassName="flex-1"
+              onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
+            />
+            <Button
+              type="submit"
+              variant={keyword.value.trim() === search.q ? 'outline' : 'primary'}
             >
-              <SearchInput
-                aria-label="搜索题目"
-                value={keyword.value}
-                maxLength={100}
-                placeholder="搜索标题或标识"
-                containerClassName="flex-1"
-                onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
-              />
-              <Button
-                type="submit"
-                variant={keyword.value.trim() === search.q ? 'outline' : 'primary'}
-              >
-                搜索
-              </Button>
-            </Form>
-            <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-60">
+              搜索
+            </Button>
+          </Form>
+          <div className="flex w-full min-w-0 items-center gap-2 @xl:w-auto">
+            <div className="grid min-w-0 flex-1 grid-cols-2 gap-2 @xl:w-60">
               <SelectField
                 label="题目状态"
                 labelPlacement="hidden"
@@ -175,46 +180,33 @@ export function AdminProblemListPage({
                 ]}
               />
             </div>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-3 text-sm">
-            <span
-              role="status"
-              className="text-muted inline-flex min-h-5 min-w-24 items-center tabular-nums"
-            >
-              {pagination && !loading
-                ? updating
-                  ? '正在加载题目…'
-                  : `共 ${pagination.totalElements} 道题`
-                : null}
-            </span>
-            {search.q && keyword.value.trim() !== search.q && (
-              <span className="max-w-full wrap-anywhere">当前搜索“{search.q}”</span>
-            )}
             {hasFilters && items.length > 0 && (
               <Button
                 variant="ghost"
-                type="button"
                 size="sm"
-                onPress={() => {
-                  setKeyword({ applied: search.q, value: '' });
-                  navigate(defaultAdminProblemSearch);
-                }}
+                isIconOnly
+                aria-label="清除筛选"
+                render={(props) => <button {...props} title="清除筛选" />}
+                onPress={clearFilters}
               >
-                清除筛选
+                <RotateCcw aria-hidden />
               </Button>
             )}
           </div>
-          {state ?? (
-            <AdminProblemTable
-              items={items}
-              list={list}
-              busy={problems.isFetching}
-              updating={updating}
-            />
-          )}
         </div>
+        {search.q && keyword.value.trim() !== search.q && (
+          <span className="text-muted max-w-full text-sm wrap-anywhere">当前搜索“{search.q}”</span>
+        )}
+        {state ?? (
+          <AdminProblemTable
+            items={items}
+            list={list}
+            busy={problems.isFetching}
+            updating={updating}
+          />
+        )}
         {pagination && !loading && pagination.totalPages > 1 && (
-          <nav aria-label="题目管理分页" className="pt-4">
+          <nav aria-label="题目管理分页">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <Typography type="body-sm" color="muted" className="min-w-0">
                 {updating ? '更新中…' : `第 ${pagination.page} / ${pagination.totalPages} 页`}

@@ -61,7 +61,7 @@ export function ProblemSlugField({
         <InputGroup.Input
           ref={inputRef}
           className="pl-0.5 font-mono"
-          placeholder="range-sum"
+          placeholder="例如 range-sum"
           enterKeyHint={onKeyDown ? 'next' : undefined}
           onKeyDown={onKeyDown}
           autoCapitalize="none"

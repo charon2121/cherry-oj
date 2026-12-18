@@ -1,13 +1,30 @@
-import { Button, buttonVariants, Chip, cn, Spinner, Table, tableVariants } from '@heroui/react';
+import {
+  Button,
+  buttonVariants,
+  Chip,
+  cn,
+  Spinner,
+  Table,
+  tableVariants,
+  Tooltip,
+} from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from '@tanstack/react-router';
-import { Archive, FolderCheck, FolderOpen, Globe, LockKeyhole } from 'lucide-react';
+import {
+  Archive,
+  ArrowRight,
+  FolderCheck,
+  FolderOpen,
+  Globe,
+  LockKeyhole,
+  RefreshCw,
+} from 'lucide-react';
 import { memo } from 'react';
 
 import { rowTarget } from '@/components/problem-results';
 import type { AdminProblemSummary } from '@/generated/api';
 
-import { getPublishCheck, problemKeys } from '../api/problems-api';
+import { publishCheckOptions } from '../api/problems-api';
 import { adminProblemRowAnchor, type AdminProblemSearch } from '../lib/admin-problem-search';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { ProblemPackageExportLink } from './problem-package-export-link';
@@ -27,58 +44,75 @@ const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' });
 // 公开检查涉及判题节点和标定查询。只按管理员选中的题目检查，避免列表加载时逐题扇出。
 function useProblemProgress(problem: AdminProblemSummary) {
   const check = useQuery({
-    queryKey: [...problemKeys.publishCheck(problem.id), 'list', problem.updatedAt],
-    queryFn: ({ signal }) => getPublishCheck(problem.id, signal),
+    ...publishCheckOptions(problem),
     enabled: false,
-    retry: false,
   });
   const missing = check.data?.checks.filter((item) => !item.passed);
   return { check, missing };
 }
 
-function ProblemProgress({
-  problem,
-  check,
-  missing,
-}: { problem: AdminProblemSummary } & ReturnType<typeof useProblemProgress>) {
+type ProblemProgressProps = { problem: AdminProblemSummary } & ReturnType<
+  typeof useProblemProgress
+>;
+
+function progressText({ problem, check, missing }: ProblemProgressProps) {
   const labels = {
-    DEPLOYMENT: '检查部署',
-    CONTENT: '补全题面',
-    SAMPLES: '补全样例',
-    LANGUAGE: '检查语言',
-    TEST_DATA: '准备数据',
+    DEPLOYMENT: '部署待检查',
+    CONTENT: '题面待补全',
+    SAMPLES: '样例待补全',
+    LANGUAGE: '语言待检查',
+    TEST_DATA: '缺少测试数据',
     CALIBRATION: '待标定',
-    ONLINE_JUDGE_NODE: '检查节点',
+    ONLINE_JUDGE_NODE: '节点待检查',
   };
-  const progress = check.isError
-    ? '检查失败，重试'
-    : !check.data
-      ? '检查进度'
-      : check.data.ready
-        ? problem.visibility === 'PUBLIC'
-          ? '可作答'
-          : '可以公开'
-        : missing?.map((item) => labels[item.code]).join(' · ') || '查看公开检查';
+  if (check.isFetching) return '检查中…';
+  if (check.isError) return '检查失败';
+  if (!check.data) return '有测试数据';
+  if (check.data.ready) return problem.visibility === 'PUBLIC' ? '可作答' : '可以公开';
+  if (missing && missing.length > 1) return `${missing.length} 项待处理`;
+  const issue = missing?.[0];
+  return issue ? (labels[issue.code] ?? '待检查') : '待检查';
+}
+
+function ProblemProgress(props: ProblemProgressProps) {
+  const { problem, check } = props;
   const checkedAt = check.isSuccess ? `检查于 ${checkTime.format(check.dataUpdatedAt)}` : undefined;
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={cn(
-        'text-muted hover:text-foreground relative z-10 h-auto max-w-full px-1 py-1 text-left whitespace-normal underline decoration-dotted underline-offset-4 hover:decoration-solid',
-        check.isError && 'text-danger-soft-foreground',
-      )}
-      aria-label={`${progress} · ${problem.title}`}
-      {...(checkedAt ? { 'aria-description': checkedAt } : {})}
-      render={(props) => (
-        <button {...props} title={checkedAt ? `${checkedAt}，点击重新检查` : '检查出题进度'} />
-      )}
-      isPending={check.isFetching}
-      onPress={() => void check.refetch()}
-    >
-      {check.isFetching && <Spinner size="sm" color="current" />}
-      <span role="status">{check.isPending ? '查进度' : progress}</span>
-    </Button>
+    <span className="inline-flex w-28 max-w-full items-center justify-between gap-1">
+      <span
+        role="status"
+        className={cn(
+          'text-muted min-w-0 text-pretty',
+          check.isSuccess &&
+            !check.isFetching &&
+            (check.data.ready ? 'text-success-soft-foreground' : 'text-warning-soft-foreground'),
+          check.isError && !check.isFetching && 'text-danger-soft-foreground',
+        )}
+      >
+        {progressText(props)}
+      </span>
+      <Tooltip delay={500}>
+        <Button
+          variant="ghost"
+          size="sm"
+          isIconOnly
+          className="text-muted hover:text-foreground relative z-10"
+          aria-label={`检查进度 · ${problem.title}`}
+          {...(checkedAt ? { 'aria-description': checkedAt } : {})}
+          isPending={check.isFetching}
+          onPress={() => void check.refetch()}
+        >
+          {check.isFetching ? (
+            <Spinner size="sm" color="current" aria-hidden />
+          ) : (
+            <RefreshCw aria-hidden />
+          )}
+        </Button>
+        <Tooltip.Content>
+          {checkedAt ? `${checkedAt}，重新检查` : check.isError ? '重试检查' : '检查出题进度'}
+        </Tooltip.Content>
+      </Tooltip>
+    </span>
   );
 }
 
@@ -135,7 +169,7 @@ export const AdminProblemTable = memo(function AdminProblemTable({
                 </th>
                 <th
                   scope="col"
-                  className={table.column({ class: 'hidden w-44 px-2 @2xl:table-cell' })}
+                  className={table.column({ class: 'hidden w-36 px-2 @2xl:table-cell @4xl:w-40' })}
                 >
                   出题进度
                 </th>
@@ -147,7 +181,7 @@ export const AdminProblemTable = memo(function AdminProblemTable({
                 </th>
                 <th
                   scope="col"
-                  className={table.column({ class: 'w-24 pr-3 text-right sm:pr-5 @2xl:w-44' })}
+                  className={table.column({ class: 'w-28 pr-3 text-right sm:pr-5 @2xl:w-40' })}
                 >
                   操作
                 </th>
@@ -192,6 +226,7 @@ function ProblemRow({
   // 多项缺失、检查失败和节点问题仍交给公开检查定位。只为明确的单项提供快捷入口。
   const gap =
     check.isSuccess && !check.isFetching && missing?.length === 1 ? missing[0]?.code : undefined;
+  const isPublic = problem.visibility === 'PUBLIC';
   const target =
     !problem.hasTestData || gap === 'TEST_DATA'
       ? { name: '准备数据', panel: 'test-data' as const }
@@ -201,8 +236,7 @@ function ProblemRow({
           ? { name: '配置语言', panel: 'languages' as const }
           : gap === 'CALIBRATION'
             ? { name: '去标定', panel: 'calibration' as const }
-            : { name: '公开检查', panel: 'publish' as const };
-  const isPublic = problem.visibility === 'PUBLIC';
+            : { name: isPublic ? '公开设置' : '公开检查', panel: 'publish' as const };
   const VisibilityIcon = isPublic ? Globe : LockKeyhole;
   const visibility = (
     <Chip variant="soft" color={isPublic ? 'success' : 'default'} size="sm">
@@ -218,24 +252,19 @@ function ProblemRow({
       {difficultyLabel(problem.difficulty)}
     </span>
   );
-  const DataIcon = problem.hasTestData ? FolderCheck : FolderOpen;
-  const testData = (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-1">
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <DataIcon
-          aria-hidden="true"
-          className={cn(
-            'size-4',
-            problem.hasTestData ? 'text-success-soft-foreground' : 'text-warning-soft-foreground',
-          )}
-        />
+  const testData =
+    problem.status === 'ACTIVE' && problem.hasTestData ? (
+      <ProblemProgress problem={problem} check={check} missing={missing} />
+    ) : (
+      <span className="text-muted inline-flex items-center gap-1.5 whitespace-nowrap">
+        {problem.hasTestData ? (
+          <FolderCheck aria-hidden className="size-4" />
+        ) : (
+          <FolderOpen aria-hidden className="text-warning-soft-foreground size-4" />
+        )}
         {problem.hasTestData ? '有测试数据' : '没有测试数据'}
       </span>
-      {problem.status === 'ACTIVE' && problem.hasTestData && (
-        <ProblemProgress problem={problem} check={check} missing={missing} />
-      )}
-    </span>
-  );
+    );
   const date = new Date(problem.updatedAt);
   const dateLabel = `更新于 ${fullDate.format(date)}`;
   const updatedAt = (
@@ -250,7 +279,7 @@ function ProblemRow({
   );
 
   return (
-    <tr className={table.row({ class: 'group/row text-default-foreground relative' })}>
+    <tr className={table.row({ class: 'text-default-foreground relative' })}>
       <td className={table.cell({ class: 'py-3 pr-2 pl-3 sm:pl-5' })}>
         <div className="flex min-w-0 flex-col items-start gap-1">
           <Link
@@ -261,12 +290,15 @@ function ProblemRow({
             params={{ problemId: problem.id }}
             search={detailSearch}
             title={problem.title}
-            className={cn(rowTarget, 'text-sm leading-snug font-semibold wrap-anywhere')}
+            className={cn(
+              rowTarget,
+              'hover:text-accent-soft-foreground text-sm leading-snug font-semibold wrap-anywhere underline-offset-4 hover:underline focus-visible:underline',
+            )}
           >
             <span className="line-clamp-2">{problem.title}</span>
           </Link>
           <div className="text-muted flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span className="max-w-full truncate" title={problem.slug}>
+            <span className="min-w-0 flex-1 truncate font-mono" title={problem.slug}>
               {problem.slug}
             </span>
             {problem.status === 'ARCHIVED' && (
@@ -277,7 +309,7 @@ function ProblemRow({
             )}
             <span className="whitespace-nowrap @4xl:hidden">{updatedAt}</span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 @2xl:hidden">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 @2xl:hidden">
             {visibility}
             {difficulty}
             {testData}
@@ -296,18 +328,15 @@ function ProblemRow({
             problemId={problem.id}
             title={problem.title}
             compact
-            className={cn(
-              'text-muted',
-              problem.status === 'ACTIVE' &&
-                'group-focus-within/row:opacity-100! group-hover/row:opacity-100! [@media(hover:hover)_and_(pointer:fine)]:opacity-0',
-            )}
+            className="text-muted hover:text-foreground"
           />
           {problem.status === 'ACTIVE' && (
             <Link
               className={buttonVariants({
                 variant: 'ghost',
                 size: 'sm',
-                class: 'text-accent-soft-foreground',
+                class:
+                  'text-accent-soft-foreground gap-1 px-1.5 @2xl:min-w-24 @2xl:justify-end @2xl:px-2',
               })}
               to="/admin/problems/$problemId"
               params={{ problemId: problem.id }}
@@ -318,6 +347,7 @@ function ProblemRow({
               aria-label={`${target.name} · ${problem.title}`}
             >
               {target.name}
+              <ArrowRight aria-hidden className="hidden @2xl:block" />
             </Link>
           )}
         </span>

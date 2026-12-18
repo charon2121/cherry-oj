@@ -187,7 +187,7 @@ export function AdminProblemCreateDialog({
             </Modal.Header>
             <Form
               validationBehavior="aria"
-              className="grid min-w-0 gap-3 sm:gap-4"
+              className="@container grid min-w-0 gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 void form.handleSubmit();
@@ -240,10 +240,11 @@ export function AdminProblemCreateDialog({
                     <div className="grid min-w-0 gap-1">
                       <SelectField
                         label="初始语言"
+                        searchLabel="搜索语言"
+                        searchKeys
                         required
                         triggerRef={languageRef}
                         error={loadError ?? errors.language}
-
                         placeholder={
                           loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
                         }
@@ -303,21 +304,21 @@ export function AdminProblemCreateDialog({
                       onChange={(value) => {
                         if (value === 'ACM' || value === 'CORE') field.handleChange(value);
                       }}
-                      className="mt-2 grid min-w-0 sm:grid-cols-2"
+                      className="mt-2 grid min-w-0 gap-3 @lg:grid-cols-2"
                     >
                       {(['ACM', 'CORE'] as const).map((mode) => (
-                        <Radio
-                          key={mode}
-                          value={mode}
-                          className="border-border data-selected:border-accent data-selected:bg-accent-soft hover:border-foreground/30 rounded-field border transition-colors"
-                        >
-                          <Radio.Content className="grid flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 p-2 text-sm font-semibold sm:p-3">
-                            <Radio.Control className="row-span-2 mt-1">
+                        <Radio key={mode} value={mode} className="mt-0 min-w-0">
+                          <Radio.Content className="border-border data-selected:border-accent data-selected:bg-accent-soft data-hovered:not-data-selected:border-foreground/30 rounded-field w-full flex-1 items-start gap-3 border p-3 transition-colors motion-reduce:transition-none">
+                            <Radio.Control className="mt-0.5">
                               <Radio.Indicator />
                             </Radio.Control>
-                            <Label>{codeModeLabels[mode]}</Label>
-                            <span className="text-muted text-sm font-normal">
-                              {mode === 'ACM' ? '提交完整程序' : '只提交函数或类，由你提供判题驱动'}
+                            <span className="grid min-w-0 gap-1">
+                              <Label>{codeModeLabels[mode]}</Label>
+                              <span className="text-muted text-sm font-normal text-pretty">
+                                {mode === 'ACM'
+                                  ? '提交完整程序，自行读写'
+                                  : '提交函数或类，需配置判题驱动'}
+                              </span>
                             </span>
                           </Radio.Content>
                         </Radio>
@@ -333,7 +334,7 @@ export function AdminProblemCreateDialog({
                     onChange={(checked) => field.handleChange(checked ? 'test-data' : 'statement')}
                     isDisabled={creating}
                   >
-                    <Checkbox.Content className="gap-2 py-1 text-sm">
+                    <Checkbox.Content className="gap-2 text-sm">
                       <Checkbox.Control>
                         <Checkbox.Indicator />
                       </Checkbox.Control>
@@ -347,7 +348,7 @@ export function AdminProblemCreateDialog({
                   {errors.form}
                 </p>
               ) : null}
-              <Modal.Footer className="bg-overlay sticky -bottom-4 z-10 -mb-4 pt-3 pb-4 sm:-bottom-6 sm:-mb-6 sm:pt-4 sm:pb-6 max-sm:[&_button]:px-2">
+              <Modal.Footer className="bg-overlay border-separator sticky -bottom-4 z-10 -mb-4 border-t pt-4 pb-4 sm:-bottom-6 sm:-mb-6 sm:pb-6 max-sm:[&_button]:px-2">
                 <form.Subscribe selector={(state) => state.isDefaultValue}>
                   {(pristine) => (
                     <>
