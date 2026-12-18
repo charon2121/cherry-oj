@@ -7,10 +7,12 @@ import { unitFields } from '../lib/build-plan';
 
 export function AuthoringLimits({
   limits,
+  error,
   onChange,
   prefix = '',
 }: {
   limits: AnswerPlan['limits'];
+  error?: { key: keyof typeof unitFields; message: string } | undefined;
   onChange: (limits: AnswerPlan['limits']) => void;
   prefix?: string;
 }) {
@@ -19,8 +21,9 @@ export function AuthoringLimits({
       {(Object.keys(unitFields) as (keyof typeof unitFields)[]).map((field) => {
         const { label, scale, max } = unitFields[field];
         return (
-          <FormField key={field} label={label} data-plan-field={prefix + 'limits.' + field}>
+          <FormField key={field} label={label} error={error?.key === field && error.message}>
             <Input
+              data-plan-field={prefix + 'limits.' + field}
               type="number"
               step="any"
               min={1 / scale}

@@ -89,6 +89,8 @@ export function ProblemMaterialsEditor({
       <Tabs.Panel id="reference" className="mt-0 grid min-h-0 min-w-0 gap-3 p-0 text-sm">
         <SelectField
           label="标程语言"
+          searchLabel="搜索语言"
+          searchKeys
           value={language ?? ''}
           items={languages.map((id) => ({
             value: id,

@@ -58,27 +58,36 @@ export function appendAnswerInputs(draft: AnswerDraft, inputs: AnswerCases): Ans
   return { ...draft, cases: [...draft.cases, ...inputs], selected: draft.cases.length };
 }
 
-export function validateAnswers(
-  plan: AnswerPlan,
-): { message: string; index?: number; limits?: boolean } | undefined {
+export type AnswerIssue =
+  | { field: 'cases' | 'referenceSource'; message: string }
+  | { field: 'name' | 'input'; index: number; message: string }
+  | { field: 'limits'; key: keyof typeof unitFields; message: string };
+
+export function validateAnswers(plan: AnswerPlan): AnswerIssue | undefined {
   if (plan.cases.length < 1 || plan.cases.length > maxAnswerCases)
-    return { message: '请选择或填写 1 至 64 组输入。' };
+    return { field: 'cases', message: '请选择或填写 1 至 64 组输入。' };
   const names = new Set<string>();
   for (const [index, item] of plan.cases.entries()) {
     const error = nameError(item.name, names);
-    if (error) return { index, message: '第 ' + (index + 1) + ' 组 · ' + error };
+    if (error) return { field: 'name', index, message: '第 ' + (index + 1) + ' 组 · ' + error };
     if (utf8Size(item.input) > textLimit)
-      return { index, message: item.name + '.in 超过 64 KiB。' };
+      return { field: 'input', index, message: item.name + '.in 超过 64 KiB。' };
   }
-  if (!plan.referenceSource.trim()) return { message: '请填写或载入标准程序。' };
-  if (utf8Size(plan.referenceSource) > textLimit) return { message: '标准程序超过 64 KiB。' };
+  if (!plan.referenceSource.trim())
+    return { field: 'referenceSource', message: '请填写或载入标准程序。' };
+  if (utf8Size(plan.referenceSource) > textLimit)
+    return { field: 'referenceSource', message: '标准程序超过 64 KiB。' };
   for (const field of Object.keys(unitFields) as (keyof typeof unitFields)[]) {
     const value = plan.limits[field];
     const { scale, max, label } = unitFields[field];
     if (!Number.isSafeInteger(value) || value <= 0 || value > scale * max)
-      return { limits: true, message: label + '须大于 0 且不超过 ' + max + '，请检查精度。' };
+      return {
+        field: 'limits',
+        key: field,
+        message: label + '须大于 0 且不超过 ' + max + '，请检查精度。',
+      };
   }
   if (utf8Size(JSON.stringify(plan)) > 8 * 1024 * 1024 - 128)
-    return { message: '请求超过 8 MiB，请减少输入。' };
+    return { field: 'cases', message: '请求超过 8 MiB，请减少输入。' };
   return undefined;
 }

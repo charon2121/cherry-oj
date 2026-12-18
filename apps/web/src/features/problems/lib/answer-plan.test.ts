@@ -76,13 +76,22 @@ test('manual input validates bytes, names, limits and case count before submitti
   expect(validateAnswers(plan)).toBeUndefined();
   expect(validateAnswers({ ...plan, cases })).toBeUndefined();
   expect(validateAnswers({ ...plan, cases: [...cases, { name: '64', input: '' }] })).toBeDefined();
-  expect(validateAnswers({ ...plan, cases: [] })).toBeDefined();
-  expect(validateAnswers({ ...plan, cases: [...plan.cases, ...plan.cases] })?.index).toBe(1);
+  expect(validateAnswers({ ...plan, cases: [] })).toMatchObject({ field: 'cases' });
+  expect(validateAnswers({ ...plan, cases: [...plan.cases, ...plan.cases] })).toMatchObject({
+    field: 'name',
+    index: 1,
+  });
   expect(
-    validateAnswers({ ...plan, cases: [{ name: '1', input: '字'.repeat(21846) }] })?.index,
-  ).toBe(0);
+    validateAnswers({ ...plan, cases: [{ name: '1', input: '字'.repeat(21846) }] }),
+  ).toMatchObject({ field: 'input', index: 0 });
+  expect(validateAnswers({ ...plan, referenceSource: '' })).toMatchObject({
+    field: 'referenceSource',
+  });
   expect(validateAnswers({ ...plan, referenceSource: '字'.repeat(21846) })?.message).toContain(
     '64 KiB',
   );
-  expect(validateAnswers({ ...plan, limits: { ...plan.limits, cpuNs: 0 } })?.limits).toBe(true);
+  expect(validateAnswers({ ...plan, limits: { ...plan.limits, cpuNs: 0 } })).toMatchObject({
+    field: 'limits',
+    key: 'cpuNs',
+  });
 });

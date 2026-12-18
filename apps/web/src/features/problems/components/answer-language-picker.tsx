@@ -1,13 +1,6 @@
-import {
-  Autocomplete,
-  cn,
-  Label,
-  ListBox,
-  SearchField,
-  Select,
-  Typography,
-  useFilter,
-} from '@heroui/react';
+import { cn, Label, ListBox, Select, Typography } from '@heroui/react';
+
+import { OptionFilter } from '@/components/option-filter';
 
 type AnswerLanguagePickerProps = {
   languages: readonly { id: string; displayName: string }[];
@@ -24,7 +17,6 @@ export function AnswerLanguagePicker({
   isDisabled = false,
   label = '作答语言',
 }: AnswerLanguagePickerProps) {
-  const { contains } = useFilter({ sensitivity: 'base' });
   // 一屏能列完时，直接选取可以避免触屏用户打开菜单就弹出键盘。
   const searchable = languages.length > 7;
   const list = (
@@ -65,31 +57,7 @@ export function AnswerLanguagePicker({
         placement="bottom start"
         className={cn('max-w-[calc(100vw-1.5rem)]', searchable && 'w-64')}
       >
-        {searchable ? (
-          <Autocomplete.Filter
-            filter={(name, input, item) => {
-              const text = input.trim();
-              return contains(name, text) || contains(String(item.key), text);
-            }}
-          >
-            <SearchField
-              aria-label="搜索语言"
-              // eslint-disable-next-line jsx-a11y/no-autofocus -- 主动展开长列表后可直接搜索。
-              autoFocus
-              variant="secondary"
-              className="shrink-0 px-2 pt-2"
-            >
-              <SearchField.Group>
-                <SearchField.SearchIcon />
-                <SearchField.Input className="min-w-0" placeholder="搜索语言" />
-                <SearchField.ClearButton aria-label="清除搜索" />
-              </SearchField.Group>
-            </SearchField>
-            {list}
-          </Autocomplete.Filter>
-        ) : (
-          list
-        )}
+        {searchable ? <OptionFilter label="搜索语言">{list}</OptionFilter> : list}
       </Select.Popover>
     </Select>
   );

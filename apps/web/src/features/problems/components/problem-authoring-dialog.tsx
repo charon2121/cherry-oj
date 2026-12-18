@@ -425,7 +425,7 @@ export function ProblemAuthoringDialog({
   );
   const tools = (
     <Tabs
-      variant="secondary"
+      variant={inline ? 'primary' : 'secondary'}
       selectedKey={view}
       onSelectionChange={(next: unknown) => {
         if (
@@ -439,35 +439,46 @@ export function ProblemAuthoringDialog({
       }}
       className="min-h-0 min-w-0 gap-3 [&_[role=tab]]:scroll-mt-36 [&_[role=tab]]:max-sm:px-2"
     >
-      <Tabs.ListContainer className="max-w-full shrink-0">
-        <Tabs.List aria-label={inline ? '标程生成与记录' : '出题工作台'}>
-          {!inline && jobTab}
-          {!inline && (
-            <Tabs.Tab id="materials" className="w-auto">
-              出题材料{materials.draft ? ' · 未保存' : ''}
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+        {inline && (
+          <div className="mr-auto flex min-w-0 items-center gap-2">
+            <Button size="sm" variant="ghost" onPress={() => changeOpen(false)}>
+              <ArrowLeft aria-hidden />
+              返回测试数据
+            </Button>
+            <span className="text-muted text-sm tabular-nums">现有 {existingCount} 组</span>
+          </div>
+        )}
+        <Tabs.ListContainer className={inline ? 'max-w-full' : 'w-full'}>
+          <Tabs.List aria-label={inline ? '标程生成与记录' : '出题工作台'}>
+            {!inline && jobTab}
+            {!inline && (
+              <Tabs.Tab id="materials" className="w-auto">
+                出题材料{materials.draft ? ' · 未保存' : ''}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            )}
+            <Tabs.Tab ref={answersTab} id="answers" className="w-auto">
+              标程生成答案{answerDraft && !inline ? ' · 临时' : ''}
               <Tabs.Indicator />
             </Tabs.Tab>
-          )}
-          <Tabs.Tab ref={answersTab} id="answers" className="w-auto">
-            标程生成答案{answerDraft && !inline ? ' · 临时' : ''}
-            <Tabs.Indicator />
-          </Tabs.Tab>
 
-          {inline && jobTab}
-          {!inline && (
-            <Tabs.Tab ref={buildTab} id="build" className="w-auto">
-              高级生成与验题{planDirty ? ' · 临时' : ''}
-              <Tabs.Indicator />
-            </Tabs.Tab>
-          )}
-          {!inline && (
-            <Tabs.Tab ref={proposalTab} id="proposal" className="w-auto">
-              AI 提案
-              <Tabs.Indicator />
-            </Tabs.Tab>
-          )}
-        </Tabs.List>
-      </Tabs.ListContainer>
+            {inline && jobTab}
+            {!inline && (
+              <Tabs.Tab ref={buildTab} id="build" className="w-auto">
+                高级生成与验题{planDirty ? ' · 临时' : ''}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            )}
+            {!inline && (
+              <Tabs.Tab ref={proposalTab} id="proposal" className="w-auto">
+                AI 提案
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            )}
+          </Tabs.List>
+        </Tabs.ListContainer>
+      </div>
       {disabledReason ? (
         <Typography type="body-sm" color="muted" className="min-w-0">
           {disabledReason}
@@ -1101,13 +1112,6 @@ export function ProblemAuthoringDialog({
             className="studio-panel grid min-w-0 grid-cols-1 gap-3 pb-8"
             onKeyDownCapture={handleSave}
           >
-            <header className="flex min-w-0 flex-wrap items-center gap-2">
-              <Button variant="outline" onPress={() => changeOpen(false)}>
-                <ArrowLeft aria-hidden />
-                返回测试数据
-              </Button>
-              <span className="text-muted text-sm tabular-nums">现有 {existingCount} 组</span>
-            </header>
             {tools}
           </section>
         )

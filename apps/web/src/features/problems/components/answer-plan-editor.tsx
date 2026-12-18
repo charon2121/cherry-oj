@@ -3,6 +3,8 @@ import {
   Chip,
   cn,
   Disclosure,
+  errorMessageVariants,
+  FieldError,
   InputGroup,
   Label,
   Spinner,
@@ -12,7 +14,7 @@ import {
   typographyVariants,
 } from '@heroui/react';
 import { FilePlus2, Upload } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { FormField } from '@/components/form-field';
@@ -22,6 +24,7 @@ import type { AdminProblem, AnswerPlan } from '@/generated/api';
 
 import {
   type AnswerDraft,
+  type AnswerIssue,
   maxAnswerCases,
   newAnswerDraft,
   readAnswerFiles,
@@ -57,14 +60,41 @@ export function AnswerPlanEditor({
   const index = Math.min(value.selected ?? 0, Math.max(0, cases.length - 1));
   const point = cases[index];
   const [remove, setRemove] = useState<'case' | 'all'>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<AnswerIssue>();
   const [reading, setReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const files = useRef<HTMLInputElement>(null);
+  const upload = useRef<HTMLButtonElement>(null);
+  const filename = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const program = useRef<HTMLElement>(null);
+  const uploadError = useId();
   const read = useRef<AbortController | null>(null);
   useEffect(() => () => read.current?.abort(), []);
+  // 切换到出错的测试点或展开限制后，再定位新渲染的字段。
+  useEffect(() => {
+    if (!error) return;
+    function target(issue: AnswerIssue) {
+      switch (issue.field) {
+        case 'cases':
+          return upload.current?.disabled ? input.current : upload.current;
+        case 'name':
+          return filename.current;
+        case 'input':
+          return input.current;
+        case 'referenceSource':
+          return program.current?.querySelector<HTMLElement>('[role="textbox"]');
+        case 'limits':
+          return program.current?.querySelector<HTMLElement>(
+            `[data-plan-field="limits.${issue.key}"]`,
+          );
+      }
+    }
+    const field = target(error);
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'center' });
+  }, [error]);
   const busy = loading || reading;
   const locked = busy || disabled;
   const language = problem.allowedLanguages.find((item) => item.id === languageId);
@@ -77,7 +107,7 @@ export function AnswerPlanEditor({
         ? '标程与语言前缀合计不能超过 64 KiB。'
         : undefined;
   function update(change: Partial<AnswerDraft>) {
-    setError('');
+    setError(undefined);
     onChange({ ...value, ...change });
   }
   function changeSource(source: string) {
@@ -104,7 +134,10 @@ export function AnswerPlanEditor({
       update({ cases: [...cases, ...added], selected: cases.length });
     } catch (reason) {
       if (!controller.signal.aborted)
-        setError(reason instanceof Error ? reason.message : '文件读取失败，请重试。');
+        setError({
+          field: 'cases',
+          message: reason instanceof Error ? reason.message : '文件读取失败，请重试。',
+        });
     } finally {
       if (!controller.signal.aborted) setReading(false);
     }
@@ -114,12 +147,12 @@ export function AnswerPlanEditor({
     const plan: AnswerPlan = { mode: 'ANSWERS_ONLY', languageId, limits, cases, referenceSource };
     const issue = validateAnswers(plan);
     if (issue) {
-      setError(issue.message);
-      if (issue.index !== undefined) onChange({ ...value, selected: issue.index });
-      if (issue.limits) setExpanded(true);
+      setError(issue);
+      if ('index' in issue) onChange({ ...value, selected: issue.index });
+      if (issue.field === 'limits') setExpanded(true);
       return;
     }
-    setError('');
+    setError(undefined);
     onGenerate(plan);
   }
   return (
@@ -184,6 +217,8 @@ export function AnswerPlanEditor({
               </Typography>
             )}
             <Button
+              ref={upload}
+              {...(error?.field === 'cases' && { 'aria-describedby': uploadError })}
               variant="outline"
               isDisabled={locked || cases.length >= maxAnswerCases}
               isPending={reading}
@@ -202,12 +237,26 @@ export function AnswerPlanEditor({
               <FilePlus2 aria-hidden />
               手填输入
             </Button>
+            {error?.field === 'cases' && (
+              <p
+                id={uploadError}
+                role="alert"
+                className={cn(
+                  errorMessageVariants(),
+                  'w-full wrap-anywhere',
+                  !point && 'text-center',
+                )}
+              >
+                {error.message}
+              </p>
+            )}
           </section>
           {point && (
             <>
               <div className="flex min-w-0 items-end gap-2">
                 <SelectField
                   className="min-w-0 flex-1"
+                  searchLabel="搜索测试输入"
                   label={'测试输入 · ' + cases.length + ' 组'}
                   value={String(index)}
                   items={cases.map(({ name }, i) => ({
@@ -223,18 +272,21 @@ export function AnswerPlanEditor({
               </div>
               <TextField
                 value={point.name}
+                isInvalid={error?.field === 'name'}
                 isDisabled={locked}
                 onChange={(name) => changePoint({ ...point, name })}
                 fullWidth
               >
                 <Label>文件主名</Label>
                 <InputGroup>
-                  <InputGroup.Input maxLength={124} className="min-w-0 font-mono" />
+                  <InputGroup.Input ref={filename} maxLength={124} className="min-w-0 font-mono" />
                   <InputGroup.Suffix className="font-mono">.in</InputGroup.Suffix>
                 </InputGroup>
+                {error?.field === 'name' && <FieldError>{error.message}</FieldError>}
               </TextField>
               <FormField
                 label="输入内容"
+                error={error?.field === 'input' && error.message}
                 description={point.input ? undefined : '留空将传入空输入。'}
               >
                 <TextArea
@@ -248,7 +300,7 @@ export function AnswerPlanEditor({
             </>
           )}
         </section>
-        <section className="grid min-w-0 content-start gap-2">
+        <section ref={program} className="grid min-w-0 content-start gap-2">
           <h3
             className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
               class: 'flex min-h-7 items-center',
@@ -258,8 +310,11 @@ export function AnswerPlanEditor({
           </h3>
           <div className="flex min-w-0 flex-wrap items-end gap-2">
             <SelectField
-              className="min-w-0 flex-1"
+              className="min-w-0 flex-1 [&_button]:w-full"
               label="标程语言"
+              labelPlacement="hidden"
+              searchLabel="搜索语言"
+              searchKeys
               disabled={locked}
               items={problem.allowedLanguages.map((l) => ({ value: l.id, label: l.displayName }))}
               value={languageId}
@@ -279,13 +334,18 @@ export function AnswerPlanEditor({
               {setupIssue}
             </p>
           )}
+          {error?.field === 'referenceSource' && (
+            <p role="alert" className={errorMessageVariants()}>
+              {error.message}
+            </p>
+          )}
           {language && (
             <CodeBlockEditor
               key={languageId}
               mode="code"
               size="compact"
               language={editorSyntax(languageId)}
-              caption={problem.codeMode === 'CORE' ? '标程 · 函数或类' : '标程 · 完整程序'}
+              caption={problem.codeMode === 'CORE' ? '函数或类' : '完整程序'}
               aria-label={language.displayName + ' 生成答案的标程'}
               readOnly={locked}
               value={referenceSource}
@@ -309,7 +369,11 @@ export function AnswerPlanEditor({
             <Disclosure.Content>
               <Disclosure.Body>
                 <fieldset disabled={locked} className="min-w-0 py-2">
-                  <AuthoringLimits limits={limits} onChange={(next) => update({ limits: next })} />
+                  <AuthoringLimits
+                    limits={limits}
+                    error={error?.field === 'limits' ? error : undefined}
+                    onChange={(next) => update({ limits: next })}
+                  />
                 </fieldset>
               </Disclosure.Body>
             </Disclosure.Content>
@@ -318,15 +382,9 @@ export function AnswerPlanEditor({
       </div>
       <div className="border-border bg-background sticky bottom-0 flex flex-wrap items-center gap-2 border-t py-2">
         <div className="min-w-0 flex-1 basis-40 text-sm">
-          {error ? (
-            <p role="alert" className="text-danger-soft-foreground wrap-anywhere">
-              {error}
-            </p>
-          ) : (
-            <Typography type="body-sm" color="muted">
-              仅生成候选答案，未独立验题。
-            </Typography>
-          )}
+          <Typography type="body-sm" color="muted">
+            仅生成候选答案，未独立验题。
+          </Typography>
         </div>
         {draft && (
           <Button variant="ghost" isDisabled={busy} onPress={() => setRemove('all')}>
@@ -359,7 +417,7 @@ export function AnswerPlanEditor({
           if (remove === 'case') update({ cases: cases.filter((_, i) => index !== i) });
           else {
             onChange(undefined);
-            setError('');
+            setError(undefined);
           }
           setRemove(undefined);
         }}

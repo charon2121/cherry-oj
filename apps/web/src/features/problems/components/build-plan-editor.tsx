@@ -330,6 +330,7 @@ export function BuildPlanEditor({
               <SelectField
                 className="min-w-0 basis-full sm:flex-1"
                 label="编辑测试点"
+                searchLabel="搜索测试点"
                 value={String(caseIndex)}
                 items={plan.cases.map((item, i) => ({
                   value: String(i),
@@ -371,6 +372,7 @@ export function BuildPlanEditor({
                 <div data-plan-field={casePath + 'sampleOrdinal'}>
                   <SelectField
                     label="关联样例"
+                    searchLabel="搜索样例"
                     value={String(current.sampleOrdinal ?? 'none')}
                     items={[
                       { value: 'none', label: '不关联' },
@@ -473,6 +475,8 @@ export function BuildPlanEditor({
             <div data-plan-field={langPath + 'languageId'}>
               <SelectField
                 label="验题语言"
+                searchLabel="搜索语言"
+                searchKeys
                 value={String(languageIndex)}
                 items={languageOptions.map(({ label }, i) => ({ value: String(i), label }))}
                 onValueChange={(id) => selectLanguage(Number(id))}
@@ -481,6 +485,8 @@ export function BuildPlanEditor({
             <div data-plan-field="answerLanguageId">
               <SelectField
                 label="生成答案的语言"
+                searchLabel="搜索语言"
+                searchKeys
                 value={plan.answerLanguageId}
                 items={languageOptions}
                 onValueChange={(answerLanguageId) => update({ ...plan, answerLanguageId })}
@@ -488,6 +494,8 @@ export function BuildPlanEditor({
             </div>
             <SelectField
               label="添加验题语言"
+              searchLabel="搜索语言"
+              searchKeys
               placeholder="最多 4 门"
               value=""
               disabled={!available.length || plan.languages.length >= 4}
@@ -543,6 +551,7 @@ export function BuildPlanEditor({
             <SelectField
               className="min-w-0 basis-full sm:flex-1"
               label="错误解法（每门语言至少一份）"
+              searchLabel="搜索错误解法"
               value={String(wrongIndex)}
               items={language.wrongSolutions.map((_, i) => ({
                 value: String(i),
@@ -578,6 +587,7 @@ export function BuildPlanEditor({
               <div data-plan-field={wrongPath + 'witnessCaseName'}>
                 <SelectField
                   label="见证测试点"
+                  searchLabel="搜索测试点"
                   description="选择能识别该错误解法的测试点。"
                   value={wrong.witnessCaseName}
                   items={Array.from(
