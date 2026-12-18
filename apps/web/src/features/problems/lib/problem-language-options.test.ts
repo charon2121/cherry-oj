@@ -1,8 +1,13 @@
 import { expect, test } from 'vitest';
 
 import { driverSkeleton } from '@/features/languages/language';
+import type { ProblemLanguageLimits, PublishLanguageCheck } from '@/generated/api';
 
-import { problemLanguageOptions } from './problem-language-options';
+import {
+  allAwaitCalibration,
+  languageReadiness,
+  problemLanguageOptions,
+} from './problem-language-options';
 
 const cpp = { id: 'cpp', starterCode: '', judgeTemplate: null };
 const java = { id: 'java', starterCode: '', judgeTemplate: 'class Main {}' };
@@ -18,6 +23,51 @@ const source = {
   edited: {},
   validated: {},
 };
+
+test('calibration is a shared step only when every saved language lacks the same base', () => {
+  const saved = [cpp, java];
+  const limits: ProblemLanguageLimits[] = saved.map(({ id }) => ({
+    languageId: id,
+    limitSource: null,
+    cpuNs: null,
+    memoryBytes: null,
+    clockNs: null,
+    calibrationId: null,
+    cpuCapped: false,
+    memoryCapped: false,
+    unavailableReason: 'NO_CALIBRATION',
+  }));
+  expect(allAwaitCalibration(saved, limits)).toBe(true);
+  expect(allAwaitCalibration(saved, undefined)).toBe(false);
+  expect(allAwaitCalibration(saved, limits.slice(0, 1))).toBe(false);
+  expect(
+    allAwaitCalibration(
+      saved,
+      limits.map((limit) =>
+        limit.languageId === java.id ? { ...limit, unavailableReason: 'NO_LIMIT_MODEL' } : limit,
+      ),
+    ),
+  ).toBe(false);
+});
+
+test('grouping missing calibration keeps node failures and incomplete language checks visible', () => {
+  const waiting: PublishLanguageCheck = {
+    languageId: 'cpp',
+    ready: false,
+    checks: [
+      { code: 'LANGUAGE', passed: true, message: '配置有效' },
+      { code: 'ONLINE_JUDGE_NODE', passed: true, message: '节点在线' },
+      { code: 'CALIBRATION', passed: false, message: '尚未标定' },
+    ],
+  };
+  expect(languageReadiness(waiting, true)).toBe('');
+  expect(languageReadiness(waiting, false)).toBe('待标定');
+  waiting.checks[0].passed = false;
+  expect(languageReadiness(waiting, true)).toBe('待检查');
+  waiting.checks[1].passed = false;
+  expect(languageReadiness(waiting, true)).toBe('无在线节点');
+  expect(languageReadiness(undefined, false)).toBe('');
+});
 
 test('ACM permits an empty starter and keeps platform-only languages separate', () => {
   const problem = { codeMode: 'ACM' as const, allowedLanguages: [{ ...cpp, displayName: 'C++' }] };

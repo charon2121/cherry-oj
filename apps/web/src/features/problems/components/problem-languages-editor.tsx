@@ -1,9 +1,6 @@
 import {
   Button,
-  cn,
   Disclosure,
-  Dropdown,
-  Label,
   Popover,
   Spinner,
   Typography,
@@ -11,7 +8,6 @@ import {
 } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { Check, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
 import {
   type Ref,
   useEffect,
@@ -23,6 +19,7 @@ import {
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { EditorSessions } from '@/components/editors/editor-sessions';
+import { SearchInput } from '@/components/search-input';
 import {
   adminLanguageKeys,
   listLanguageSettings,
@@ -40,10 +37,11 @@ import { languageLimitsQuery, problemKeys, replaceProblemLanguages } from '../ap
 import { codeModeLabels } from '../lib/code-mode';
 import { problemLimitSource } from '../lib/problem-language-limits';
 import {
+  allAwaitCalibration,
   type DriverEdit,
-  languageReadiness,
   problemLanguageOptions,
 } from '../lib/problem-language-options';
+import { inlineLanguageLimit, ProblemLanguageChoices } from './problem-language-choices';
 import { ConfirmationDialog } from './problem-workbench-dialogs';
 import { AUTOSAVE_DELAY_MS } from './use-problem-workbench-save';
 
@@ -63,6 +61,73 @@ function LimitSummary({ limit }: { limit: ProblemLanguageLimits }) {
         </span>
       )}
     </>
+  );
+}
+
+function LimitComparison({
+  items,
+  languages,
+  current,
+}: {
+  items: readonly ProblemLanguageLimits[];
+  languages: AdminProblem['allowedLanguages'];
+  current: string;
+}) {
+  const [query, setQuery] = useState('');
+  const searchable = items.length > 7;
+  const names = new Map(languages.map(({ id, displayName }) => [id, displayName]));
+  const filter = searchable ? query.trim().toLowerCase() : '';
+  const matches = items.filter(
+    ({ languageId }) =>
+      languageId !== current &&
+      (!filter ||
+        languageId.includes(filter) ||
+        names.get(languageId)?.toLowerCase().includes(filter)),
+  );
+  const active = items.find((item) => item.languageId === current);
+  const rows = active ? [active, ...matches] : matches;
+  return (
+    <Popover.Dialog
+      aria-label="各语言运行限制"
+      className="flex max-h-[min(62dvh,26rem)] flex-col gap-2 p-3"
+    >
+      {searchable && (
+        <SearchInput
+          aria-label="搜索对比语言"
+          placeholder="搜索其他语言名称或 ID"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      )}
+      <ul
+        className="divide-separator min-h-0 divide-y overflow-y-auto overscroll-contain text-sm"
+        aria-label="运行限制"
+      >
+        {rows.map((item) => (
+          <li
+            key={item.languageId}
+            aria-current={item === active ? 'true' : undefined}
+            className="aria-current:bg-overlay flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 py-2 aria-current:sticky aria-current:top-0"
+          >
+            <span
+              className={
+                item === active
+                  ? 'text-accent-soft-foreground mr-auto font-semibold wrap-anywhere'
+                  : 'mr-auto font-medium wrap-anywhere'
+              }
+            >
+              {names.get(item.languageId) ?? item.languageId}
+            </span>
+            <LimitSummary limit={item} />
+          </li>
+        ))}
+      </ul>
+      {filter && !matches.length && (
+        <p role="status" className="text-muted py-2 text-sm">
+          没有匹配的其他语言
+        </p>
+      )}
+    </Popover.Dialog>
   );
 }
 
@@ -154,8 +219,8 @@ export function ProblemLanguagesEditor({
     edited,
     validated: validatedCalibrations,
   });
+  // 只在已保存语言和检查结果对应时复用状态。编辑某门语言不能让其他语言的缺项消失。
   const checked =
-    !dirty &&
     readiness?.length === saved.length &&
     saved.every(({ id }) => readiness.some((item) => item.languageId === id))
       ? readiness
@@ -267,12 +332,22 @@ export function ProblemLanguagesEditor({
   const isSkeleton = driverStatus === '仅有骨架';
   const limit = limits.data?.find((item) => item.languageId === current?.id);
   const calibrated = Boolean(!limits.isError && limit?.limitSource);
+  const sharedCalibration =
+    !!problem.testData &&
+    limits.isSuccess &&
+    !checked?.some((item) => item.ready) &&
+    allAwaitCalibration(saved, limits.data);
+  const blockedForLanguage = checked
+    ?.find((item) => item.languageId === current?.id)
+    ?.checks.some((item) => item.code !== 'CALIBRATION' && !item.passed);
   const driverReady = Boolean(current?.judgeTemplate?.trim()) && prefix != null && !isSkeleton;
   const needsCalibration =
     driverReady && problem.testData && (driverStatus === '驱动待验证' || !calibrated);
   const prepareData = driverReady && !problem.testData;
-  const showCalibration =
-    needsCalibration && selectedOption?.original && !dirty && limits.isSuccess;
+  const canCalibrate =
+    editable && !dirty && !blockedForLanguage && (problem.codeMode === 'ACM' || driverReady);
+  const verifyDriver =
+    canCalibrate && driverStatus === '驱动待验证' && limits.isSuccess && !!problem.testData;
   const driverNotice = isSkeleton
     ? '仅填入驱动骨架，请补全读入、调用和输出逻辑。'
     : needsCalibration && dirty
@@ -310,14 +385,14 @@ export function ProblemLanguagesEditor({
     <section
       id={sectionId}
       tabIndex={-1}
-      className="@container grid min-w-0 grid-cols-1 gap-5 outline-none"
+      className="@container grid min-w-0 grid-cols-1 gap-3 outline-none md:gap-4"
       aria-label="题目语言配置"
     >
       <div className="grid min-w-0 grid-cols-1 gap-2">
         <div className="flex min-h-8 items-center justify-between gap-2">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className={typographyVariants({ type: 'h6' }).base()}>语言配置</h2>
-            <span className="text-muted flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+            <span className="text-muted contents text-sm">
               <span>{codeModeLabels[problem.codeMode]}</span>
               {added > 0 || removed > 0 ? (
                 <span role="status">
@@ -327,134 +402,36 @@ export function ProblemLanguagesEditor({
               ) : (
                 <span>
                   已配置 {drafts.length} 门
-                  {checked && ` · 可作答 ${checked.filter((item) => item.ready).length} 门`}
+                  {!dirty &&
+                    checked &&
+                    ` · 可作答 ${checked.filter((item) => item.ready).length} 门`}
                 </span>
               )}
-              {incomplete.length > 0 && <span>{incomplete.length} 门待补齐</span>}
+              {incomplete.length > 0 && drafts.length <= inlineLanguageLimit && (
+                <span>{incomplete.length} 门待补齐</span>
+              )}
             </span>
           </div>
           {saveStatus}
         </div>
-        <ul aria-label="本题与可添加语言" className="grid grid-cols-2 gap-2 @2xl:grid-cols-4">
-          {options.map(({ id, displayName: name, draft, original, change, issue }) => {
-            const selected = current?.id === id;
-            const showMenu = selected && editable && drafts.length > 1;
-            const action = draft
-              ? editable
-                ? '编辑'
-                : '查看'
-              : original
-                ? '撤销移除'
-                : editable
-                  ? '添加'
-                  : '未添加';
-            const result = checked?.find((item) => item.languageId === id);
-            const label =
-              [issue, change].filter(Boolean).join(' · ') ||
-              languageReadiness(result, !!problem.testData);
-            const statusId = `${sectionId}-status-${id}`;
-            return (
-              <li
-                key={id}
-                className={cn(
-                  'relative flex min-w-0 items-center rounded-xl border transition-colors motion-reduce:transition-none',
-                  draft ? 'bg-surface text-surface-foreground' : 'border-dashed',
-                  selected &&
-                    'border-accent/60 bg-accent-soft/50 text-foreground forced-colors:outline',
-                )}
-              >
-                <Button
-                  aria-label={`${action} ${name}`}
-                  aria-describedby={statusId}
-                  {...(draft ? { 'aria-pressed': selected } : {})}
-                  variant="ghost"
-                  className="aria-pressed:hover:text-foreground h-auto min-w-0 flex-1 flex-col items-start justify-center gap-1 self-stretch px-3 py-2 text-left whitespace-normal aria-pressed:hover:bg-transparent @4xl:flex-row @4xl:flex-wrap @4xl:items-center @4xl:justify-between @4xl:gap-x-2"
-                  isDisabled={
-                    !draft &&
-                    (!editable ||
-                      save.isPending ||
-                      drafts.length >= 32 ||
-                      (!original && catalog.isError))
-                  }
-                  onPress={() => (draft ? setSelected(id) : addLanguage(id, original))}
-                >
-                  <span
-                    className={cn(
-                      'min-w-0 wrap-anywhere',
-                      selected && 'font-semibold',
-                      showMenu && '@max-4xl:pr-6',
-                    )}
-                  >
-                    {name}
-                  </span>
-                  <span
-                    id={statusId}
-                    className={cn(
-                      'text-muted inline-flex min-w-0 items-center gap-1 text-sm font-normal wrap-anywhere break-keep',
-                      selected && 'text-foreground',
-                      (issue || label === '节点离线') && 'text-warning-soft-foreground',
-                      label === '可作答' && 'text-success-soft-foreground',
-                    )}
-                  >
-                    {draft ? (
-                      <>
-                        {label === '可作答' && <Check aria-hidden className="size-4" />}
-                        {label}
-                      </>
-                    ) : original ? (
-                      <>
-                        <Undo2 aria-hidden className="size-3.5" />
-                        待移除 · 撤销
-                      </>
-                    ) : editable ? (
-                      <>
-                        <Plus aria-hidden className="size-3.5" />
-                        添加
-                      </>
-                    ) : (
-                      '未添加'
-                    )}
-                  </span>
-                </Button>
-                {showMenu ? (
-                  <Dropdown>
-                    <Button
-                      isDisabled={save.isPending}
-                      aria-label="当前语言操作"
-                      render={(props) => <button {...props} title={`${name} 操作`} />}
-                      className="mr-1 @max-4xl:absolute @max-4xl:top-1 @max-4xl:right-0"
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                    >
-                      <MoreHorizontal aria-hidden />
-                    </Button>
-                    <Dropdown.Popover placement="bottom end" className="min-w-44">
-                      <Dropdown.Menu>
-                        <Dropdown.Item
-                          id="remove"
-                          textValue={'移除 ' + name}
-                          variant="danger"
-                          onAction={() => setRemoving(id)}
-                        >
-                          <Label>移除 {name}</Label>
-                        </Dropdown.Item>
-                      </Dropdown.Menu>
-                    </Dropdown.Popover>
-                  </Dropdown>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <ProblemLanguageChoices
+          sectionId={sectionId}
+          options={options}
+          currentId={current?.id}
+          checked={problem.testData ? checked : undefined}
+          sharedCalibration={sharedCalibration}
+          editable={editable}
+          saving={save.isPending}
+          catalogError={catalog.isError}
+          onChoose={({ id, draft, original }) =>
+            draft ? setSelected(id) : addLanguage(id, original)
+          }
+          onRemove={setRemoving}
+        />
         {catalog.isPending ? (
           <p className="text-muted text-sm" role="status">
             正在读取可添加语言…
           </p>
-        ) : drafts.length >= 32 && options.length > drafts.length ? (
-          <Typography type="body-sm" color="muted">
-            每题最多添加 32 门语言。
-          </Typography>
         ) : null}
       </div>
       {blocked && dirty && problem.visibility === 'PUBLIC' ? (
@@ -476,7 +453,6 @@ export function ProblemLanguagesEditor({
           role="group"
           aria-label={`${displayName} 运行限制`}
         >
-          <span className="font-semibold">{displayName}</span>
           {!selectedOption?.original ? (
             <span className="text-muted">保存后检查运行限制</span>
           ) : limits.isPending ? (
@@ -491,46 +467,38 @@ export function ProblemLanguagesEditor({
           ) : limit ? (
             <>
               <LimitSummary limit={limit} />
-              <div className="ml-auto flex flex-wrap items-center gap-1">
-                {limits.data.length > 1 && (
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {canCalibrate && !verifyDriver && (
+                  <Button
+                    type="button"
+                    variant={calibrated ? 'ghost' : 'primary'}
+                    size="sm"
+                    className="max-w-full min-w-0"
+                    onPress={() => onCalibrate(current.id)}
+                  >
+                    {calibrated ? (
+                      '调整标定'
+                    ) : (
+                      <>
+                        开始标定 <span className="truncate">{displayName}</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+                {limits.data.length > 1 && !sharedCalibration && (
                   <Popover>
                     <Button type="button" variant="ghost" size="sm">
                       对比限制
                     </Button>
-                    <Popover.Content placement="bottom end" className="max-w-[min(26rem,92vw)]">
-                      <Popover.Dialog aria-label="各语言运行限制" className="p-3">
-                        <ul className="divide-separator max-h-[55dvh] divide-y overflow-auto text-sm">
-                          {limits.data.map((item) => (
-                            <li
-                              key={item.languageId}
-                              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2"
-                            >
-                              <span className="font-medium wrap-anywhere">
-                                {problem.allowedLanguages.find(
-                                  (lang) => lang.id === item.languageId,
-                                )?.displayName ?? item.languageId}
-                              </span>
-                              <LimitSummary limit={item} />
-                            </li>
-                          ))}
-                        </ul>
-                      </Popover.Dialog>
+                    <Popover.Content placement="bottom end" className="w-[min(26rem,92vw)]">
+                      <LimitComparison
+                        items={limits.data}
+                        languages={problem.allowedLanguages}
+                        current={current.id}
+                      />
                     </Popover.Content>
                   </Popover>
                 )}
-                {editable &&
-                  !dirty &&
-                  !showCalibration &&
-                  (problem.codeMode === 'ACM' || driverReady) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onPress={() => onCalibrate(current.id)}
-                    >
-                      {calibrated ? '调整标定' : '开始标定'}
-                    </Button>
-                  )}
               </div>
             </>
           ) : (
@@ -578,7 +546,7 @@ export function ProblemLanguagesEditor({
                 aria-label={`${displayName} 驱动代码`}
                 onChange={(value) => change('judgeTemplate', value)}
               />
-              {editable && (driverNotice || prepareData || showCalibration) ? (
+              {editable && (driverNotice || prepareData || verifyDriver) ? (
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {driverNotice && (
                     <span role="status" className="text-warning-soft-foreground mr-auto text-sm">
@@ -586,12 +554,15 @@ export function ProblemLanguagesEditor({
                     </span>
                   )}
                   {prepareData ? (
-                    <Button variant="outline" onPress={onPrepareTestData}>
-                      准备测试数据
-                    </Button>
-                  ) : showCalibration ? (
-                    <Button variant="outline" onPress={() => onCalibrate(current.id)}>
-                      {calibrated ? '重新标定' : '开始标定'} {displayName}
+                    <Button onPress={onPrepareTestData}>准备测试数据</Button>
+                  ) : verifyDriver ? (
+                    <Button
+                      variant={calibrated ? 'outline' : 'primary'}
+                      className="max-w-full min-w-0"
+                      onPress={() => onCalibrate(current.id)}
+                    >
+                      {calibrated ? '重新标定' : '开始标定'}{' '}
+                      <span className="truncate">{displayName}</span>
                     </Button>
                   ) : null}
                 </div>
@@ -625,7 +596,7 @@ export function ProblemLanguagesEditor({
             />
           </section>
           {problem.codeMode === 'CORE' ? (
-            <section aria-label="前缀代码" className="col-span-full min-w-0">
+            <section aria-label="前缀代码" className="col-span-full min-w-0 wrap-anywhere">
               {prefix != null ? (
                 <Disclosure className="min-w-0 text-sm">
                   <Disclosure.Heading level={3}>

@@ -3,20 +3,36 @@ import type {
   AdminLanguageSetting,
   AdminProblem,
   ProblemLanguageInput,
+  ProblemLanguageLimits,
   PublishLanguageCheck,
 } from '@/generated/api';
 
 export type DriverEdit = { calibrationId: string | undefined; before: string | null };
 
-// 逐语言检查是作答能力的唯一依据。旧接口缺少分项时只展示配置事实。
-export function languageReadiness(check: PublishLanguageCheck | undefined, hasData: boolean) {
-  if (!check) return '已配置';
-  if (!hasData) return '待准备数据';
+// 只合并已确认的共同原因。缺推导参数、限制读取失败或某门语言已独立标定时仍需单独判断。
+export function allAwaitCalibration(
+  saved: readonly ProblemLanguageInput[],
+  limits: readonly ProblemLanguageLimits[] | undefined,
+) {
+  return (
+    saved.length > 0 &&
+    saved.every(({ id }) =>
+      limits?.some((item) => item.languageId === id && item.unavailableReason === 'NO_CALIBRATION'),
+    )
+  );
+}
+
+// 数据和共同标定状态在工作台统一呈现。只有对应语言的检查才能说明可作答。
+export function languageReadiness(
+  check: PublishLanguageCheck | undefined,
+  sharedCalibration: boolean,
+) {
+  if (!check) return '';
   if (check.ready) return '可作答';
   const failed = (code: string) => check.checks.some((item) => item.code === code && !item.passed);
-  if (failed('ONLINE_JUDGE_NODE')) return '节点离线';
+  if (failed('ONLINE_JUDGE_NODE')) return '无在线节点';
   if (failed('LANGUAGE')) return '待检查';
-  if (failed('CALIBRATION')) return '待标定';
+  if (failed('CALIBRATION')) return sharedCalibration ? '' : '待标定';
   return '待检查';
 }
 
