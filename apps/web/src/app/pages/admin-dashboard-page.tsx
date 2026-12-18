@@ -1,31 +1,19 @@
-import { Button, Card, Chip, Skeleton, Spinner, Typography } from '@heroui/react';
+import { Button, Card, Skeleton, Spinner, Typography, typographyVariants } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Files,
-  FileText,
-  ListChecks,
-  RefreshCw,
-  Server,
-} from 'lucide-react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { ArrowLeft, ArrowRight, FileText, RefreshCw, Server } from 'lucide-react';
 
 import { RequestState } from '@/components/request-state';
 import { judgeNodeKeys, listJudgeNodes } from '@/features/admin-judging/api/judge-nodes-api';
+import { JudgeNodeList } from '@/features/admin-judging/components/judge-node-list';
 import { adminProblemListQuery } from '@/features/problems/api/problems-api';
 import { ProblemEntryActions } from '@/features/problems/components/problem-entry-actions';
 import {
   type AdminProblemSearch,
   defaultAdminProblemSearch,
 } from '@/features/problems/lib/admin-problem-search';
-import type { JudgeNode } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-const heartbeatFormat = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-});
 const draftTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   month: 'short',
   day: 'numeric',
@@ -33,7 +21,8 @@ const draftTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 });
 const updateFormat = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium' });
-const panelHeading = 'flex-row flex-wrap items-center justify-between gap-3 border-b py-3';
+const panelHeading =
+  'border-separator min-h-14 flex-row flex-wrap items-center justify-between gap-2 border-b py-3';
 
 const draftList = {
   ...defaultAdminProblemSearch,
@@ -46,13 +35,13 @@ function DraftQueue() {
   return (
     <Card
       render={(props) => <section {...props} />}
-      className="min-w-0 gap-0 self-start pt-1 pb-0 sm:px-6 sm:pt-2"
+      className="min-w-0 gap-0 self-start px-4 pt-0 pb-0 sm:px-5"
       aria-label="继续出题"
     >
       <Card.Header className={panelHeading}>
-        <Typography type="h6" render={({ children, ...props }) => <h2 {...props}>{children}</h2>}>
+        <h2 className={typographyVariants({ type: 'h6' }).base({ class: 'wrap-anywhere' })}>
           继续出题
-        </Typography>
+        </h2>
         <Link
           className={
             'text-foreground inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline [&_svg]:size-4'
@@ -69,7 +58,6 @@ function DraftQueue() {
           <span className="sr-only">正在读取私有题…</span>
           {Array.from({ length: 4 }, (_, index) => (
             <div aria-hidden key={index} className="flex items-center gap-3 py-5">
-              <Skeleton className="size-10 rounded-xl" />
               <Skeleton className="h-5 w-2/5 rounded-lg" />
               <Skeleton className="ml-auto h-6 w-16 rounded-lg" />
             </div>
@@ -91,36 +79,35 @@ function DraftQueue() {
           <strong>还没有在用的私有题</strong>
         </div>
       ) : (
-        <ul className="activity-list">
+        <ul className="divide-separator min-w-0 divide-y">
           {drafts.data.items.slice(0, 5).map((problem) => (
-            <li key={problem.id}>
+            <li key={problem.id} className="flex min-w-0 items-center gap-3">
               <Link
-                className="activity-item group min-w-0 flex-1 items-center! py-1"
+                className="group @container flex min-w-0 flex-1 items-center py-3.5 text-sm"
                 to="/admin/problems/$problemId"
                 params={{ problemId: problem.id }}
                 search={{ list: draftList }}
               >
-                <span className="bg-accent-soft text-accent-soft-foreground group-hover:bg-accent-soft-hover hidden size-10 shrink-0 place-items-center rounded-xl transition-colors sm:grid">
-                  {problem.hasTestData ? (
-                    <ListChecks className="size-5" aria-hidden="true" />
-                  ) : (
-                    <Files className="size-5" aria-hidden="true" />
-                  )}
-                </span>
-                <span className="min-w-0">
-                  <strong className="group-hover:underline">{problem.title}</strong>
-                  <small>
-                    <span className="mr-3 hidden font-mono sm:inline">{problem.slug}</span>
-                    <time dateTime={problem.updatedAt}>
-                      {draftTimeFormat.format(new Date(problem.updatedAt))}
-                    </time>
-                  </small>
+                <span className="grid w-full min-w-0 grid-cols-1 gap-x-3 gap-y-1 @sm:grid-cols-[minmax(0,1fr)_auto] @sm:pr-3">
+                  <strong className="group-hover:text-accent-soft-foreground line-clamp-2 font-semibold wrap-anywhere underline-offset-4 group-hover:underline group-focus-visible:underline">
+                    {problem.title}
+                  </strong>
+                  <span
+                    className="text-muted hidden truncate font-mono text-xs @sm:row-start-2 @sm:block"
+                    title={problem.slug}
+                  >
+                    {problem.slug}
+                  </span>
+                  <time
+                    className="text-muted text-xs tabular-nums @sm:col-start-2 @sm:row-span-2 @sm:row-start-1 @sm:self-center"
+                    dateTime={problem.updatedAt}
+                  >
+                    {draftTimeFormat.format(new Date(problem.updatedAt))}
+                  </time>
                 </span>
               </Link>
               <Link
-                className={
-                  'text-foreground inline-flex items-center gap-1 text-sm underline-offset-4 hover:underline [&_svg]:size-4'
-                }
+                className="text-accent-soft-foreground inline-flex shrink-0 items-center gap-1 py-2 text-sm font-medium underline-offset-4 hover:underline [&_svg]:size-4"
                 aria-label={`${problem.hasTestData ? '公开检查' : '准备数据'} · ${problem.title}`}
                 to="/admin/problems/$problemId"
                 params={{ problemId: problem.id }}
@@ -137,79 +124,8 @@ function DraftQueue() {
   );
 }
 
-function NodeList({ items }: { items: readonly JudgeNode[] }) {
-  const online = items.filter((item) => item.online);
-  const offline = items.length - online.length;
-  const languages = [...new Set(online.flatMap((item) => item.languages))].sort();
-  return (
-    <>
-      <div className="py-4 text-sm">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <strong>
-            {online.length} / {items.length} 在线
-          </strong>
-          <span
-            role="status"
-            className={offline ? 'text-warning-soft-foreground' : 'text-success-soft-foreground'}
-          >
-            {online.length === 0
-              ? '当前没有在线节点'
-              : offline
-                ? `${offline} 个节点离线`
-                : '全部节点在线'}
-          </span>
-        </div>
-        {languages.length ? (
-          <ul aria-label="在线语言" className="mt-3 flex flex-wrap gap-2">
-            {languages.map((language) => (
-              <li key={language}>
-                <Chip className="font-mono wrap-anywhere" variant="soft">
-                  {language}
-                </Chip>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          online.length > 0 && (
-            <Typography type="body-sm" color="muted" className="mt-1">
-              在线节点尚未声明支持的语言
-            </Typography>
-          )
-        )}
-      </div>
-      <ul className="activity-list">
-        {items.map((node) => (
-          <li key={node.nodeId}>
-            <div className="activity-item">
-              <Server aria-hidden="true" />
-              <span>
-                <strong>
-                  {node.nodeId}{' '}
-                  <span
-                    className={
-                      node.online ? 'text-success-soft-foreground' : 'text-warning-soft-foreground'
-                    }
-                  >
-                    {node.online ? '在线' : '离线'}
-                  </span>
-                </strong>
-                <small>支持语言 {[...new Set(node.languages)].join('、') || '未声明'}</small>
-                <small>
-                  最近心跳{' '}
-                  <time dateTime={node.lastSeenAt}>
-                    {heartbeatFormat.format(new Date(node.lastSeenAt))}
-                  </time>
-                </small>
-              </span>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-function JudgeNodes() {
+function JudgeNodes({ selected = '' }: { selected?: string | undefined }) {
+  const navigate = useNavigate();
   const nodes = useQuery({
     queryKey: judgeNodeKeys.all,
     queryFn: ({ signal }) => listJudgeNodes(signal),
@@ -219,13 +135,13 @@ function JudgeNodes() {
   return (
     <Card
       render={(props) => <section {...props} />}
-      className="min-w-0 gap-0 self-start pt-1 pb-0 sm:px-6 sm:pt-2"
+      className="min-w-0 gap-0 self-start px-4 pt-0 pb-0 sm:px-5"
       aria-label="判题服务"
     >
       <Card.Header className={panelHeading}>
-        <Typography type="h6" render={({ children, ...props }) => <h2 {...props}>{children}</h2>}>
+        <h2 className={typographyVariants({ type: 'h6' }).base({ class: 'wrap-anywhere' })}>
           判题节点
-        </Typography>
+        </h2>
         <Button
           size="sm"
           variant="outline"
@@ -259,10 +175,25 @@ function JudgeNodes() {
           </Typography>
         </div>
       ) : (
-        <NodeList items={nodes.data} />
+        <JudgeNodeList
+          items={nodes.data}
+          selected={selected}
+          onSelect={(nodeLanguage) =>
+            void navigate({
+              to: '/admin',
+              replace: true,
+              resetScroll: false,
+              search: (previous) => ({ ...previous, nodeLanguage: nodeLanguage || undefined }),
+            })
+          }
+        />
       )}
       {nodes.isSuccess && (
-        <Typography type="body-xs" color="muted" className="mt-1 py-3 tabular-nums">
+        <Typography
+          type="body-xs"
+          color="muted"
+          className="border-separator border-t py-3 tabular-nums"
+        >
           更新于{' '}
           <time dateTime={new Date(nodes.dataUpdatedAt).toISOString()}>
             {updateFormat.format(nodes.dataUpdatedAt)}
@@ -277,22 +208,20 @@ function JudgeNodes() {
 export function AdminDashboardPage({
   returnProblemId,
   returnList,
+  nodeLanguage,
 }: {
+  nodeLanguage?: string | undefined;
   returnProblemId?: string | undefined;
   returnList?: AdminProblemSearch | undefined;
 }) {
   if (returnProblemId)
     return (
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 py-6 sm:py-8">
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <Typography
-              type="h3"
-              className="wrap-anywhere"
-              render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
-            >
+            <h1 className={typographyVariants({ type: 'h3' }).base({ class: 'wrap-anywhere' })}>
               判题服务
-            </Typography>
+            </h1>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Link
@@ -309,30 +238,26 @@ export function AdminDashboardPage({
           </div>
         </header>
         <div className="min-w-0">
-          <JudgeNodes />
+          <JudgeNodes selected={nodeLanguage} />
         </div>
       </div>
     );
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6 py-6 sm:py-8">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 py-6 sm:py-8">
       <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <Typography
-            type="h3"
-            className="wrap-anywhere"
-            render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
-          >
+          <h1 className={typographyVariants({ type: 'h3' }).base({ class: 'wrap-anywhere' })}>
             工作总览
-          </Typography>
+          </h1>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ProblemEntryActions />
         </div>
       </header>
       <div className="min-w-0">
-        <div className="overview">
+        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(20rem,1fr)]">
           <DraftQueue />
-          <JudgeNodes />
+          <JudgeNodes selected={nodeLanguage} />
         </div>
       </div>
     </div>
