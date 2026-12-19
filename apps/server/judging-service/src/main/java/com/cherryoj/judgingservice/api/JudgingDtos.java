@@ -1,12 +1,14 @@
 package com.cherryoj.judgingservice.api;
 
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
 
 public final class JudgingDtos {
     public record ProblemReadinessRequest(
@@ -27,6 +29,46 @@ public final class JudgingDtos {
     public static final String SHA_PATTERN = "^[a-f0-9]{64}$";
     public static final String LANGUAGE_PATTERN = "^[a-z][a-z0-9-]{0,31}$";
     public static final String KIND_PATTERN = "^(BASE|OVERRIDE)$";
+
+    public record OverrideRemoval(String problemId, String languageId, String calibrationId, String testDataDigest) {}
+
+    public record SetProblemLimitsRequest(
+            @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
+            @Min(0) long maxTestcaseIoBytes,
+            @NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String languageId,
+            @NotBlank @Pattern(regexp = KIND_PATTERN) String kind,
+            @Min(1) long cpuNs,
+            @Min(1) long memoryBytes,
+            @Min(1) Long clockNs,
+            @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
+            @Pattern(regexp = UUID_PATTERN) String expectedCalibrationId) {
+
+        // 拒绝缺失的前置条件、附带的参考程序以及会被 Jackson 截断的小数。
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static SetProblemLimitsRequest fromJson(JsonNode body) {
+            if (!body.isObject() || body.size() != 9) throw new IllegalArgumentException("Invalid limits request");
+            var clock = body.required("clockNs");
+            var expected = body.required("expectedCalibrationId");
+            if (!expected.isNull() && !expected.isString())
+                throw new IllegalArgumentException("Invalid expectedCalibrationId");
+            return new SetProblemLimitsRequest(
+                    body.required("problemId").stringValue(),
+                    integer(body.required("maxTestcaseIoBytes")),
+                    body.required("languageId").stringValue(),
+                    body.required("kind").stringValue(),
+                    integer(body.required("cpuNs")),
+                    integer(body.required("memoryBytes")),
+                    clock.isNull() ? null : integer(clock),
+                    body.required("testDataDigest").stringValue(),
+                    expected.isNull() ? null : expected.stringValue());
+        }
+
+        private static long integer(JsonNode value) {
+            if (!value.isIntegralNumber() || !value.canConvertToLong())
+                throw new IllegalArgumentException("Expected a 64-bit integer");
+            return value.longValue();
+        }
+    }
 
     /**
      * testDataLocation 与 testDataDigest 是 problem-service 此刻给出的；判题结果里的指纹必须与之一致。
@@ -70,7 +112,7 @@ public final class JudgingDtos {
     public record Readiness(boolean ready, List<ReadinessCheck> checks, ResolvedLanguageLimits executionProfile) {}
 
     /**
-     * 一门语言在这道题上的限制及其来源，管理端标定页用（docs/protocols/limits.md）。解析不出限制时来源与各限制为 null，
+     * 一门语言在这道题上的限制及其来源，管理端运行限制页用（docs/protocols/limits.md）。解析不出限制时来源与各限制为 null，
      * unavailableReason 给出原因：NO_CALIBRATION、NO_LIMIT_MODEL 或 BASE_LIMIT_MODEL_REMOVED。
      */
     public record LanguageLimits(
@@ -82,7 +124,8 @@ public final class JudgingDtos {
             String calibrationId,
             boolean cpuCapped,
             boolean memoryCapped,
-            String unavailableReason) {}
+            String unavailableReason,
+            String method) {}
 
     public record LanguageLimitsList(List<LanguageLimits> languages) {}
 }

@@ -9,8 +9,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
@@ -19,7 +21,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
+import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
+import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
+import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Reason;
@@ -48,6 +53,9 @@ class AdminJudgingSecurityIntegrationTests {
 
     @MockitoBean
     JudgingReadinessService service;
+
+    @MockitoBean
+    CalibrationService calibrations;
 
     @MockitoBean
     com.cherryoj.judgingservice.application.JudgeNodeRegistry nodes;
@@ -111,6 +119,82 @@ class AdminJudgingSecurityIntegrationTests {
         mvc.perform(get(path).header("Authorization", problemService(TestCallTokens.ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void onlyProblemServiceForAnAdminMayRevokeAnExactOverride() throws Exception {
+        String problemId = "019c8e42-7f70-7000-8000-000000000010";
+        String calibrationId = "019c8e42-7f70-7000-8000-000000000014";
+        String base =
+                "/internal/admin/calibrations/overrides/c?problemId=" + problemId + "&calibrationId=" + calibrationId;
+        String digest = "a".repeat(64);
+        String path = base + "&testDataDigest=" + digest;
+        mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete(path).header("Authorization", problemService(null))).andExpect(status().isUnauthorized());
+        mvc.perform(delete(path).header("Authorization", problemService(TestCallTokens.USER)))
+                .andExpect(status().isForbidden());
+        for (String invalid : List.of(base, base + "&testDataDigest=x", path + "&calibrationId=" + calibrationId)) {
+            mvc.perform(delete(invalid).header("Authorization", problemService(TestCallTokens.ADMIN)))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(calibrations);
+        mvc.perform(delete(path).header("Authorization", problemService(TestCallTokens.ADMIN)))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(calibrations)
+                .revokeOverride(
+                        new OverrideRemoval(problemId, "c", calibrationId, digest), TestCallTokens.ADMIN.id(), null);
+    }
+
+    @Test
+    void manualLimitsRequireProblemServiceAdminAndAnExplicitNullableBaseline() throws Exception {
+        String path = "/internal/admin/limits";
+        String problem = "019c8e42-7f70-7000-8000-000000000010";
+        String digest = "a".repeat(64);
+        String body = """
+                {"problemId":"%s","maxTestcaseIoBytes":0,"languageId":"cpp","kind":"BASE",
+                 "cpuNs":1000000000,"memoryBytes":268435456,"clockNs":null,
+                 "testDataDigest":"%s","expectedCalibrationId":null}
+                """.formatted(problem, digest);
+        String admin = problemService(TestCallTokens.ADMIN);
+        mvc.perform(put(path)).andExpect(status().isUnauthorized());
+        mvc.perform(put(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(path).header("Authorization", problemService(null))).andExpect(status().isUnauthorized());
+        mvc.perform(put(path).header("Authorization", problemService(TestCallTokens.USER)))
+                .andExpect(status().isForbidden());
+        for (String invalid : List.of(
+                body.replace("\"clockNs\":null,", ""),
+                body.replace(",\"expectedCalibrationId\":null", ""),
+                body.replace("\"maxTestcaseIoBytes\":0,", ""),
+                body.replace("\"expectedCalibrationId\":null", "\"expectedCalibrationId\":\"invalid\""),
+                body.replace("1000000000", "0"),
+                body.replace("1000000000", "1.5"),
+                body.replace("268435456", "9223372036854775808"),
+                body.replace("\"clockNs\":null", "\"clockNs\":0"),
+                body.replace("BASE", "OTHER"),
+                body.replace("}", ",\"referenceSource\":\"not allowed\"}"))) {
+            mvc.perform(put(path)
+                            .header("Authorization", admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(calibrations);
+        mvc.perform(put(path)
+                        .header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(calibrations)
+                .setLimits(
+                        new SetProblemLimitsRequest(
+                                problem, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, digest, null),
+                        TestCallTokens.ADMIN.id(),
+                        null);
     }
 
     @Test

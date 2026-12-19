@@ -4,20 +4,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.cherryoj.judgingservice.api.JudgeNodeDtos.Registration;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
+import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
+import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.JudgeNodeRegistry;
 import com.cherryoj.judgingservice.application.JudgingReadinessService;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.LimitModel;
+import com.cherryoj.judgingservice.problem.ProblemTestData;
+import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
+import com.cherryoj.judgingservice.problem.ProblemTestDataException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,6 +76,9 @@ class JudgingReadinessIntegrationTests {
     @MockitoBean
     JudgeGateway judge;
 
+    @MockitoBean
+    ProblemTestDataClient testData;
+
     /** cpp 用真实参数；python 默认没有参数，个别用例给它一组 Java 那样的参数来走推导。 */
     @MockitoSpyBean
     LanguageCatalog languages;
@@ -78,6 +91,185 @@ class JudgingReadinessIntegrationTests {
         jdbc.update("UPDATE language_calibration SET supersedes_id = NULL");
         jdbc.update("DELETE FROM language_calibration");
         registry.register(new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp")));
+    }
+
+    @Test
+    void manualLimitsNeedNoNodeOrCodeButOnlyOnlineLanguagesBecomeReady() {
+        String problem = UUID.randomUUID().toString();
+        calibrations.setLimits(manual(problem, "java", "BASE", DIGEST, null), ACTOR, "trace-1");
+        verifyNoInteractions(judge, testData);
+        var rows = service.limits(problem, List.of("java", "cpp"), DIGEST, 0).languages();
+        var base = rows.getFirst();
+        var derived = rows.getLast();
+        assertThat(base.limitSource()).isEqualTo("BASE");
+        assertThat(base.method()).isEqualTo("MANUAL");
+        assertThat(base.clockNs()).isEqualTo(5_000_000_000L);
+        assertThat(derived.limitSource()).isEqualTo("DERIVED");
+        assertThat(derived.method()).isEqualTo("MANUAL");
+        assertThat(derived.calibrationId()).isEqualTo(base.calibrationId());
+        assertThat(derived.clockNs()).isNull();
+        assertThat(service.readiness(problem, "java", DIGEST, 0).ready()).isFalse();
+        var frozen = service.readyLimits(problem, "cpp", DIGEST, 0);
+        assertThat(frozen.calibrationId()).isEqualTo(base.calibrationId());
+        assertThat(frozen.limitDerivation().baseLanguageId()).isEqualTo("java");
+        assertThat(frozen.cpuNs()).isEqualTo(derived.cpuNs());
+        assertThat(frozen.memoryBytes()).isEqualTo(derived.memoryBytes());
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM language_calibration WHERE id = UUID_TO_BIN(?) AND status = 'VALID'
+                  AND approved_by = UUID_TO_BIN(?) AND approved_at IS NOT NULL AND benchmark_summary_json IS NULL
+                """, Integer.class, base.calibrationId(), ACTOR))
+                .isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM judging_audit_event
+                WHERE action = 'MANUAL_LIMITS_SET' AND aggregate_id = UUID_TO_BIN(?) AND actor_user_id = UUID_TO_BIN(?)
+                """, String.class, base.calibrationId(), ACTOR))
+                .contains(problem, "java", DIGEST, "BASE", "clockNs", "5000000000")
+                .doesNotContain("sourceSha256", "verdict", "nodeId");
+    }
+
+    @Test
+    void manualOverridesCheckTheEffectiveRecordAndFallBackToTheBenchmarkAfterRevocation() throws Exception {
+        String problem = UUID.randomUUID().toString();
+        when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
+        String baseId = calibrations
+                .calibrate(calibration(problem, DIGEST, "// ref"), ACTOR, null)
+                .id();
+        var before = service.limits(problem, List.of("cpp", "java"), DIGEST, 0).languages();
+        assertThat(before).allMatch(row -> "BENCHMARK".equals(row.method()));
+        var override = manual(problem, "java", "OVERRIDE", DIGEST, baseId);
+        assertConflict(manual(problem, "java", "OVERRIDE", DIGEST, null), "CALIBRATION_STATE_CONFLICT");
+        assertConflict(manual(problem, "cpp", "OVERRIDE", DIGEST, baseId), "OVERRIDE_ON_BASE_LANGUAGE");
+        calibrations.setLimits(override, ACTOR, null);
+        assertConflict(override, "CALIBRATION_STATE_CONFLICT");
+        var current =
+                service.limits(problem, List.of("java"), DIGEST, 0).languages().getFirst();
+        assertThat(current.method()).isEqualTo("MANUAL");
+        assertThat(current.limitSource()).isEqualTo("OVERRIDE");
+        assertThat(current.calibrationId()).isNotEqualTo(baseId);
+        calibrations.revokeOverride(new OverrideRemoval(problem, "java", current.calibrationId(), DIGEST), ACTOR, null);
+        assertThat(service.limits(problem, List.of("cpp", "java"), DIGEST, 0).languages())
+                .isEqualTo(before);
+        assertThat(status(current.calibrationId())).isEqualTo("SUPERSEDED");
+    }
+
+    @Test
+    void lateRequestsForOldDataCannotReplaceTheNewManualBase() {
+        String problem = UUID.randomUUID().toString();
+        String fresh = "b".repeat(64);
+        var old = manual(problem, "cpp", "BASE", DIGEST, null);
+        calibrations.setLimits(old, ACTOR, null);
+        String oldId = validCalibration(problem);
+        assertThat(service.limits(problem, List.of("cpp", "java"), fresh, 0).languages())
+                .allMatch(row -> row.calibrationId() == null && row.method() == null);
+        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L));
+        calibrations.setLimits(manual(problem, "cpp", "BASE", fresh, null), ACTOR, null);
+        assertThat(status(oldId)).isEqualTo("SUPERSEDED");
+        String freshId = validCalibration(problem);
+        assertConflict(old, "TEST_DATA_CHANGED");
+        assertConflict(manual(problem, "java", "BASE", DIGEST, null), "TEST_DATA_CHANGED");
+        assertThat(validCalibration(problem)).isEqualTo(freshId);
+        assertThat(service.readyLimits(problem, "cpp", fresh, 0).calibrationId())
+                .isEqualTo(freshId);
+        verifyNoInteractions(judge);
+    }
+
+    @Test
+    void replacingAnOlderDigestRequiresConfirmationOfTheNewData() {
+        String problem = UUID.randomUUID().toString();
+        calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
+        String oldId = validCalibration(problem);
+        var update = manual(problem, "java", "BASE", "b".repeat(64), null);
+        when(testData.current(problem, null))
+                .thenThrow(new ProblemTestDataException("TEST_DATA_MISSING"))
+                .thenThrow(new ProblemTestDataException("TEST_DATA_UNAVAILABLE"));
+        assertConflict(update, "TEST_DATA_CHANGED");
+        assertThatThrownBy(() -> calibrations.setLimits(update, ACTOR, null))
+                .isInstanceOfSatisfying(JudgingApiException.class, error -> {
+                    assertThat(error.status().value()).isEqualTo(503);
+                    assertThat(error.code()).isEqualTo("TEST_DATA_UNAVAILABLE");
+                });
+        assertThat(validCalibration(problem)).isEqualTo(oldId);
+    }
+
+    @Test
+    void benchmarkFinishingAfterAManualEditCannotOverwriteIt() throws Exception {
+        String problem = UUID.randomUUID().toString();
+        when(judge.judge(anyString(), any(), any())).thenAnswer(call -> {
+            calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
+            return ac(DIGEST);
+        });
+        assertThatThrownBy(() -> calibrations.calibrate(calibration(problem, DIGEST, "// ref"), ACTOR, null))
+                .isInstanceOfSatisfying(
+                        JudgingApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        assertThat(service.limits(problem, List.of("cpp"), DIGEST, 0)
+                        .languages()
+                        .getFirst()
+                        .method())
+                .isEqualTo("MANUAL");
+        assertThat(jdbc.queryForObject(
+                        "SELECT status FROM language_calibration WHERE source_type = 'BENCHMARK'", String.class))
+                .isEqualTo("FAILED");
+    }
+
+    @Test
+    void simultaneousFirstEditsChooseOnlyOneBase() throws Exception {
+        String problem = UUID.randomUUID().toString();
+        var barrier = new CyclicBarrier(2);
+        Callable<Integer> edit = () -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            try {
+                calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
+                return 204;
+            } catch (JudgingApiException error) {
+                return error.status().value();
+            }
+        };
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(edit);
+            var second = executor.submit(edit);
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(204, 409);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM language_calibration", Integer.class))
+                .isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM judging_audit_event", Integer.class))
+                .isOne();
+    }
+
+    @Test
+    void manualLimitsEnforceBaseEligibilityAndEveryPlatformCap() {
+        String problem = UUID.randomUUID().toString();
+        assertThatThrownBy(() -> calibrations.setLimits(manual(problem, "unknown", "BASE", DIGEST, null), ACTOR, null))
+                .isInstanceOfSatisfying(
+                        JudgingApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("LANGUAGE_NOT_BASE_ELIGIBLE"));
+        for (var limits : new long[][] {{10_000_000_001L, 1, 1}, {1, (1L << 30) + 1, 1}, {1, 1, 120_000_000_001L}}) {
+            assertThatThrownBy(() -> calibrations.setLimits(
+                            new SetProblemLimitsRequest(
+                                    problem, 0, "cpp", "BASE", limits[0], limits[1], limits[2], DIGEST, null),
+                            ACTOR,
+                            null))
+                    .isInstanceOfSatisfying(
+                            JudgingApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("LIMIT_ABOVE_PLATFORM"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM language_calibration", Integer.class))
+                .isZero();
+    }
+
+    private void assertConflict(SetProblemLimitsRequest request, String code) {
+        assertThatThrownBy(() -> calibrations.setLimits(request, ACTOR, null))
+                .isInstanceOfSatisfying(JudgingApiException.class, error -> {
+                    assertThat(error.status().value()).isEqualTo(409);
+                    assertThat(error.code()).isEqualTo(code);
+                });
+    }
+
+    private static SetProblemLimitsRequest manual(
+            String problem, String language, String kind, String digest, String expectedId) {
+        return new SetProblemLimitsRequest(
+                problem, 2, language, kind, 1_000_000_000L, 256L << 20, 5_000_000_000L, digest, expectedId);
     }
 
     @Test
@@ -132,6 +324,7 @@ class JudgingReadinessIntegrationTests {
                 .containsExactly("CALIBRATION");
 
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(newDigest));
+        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, newDigest, 1, 2, 2L));
         var fresh = calibrations.calibrate(calibration(problem, newDigest, "// ref"), ACTOR, null);
         assertThat(service.readiness(problem, "cpp", newDigest, 0).ready()).isTrue();
         assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
@@ -442,6 +635,64 @@ class JudgingReadinessIntegrationTests {
         assertThat(profile.calibrationId()).isEqualTo(override.id());
         assertThat(profile.cpuNs()).isEqualTo(2_000_000_000L);
         assertThat(profile.limitDerivation()).isNull();
+    }
+
+    @Test
+    void revocationIsConditionalPreservesHistoryAndImmediatelyRestoresDerivedLimits() throws Exception {
+        registry.register(
+                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
+        String problem = UUID.randomUUID().toString();
+        when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
+        var base = calibrations.calibrate(calibration(problem, DIGEST, "// base"), ACTOR, null);
+        var request = request(problem, "python", "OVERRIDE", DIGEST, 2_000_000_000L, 268_435_456L);
+        var previous = calibrations.calibrate(request, ACTOR, null);
+        var active = calibrations.calibrate(request, ACTOR, null);
+        var target = new OverrideRemoval(problem, "python", active.id(), DIGEST);
+        for (var stale : List.of(
+                new OverrideRemoval(problem, "python", previous.id(), DIGEST),
+                new OverrideRemoval(problem, "cpp", base.id(), DIGEST),
+                new OverrideRemoval(problem, "python", active.id(), "b".repeat(64)),
+                new OverrideRemoval(UUID.randomUUID().toString(), "python", active.id(), DIGEST),
+                new OverrideRemoval(problem, "cpp", active.id(), DIGEST))) {
+            assertThatThrownBy(() -> calibrations.revokeOverride(stale, ACTOR, null))
+                    .isInstanceOfSatisfying(JudgingApiException.class, failure -> {
+                        assertThat(failure.status().value()).isEqualTo(409);
+                        assertThat(failure.code()).isEqualTo("CALIBRATION_STATE_CONFLICT");
+                    });
+        }
+        assertThat(status(active.id())).isEqualTo("VALID");
+        calibrations.revokeOverride(target, ACTOR, null);
+        assertThatThrownBy(() -> calibrations.revokeOverride(target, ACTOR, null))
+                .isInstanceOfSatisfying(
+                        JudgingApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        assertThat(status(base.id())).isEqualTo("VALID");
+        assertThat(status(active.id())).isEqualTo("SUPERSEDED");
+        var derived = service.readiness(problem, "python", DIGEST, 0).executionProfile();
+        assertThat(derived.limitSource()).isEqualTo("DERIVED");
+        assertThat(derived.calibrationId()).isEqualTo(base.id());
+        assertThat(derived.cpuNs()).isEqualTo(3_480_000_000L);
+        assertThat(jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM judging_audit_event
+                WHERE action = 'CALIBRATION_OVERRIDE_REVOKED' AND aggregate_id = UUID_TO_BIN(?)
+                  AND actor_user_id = UUID_TO_BIN(?)
+                """, String.class, active.id(), ACTOR))
+                .contains(active.id(), problem, DIGEST, "python");
+    }
+
+    @Test
+    void revokingTheOnlyOverrideDoesNotInventLimits() throws Exception {
+        String problem = UUID.randomUUID().toString();
+        when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
+        var active = calibrations.calibrate(
+                request(problem, "cpp", "OVERRIDE", DIGEST, 1_000_000_000L, 268_435_456L), ACTOR, null);
+        calibrations.revokeOverride(new OverrideRemoval(problem, "cpp", active.id(), DIGEST), ACTOR, null);
+        var limits =
+                service.limits(problem, List.of("cpp"), DIGEST, 0).languages().getFirst();
+        assertThat(limits.unavailableReason()).isEqualTo("NO_CALIBRATION");
+        assertThat(limits.limitSource()).isNull();
+        assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
     }
 
     @Test

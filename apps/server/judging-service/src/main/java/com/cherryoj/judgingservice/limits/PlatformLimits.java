@@ -31,4 +31,8 @@ public class PlatformLimits {
     public long maxMemoryBytes() {
         return maxMemoryBytes;
     }
+
+    public long maxClockNs() {
+        return JUDGE_MAX_CLOCK.toNanos();
+    }
 }

@@ -27,7 +27,13 @@ class SecurityConfig {
                 .endpoint(HttpMethod.POST, "/internal/admin/calibrations")
                 .callers(ServiceNames.PROBLEM)
                 .admin()
+                .endpoint(HttpMethod.DELETE, "/internal/admin/calibrations/overrides/*")
+                .callers(ServiceNames.PROBLEM)
+                .admin()
                 .endpoint(HttpMethod.GET, "/internal/admin/readiness", "/internal/admin/limits")
+                .callers(ServiceNames.PROBLEM)
+                .admin()
+                .endpoint(HttpMethod.PUT, "/internal/admin/limits")
                 .callers(ServiceNames.PROBLEM)
                 .admin()
                 .build();

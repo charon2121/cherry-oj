@@ -4,6 +4,9 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos.BenchmarkSummary;
 import com.cherryoj.judgingservice.api.JudgingDtos.Calibration;
 import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
+import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
+import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
+import com.cherryoj.judgingservice.application.JudgingReadinessService.Resolution;
 import com.cherryoj.judgingservice.domain.UuidV7;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeCallException;
@@ -13,6 +16,8 @@ import com.cherryoj.judgingservice.limits.PlatformLimits;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.cherryoj.judgingservice.persistence.JudgingRepository;
 import com.cherryoj.judgingservice.persistence.JudgingRepository.CalibrationRow;
+import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
+import com.cherryoj.judgingservice.problem.ProblemTestDataException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -22,8 +27,12 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -42,6 +51,8 @@ public class CalibrationService {
     private final TransactionTemplate transactions;
     private final PlatformLimits platform;
     private final LanguageCatalog languages;
+    private final JudgingReadinessService readiness;
+    private final ProblemTestDataClient testData;
 
     public CalibrationService(
             JudgingRepository repository,
@@ -52,16 +63,64 @@ public class CalibrationService {
             PlatformTransactionManager transactionManager,
             JudgeNodeRouter router,
             PlatformLimits platform,
-            LanguageCatalog languages) {
+            LanguageCatalog languages,
+            JudgingReadinessService readiness,
+            ProblemTestDataClient testData) {
         this.repository = repository;
         this.platform = platform;
         this.languages = languages;
+        this.readiness = readiness;
+        this.testData = testData;
         this.router = router;
         this.judge = judge;
         this.ids = ids;
         this.clock = clock;
         this.json = json;
         this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+    public void setLimits(SetProblemLimitsRequest request, String actorId, String traceId) {
+        requireAllowedLimits(
+                request.languageId(), request.kind(), request.cpuNs(), request.memoryBytes(), request.clockNs());
+        var before =
+                prepare(request.problemId(), request.languageId(), request.kind(), request.testDataDigest(), traceId);
+        var effective = before.effective();
+        if (!Objects.equals(request.expectedCalibrationId(), effective == null ? null : effective.id())) {
+            throw changed();
+        }
+        try {
+            transactions.executeWithoutResult(status -> {
+                String previousId = replace(request.problemId(), request.kind(), request.testDataDigest(), before);
+                String id = ids.next().toString();
+                repository.insertManualLimits(
+                        id,
+                        request.problemId(),
+                        request.languageId(),
+                        request.kind(),
+                        request.testDataDigest(),
+                        request.cpuNs(),
+                        request.memoryBytes(),
+                        request.clockNs(),
+                        actorId,
+                        previousId,
+                        now());
+                Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("calibrationId", id);
+                detail.put("problemId", request.problemId());
+                detail.put("languageId", request.languageId());
+                detail.put("kind", request.kind());
+                detail.put("testDataDigest", request.testDataDigest());
+                detail.put("maxTestcaseIoBytes", request.maxTestcaseIoBytes());
+                detail.put("expectedCalibrationId", request.expectedCalibrationId());
+                detail.put("cpuNs", request.cpuNs());
+                detail.put("memoryBytes", request.memoryBytes());
+                detail.put("clockNs", request.clockNs());
+                audit("CALIBRATION", id, actorId, "MANUAL_LIMITS_SET", traceId, detail);
+            });
+        } catch (DuplicateKeyException | PessimisticLockingFailureException conflict) {
+            // 首次写入还没有可锁的有效行，由唯一槽位裁决并发的两个创建请求。
+            throw changed();
+        }
     }
 
     public Calibration calibrate(CalibrationRequest request, String actorId, String traceId) {
@@ -75,7 +134,10 @@ public class CalibrationService {
                     "INVALID_CALIBRATION_REQUEST",
                     "参考用户文件与前缀行数必须同时给出，且只用于支持核心代码模式的语言。");
         }
-        requireAllowedKind(request);
+        requireAllowedLimits(
+                request.languageId(), request.kind(), request.cpuNs(), request.memoryBytes(), request.clockNs());
+        var before =
+                prepare(request.problemId(), request.languageId(), request.kind(), request.testDataDigest(), traceId);
         var lease = router.acquire(request.languageId(), JudgeNodeRouter.Workload.CALIBRATION);
         if (lease == null) throw noOnline();
         CalibrationStart start;
@@ -123,7 +185,45 @@ public class CalibrationService {
             return mapCalibration(repository.findCalibration(start.calibrationId()));
         }
 
-        return transactions.execute(status -> finishValidCalibration(start, request, summary, actorId, traceId));
+        try {
+            return transactions.execute(
+                    status -> finishValidCalibration(start, request, before, summary, actorId, traceId));
+        } catch (DuplicateKeyException | PessimisticLockingFailureException conflict) {
+            finishFailedCalibration(start.calibrationId(), summary, "CALIBRATION_STATE_CONFLICT", actorId, traceId);
+            throw changed();
+        } catch (JudgingApiException error) {
+            finishFailedCalibration(start.calibrationId(), summary, error.code(), actorId, traceId);
+            throw error;
+        }
+    }
+
+    public void revokeOverride(OverrideRemoval target, String actorId, String traceId) {
+        transactions.executeWithoutResult(status -> {
+            // 与新标定生效共用同一行锁。旧页面的撤销不能误伤刚生效的覆盖或基础标定。
+            var current = repository.findValid(target.problemId(), target.languageId(), true);
+            if (current == null
+                    || !"OVERRIDE".equals(current.kind())
+                    || !target.calibrationId().equals(current.id())
+                    || !target.testDataDigest().equals(current.testDataDigest())
+                    || repository.supersede(current.id(), now(), current.rowVersion()) != 1) {
+                throw conflict("CALIBRATION_STATE_CONFLICT", "覆盖限制已变化，请刷新运行限制后再确认。");
+            }
+            audit(
+                    "CALIBRATION",
+                    current.id(),
+                    actorId,
+                    "CALIBRATION_OVERRIDE_REVOKED",
+                    traceId,
+                    Map.of(
+                            "problemId",
+                            current.problemId(),
+                            "languageId",
+                            current.languageId(),
+                            "calibrationId",
+                            current.id(),
+                            "testDataDigest",
+                            current.testDataDigest()));
+        });
     }
 
     private CalibrationStart startCalibration(
@@ -168,23 +268,12 @@ public class CalibrationService {
     private Calibration finishValidCalibration(
             CalibrationStart start,
             CalibrationRequest request,
+            Resolution before,
             BenchmarkSummary summary,
             String actorId,
             String traceId) {
         requireOnlineNode(request.languageId());
-        // 同一题目 × 语言只留一条 VALID；新的基础标定还要替掉旧的基础标定（可能是另一门语言）。
-        CalibrationRow sameLanguage = repository.findValid(request.problemId(), request.languageId(), true);
-        CalibrationRow previousBase = repository.findValidBase(request.problemId(), true);
-        if ("OVERRIDE".equals(request.kind()) && isCurrentBase(previousBase, request)) {
-            throw conflict("OVERRIDE_ON_BASE_LANGUAGE", "该语言是题目的基础语言，请改做基础标定。");
-        }
-        if (!"BASE".equals(request.kind())) previousBase = null;
-        for (CalibrationRow previous : distinct(sameLanguage, previousBase)) {
-            if (repository.supersede(previous.id(), now(), previous.rowVersion()) != 1) {
-                throw conflict("CALIBRATION_STATE_CONFLICT", "有效标定已经改变，请重试。");
-            }
-        }
-        String previousId = previousBase != null ? previousBase.id() : sameLanguage == null ? null : sameLanguage.id();
+        String previousId = replace(request.problemId(), request.kind(), request.testDataDigest(), before);
         if (repository.markCalibrationValid(start.calibrationId(), actorId, previousId, writeJson(summary), now())
                 != 1) {
             throw conflict("CALIBRATION_STATE_CONFLICT", "标定状态已经改变，请重试。");
@@ -233,31 +322,57 @@ public class CalibrationService {
         });
     }
 
-    /**
-     * docs/protocols/limits.md 第 7 节：基础语言必须可作基础；手填的限制受平台上限约束，和推导值一样；
-     * 覆盖标定不能用于当前基础语言。完成时还会在锁内再核对一次最后这条。
-     */
-    private void requireAllowedKind(CalibrationRequest request) {
-        if ("BASE".equals(request.kind())) {
-            LimitModel model = languages.limitModel(request.languageId());
+    private void requireAllowedLimits(String languageId, String kind, long cpuNs, long memoryBytes, Long clockNs) {
+        if ("BASE".equals(kind)) {
+            LimitModel model = languages.limitModel(languageId);
             if (model == null || !model.baseEligible()) {
                 throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LANGUAGE_NOT_BASE_ELIGIBLE", "该语言不能作为基础语言。");
             }
         }
-        if (request.cpuNs() > platform.maxCpuNs() || request.memoryBytes() > platform.maxMemoryBytes()) {
+        if (cpuNs > platform.maxCpuNs()
+                || memoryBytes > platform.maxMemoryBytes()
+                || (clockNs != null && clockNs > platform.maxClockNs())) {
             throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LIMIT_ABOVE_PLATFORM", "限制超过平台上限。");
-        }
-        if ("OVERRIDE".equals(request.kind())
-                && isCurrentBase(repository.findValidBase(request.problemId(), false), request)) {
-            throw conflict("OVERRIDE_ON_BASE_LANGUAGE", "该语言是题目的基础语言，请改做基础标定。");
         }
     }
 
-    /** 对应当前这份测试数据、且是同一门语言的基础标定；对应旧数据的基础标定已经过期，不挡覆盖标定。 */
-    private static boolean isCurrentBase(CalibrationRow base, CalibrationRequest request) {
-        return base != null
-                && base.languageId().equals(request.languageId())
-                && base.testDataDigest().equals(request.testDataDigest());
+    private Resolution prepare(String problemId, String languageId, String kind, String digest, String traceId) {
+        Resolution before = readiness.inspect(problemId, languageId, digest, false);
+        if ("OVERRIDE".equals(kind) && before.baseCurrent() && before.isBaseLanguage()) {
+            throw conflict("OVERRIDE_ON_BASE_LANGUAGE", "该语言是基准语言，请直接修改基准限制。");
+        }
+        // 不同指纹没有先后顺序。只有跨指纹取代旧行时才回查题目，防止迟到的请求覆盖新数据的限制。
+        if ((before.own() != null && !digest.equals(before.own().testDataDigest()))
+                || ("BASE".equals(kind) && before.base() != null && !before.baseCurrent())) {
+            try {
+                if (!digest.equals(testData.current(problemId, traceId).digest())) {
+                    throw conflict("TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
+                }
+            } catch (ProblemTestDataException error) {
+                if ("TEST_DATA_MISSING".equals(error.code())) {
+                    throw conflict("TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
+                }
+                throw new JudgingApiException(
+                        HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_UNAVAILABLE", "暂时无法核对测试数据，请稍后重试。");
+            }
+        }
+        return before;
+    }
+
+    /** 远程检查和标程执行均在事务外完成。按基准、目标语言的固定顺序加锁，确认两条依据仍与操作开始时一致。 */
+    private String replace(String problemId, String kind, String digest, Resolution before) {
+        Resolution current = readiness.inspect(problemId, before.languageId(), digest, true);
+        if (!before.equals(current)) throw changed();
+        CalibrationRow previousBase = "BASE".equals(kind) ? current.base() : null;
+        for (CalibrationRow previous : distinct(current.own(), previousBase)) {
+            if (repository.supersede(previous.id(), now(), previous.rowVersion()) != 1) throw changed();
+        }
+        CalibrationRow previous = previousBase != null ? previousBase : current.own();
+        return previous == null ? null : previous.id();
+    }
+
+    private static JudgingApiException changed() {
+        return conflict("CALIBRATION_STATE_CONFLICT", "运行限制已变化，请刷新后重新确认。");
     }
 
     private static List<CalibrationRow> distinct(CalibrationRow first, CalibrationRow second) {

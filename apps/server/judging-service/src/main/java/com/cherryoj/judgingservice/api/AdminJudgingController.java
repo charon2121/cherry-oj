@@ -15,8 +15,11 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -51,6 +54,20 @@ public class AdminJudgingController {
         return noStore(calibrations.calibrate(request, CurrentCall.requireUser().id(), traceId));
     }
 
+    @DeleteMapping("/calibrations/overrides/{languageId}")
+    ResponseEntity<Void> revokeOverride(
+            @PathVariable @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) String languageId,
+            @RequestParam @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
+            @RequestParam @Pattern(regexp = JudgingDtos.UUID_PATTERN) String calibrationId,
+            @RequestParam @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
+            @RequestHeader(name = "traceparent", required = false) String traceparent) {
+        calibrations.revokeOverride(
+                new JudgingDtos.OverrideRemoval(problemId, languageId, calibrationId, testDataDigest),
+                CurrentCall.requireUser().id(),
+                traceparent);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
     @GetMapping("/readiness")
     ResponseEntity<JudgingDtos.Readiness> readiness(
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
@@ -58,6 +75,14 @@ public class AdminJudgingController {
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
             @RequestParam @Min(0) long maxTestcaseIoBytes) {
         return noStore(readiness.readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes));
+    }
+
+    @PutMapping("/limits")
+    ResponseEntity<Void> setLimits(
+            @Valid @RequestBody JudgingDtos.SetProblemLimitsRequest request,
+            @RequestHeader(name = "traceparent", required = false) String traceparent) {
+        calibrations.setLimits(request, CurrentCall.requireUser().id(), traceparent);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     /** languageIds 是 problem-service 给出的题目开放语言：judging-service 不知道题目开放了哪些语言。 */

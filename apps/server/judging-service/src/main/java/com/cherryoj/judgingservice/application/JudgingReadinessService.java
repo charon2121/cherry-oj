@@ -73,40 +73,40 @@ public class JudgingReadinessService {
         boolean language = !nodes.online(languageId, now()).isEmpty();
         checks.add(check("LANGUAGE", language, language ? "有在线节点支持该语言。" : "没有在线节点支持该语言。"));
 
-        Resolution r = inspect(problemId, languageId, testDataDigest);
+        Resolution r = inspect(problemId, languageId, testDataDigest, false);
         checks.add(check(
                 "CALIBRATION",
                 r.calibrated(),
                 r.override() != null
-                        ? "该语言有对应当前测试数据的覆盖标定。"
+                        ? "该语言已单独设置运行限制。"
                         : r.baseCurrent()
-                                ? "题目有对应当前测试数据的基础标定。"
-                                : r.base() == null && r.own() == null ? "题目缺少基础标定。" : "测试数据已更新，标定已过期，请重新标定。"));
+                                ? "题目已设置基准限制。"
+                                : r.base() == null && r.own() == null ? "请设置运行限制。" : "测试数据已更新，请重新设置运行限制。"));
         checks.add(check(
                 "LIMIT_MODEL",
                 r.modelPassed(),
                 r.override() != null
-                        ? "该语言使用覆盖标定，不需要推导。"
+                        ? "该语言已单独设置运行限制。"
                         : r.isBaseLanguage()
-                                ? "该语言是基础语言，不需要推导。"
+                                ? "该语言是基准语言。"
                                 : r.target() == null
-                                        ? "该语言没有限制参数，只能做覆盖标定。"
-                                        : r.modelPassed() ? "该语言有限制参数，可以由基础标定推导。" : "基础语言的限制参数已移除，请重新做基础标定。"));
+                                        ? "该语言缺少推导参数，请单独设置运行限制。"
+                                        : r.modelPassed() ? "该语言支持推导限制。" : "基准语言的推导参数已移除，请重新设置基准限制。"));
 
         boolean ready = checks.stream().allMatch(ReadinessCheck::passed);
         return new Readiness(ready, checks, ready ? resolveLimits(r, maxTestcaseIoBytes) : null);
     }
 
     /**
-     * 管理端标定页用：每门语言的限制及其来源，顺序与 languageIds 一致。不看在线节点，只回答"限制是多少、从哪来"，
+     * 管理端运行限制页用：每门语言的限制及其来源，顺序与 languageIds 一致。不看在线节点，只回答"限制是多少、从哪来"，
      * 规则与就绪判定共用 {@link #inspect}。languageIds 是 problem-service 给出的题目开放语言。
      */
     public LanguageLimitsList limits(
             String problemId, List<String> languageIds, String testDataDigest, long maxTestcaseIoBytes) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
         return readTransactions.execute(status -> new LanguageLimitsList(languageIds.stream()
-                .map(languageId ->
-                        languageLimits(languageId, inspect(problemId, languageId, testDataDigest), maxTestcaseIoBytes))
+                .map(languageId -> languageLimits(
+                        languageId, inspect(problemId, languageId, testDataDigest, false), maxTestcaseIoBytes))
                 .toList()));
     }
 
@@ -114,7 +114,8 @@ public class JudgingReadinessService {
         String reason = !r.calibrated()
                 ? "NO_CALIBRATION"
                 : r.modelPassed() ? null : r.target() == null ? "NO_LIMIT_MODEL" : "BASE_LIMIT_MODEL_REMOVED";
-        if (reason != null) return new LanguageLimits(languageId, null, null, null, null, null, false, false, reason);
+        if (reason != null)
+            return new LanguageLimits(languageId, null, null, null, null, null, false, false, reason, null);
         ResolvedLanguageLimits limits = resolveLimits(r, io);
         var derivation = limits.limitDerivation();
         return new LanguageLimits(
@@ -126,17 +127,18 @@ public class JudgingReadinessService {
                 limits.calibrationId(),
                 derivation != null && derivation.cpuCapped(),
                 derivation != null && derivation.memoryCapped(),
-                null);
+                null,
+                r.effective().sourceType());
     }
 
     /** 解析一门语言的限制所需的全部事实；对应旧数据的标定一律按过期处理。 */
-    private Resolution inspect(String problemId, String languageId, String testDataDigest) {
-        CalibrationRow own = repository.findValid(problemId, languageId, false);
+    Resolution inspect(String problemId, String languageId, String testDataDigest, boolean lock) {
+        CalibrationRow base = repository.findValidBase(problemId, lock);
+        CalibrationRow own = repository.findValid(problemId, languageId, lock);
         CalibrationRow override =
                 own != null && "OVERRIDE".equals(own.kind()) && testDataDigest.equals(own.testDataDigest())
                         ? own
                         : null;
-        CalibrationRow base = repository.findValidBase(problemId, false);
         boolean baseCurrent = base != null && testDataDigest.equals(base.testDataDigest());
         LimitModel baseModel = base == null ? null : languages.limitModel(base.languageId());
         return new Resolution(
@@ -150,7 +152,7 @@ public class JudgingReadinessService {
         return derived(r.base(), r.baseModel(), r.target(), io);
     }
 
-    private record Resolution(
+    record Resolution(
             CalibrationRow own,
             CalibrationRow override,
             CalibrationRow base,
@@ -158,6 +160,11 @@ public class JudgingReadinessService {
             String languageId,
             LimitModel target,
             LimitModel baseModel) {
+        CalibrationRow effective() {
+            if (!calibrated() || !modelPassed()) return null;
+            return override != null ? override : base;
+        }
+
         boolean calibrated() {
             return override != null || baseCurrent;
         }

@@ -26,6 +26,9 @@ class CalibrationContractTests {
         assertThat(components(JudgingDtos.CalibrationRequest.class))
                 .isEqualTo(properties(definitions, "CalibrationRequest"));
         assertThat(components(JudgingDtos.Calibration.class)).isEqualTo(properties(definitions, "Calibration"));
+        assertThat(components(JudgingDtos.OverrideRemoval.class)).isEqualTo(properties(definitions, "OverrideRemoval"));
+        assertThat(components(JudgingDtos.SetProblemLimitsRequest.class))
+                .isEqualTo(properties(definitions, "SetProblemLimitsRequest"));
         assertThat(components(JudgingDtos.BenchmarkSummary.class))
                 .isEqualTo(properties(definitions, "BenchmarkSummary"));
         assertThat(components(JudgingDtos.Readiness.class)).isEqualTo(properties(definitions, "Readiness"));

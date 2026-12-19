@@ -15,6 +15,42 @@ public class JudgingRepository {
         this.jdbc = jdbc;
     }
 
+    public void insertManualLimits(
+            String id,
+            String problemId,
+            String languageId,
+            String kind,
+            String testDataDigest,
+            long cpuNs,
+            long memoryBytes,
+            Long clockNs,
+            String actorId,
+            String supersedesId,
+            LocalDateTime now) {
+        jdbc.update(
+                """
+                INSERT INTO language_calibration
+                  (id, problem_id, language_id, kind, test_data_digest, status, source_type,
+                   cpu_ns, memory_bytes, clock_ns, approved_by, approved_at, supersedes_id,
+                   created_at, updated_at)
+                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), ?, ?, ?, 'VALID', 'MANUAL',
+                        ?, ?, ?, UUID_TO_BIN(?), ?, UUID_TO_BIN(?), ?, ?)
+                """,
+                id,
+                problemId,
+                languageId,
+                kind,
+                testDataDigest,
+                cpuNs,
+                memoryBytes,
+                clockNs,
+                actorId,
+                now,
+                supersedesId,
+                now,
+                now);
+    }
+
     public void insertCalibration(
             String id,
             String problemId,
@@ -44,7 +80,7 @@ public class JudgingRepository {
     public CalibrationRow findValid(String problemId, String languageId, boolean lock) {
         List<CalibrationRow> rows = jdbc.query(
                 calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND language_id = ? AND status = 'VALID'
+                 WHERE problem_id = UUID_TO_BIN(?) AND language_id = ? AND valid_slot = 1
                 """ + (lock ? " FOR UPDATE" : ""),
                 JudgingRepository::calibration,
                 problemId,
@@ -56,7 +92,7 @@ public class JudgingRepository {
     public CalibrationRow findValidBase(String problemId, boolean lock) {
         List<CalibrationRow> rows = jdbc.query(
                 calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND kind = 'BASE' AND status = 'VALID'
+                 WHERE problem_id = UUID_TO_BIN(?) AND base_valid_slot = 1
                 """ + (lock ? " FOR UPDATE" : ""), JudgingRepository::calibration, problemId);
         return rows.isEmpty() ? null : rows.getFirst();
     }
@@ -105,7 +141,7 @@ public class JudgingRepository {
     private static String calibrationSelect() {
         return """
                 SELECT BIN_TO_UUID(id) id, BIN_TO_UUID(problem_id) problem_id,
-                       language_id, kind, test_data_digest, status,
+                       language_id, kind, test_data_digest, status, source_type,
                        cpu_ns, memory_bytes, clock_ns, CAST(benchmark_summary_json AS CHAR) benchmark_summary_json,
                        error_message, created_at, updated_at, row_version, approved_at
                 FROM language_calibration
@@ -121,6 +157,7 @@ public class JudgingRepository {
                 rs.getString("kind"),
                 rs.getString("test_data_digest"),
                 rs.getString("status"),
+                rs.getString("source_type"),
                 rs.getObject("cpu_ns", Long.class),
                 rs.getObject("memory_bytes", Long.class),
                 clock,
@@ -139,6 +176,7 @@ public class JudgingRepository {
             String kind,
             String testDataDigest,
             String status,
+            String sourceType,
             Long cpuNs,
             Long memoryBytes,
             Long clockNs,
