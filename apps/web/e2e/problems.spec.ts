@@ -1087,7 +1087,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(languageShortcut).not.toHaveAttribute('aria-current', 'location');
   await page.keyboard.press('Escape');
   await expect(testData).toBeVisible();
-  const reviewShortcut = page.getByRole('button', { name: /^(公开检查|返回编辑)$/ });
+  const reviewShortcut = page.getByRole('button', { name: /^(公开检查|返回公开检查|返回编辑)$/ });
   await reviewShortcut.press('Enter');
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
   await expect(reviewShortcut).toHaveAttribute('aria-current', 'location');
@@ -1214,7 +1214,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(dropZone).toBeHidden();
   await expect(testData.getByRole('button', { name: '查看测试点' })).toBeVisible();
   await expect(testData.getByRole('button', { name: '设置运行限制' })).toBeVisible();
-  await testData.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
   await expect(checks).toBeVisible();
   await expect(page).toHaveURL(/panel=publish/);
   await expect(page).toHaveURL((url) => url.searchParams.has('list'));
@@ -1224,7 +1224,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(calibration.getByRole('button', { name: /基准语言$/ })).toContainText('C++');
   await expect(workbenchNav).toBeInViewport();
   await expect(page).toHaveURL(/panel=calibration/);
-  await calibration.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
   await expect(calibration).toBeHidden();
   await expect(checks).toBeVisible();
   await expect(page).toHaveURL(/panel=publish/);
@@ -1366,7 +1366,7 @@ test('publish checks locate only the missing sections and samples missing both i
 
   await page.setViewportSize({ width: 640, height: 800 });
   await page.goto(`/admin/problems/${problemId}`);
-  const openChecks = page.getByRole('button', { name: '公开检查', exact: true });
+  const openChecks = page.getByRole('button', { name: /^(返回)?公开检查$/ });
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
   const fillStatement = checks.getByRole('button', { name: '填写题目正文', exact: true });
   const fillInput = checks.getByRole('button', { name: '填写输入说明', exact: true });
@@ -2047,6 +2047,18 @@ test('at 320px preparation offers a next step and requires confirmation before a
       changes: [],
     }),
   );
+  await page.route(`**${routeBase}/${jobId}/candidate?*`, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('testDataDigest')).toBe(fingerprint);
+    expect(params.get('ordinal')).toBe('1');
+    return success(route, {
+      testDataDigest: fingerprint,
+      names: ['01'],
+      ordinal: 1,
+      input: '3 4',
+      output: '7',
+    });
+  });
   await page.route(`**${routeBase}/${jobId}/apply`, async (route) => {
     expect(route.request().postDataJSON()).toEqual({ rowVersion: 3, testDataDigest: fingerprint });
     applied = true;
@@ -2133,7 +2145,10 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(dialog.getByText(/C\+\+ · 验题通过/)).toBeVisible();
   const missingLimits = dialog.getByText('C++ 缺少适用于当前测试数据的运行限制。', { exact: true });
   await expect(missingLimits).toHaveCount(0);
-  await expect(dialog.getByText(/应用这 1 组后即可设置限制/)).toBeVisible();
+  const files = dialog.getByRole('region', { name: '候选测试数据' });
+  await expect(files).toContainText('3 4');
+  await expect(files).toContainText('7');
+  await expect(dialog.getByRole('status').filter({ hasText: '测试数据尚未应用' })).toBeVisible();
   await expect(dialog.getByRole('link', { name: '查看报告' })).toHaveAttribute(
     'href',
     `${routeBase}/${jobId}/report`,

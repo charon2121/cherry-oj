@@ -610,7 +610,7 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   await page.getByRole('button', { name: '运行参考程序标定', exact: true }).click();
   await expect.poll(() => state.calibration).toMatchObject({ languageId: 'c', kind: 'OVERRIDE' });
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
-  await calibration.getByRole('button', { name: '检查与公开' }).click();
+  await page.getByRole('button', { name: /公开检查$/ }).click();
   await expect(page).toHaveURL((url) => url.searchParams.get('panel') === 'publish');
   await expect(
     page.getByRole('list', { name: '各语言检查' }).getByText('C · 可作答', { exact: true }),
@@ -1598,15 +1598,22 @@ test('no ready language remains readable and a readiness outage is distinguishab
   const state = await backend(page, 'USER');
   state.ready = [];
   await page.goto('/problems/multi-sum');
-  await expect(page.getByText('此题目暂时没有就绪的作答语言。', { exact: true })).toBeVisible();
+  await expect(page.getByText('暂时无法作答，正在自动检查', { exact: true })).toBeVisible();
+  await expect(page.getByText('计算两数的和。')).toBeVisible();
+  await expect(page.getByRole('separator', { name: '调整题目与代码的宽度' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '代码', exact: true })).toHaveCount(0);
+  const statement = await page.getByRole('article').boundingBox();
+  expect(statement?.width).toBeGreaterThan(800);
   await expect(page.getByRole('button', { name: '提交', exact: true })).toHaveCount(0);
   state.failReadiness = true;
-  await page.reload();
+  await page.getByRole('button', { name: '刷新可用语言' }).click();
+  await expect(page.getByText('无法获取可用语言', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '重试可用语言' })).toBeVisible();
   state.failReadiness = false;
   state.ready = ['cpp'];
   await page.getByRole('button', { name: '重试可用语言' }).click();
   await expect(page.getByRole('button', { name: '提交', exact: true })).toBeEnabled();
+  await expect(page.getByRole('separator', { name: '调整题目与代码的宽度' })).toBeVisible();
 });
 
 test('PyPy has Python syntax, independent drafts and selected-language run and submission', async ({
@@ -1877,6 +1884,7 @@ test('revoking an override confirms the current digest and calibration, then rel
   const dialog = page.getByRole('dialog', { name: '撤销 C 的覆盖' });
   const confirm = dialog.getByRole('button', { name: '撤销覆盖' });
   await revoke.click();
+  await expect(dialog).toContainText('2000 ms · 256 MiB · 墙钟 自动');
   await dialog.getByRole('button', { name: '取消' }).click();
   expect(sent).toEqual([]);
   await revoke.click();
@@ -1890,6 +1898,11 @@ test('revoking an override confirms the current digest and calibration, then rel
   await expect(revoke).toBeHidden();
   await expect(cpu).toHaveValue('1000');
   await expect(page.getByText('推导', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '已撤销 C 的覆盖' })).toContainText(
+    '当前推导值 1000 ms · 256 MiB · 墙钟 自动',
+  );
+  await expect(page.getByRole('button', { name: '保存限制' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '公开检查', exact: true })).toBeEnabled();
   expect(sent).toEqual([calibrationId, replacement]);
 });
 
@@ -1983,9 +1996,12 @@ test('ACM A+B saves a manual base offline, adds a language, overrides and publis
   await page.getByRole('option', { name: 'C', exact: true }).click();
   await page.getByRole('button', { name: '添加 1 门' }).click();
   await expect(panel.getByText('由手动基准推导')).toBeVisible();
-  await expect(panel.getByRole('button', { name: '检查与公开' })).toBeEnabled();
+  const review = page.getByRole('button', { name: /公开检查$|检查与公开/ });
+  await expect(review).toHaveCount(1);
+  await expect(review).toBeEnabled();
+  await expect(save).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('desktop.png') });
-  await panel.getByRole('button', { name: '检查与公开' }).click();
+  await review.click();
   await expect(page.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
   await steps.getByRole('button', { name: '运行限制' }).click();
   await page.setViewportSize({ width: 360, height: 720 });
@@ -2009,11 +2025,114 @@ test('ACM A+B saves a manual base offline, adds a language, overrides and publis
     testDataDigest: 'a'.repeat(64),
     expectedCalibrationId: calibrationId,
   });
-  await panel.getByRole('button', { name: '检查与公开' }).click();
+  await review.click();
+  await expect(page.getByRole('heading', { name: '已满足公开条件' })).toBeVisible();
   await page.getByRole('button', { name: '公开题目', exact: true }).click();
   await expect.poll(() => state.problem.visibility).toBe('PUBLIC');
   expect(state.problem.allowedLanguages.map((item) => item.starterCode)).toEqual(['', '']);
   expect(execution).toEqual([]);
+});
+
+test('an expired base and override remain proposals across reloads and require separate confirmation', async ({
+  page,
+}, testInfo) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = {
+    ...state.problem,
+    visibility: 'PUBLIC',
+    publishedAt: time,
+    allowedLanguages: [c, cpp],
+  };
+  state.ready = [];
+  const writes: SetProblemLimitsRequest[] = [];
+  await page.route('**/api/admin/problems/*/limits', (route) => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON() as SetProblemLimitsRequest);
+      state.ready = ['cpp', 'c'];
+      return route.fulfill({ status: 204, headers: { 'X-Request-Id': requestId } });
+    }
+    return success(route, {
+      languages: state.problem.allowedLanguages.map(({ id }) => {
+        const saved = writes.find((item) => item.languageId === id);
+        const derived = !saved && writes.length > 0;
+        return {
+          languageId: id,
+          limitSource: saved?.kind ?? (derived ? 'DERIVED' : null),
+          method: saved || derived ? 'MANUAL' : null,
+          cpuNs: saved?.cpuNs ?? (derived ? 1260000000 : null),
+          memoryBytes: saved?.memoryBytes ?? (derived ? 134217728 : null),
+          clockNs: saved?.clockNs ?? null,
+          calibrationId: !writes.length
+            ? null
+            : saved?.kind === 'OVERRIDE'
+              ? userId
+              : calibrationId,
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: writes.length ? null : 'NO_CALIBRATION',
+          previous: saved
+            ? undefined
+            : {
+                kind: id === 'cpp' ? 'BASE' : 'OVERRIDE',
+                method: id === 'cpp' ? 'BENCHMARK' : 'MANUAL',
+                cpuNs: id === 'cpp' ? 1250500000 : 2000000000,
+                memoryBytes: 134217728,
+                clockNs: id === 'cpp' ? 5000000000 : null,
+              },
+        };
+      }),
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=calibration');
+  const cpu = page.getByLabel('CPU 时间');
+  await expect(cpu).toHaveValue('1250.5');
+  await expect(page.getByRole('link', { name: /查看已公开题面，暂不可作答/ })).toBeVisible();
+  await page.reload();
+  await expect(cpu).toHaveValue('1250.5');
+  await expect(page.getByLabel('墙钟时间')).toHaveValue('5000');
+  await expect(page.getByText(/已填入上次基准（标程标定）/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('expired.png') });
+  await page.getByRole('button', { name: '保存限制' }).click();
+  const confirm = page.getByRole('dialog', { name: '更新公开题的运行限制？' });
+  await expect(confirm).toContainText('C++ · 1250.5 ms · 128 MiB · 墙钟 5000 ms');
+  await confirm.getByRole('button', { name: '取消' }).click();
+  expect(writes).toEqual([]);
+  await cpu.press('Control+s');
+  await confirm.getByRole('button', { name: '保存限制' }).click();
+  await expect(page.getByText('运行限制已保存')).toBeVisible();
+  await expect(page.getByRole('button', { name: '保存限制' })).toHaveCount(0);
+  expect(writes).toEqual([
+    {
+      languageId: 'cpp',
+      kind: 'BASE',
+      cpuNs: 1250500000,
+      memoryBytes: 134217728,
+      clockNs: 5000000000,
+      testDataDigest: 'a'.repeat(64),
+      expectedCalibrationId: null,
+    },
+  ]);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.getByRole('button', { name: '单独设置 C', exact: true }).click();
+  await expect(cpu).toHaveValue('2000');
+  await expect(page.getByText('当前生效 · C · 1260 ms · 128 MiB · 墙钟 自动')).toBeInViewport();
+  await expect(page.getByText(/已填入上次单独设置/)).toBeInViewport();
+  expect(
+    await page.getByRole('main').evaluate((node) => node.scrollWidth - node.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: testInfo.outputPath('override.png') });
+  await page.getByRole('button', { name: '保存覆盖' }).click();
+  await confirm.getByRole('button', { name: '保存覆盖' }).click();
+  await expect(page.getByText('单独设置 · 手动', { exact: true })).toBeVisible();
+  expect(writes[1]).toEqual({
+    languageId: 'c',
+    kind: 'OVERRIDE',
+    cpuNs: 2000000000,
+    memoryBytes: 134217728,
+    clockNs: null,
+    testDataDigest: 'a'.repeat(64),
+    expectedCalibrationId: calibrationId,
+  });
 });
 
 test('a stale manual edit cannot overwrite newer limits and public changes require confirmation', async ({

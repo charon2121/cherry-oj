@@ -216,6 +216,15 @@ test('an admin can recover a package under another slug and review its rebuilt f
     built = true;
     return success(route, detail);
   });
+  await page.route('**' + jobs + '/' + jobId + '/candidate?**', (route) =>
+    success(route, {
+      testDataDigest: actualDigest,
+      names: ['sample', 'negative'],
+      ordinal: 1,
+      input: '2 3\n',
+      output: '5\n',
+    }),
+  );
   await page.route('**' + jobs + '/' + jobId + '/comparison', (route) =>
     success(route, {
       status: 'DIFFERENT',
@@ -343,6 +352,8 @@ test('an admin can recover a package under another slug and review its rebuilt f
     'aria-selected',
     'true',
   );
+  await expect(workbench.getByLabel('sample.out 原文')).toHaveText('5');
+  await expect(workbench.getByText(/未独立验题/)).toHaveCount(0);
   const comparison = workbench.getByRole('region', { name: '测试数据比对' });
   await expect(comparison.getByText('候选与当前数据有差异')).toBeVisible();
   await expect(comparison.getByText(/negative\.out 已变化/)).toBeVisible();

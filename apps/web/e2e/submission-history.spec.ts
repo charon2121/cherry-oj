@@ -33,6 +33,11 @@ async function setup(page: Page) {
     judgingReads: 0,
     creates: 0,
     readyLanguages: [cpp],
+    directory: [
+      { id: 'c', displayName: 'C' },
+      { id: 'cpp', displayName: 'C++' },
+      { id: 'retired', displayName: '历史语言' },
+    ],
     queries: [] as string[],
   };
   await page.route('**/api/auth/session', (route) =>
@@ -55,6 +60,7 @@ async function setup(page: Page) {
         : { authenticated: false },
     ),
   );
+  await page.route('**/api/languages', (route) => success(route, { items: state.directory }));
   await page.route('**/api/problems/history-sum/languages', (route) =>
     success(route, { items: state.readyLanguages }),
   );
@@ -385,9 +391,62 @@ test('history offers copying when the submitted language is unavailable', async 
   await expect(page.getByText('C++ 暂不可作答，可以复制历史代码。')).toBeVisible();
 });
 
-test('language switches preserve the current draft when local storage fails', async ({ page }) => {
+test('unavailable problems keep history and saved result links readable on mobile', async ({
+  page,
+}) => {
   const state = await setup(page);
-  state.readyLanguages = [c, cpp];
+  state.readyLanguages = [];
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(`/problems/history-sum?submissionId=${submissionId}`);
+  await expect(page.getByRole('tab', { name: '题目', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('tab', { name: /^(代码|测试)$/ })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: '提交记录' })).toBeVisible();
+  await expect(page.getByText('计算两个数的和。')).toBeVisible();
+  expect(state.sourceRequests).toBe(0);
+  const link = page.getByRole('link', { name: '查看本次提交' });
+  await expect(link).toBeInViewport({ ratio: 1 });
+  await link.press('Enter');
+  await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText(
+    'historical attempt',
+  );
+  await expect(page.getByRole('button', { name: '载入编辑器' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '复制历史代码' })).toBeEnabled();
+  const sourceRequests = state.sourceRequests;
+  state.readyLanguages = [cpp];
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('button', { name: '载入编辑器' })).toBeEnabled();
+  await expect(page.getByRole('tab', { name: '提交记录' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(state.sourceRequests).toBe(sourceRequests);
+  expect(state.creates).toBe(0);
+});
+
+test('guests get a reading view and a working login link when answering recovers', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  state.loggedIn = false;
+  state.readyLanguages = [];
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/problems/history-sum');
+  await expect(page.getByText('暂时无法作答，正在自动检查')).toBeVisible();
+  await expect(page.getByText('计算两个数的和。')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '提交记录' })).toHaveCount(0);
+  const login = page.getByRole('link', { name: '登录后编写代码' });
+  await expect(login).toHaveCount(0);
+  state.readyLanguages = [cpp];
+  await page.getByRole('button', { name: '刷新可用语言' }).press('Enter');
+  await expect(login).toHaveAttribute('href', /history-sum.*cpp/);
+  await expect(page.getByRole('tab', { name: '起始代码' })).toBeVisible();
+  expect(state.queries).toHaveLength(0);
+});
+
+async function failDraftWrites(page: Page) {
   await page.addInitScript(() => {
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const write = Storage.prototype.setItem;
@@ -396,6 +455,34 @@ test('language switches preserve the current draft when local storage fails', as
       write.call(this, key, value);
     };
   });
+}
+
+test('automatic readiness updates restore the focused editor even if local saves fail', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  await failDraftWrites(page);
+  await page.goto('/problems/history-sum');
+  await replace(page, '// draft kept in memory');
+  await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible();
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  state.readyLanguages = [];
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText('计算两个数的和。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '提交', exact: true })).toHaveCount(0);
+  await expect(editor(page)).toBeHidden();
+  state.readyLanguages = [c, cpp];
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('button', { name: '显示题面' })).toBeVisible();
+  await expect(editor(page)).toBeVisible();
+  await expect.poll(() => code(page)).toBe('// draft kept in memory');
+  expect(state.creates).toBe(0);
+});
+
+test('language switches preserve the current draft when local storage fails', async ({ page }) => {
+  const state = await setup(page);
+  state.readyLanguages = [c, cpp];
+  await failDraftWrites(page);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/problems/history-sum');
   await page.getByRole('tab', { name: '代码', exact: true }).click();
@@ -664,7 +751,8 @@ test('personal history uses the authenticated API and preserves search and owner
   await query.fill('求和');
   await query.press('Enter');
   await page.getByRole('button', { name: /全部语言/ }).click();
-  await page.getByRole('option', { name: 'cpp', exact: true }).click();
+  await expect(page.getByRole('option', { name: '历史语言', exact: true })).toBeVisible();
+  await page.getByRole('option', { name: 'C++', exact: true }).click();
   await page.getByRole('button', { name: '提交时间', exact: true }).click();
   await page.getByLabel('开始日期').fill('2026-09-08');
   await page.getByLabel('结束日期').fill('2026-09-07');
@@ -684,7 +772,10 @@ test('personal history uses the authenticated API and preserves search and owner
   expect([filters?.get('createdFrom'), filters?.get('createdBefore')]).toEqual(range);
   expect(state.sources).toHaveLength(0);
   const entry = page.locator('[data-record-row]').first().getByRole('button');
+  await expect(entry).toHaveAccessibleDescription(/^C\+\+，/);
+  await expect(entry.getByText('C++', { exact: true })).toBeVisible();
   await entry.click();
+  await expect(page.getByRole('region', { name: '历史提交结果' }).getByText('C++')).toBeVisible();
   await expect(page.getByRole('button', { name: '复制历史代码' })).toBeVisible();
   await expect(page.getByRole('button', { name: '载入编辑器' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '在题目中打开' })).toHaveAttribute(
@@ -697,8 +788,50 @@ test('personal history uses the authenticated API and preserves search and owner
   state.retired = true;
   await entry.click();
   await expect(page.getByText('题目当前不可访问')).toBeVisible();
+  await expect(page.getByRole('region', { name: '历史提交结果' }).getByText('C++')).toBeVisible();
   await expect(page.getByRole('link', { name: '在题目中打开' })).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText('attempt 1');
+});
+
+test('history uses the directory for renamed languages without enabling them for editing', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  state.directory = [
+    { id: 'cpp', displayName: 'C++ 23' },
+    ...Array.from({ length: 15 }, (_, i) => ({ id: 'old-' + i, displayName: '历史语言 ' + i })),
+  ];
+  state.readyLanguages = [c];
+  await page.goto('/problems/history-sum?tab=submissions');
+  const entry = page.getByRole('button', { name: /WA · 答案错误/ });
+  await expect(entry.getByText('C++ 23', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /全部语言/ }).click();
+  const search = page.getByRole('searchbox', { name: '搜索语言' });
+  await search.fill('old-14');
+  await expect(page.getByRole('option', { name: '历史语言 14' })).toBeVisible();
+  await search.fill('cpp');
+  await page.getByRole('option', { name: 'C++ 23' }).click();
+  await expect.poll(() => state.queries.at(-1)).toContain('languageId=cpp');
+  await entry.click();
+  await expect(
+    page.getByRole('region', { name: '历史提交结果' }).getByText('C++ 23'),
+  ).toBeVisible();
+  await expect(page.getByText('C++ 23 暂不可作答，可以复制历史代码。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '载入编辑器' })).toBeDisabled();
+});
+
+test('an unavailable directory preserves owned history, filters and the original language id', async ({
+  page,
+}) => {
+  await manyAttempts(page);
+  await page.route('**/api/languages', (route) => route.fulfill({ status: 503 }));
+  await page.goto('/submissions?historyLanguage=cpp');
+  const entry = page.locator('[data-record-row]').first().getByRole('button');
+  await expect(entry.getByText('cpp', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /cpp 语言/ })).toBeVisible();
+  await entry.click();
+  await expect(page.getByRole('region', { name: '历史提交结果' }).getByText('cpp')).toBeVisible();
+  await expect(page.getByRole('button', { name: '复制历史代码' })).toBeEnabled();
 });
 
 test('a saved result link still reaches the owned source after the problem is withdrawn', async ({

@@ -51,6 +51,9 @@ function problem(source = starterCode) {
 }
 
 async function mockProblem(target: Page | BrowserContext) {
+  await target.route('**/api/languages', (route) =>
+    success(route, { items: [{ id: 'cpp', displayName: 'C++' }] }),
+  );
   await target.route('**/api/problems/workspace-sum/languages', (route) =>
     success(route, { items: problem().allowedLanguages }),
   );

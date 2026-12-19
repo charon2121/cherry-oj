@@ -87,6 +87,19 @@ async function mockBackend(
             },
           ],
         });
+      if (
+        path === `/api/admin/problems/${problemId}/package/materials` &&
+        request.method() === 'GET'
+      )
+        return success(route, {
+          rowVersion: state.problem.rowVersion,
+          references: state.problem.allowedLanguages.map(({ id }) => ({
+            languageId: id,
+            referenceSource: null,
+          })),
+          authoring: null,
+          limitHints: [],
+        });
       if (path === `/api/admin/problems/${problemId}/authoring/jobs` && request.method() === 'GET')
         return success(route, { items: [] });
       if (path === `/api/admin/problems/${problemId}/limits`)
@@ -1044,7 +1057,7 @@ test('an author retries a failed check, calibrates an eligible language and revi
   await expect(inspect).toHaveAccessibleDescription('可以公开');
   await inspect.press('Enter');
   await expect(review.getByRole('listitem').filter({ hasText: '节点在线' })).toBeHidden();
-  await review.getByRole('button', { name: /^已通过/ }).press('Enter');
+  await review.getByRole('button', { name: /^已满足 \d+ 项公开条件/ }).press('Enter');
   await expect(review.getByText('2 组测试数据 · 可作答语言 C++')).toBeVisible();
   await expect(review.getByRole('listitem').filter({ hasText: '节点在线' })).toContainText(
     'C++ · 节点在线',
@@ -1560,6 +1573,13 @@ test('edits paired files atomically and preserves the draft when the server has 
   expect(
     await dialog.evaluate((element) => element.scrollWidth - element.clientWidth),
   ).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: '运行限制', exact: true }).press('Enter');
+  const limits = page.getByRole('region', { name: '运行限制', exact: true });
+  await expect(limits.getByRole('button', { name: '保存 2 组并继续' })).toBeDisabled();
+  await expect(limits.getByText(/服务器上的测试数据已更新/)).toBeVisible();
+  await limits.getByRole('button', { name: '返回测试数据' }).click();
+  await expect(newInput).toContainText('未保存输入');
+  expect(writes).toHaveLength(2);
 });
 
 function privateProblem(names: string[], hash: string) {
@@ -1678,6 +1698,15 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
             ],
       }),
     );
+    await page.route(path + '/candidate?**', (route) =>
+      success(route, {
+        testDataDigest: candidate,
+        names: [append ? 'generated' : 'manual'],
+        ordinal: 1,
+        input: '2 3\n',
+        output: '5\n',
+      }),
+    );
     await page.route(path + '/apply', (route) => {
       applications.push(route.request().postDataJSON());
       job.appliedAt = time;
@@ -1692,6 +1721,10 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
     await page.getByRole('menuitem', { name: /^自动出题/ }).click();
     const tool = page.getByRole('dialog', { name: '自动出题' });
     const action = append ? '追加测试点' : update ? '更新输出' : '替换全部数据';
+    const preview = tool.getByRole('region', { name: '候选测试数据' });
+    await expect(preview.getByLabel((append ? 'generated' : 'manual') + '.out 原文')).toHaveText(
+      '5',
+    );
     if (update) {
       await expect(tool.getByText('manual.out 已变化', { exact: false })).toBeVisible();
       await expect(tool.getByText(/仅原数据包含|顺序 2 → 1/)).toHaveCount(0);
@@ -1745,7 +1778,7 @@ test('publication distinguishes saved data from pending edits and returns to the
     .click();
   const draft = page.getByRole('textbox', { name: 'draft.in', exact: true });
   await draft.fill('42');
-  const publishStep = page.getByRole('button', { name: '公开检查', exact: true });
+  const publishStep = page.getByRole('button', { name: /^(返回)?公开检查$/ });
   await publishStep.press('Enter');
   const review = page.getByRole('region', { name: '检查与公开' });
   const back = review.getByRole('button', { name: '返回测试数据' });
@@ -2281,6 +2314,143 @@ test('dropping a ZIP from the file list requires confirmation and preserves pend
   expect(state.requests).toHaveLength(0);
 });
 
+test('continuous handwriting skips existing names, follows the input and saves at publication', async ({
+  page,
+}) => {
+  const state = { problem: privateProblem(['03'], digest), requests: [] };
+  const writes: EditTestDataRequest[] = [];
+  await mockBackend(page, state);
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    writes.push(route.request().postDataJSON() as EditTestDataRequest);
+    state.problem = privateProblem(['03', '02', 'edge', '04'], 'b'.repeat(64));
+    return success(route, state.problem.testData);
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+  const data = page.getByRole('region', { name: '测试数据', exact: true });
+  const file = (name: string) => data.getByRole('textbox', { name, exact: true });
+  const button = (name: string) => data.getByRole('button', { name, exact: true });
+  const name = page.getByLabel('测试点名称');
+  await button('手写测试点').press('Enter');
+  await expect(name).toHaveValue('02');
+  await name.press('Enter');
+  await expect(file('02.in')).toBeFocused();
+  await file('02.in').fill('17');
+  await file('02.out').fill('34');
+  await file('02.out').press('ControlOrMeta+Shift+Enter');
+  await expect(file('04.in')).toBeFocused();
+  await expect(name).toHaveCount(0);
+  await file('04.in').fill('21');
+  await button('重命名测试点 04').click();
+  await name.fill('02');
+  await name.press('Enter');
+  await expect(page.getByText('此名称已存在。')).toBeVisible();
+  await name.fill('edge');
+  await name.press('Enter');
+  await expect(file('edge.in')).toHaveText('21');
+  await page.setViewportSize({ width: 320, height: 560 });
+  await data.getByRole('tab', { name: 'edge.out' }).click();
+  await file('edge.out').fill('42');
+  await expect(button('新增下一组 04')).toBeInViewport({ ratio: 1 });
+  await button('新增下一组 04').click();
+  await expect(file('04.in')).toBeFocused();
+  await file('04.in').fill('10');
+  await button('返回文件列表').press('Enter');
+  await expect(button('04.in')).toBeFocused();
+  await button('04.in').press('ArrowUp');
+  await expect(button('edge.in')).toBeFocused();
+  await button('edge.in').press('F2');
+  await expect(name).toHaveValue('edge');
+  await name.press('Escape');
+  await expect(button('edge.in')).toBeFocused();
+  await expect(button('04.out')).toHaveAccessibleDescription(/未填输出/);
+  await page.getByRole('button', { name: '公开检查', exact: true }).press('Enter');
+  const review = page.getByRole('region', { name: '检查与公开' });
+  await expect(review.getByText(/1 组未填输出/)).toBeVisible();
+  const save = review.getByRole('button', { name: '保存 4 组并继续' });
+  await expect(save).toBeEnabled();
+  expect(writes).toHaveLength(0);
+  await save.press('Enter');
+  await expect(save).toBeHidden();
+  await expect(review.getByText(/4 组测试数据/)).toBeVisible();
+  expect(writes).toEqual([
+    {
+      baseDigest: digest,
+      testcases: [
+        { name: '03', sourceName: '03' },
+        { name: '02', input: '17', output: '34' },
+        { name: 'edge', input: '21', output: '42' },
+        { name: '04', input: '10', output: '' },
+      ],
+    },
+  ]);
+});
+
+test('public data saved from limits needs confirmation on every attempt and survives a failure', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({ testData: privateProblem(['01'], digest).testData }),
+    requests: [],
+  };
+  const writes: EditTestDataRequest[] = [];
+  await mockBackend(page, state);
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    writes.push(route.request().postDataJSON() as EditTestDataRequest);
+    if (writes.length === 1) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        body: JSON.stringify({
+          type: 'about:blank',
+          title: '测试数据暂时无法保存',
+          status: 503,
+          code: 'SERVICE_UNAVAILABLE',
+          meta: { requestId },
+        }),
+      });
+    }
+    state.problem = adminProblem({
+      testData: privateProblem(['01', '02'], 'b'.repeat(64)).testData,
+    });
+    return success(route, state.problem.testData);
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+  await page.getByRole('button', { name: '手写测试点' }).click();
+  await page.getByLabel('测试点名称').press('Enter');
+  await page.getByRole('textbox', { name: '02.in' }).fill('23');
+  await page.getByRole('textbox', { name: '02.out' }).fill('46');
+  await page.getByRole('button', { name: '运行限制', exact: true }).press('Enter');
+  const limits = page.getByRole('region', { name: '运行限制', exact: true });
+  const save = limits.getByRole('button', { name: '保存 2 组并继续' });
+  const confirm = page.getByRole('dialog', { name: '保存公开题目的测试数据' });
+  await save.press('Enter');
+  await expect(confirm).toContainText('重新设置前无法提交代码');
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(save).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await save.click();
+  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await expect(limits.getByText(/测试数据暂时无法保存/)).toBeVisible();
+  await expect(save).toBeEnabled();
+  await save.click();
+  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await expect(save).toBeHidden();
+  await expect(limits.getByRole('textbox', { name: 'CPU 时间' })).toBeEnabled();
+  await expect(limits.getByText(/测试数据暂时无法保存/)).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toEqual({
+    baseDigest: digest,
+    testcases: [
+      { name: '01', sourceName: '01' },
+      { name: '02', input: '23', output: '46' },
+    ],
+  });
+  expect(writes[1]).toEqual(writes[0]);
+});
+
 test('handwritten and uploaded pairs stay together until the author saves the complete collection', async ({
   page,
 }) => {
@@ -2334,7 +2504,9 @@ test('handwritten and uploaded pairs stay together until the author saves the co
   await steps.getByRole('button', { name: '运行限制' }).click();
   const calibration = page.getByRole('region', { name: '运行限制', exact: true });
   await expect(calibration.getByText(/测试数据尚未保存/)).toBeVisible();
-  await expect(calibration.getByRole('button', { name: '保存限制' })).toBeDisabled();
+  await expect(calibration.getByRole('textbox', { name: 'CPU 时间' })).toBeDisabled();
+  await expect(calibration.getByRole('button', { name: '保存限制' })).toHaveCount(0);
+  await expect(calibration.getByRole('button', { name: '保存 3 组并继续' })).toBeEnabled();
   await calibration.getByRole('button', { name: '用标程标定' }).click();
   await expect(calibration.getByRole('button', { name: '运行参考程序标定' })).toBeDisabled();
   expect(writes).toHaveLength(0);
@@ -2509,6 +2681,48 @@ test('an output-free sample can still use input files while full verification ex
   expect(state.requests).toHaveLength(0);
 });
 
+test('saved standard programs fill the answer editor without overwriting typing during a later read', async ({
+  page,
+}) => {
+  const state = {
+    problem: adminProblem({ visibility: 'PRIVATE', testData: null, publishedAt: null }),
+    requests: [],
+  };
+  await mockBackend(page, state);
+  let release: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  await page.route('**/package/materials', async (route) => {
+    if (++reads === 2) await waiting;
+    return success(route, {
+      rowVersion: 4,
+      references: [{ languageId: 'cpp', referenceSource: 'int main() { return 0; }' }],
+      authoring: null,
+      limitHints: [],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+  await openDataTool(page, '用标程生成答案');
+  const tool = page.getByRole('region', { name: '标程生成答案', exact: true });
+  const editor = tool.getByRole('textbox', { name: 'C++ 生成答案的标程' });
+  await expect(editor).toContainText('int main() { return 0; }');
+  await expect(tool.getByRole('button', { name: '放弃本次输入' })).toHaveCount(0);
+  await tool.getByRole('tab', { name: '任务记录' }).click();
+  await tool.getByRole('tab', { name: '标程生成答案' }).click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(tool.getByRole('button', { name: '生成候选答案' })).toBeDisabled();
+  await editor.fill('int main() { return 2; }');
+  release();
+  await expect(tool.getByRole('button', { name: '生成候选答案' })).toBeEnabled();
+  await tool.getByRole('tab', { name: '任务记录' }).click();
+  await tool.getByRole('tab', { name: '标程生成答案' }).click();
+  await expect(editor).toHaveText('int main() { return 2; }');
+  expect(reads).toBe(2);
+  expect(state.requests).toEqual([]);
+});
+
 test('an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
   page,
 }) => {
@@ -2562,6 +2776,21 @@ test('an admin generates answers from input files, reviews, applies and reuses t
       changes: [],
     }),
   );
+  let invalid = true;
+  await page.route(path + '/candidate?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('testDataDigest')).toBe(digest);
+    const ordinal = Number(params.get('ordinal'));
+    const mismatch = ordinal === 2 && invalid;
+    if (mismatch) invalid = false;
+    return success(route, {
+      testDataDigest: mismatch ? 'e'.repeat(64) : digest,
+      names: ['02', '01', '03'],
+      ordinal,
+      input: [' 2 3\r\n', '', ' 4 5\n'][ordinal - 1],
+      output: ['5\r\n', '', '9\n'][ordinal - 1],
+    });
+  });
   await page.route(path + '/apply', (route) => {
     expect(route.request().postDataJSON()).toEqual({ rowVersion: 4, testDataDigest: digest });
     job.appliedAt = time;
@@ -2640,6 +2869,20 @@ test('an admin generates answers from input files, reviews, applies and reuses t
     },
   ]);
   const apply = tool.getByRole('button', { name: '应用到草稿' });
+  const preview = tool.getByRole('region', { name: '候选测试数据' });
+  await expect(preview.getByLabel('02.out 原文')).toHaveText('5');
+  expect(await preview.getByLabel('02.in 原文').textContent()).toBe(' 2 3\r\n');
+  await expect(tool.getByRole('link', { name: '查看报告' })).toBeVisible();
+  const points = preview.getByRole('listbox', { name: '候选测试点' });
+  await points.getByRole('option').first().press('ArrowDown');
+  await expect(preview.getByRole('alert')).toBeVisible();
+  await expect(preview.getByLabel('02.out 原文')).toHaveCount(0);
+  await expect(apply).toBeDisabled();
+  await preview.getByRole('button', { name: '重新读取候选' }).press('Enter');
+  await expect(preview.getByLabel('01.out 原文')).toHaveText('空文件');
+  await points.getByRole('option').last().click();
+  await expect(preview.getByLabel('03.out 原文')).toHaveText('9');
+  expect(await tool.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await apply.click();
   const confirmation = page.getByRole('dialog', { name: '应用标程生成的答案' });
   await confirmation.getByRole('button', { name: '取消' }).click();
