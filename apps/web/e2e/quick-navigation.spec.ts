@@ -236,7 +236,7 @@ test('admin quick navigation opens private work and tools by keyboard without st
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(1);
 
-  await page.getByRole('button', { name: '基础信息', exact: true }).click();
+  await page.getByRole('button', { name: '题面', exact: true }).click();
   await expect(checks).toBeHidden();
   const title = page.getByLabel('题目标题');
   await title.fill('');

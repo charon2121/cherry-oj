@@ -1,7 +1,11 @@
 import { expect, type Page, type Route, test } from '@playwright/test';
 import axe from 'axe-core';
 
-import type { AdminProblem, ProblemLanguageInput } from '../src/generated/api/types.gen.js';
+import type {
+  AdminProblem,
+  ProblemLanguageInput,
+  SetProblemLimitsRequest,
+} from '../src/generated/api/types.gen.js';
 
 const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
 const userId = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
@@ -115,6 +119,8 @@ async function backend(page: Page, role: 'ADMIN' | 'USER') {
             rowVersion: 0,
           },
         });
+      if (path === `/api/admin/problems/${problemId}/authoring/jobs` && method === 'GET')
+        return success(route, { items: [] });
       if (path === '/api/auth/csrf')
         return success(route, {
           token: 'csrf-token-that-is-long-enough',
@@ -305,7 +311,8 @@ async function returnFromMobileRun(page: Page) {
   await panes.getByRole('tab', { name: '代码' }).click();
 }
 
-function stageButton(page: Page, name: '基础信息' | '语言配置') {
+function stageButton(page: Page, name: '题面' | '程序') {
+  if (name === '程序') return page.getByRole('button', { name: '程序配置', exact: true });
   return page.getByRole('toolbar', { name: '出题步骤' }).getByRole('button', { name, exact: true });
 }
 
@@ -357,7 +364,9 @@ test('workbench secondary text and readiness remain legible in both themes', asy
   const state = await backend(page, 'ADMIN');
   state.problem.allowedLanguages = [cpp, c, pypy];
   await page.goto(`/admin/problems/${problemId}?panel=languages`);
-  await expect(page.getByText('已配置 3 门 · 可作答 2 门')).toBeVisible();
+  const configured = page.getByRole('list', { name: '本题语言' });
+  await expect(configured.getByRole('listitem')).toHaveCount(3);
+  await expect(configured.getByText('可作答')).toHaveCount(2);
   await checkWorkbenchContrast(page, '#admin-main');
 });
 
@@ -454,8 +463,8 @@ test('a shared missing base is resolved once with an explicit choice of language
   await choose.press('Enter');
   await expect(page.getByRole('menuitem', { name: 'Java 21' })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'C', exact: true }).press('Enter');
-  await expect(page.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /标定方式$/ })).toContainText('基础标定');
+  await expect(page.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /基准语言$/ })).toContainText('C');
   await page.getByRole('button', { name: '返回公开检查' }).press('Enter');
   await expect(choose).toBeInViewport();
   expect(
@@ -478,7 +487,8 @@ test('touch authoring keeps the HeroUI controls and preview readable at 320px', 
     await page.goto(`/admin/problems/${problemId}`);
     const editor = page.getByRole('textbox', { name: '题目正文', exact: true });
     await expect(editor.locator('p').first()).toHaveCSS('font-size', '16px');
-    await expect(stageButton(page, '基础信息')).toHaveCSS('height', '40px');
+    await expect(stageButton(page, '题面')).toHaveCSS('height', '40px');
+    await editor.focus();
     await expect(page.getByRole('button', { name: '加粗', exact: true })).toHaveCSS(
       'height',
       '36px',
@@ -504,8 +514,8 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   const state = await backend(page, 'ADMIN');
   await page.goto(`/admin/problems/${problemId}`);
   const languageSection = page.getByRole('region', { name: '题目语言配置', exact: true });
-  const languages = stageButton(page, '语言配置');
-  const basics = stageButton(page, '基础信息');
+  const languages = stageButton(page, '程序');
+  const basics = stageButton(page, '题面');
   await expect(basics).toHaveAttribute('aria-current', 'location');
   await expect(basics).toHaveCSS('font-size', '14px');
   await expect(page.getByRole('textbox', { name: '题目标题', exact: true })).toHaveCSS(
@@ -515,6 +525,7 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   const editor = page.getByRole('textbox', { name: '题目正文', exact: true });
   await expect(editor.locator('p').first()).toHaveCSS('font-size', '14px');
   await expect(basics).toHaveCSS('height', '36px');
+  await editor.focus();
   await expect(page.getByRole('button', { name: '加粗', exact: true })).toHaveCSS('height', '32px');
   await expect(languageSection).toBeHidden();
   await languages.click();
@@ -522,11 +533,18 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   const cppOption = languageSection.getByRole('button', { name: '编辑 C++', exact: true });
   const cOption = languageSection.getByRole('button', { name: '编辑 C', exact: true });
   await expect(cppOption).toHaveAccessibleDescription('可作答');
-  await expect(languageSection.getByText('已配置 1 门 · 可作答 1 门')).toBeVisible();
+  await expect(
+    languageSection.getByRole('list', { name: '本题语言' }).getByRole('listitem'),
+  ).toHaveCount(1);
   await expect(cppOption).toHaveAttribute('aria-pressed', 'true');
-  await expect(languageSection.getByRole('button', { name: /^添加 / })).toHaveCount(3);
+  await expect(languageSection.getByRole('button', { name: '添加语言', exact: true })).toHaveCount(
+    1,
+  );
   await expect(languageSection.getByRole('button', { name: '当前语言操作' })).toHaveCount(0);
-  await languageSection.getByRole('button', { name: '添加 C', exact: true }).click();
+  await languageSection.getByRole('button', { name: '添加语言', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveCount(3);
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await page.getByRole('button', { name: '添加 1 门' }).click();
   await expect(cOption).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('textbox', { name: 'C 起始代码', exact: true }).fill(c.starterCode);
   await expect
@@ -536,7 +554,11 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
     page.getByRole('status').filter({ hasText: /^已保存 \d{1,2}:\d{2}$/ }),
   ).toBeVisible();
   await expect(cOption).toHaveAccessibleDescription('可作答');
-  await expect(languageSection.getByText('已配置 2 门 · 可作答 2 门')).toBeVisible();
+  const readiness = cOption.getByText('可作答', { exact: true });
+  expect(await readiness.evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+  await expect(
+    languageSection.getByRole('list', { name: '本题语言' }).getByText('可作答'),
+  ).toHaveCount(2);
   await expect(page.getByText('推导', { exact: true })).toBeVisible();
   const compare = languageSection.getByRole('button', { name: '对比限制' });
   await compare.press('Enter');
@@ -566,9 +588,9 @@ test('admin adds C, overrides its derived limits and publishes with one ready la
   );
 
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
-  await choose(page, '标定语言', 'C');
-  await choose(page, '标定方式', '覆盖标定');
-  const calibration = page.getByRole('region', { name: '标定', exact: true });
+  await page.getByRole('button', { name: '单独设置 C', exact: true }).click();
+  await page.getByRole('button', { name: '用标程标定' }).click();
+  const calibration = page.getByRole('region', { name: '运行限制', exact: true });
   const referenceEditor = calibration.getByRole('textbox', {
     name: 'C 参考程序编辑器',
     exact: true,
@@ -684,7 +706,7 @@ test('admin code keeps the active line in view when returning from the expanded 
   const starterCode = '// line\n'.repeat(119) + 'int lastLine;';
   state.problem = { ...state.problem, allowedLanguages: [{ ...cpp, starterCode }] };
   await page.goto('/admin/problems/' + problemId);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
 
   const inline = page.getByRole('region', { name: '起始代码', exact: true });
   const expand = inline.getByRole('button', { name: '放大编辑' });
@@ -721,8 +743,10 @@ test('a narrow published workbench distinguishes pending languages and saves the
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`/admin/problems/${problemId}`);
   await page.getByRole('textbox', { name: '题目标题', exact: true }).fill('求和修订');
-  await stageButton(page, '语言配置').click();
-  await page.getByRole('button', { name: '添加 Java 21', exact: true }).click();
+  await stageButton(page, '程序').click();
+  await page.getByRole('button', { name: '添加语言', exact: true }).click();
+  await page.getByRole('option', { name: 'Java 21', exact: true }).click();
+  await page.getByRole('button', { name: '添加 1 门' }).click();
   const javaOption = page.getByRole('button', { name: '编辑 Java 21', exact: true });
   await expect(javaOption).toHaveAccessibleDescription('待新增');
   const pending = page.getByText('已保存 2 门 · 待新增 1 门');
@@ -798,8 +822,11 @@ test('admin searches configured and available languages without pushing code out
   await add.click();
   await available.fill('语言 47');
   await last.click();
+  await available.fill('语言 14');
+  await page.getByRole('option', { name: '语言 14', exact: true }).click();
+  await page.getByRole('button', { name: '添加 2 门' }).click();
   await expect(section.getByRole('textbox', { name: '语言 47 起始代码' })).toBeVisible();
-  await expect(section.getByText('已保存 12 门 · 待新增 1 门')).toBeVisible();
+  await expect(section.getByText('已保存 12 门 · 待新增 2 门')).toBeVisible();
   expect(state.problem.allowedLanguages).toHaveLength(12);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
@@ -903,13 +930,13 @@ test('CORE keeps unselected language gaps visible and can undo a pending removal
     ],
   };
   await page.goto(`/admin/problems/${problemId}`);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   const section = page.getByRole('region', { name: '题目语言配置', exact: true });
   const editCpp = section.getByRole('button', { name: '编辑 C++', exact: true });
   const editC = section.getByRole('button', { name: '编辑 C', exact: true });
   await expect(editCpp).toHaveAccessibleDescription('可作答');
   await expect(editC).toHaveAccessibleDescription('缺驱动');
-  await expect(section.getByText(/1 门待补齐/)).toBeVisible();
+  await expect(section.getByText('缺驱动', { exact: true })).toHaveCount(1);
   await editC.click();
   await section.getByRole('button', { name: '填入骨架' }).click();
   await expect(editC).toHaveAccessibleDescription('仅有骨架 · 未保存');
@@ -917,9 +944,11 @@ test('CORE keeps unselected language gaps visible and can undo a pending removal
   await section.getByRole('button', { name: '当前语言操作' }).click();
   await page.getByRole('menuitem', { name: '移除 C++', exact: true }).click();
   await page.getByRole('button', { name: '移除语言', exact: true }).click();
-  const restore = section.getByRole('button', { name: '撤销移除 C++', exact: true });
+  await section.getByRole('button', { name: '添加或恢复语言' }).click();
+  const restore = page.getByRole('option', { name: /C\+\+/ });
   await expect(restore).toContainText('待移除');
   await restore.click();
+  await page.getByRole('button', { name: '添加 1 门' }).click();
   await expect(section.getByRole('textbox', { name: 'C++ 驱动代码' })).toHaveText('int main() {}');
   await expect(editC).toHaveAccessibleDescription('仅有骨架 · 未保存');
   await expect(section.getByRole('button', { name: /^编辑 / }).first()).toHaveAccessibleName(
@@ -956,7 +985,7 @@ test('returning during a language save keeps typing and saves the final code exa
     }),
   );
   await page.goto('/admin/problems/' + problemId);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
   await editor.fill('int main() {}');
   await editor.press('ControlOrMeta+s');
@@ -974,6 +1003,264 @@ test('returning during a language save keeps typing and saves the final code exa
   expect(state.problem.allowedLanguages[0]?.starterCode).toBe(finalCode);
 });
 
+test('standard programs stay private, save one language at a time and reload in calibration', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem.allowedLanguages = [cpp, c];
+  const cppSource = 'int main() { return 42; }';
+  const cSource = 'int main(void) { return 13; }';
+  const other = { languageId: 'java', referenceSource: 'class Main {}' };
+  const initial = {
+    rowVersion: 0,
+    references: [
+      { languageId: 'cpp', referenceSource: 'int main() {}' },
+      { languageId: 'c', referenceSource: null },
+      other,
+    ],
+    authoring: { generatorSource: 'generator' },
+    limitHints: [{ languageId: 'cpp', cpuNs: 1000000000 }],
+  };
+  let current = initial;
+  const writes: (typeof initial)[] = [];
+  let reads = 0;
+  await page.route('**/api/admin/problems/' + problemId + '/package/materials', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as typeof initial;
+      writes.push(body);
+      state.problem.rowVersion += 1;
+      current = { ...body, rowVersion: state.problem.rowVersion };
+    } else reads += 1;
+    await success(route, current);
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=languages');
+  const tab = page.getByRole('tab', { name: '标准程序', exact: true });
+  await expect(tab).toBeVisible();
+  expect(reads).toBe(0);
+  await tab.press('Enter');
+  const cppEditor = page.getByRole('textbox', { name: 'C++ 标准程序', exact: true });
+  const cEditor = page.getByRole('textbox', { name: 'C 标准程序', exact: true });
+  await expect(cppEditor).toHaveText('int main() {}');
+  await cppEditor.fill(cppSource);
+  await page.getByRole('button', { name: '编辑 C', exact: true }).click();
+  await cEditor.fill(cSource);
+  await page.getByRole('button', { name: '编辑 C++', exact: true }).click();
+  await expect(cppEditor).toHaveText(cppSource);
+  expect(writes).toEqual([]);
+  await cppEditor.press('ControlOrMeta+s');
+  await expect(page.getByText('标程已保存', { exact: true })).toBeVisible();
+  expect(writes).toEqual([
+    {
+      ...initial,
+      references: [
+        { languageId: 'cpp', referenceSource: cppSource },
+        { languageId: 'c', referenceSource: null },
+        other,
+      ],
+    },
+  ]);
+  await page
+    .getByRole('navigation', { name: '面包屑' })
+    .getByRole('link', { name: '题目', exact: true })
+    .click();
+  const leave = page.getByRole('dialog', { name: '离开前确认未提交内容' });
+  await expect(leave).toContainText('标准程序尚未保存');
+  await leave.getByRole('button', { name: '留在工作台' }).click();
+  await page.getByRole('button', { name: '编辑 C', exact: true }).click();
+  await expect(cEditor).toHaveText(cSource);
+  await page.getByRole('button', { name: '保存标程', exact: true }).click();
+  await expect(page.getByText('标程已保存', { exact: true })).toBeVisible();
+  expect(writes[1]).toEqual({
+    ...initial,
+    rowVersion: 1,
+    references: [
+      { languageId: 'cpp', referenceSource: cppSource },
+      { languageId: 'c', referenceSource: cSource },
+      other,
+    ],
+  });
+  await page.getByRole('button', { name: '调整限制', exact: true }).click();
+  await page.getByRole('button', { name: '用标程标定' }).click();
+  await page.getByRole('button', { name: '载入已保存标程', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true })).toHaveText(
+    cSource,
+  );
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  expect(storage).not.toContain(cppSource);
+  expect(storage).not.toContain(cSource);
+});
+
+test('a saved standard program can populate answers and calibration without overwriting draft code', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem.allowedLanguages = [cpp, c];
+  const source = 'int main(void) { return 23; }';
+  const local = 'int main(void) { return 8; }';
+  await page.route('**/api/admin/problems/' + problemId + '/package/materials', (route) =>
+    success(route, {
+      rowVersion: 0,
+      references: [
+        { languageId: 'cpp', referenceSource: null },
+        { languageId: 'c', referenceSource: source },
+      ],
+      authoring: null,
+      limitHints: [],
+    }),
+  );
+  await page.goto('/admin/problems/' + problemId + '?panel=languages');
+  await page.getByRole('button', { name: '编辑 C', exact: true }).click();
+  await page.getByRole('tab', { name: '标准程序' }).click();
+  const generate = page.getByRole('button', { name: '生成答案', exact: true });
+  const calibrate = page.getByRole('button', { name: '用于标定', exact: true });
+  await generate.click();
+  const program = page.getByRole('textbox', { name: 'C 生成答案的标程', exact: true });
+  await expect(program).toHaveText(source);
+  await program.fill(local);
+  const back = page.getByRole('button', { name: '返回程序', exact: true });
+  await back.click();
+  await generate.click();
+  const confirm = page.getByRole('dialog', { name: '替换生成答案的标程草稿？' });
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(program).toBeHidden();
+  await generate.click();
+  await confirm.getByRole('button', { name: '替换代码' }).click();
+  await expect(program).toHaveText(source);
+  await back.click();
+  await calibrate.click();
+  await expect(page.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true })).toHaveText(
+    source,
+  );
+  await stageButton(page, '程序').click();
+  await page.getByRole('textbox', { name: 'C 标准程序', exact: true }).fill(local);
+  await expect(generate).toBeHidden();
+  await expect(calibrate).toBeHidden();
+  expect(state.calibration.kind).toBe('');
+});
+
+test('standard programs and package materials share saved code and lock each other while dirty', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const source = 'int main() { return 24; }';
+  let references = [{ languageId: 'cpp', referenceSource: cpp.starterCode }];
+  await page.route('**/api/admin/problems/' + problemId + '/authoring/jobs*', (route) =>
+    success(route, { items: [], capabilities: { build: false, ai: false } }),
+  );
+  await page.route('**/api/admin/problems/' + problemId + '/package/materials', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as {
+        references: typeof references;
+        rowVersion: number;
+      };
+      expect(body.rowVersion).toBe(state.problem.rowVersion);
+      references = body.references;
+      state.problem.rowVersion += 1;
+    }
+    await success(route, {
+      rowVersion: state.problem.rowVersion,
+      references,
+      authoring: null,
+      limitHints: [],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=languages');
+  await page.getByRole('tab', { name: '标准程序' }).click();
+  const editor = page.getByRole('textbox', { name: 'C++ 标准程序', exact: true });
+  const materials = page.getByRole('button', { name: /^出题材料/ });
+  const dialog = page.getByRole('dialog', { name: '自动出题' });
+  const back = dialog.getByRole('button', { name: '返回题目' });
+  const program = dialog.getByRole('textbox', { name: /标准解答/ });
+  await expect(page.getByRole('button', { name: '生成答案', exact: true })).toBeDisabled();
+  await expect(page.getByText('生成服务暂不可用', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '用于标定', exact: true })).toBeEnabled();
+  await editor.fill(source);
+  await materials.click();
+  await expect(dialog.getByText(/先在程序区保存或放弃标程/)).toBeVisible();
+  await expect(program).toHaveText(cpp.starterCode);
+  await back.click();
+  await expect(editor).toHaveText(source);
+  await page.getByRole('button', { name: '保存标程', exact: true }).click();
+  await expect(page.getByText('标程已保存', { exact: true })).toBeVisible();
+  await materials.click();
+  await expect(program).toHaveText(source);
+  await program.fill(cpp.starterCode);
+  await back.click();
+  await expect(page.getByText(/出题材料有未保存的修改/)).toBeVisible();
+  await expect(editor).toHaveText(source);
+  await materials.click();
+  await dialog.getByRole('button', { name: '保存材料' }).click();
+  await expect(dialog.getByText('出题材料已保存。')).toBeVisible();
+  await back.click();
+  await expect(editor).toHaveText(cpp.starterCode);
+  await expect(page.getByText(/出题材料有未保存的修改/)).toBeHidden();
+});
+
+test('conflicting standard programs keep the local draft until discard and require confirmation to clear', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const local = 'int main() { return 17; }';
+  const remote = 'int main() { return 8; }';
+  let referenceSource: string | null = cpp.starterCode;
+  const writes: (string | null)[] = [];
+  await page.route('**/api/admin/problems/' + problemId + '/package/materials', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as {
+        references: [{ referenceSource: string | null }];
+        rowVersion: number;
+      };
+      writes.push(body.references[0].referenceSource);
+      state.problem.rowVersion += 1;
+      if (body.rowVersion === 0) {
+        referenceSource = remote;
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/problem+json',
+          headers: { 'X-Request-Id': requestId },
+          json: {
+            type: 'about:blank',
+            title: '题目已更新',
+            status: 409,
+            code: 'ROW_VERSION_CONFLICT',
+            meta: { requestId },
+          },
+        });
+      }
+      referenceSource = body.references[0].referenceSource;
+    }
+    await success(route, {
+      rowVersion: state.problem.rowVersion,
+      references: [{ languageId: 'cpp', referenceSource }],
+      authoring: null,
+      limitHints: [],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=languages');
+  await page.getByRole('tab', { name: '标准程序' }).click();
+  const editor = page.getByRole('textbox', { name: 'C++ 标准程序', exact: true });
+  const save = page.getByRole('button', { name: '保存标程', exact: true });
+  await editor.fill(local);
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: '已在其他位置修改' })).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(editor).toHaveText(local);
+  await page.getByRole('button', { name: '载入最新标程' }).click();
+  await page
+    .getByRole('dialog', { name: '放弃标程修改？' })
+    .getByRole('button', { name: '放弃修改' })
+    .click();
+  await expect(editor).toHaveText(remote);
+  await editor.fill('');
+  await page.getByRole('button', { name: '清除标程', exact: true }).click();
+  const clear = page.getByRole('dialog', { name: '清除已保存的标程？' });
+  await expect(clear).toBeVisible();
+  expect(writes).toEqual([local]);
+  await clear.getByRole('button', { name: '清除标程', exact: true }).click();
+  await expect(page.getByText('尚无标程', { exact: true })).toBeVisible();
+  expect(writes).toEqual([local, null]);
+});
+
 test('a background language autosave can be retried from the basic fields without losing code', async ({
   page,
 }) => {
@@ -984,11 +1271,11 @@ test('a background language autosave can be retried from the basic fields withou
     { times: 1 },
   );
   await page.goto('/admin/problems/' + problemId);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
   const starter = cpp.starterCode + ' // unsaved edit';
   await editor.fill(starter);
-  await stageButton(page, '基础信息').click();
+  await stageButton(page, '题面').click();
   await expect(editor).toBeHidden();
   const failed = page.getByRole('button', { name: '保存失败', exact: true });
   await failed.click();
@@ -998,7 +1285,7 @@ test('a background language autosave can be retried from the basic fields withou
   await alert.getByRole('button', { name: '重试保存语言' }).click();
   await expect(failed).toBeHidden();
   await expect.poll(() => state.problem.allowedLanguages[0]?.starterCode).toBe(starter);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   await expect(editor).toHaveText(starter);
 });
 
@@ -1039,14 +1326,14 @@ test('published workbench reports partial saves and retries just the language dr
   const starter = 'int main() { return 1; }';
   const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
   await page.getByRole('textbox', { name: '题目标题', exact: true }).fill(title);
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   await editor.fill(starter);
-  await stageButton(page, '基础信息').click();
+  await stageButton(page, '题面').click();
   await page.getByRole('button', { name: '保存题面和语言并生效', exact: true }).click();
 
   const failure = page.getByRole('alert').filter({ hasText: '题面已保存并生效，语言配置保存失败' });
   await expect(failure).toBeVisible();
-  await stageButton(page, '语言配置').click();
+  await stageButton(page, '程序').click();
   await expect(editor).toHaveText(starter);
   const published = await page.evaluate(async () => {
     const response = await fetch('/api/problems/multi-sum');
@@ -1083,7 +1370,7 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
         memoryBytes: 268435456,
         clockNs: null,
         calibrationId,
-        cpuCapped: false,
+        cpuCapped: limit.languageId === 'c',
         memoryCapped: false,
         unavailableReason: null,
       })),
@@ -1111,8 +1398,8 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
       benchmarkSummary: {
         sourceSha256: 'b'.repeat(64),
         verdict: failed ? 'WA' : 'AC',
-        maxCpuNs: null,
-        maxMemoryBytes: null,
+        maxCpuNs: failed ? null : 128_000_000,
+        maxMemoryBytes: failed ? null : 18 * 1024 * 1024,
         maxClockNs: null,
       },
       errorMessage: failed ? 'REFERENCE_WA' : null,
@@ -1123,40 +1410,47 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   });
 
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
-  const calibration = page.getByRole('region', { name: '标定', exact: true });
-  const cpu = calibration.getByLabel('CPU 时间 (秒)');
-  const clock = calibration.getByLabel('墙钟时间 (秒)');
-  await expect(calibration.getByText(/当前生效限制（基础标定）/)).toBeVisible();
-  await expect(cpu).toHaveValue('1.2');
-  await cpu.fill('2.5');
-
-  await choose(page, '标定语言', 'C');
-  await expect(calibration.getByText(/当前生效限制（推导）/)).toBeVisible();
-  await expect(calibration.getByRole('button', { name: /标定方式$/ })).toContainText('覆盖标定');
-  await expect(cpu).toHaveValue('1.001');
-  await clock.fill('4');
-  await choose(page, '标定方式', '基础标定');
+  const calibration = page.getByRole('region', { name: '运行限制', exact: true });
+  const cpu = calibration.getByLabel('CPU 时间');
+  const clock = calibration.getByLabel('墙钟时间');
+  const rows = calibration.getByRole('list', { name: '各语言生效限制' });
+  await expect(rows.getByText('基准', { exact: true })).toBeVisible();
+  await expect(cpu).toHaveValue('1200');
+  await expect(calibration.getByText(/CPU已截断至平台上限/)).toBeVisible();
+  await cpu.fill('2500');
+  const editC = calibration.getByRole('button', { name: '单独设置 C', exact: true });
+  await editC.click();
+  await expect(rows.getByText('推导')).toBeVisible();
+  await expect(calibration.getByRole('button', { name: /覆盖语言$/ })).toContainText('C');
+  await expect(cpu).toHaveValue('1001');
+  await clock.fill('4000');
+  await calibration.getByRole('button', { name: '返回基准' }).click();
+  await expect(cpu).toHaveValue('2500');
+  await choose(page, '基准语言', 'C');
   await expect(clock).toHaveValue('');
-  await choose(page, '标定语言', 'C++');
-  await expect(cpu).toHaveValue('2.5');
-  await choose(page, '标定语言', 'C');
-  await choose(page, '标定方式', '覆盖标定');
-  await expect(clock).toHaveValue('4');
-  await expect(cpu).toHaveValue('1.001');
+  await editC.click();
+  await expect(clock).toHaveValue('4000');
+  await expect(cpu).toHaveValue('1001');
+  await calibration.getByRole('button', { name: '用标程标定' }).click();
 
   const reference = calibration.getByRole('textbox', { name: 'C 参考程序编辑器', exact: true });
   const run = calibration.getByRole('button', { name: '运行参考程序标定', exact: true });
   await reference.fill(c.starterCode);
   await run.click();
   await expect.poll(() => sent.length).toBe(1);
-  await expect(calibration.getByRole('button', { name: /标定语言$/ })).toBeDisabled();
-  await expect(calibration.getByRole('button', { name: /标定方式$/ })).toBeDisabled();
+  await expect(calibration.getByRole('button', { name: /覆盖语言$/ })).toBeDisabled();
+  await expect(calibration.getByRole('button', { name: /返回基准$/ })).toBeDisabled();
   await expect(cpu).toBeDisabled();
   releaseFailure();
   await expect(calibration.getByRole('alert')).toContainText('参考代码判定为答案错误');
+  const measurements = calibration.getByRole('table', { name: '本次标定实测' });
+  await expect(measurements).toBeHidden();
   await expect(reference).toHaveText(c.starterCode);
   await run.click();
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
+  await expect(measurements).toContainText('128 ms');
+  await expect(measurements).toContainText('18.0 MiB');
+  await expect(measurements).not.toContainText('墙钟');
   await expect(reference).toHaveText('');
   await reference.fill('new reference');
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toHaveCount(0);
@@ -1523,3 +1817,301 @@ async function editorKeywordColor(page: Page) {
     return 'rgb(' + Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)).join(', ') + ')';
   });
 }
+
+test('revoking an override confirms the current digest and calibration, then reloads effective limits', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = { ...state.problem, allowedLanguages: [cpp, c] };
+  const replacement = '6ca9b742-9db7-470f-a491-bfb97909f99e';
+  let overrideId: string | undefined = calibrationId;
+  await page.route(`**/api/admin/problems/${problemId}/limits`, (route) =>
+    success(route, {
+      languages: [cpp, c].map(({ id }) => ({
+        languageId: id,
+        limitSource: id === 'cpp' ? 'BASE' : overrideId ? 'OVERRIDE' : 'DERIVED',
+        cpuNs: id === 'c' && overrideId ? 2_000_000_000 : 1_000_000_000,
+        memoryBytes: 268435456,
+        clockNs: null,
+        calibrationId: id === 'c' && overrideId ? overrideId : calibrationId,
+        cpuCapped: false,
+        memoryCapped: false,
+        unavailableReason: null,
+      })),
+    }),
+  );
+  const sent: string[] = [];
+  await page.route(
+    `**/api/admin/problems/${problemId}/calibration/overrides/c?*`,
+    async (route) => {
+      const req = route.request();
+      expect(req.method()).toBe('DELETE');
+      expect(req.headers()['x-csrf-token']).toBeTruthy();
+      const params = new URL(req.url()).searchParams;
+      expect(params.get('testDataDigest')).toBe('a'.repeat(64));
+      sent.push(params.get('calibrationId') ?? '');
+      if (sent.length === 1) {
+        overrideId = replacement;
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/problem+json',
+          headers: { 'X-Request-Id': requestId },
+          json: {
+            type: 'about:blank',
+            title: '覆盖标定已更新',
+            status: 409,
+            code: 'RESOURCE_STATE_CONFLICT',
+            meta: { requestId },
+          },
+        });
+      }
+      overrideId = undefined;
+      return route.fulfill({ status: 204, headers: { 'X-Request-Id': requestId } });
+    },
+  );
+  await page.goto(`/admin/problems/${problemId}?panel=calibration`);
+  await page.getByRole('button', { name: '单独设置 C', exact: true }).click();
+  const cpu = page.getByLabel('CPU 时间');
+  await expect(cpu).toHaveValue('2000');
+  const revoke = page.getByRole('button', { name: '撤销 C 覆盖' });
+  const dialog = page.getByRole('dialog', { name: '撤销 C 的覆盖' });
+  const confirm = dialog.getByRole('button', { name: '撤销覆盖' });
+  await revoke.click();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  expect(sent).toEqual([]);
+  await revoke.click();
+  await confirm.click();
+  await expect(dialog).toContainText('数据或限制已变化');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await revoke.click();
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(revoke).toBeHidden();
+  await expect(cpu).toHaveValue('1000');
+  await expect(page.getByText('推导', { exact: true })).toBeVisible();
+  expect(sent).toEqual([calibrationId, replacement]);
+});
+
+test('ACM A+B saves a manual base offline, adds a language, overrides and publishes without code', async ({
+  page,
+}, testInfo) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = {
+    ...state.problem,
+    title: 'A + B',
+    statementMarkdown: '计算 A + B。',
+    allowedLanguages: [{ ...cpp, starterCode: '' }],
+  };
+  const writes: SetProblemLimitsRequest[] = [];
+  const execution: string[] = [];
+  let online = false;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /\/(calibration|authoring\/jobs)$/.test(request.url()))
+      execution.push(request.url());
+  });
+  await page.route('**/api/admin/problems/*/publish-check', (route) => {
+    if (online) return route.fallback();
+    return success(route, {
+      ready: false,
+      checks: [
+        'CONTENT',
+        'SAMPLES',
+        'TEST_DATA',
+        'LANGUAGE',
+        'ONLINE_JUDGE_NODE',
+        'CALIBRATION',
+      ].map((code) => ({
+        code,
+        passed: code === 'CALIBRATION' ? !!writes.length : code !== 'ONLINE_JUDGE_NODE',
+        message: code === 'ONLINE_JUDGE_NODE' ? '没有在线节点支持该语言。' : code,
+      })),
+    });
+  });
+  await page.route('**/api/admin/problems/*/limits', (route) => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().headers()['x-csrf-token']).toBeTruthy();
+      writes.push(route.request().postDataJSON() as SetProblemLimitsRequest);
+      return route.fulfill({ status: 204, headers: { 'X-Request-Id': requestId } });
+    }
+    return success(route, {
+      languages: state.problem.allowedLanguages.map(({ id }) => {
+        const overridden = id === 'c' && writes[1];
+        const entry = overridden || writes[0];
+        return {
+          languageId: id,
+          limitSource: !entry ? null : overridden ? 'OVERRIDE' : id === 'cpp' ? 'BASE' : 'DERIVED',
+          method: entry ? 'MANUAL' : null,
+          calibrationId: entry ? (overridden ? userId : calibrationId) : null,
+          cpuNs: entry?.cpuNs ?? null,
+          memoryBytes: entry?.memoryBytes ?? null,
+          clockNs: entry?.clockNs ?? null,
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: entry ? null : 'NO_CALIBRATION',
+        };
+      }),
+    });
+  });
+  await page.goto('/admin/problems/' + problemId);
+  const steps = page.getByRole('toolbar', { name: '出题步骤' });
+  await expect(steps.getByRole('button')).toHaveCount(3);
+  await steps.getByRole('button', { name: '运行限制' }).click();
+  const panel = page.getByRole('region', { name: '运行限制', exact: true });
+  await expect(panel.getByRole('textbox', { name: /参考程序/ })).toHaveCount(0);
+  const save = panel.getByRole('button', { name: '保存限制' });
+  await expect(save).toBeEnabled();
+  const cpu = panel.getByLabel('CPU 时间');
+  await cpu.fill('0');
+  await expect(save).toBeDisabled();
+  await cpu.fill('1250.5');
+  await panel.getByLabel('内存').fill('128');
+  await cpu.press('Enter');
+  await expect(panel.getByText('运行限制已保存')).toBeVisible();
+  expect(writes).toEqual([
+    {
+      languageId: 'cpp',
+      kind: 'BASE',
+      cpuNs: 1250500000,
+      memoryBytes: 134217728,
+      clockNs: null,
+      testDataDigest: 'a'.repeat(64),
+      expectedCalibrationId: null,
+    },
+  ]);
+  await panel.getByRole('button', { name: '添加语言' }).click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  await page.getByRole('button', { name: '添加 1 门' }).click();
+  await expect(panel.getByText('由手动基准推导')).toBeVisible();
+  await expect(panel.getByRole('button', { name: '检查与公开' })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath('desktop.png') });
+  await panel.getByRole('button', { name: '检查与公开' }).click();
+  await expect(page.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
+  await steps.getByRole('button', { name: '运行限制' }).click();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await panel.getByRole('button', { name: '单独设置 C', exact: true }).click();
+  await expect(cpu).toHaveValue('1250.5');
+  await cpu.fill('2000');
+  await panel.getByLabel('墙钟时间').fill('5000');
+  await page.screenshot({ path: testInfo.outputPath('phone.png') });
+  expect(
+    await page.getByRole('main').evaluate((node) => node.scrollWidth - node.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  online = true;
+  await panel.getByRole('button', { name: '保存覆盖' }).click();
+  await expect(panel.getByText('单独设置 · 手动')).toBeVisible();
+  expect(writes[1]).toEqual({
+    languageId: 'c',
+    kind: 'OVERRIDE',
+    cpuNs: 2000000000,
+    memoryBytes: 134217728,
+    clockNs: 5000000000,
+    testDataDigest: 'a'.repeat(64),
+    expectedCalibrationId: calibrationId,
+  });
+  await panel.getByRole('button', { name: '检查与公开' }).click();
+  await page.getByRole('button', { name: '公开题目', exact: true }).click();
+  await expect.poll(() => state.problem.visibility).toBe('PUBLIC');
+  expect(state.problem.allowedLanguages.map((item) => item.starterCode)).toEqual(['', '']);
+  expect(execution).toEqual([]);
+});
+
+test('a stale manual edit cannot overwrite newer limits and public changes require confirmation', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = { ...state.problem, visibility: 'PUBLIC', publishedAt: time };
+  const attempts: SetProblemLimitsRequest[] = [];
+  await page.route('**/api/admin/problems/*/limits', (route) => {
+    if (route.request().method() === 'PUT') {
+      attempts.push(route.request().postDataJSON() as SetProblemLimitsRequest);
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        json: {
+          type: 'about:blank',
+          title: '限制已更新',
+          status: 409,
+          code: 'JUDGING_STATE_CONFLICT',
+          meta: { requestId },
+        },
+      });
+    }
+    return success(route, {
+      languages: [
+        {
+          languageId: 'cpp',
+          limitSource: 'BASE',
+          cpuNs: attempts.length ? 2000000000 : 1000000000,
+          memoryBytes: 268435456,
+          clockNs: null,
+          calibrationId: attempts.length ? userId : calibrationId,
+          method: 'BENCHMARK',
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: null,
+        },
+      ],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=calibration');
+  const cpu = page.getByLabel('CPU 时间');
+  await cpu.fill('1500');
+  const save = page.getByRole('button', { name: '保存限制', exact: true });
+  await save.click();
+  const dialog = page.getByRole('dialog', { name: '更新公开题的运行限制？' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  expect(attempts).toEqual([]);
+  await save.click();
+  await dialog.getByRole('button', { name: '保存限制' }).click();
+  await expect(page.getByRole('alert')).toContainText('限制已更新');
+  await expect(cpu).toHaveValue('1500');
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: '放弃草稿并重新载入' }).click();
+  await expect(cpu).toHaveValue('2000');
+  expect(attempts.map((item) => item.expectedCalibrationId)).toEqual([calibrationId]);
+});
+
+test('replacing a removed base rechecks the derived record before accepting confirmation', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  state.problem = { ...state.problem, allowedLanguages: [c] };
+  let record = calibrationId;
+  const writes: string[] = [];
+  await page.route('**/api/admin/problems/*/limits', (route) => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().method());
+      return route.fulfill({ status: 204, headers: { 'X-Request-Id': requestId } });
+    }
+    return success(route, {
+      languages: [
+        {
+          languageId: 'c',
+          limitSource: 'DERIVED',
+          cpuNs: 1_000_000_000,
+          memoryBytes: 268435456,
+          clockNs: null,
+          calibrationId: record,
+          method: 'BENCHMARK',
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: null,
+        },
+      ],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=calibration');
+  await expect(page.getByText('由标定基准推导')).toBeVisible();
+  await page.getByRole('button', { name: '返回基准' }).click();
+  await page.getByLabel('CPU 时间').fill('1100');
+  record = userId;
+  await page.getByRole('button', { name: '保存限制' }).click();
+  const dialog = page.getByRole('dialog', { name: '更换基准语言？' });
+  await expect(dialog).toContainText('限制已变化');
+  await expect(dialog.getByRole('button', { name: '保存限制' })).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByLabel('CPU 时间')).toHaveValue('1100');
+  expect(writes).toEqual([]);
+});

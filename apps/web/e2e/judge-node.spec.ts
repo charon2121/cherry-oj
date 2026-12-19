@@ -45,6 +45,7 @@ test('real node offline and recovery are shown in the workbench', async ({ page 
     await route.fulfill({ response });
   });
   await page.goto(`/admin/problems/${evidence.problemId}?panel=calibration`);
+  await page.getByRole('button', { name: '用标程标定' }).click();
   const calibrate = page.getByRole('button', { name: '运行参考程序标定', exact: true });
   const reference = page.getByRole('textbox', { name: 'C++ 参考程序编辑器' });
   const offline = page.getByRole('status').filter({ hasText: '没有在线节点支持该语言。' });
@@ -61,6 +62,7 @@ test('real node offline and recovery are shown in the workbench', async ({ page 
         id: theme.id,
       });
       await page.reload();
+      await page.getByRole('button', { name: '用标程标定' }).click();
       await reference.fill(source);
       await expect(calibrate).toBeDisabled();
       await expect(offline).toBeVisible();

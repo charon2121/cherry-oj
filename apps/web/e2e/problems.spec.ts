@@ -40,7 +40,7 @@ const platformLanguages = [
 const publishChecksWaitingForData = {
   language: { code: 'LANGUAGE', passed: false, message: '测试数据就绪后才能检查语言。' },
   node: { code: 'ONLINE_JUDGE_NODE', passed: false, message: '测试数据就绪后才能检查节点。' },
-  calibration: { code: 'CALIBRATION', passed: false, message: '测试数据就绪后才能检查标定。' },
+  calibration: { code: 'CALIBRATION', passed: false, message: '测试数据就绪后才能检查运行限制。' },
 };
 
 test.beforeEach(async ({ page }) => {
@@ -737,7 +737,7 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   await page.route('**/api/admin/problems/*/publish-check', (route) =>
     success(route, {
       ready: false,
-      checks: [{ code: 'CALIBRATION', passed: false, message: '待标定' }],
+      checks: [{ code: 'CALIBRATION', passed: false, message: '尚未设置运行限制。' }],
     }),
   );
   const checkedRow = table.getByRole('row').filter({
@@ -748,11 +748,11 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
     exact: true,
   });
   await checkedProgress.click();
-  await expect(checkedRow.getByRole('status')).toHaveText('待标定');
+  await expect(checkedRow.getByRole('status')).toHaveText('未设置限制');
   await expect(checkedProgress).toBeVisible();
   await expect(checkedProgress).toHaveAccessibleDescription(/^检查于 /);
   await expect(
-    table.getByRole('link', { name: '去标定 · 样例题目 1', exact: true }),
+    table.getByRole('link', { name: '设置限制 · 样例题目 1', exact: true }),
   ).toHaveAttribute('href', /panel=calibration/);
   const visibilityFilter = page.getByRole('button', { name: /题目可见性$/ });
   await visibilityFilter.click();
@@ -884,7 +884,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     outputDescriptionMarkdown: '',
     constraintsMarkdown: null,
     hintMarkdown: null,
-    difficulty: 'EASY',
+    difficulty: 'UNRATED',
     tags: ['数组'],
     samples: [],
     allowedLanguages: [{ id: 'cpp', displayName: 'C++', starterCode: 'int main() {}' }],
@@ -968,7 +968,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
       ? [
           { code: 'LANGUAGE', passed: true, message: '语言配置有效。' },
           { code: 'ONLINE_JUDGE_NODE', passed: true, message: '在线判题节点可用。' },
-          { code: 'CALIBRATION', passed: false, message: '尚未标定。' },
+          { code: 'CALIBRATION', passed: false, message: '尚未设置运行限制。' },
         ]
       : Object.values(publishChecksWaitingForData);
     return success(route, {
@@ -1012,8 +1012,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await page.getByRole('button', { name: '重新加载语言' }).click();
   await expect(page.getByRole('button', { name: /初始语言\*?$/ })).toBeEnabled();
   await expect(page.getByLabel('题目标识')).toHaveValue('two-sum');
-  await page.getByRole('button', { name: /初始难度$/ }).click();
-  await page.getByRole('option', { name: '简单' }).click();
+  await expect(page.getByRole('button', { name: /初始难度$/ })).toHaveCount(0);
   let createdLanguageId: string | undefined;
   page.on('request', (request) => {
     if (
@@ -1025,6 +1024,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
       initialReads.push(new URL(request.url()).pathname);
     }
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/admin/problems') {
+      expect(request.postDataJSON()).toMatchObject({ difficulty: 'UNRATED', slug: 'two-sum' });
       createdLanguageId = (request.postDataJSON() as { languageId?: string }).languageId;
     }
   });
@@ -1057,20 +1057,20 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await page.getByRole('textbox', { name: '输出说明' }).press('ControlOrMeta+Enter');
   await expect(page.getByRole('button', { name: '添加样例' })).toBeFocused();
   const workbenchNav = page.getByRole('navigation', { name: '工作台分区' });
-  const statementShortcut = workbenchNav.getByRole('button', { name: '基础信息', exact: true });
+  const statementShortcut = workbenchNav.getByRole('button', { name: '题面', exact: true });
   const sampleShortcut = page.getByRole('button', { name: '样例', exact: true });
-  const languageShortcut = workbenchNav.getByRole('button', { name: '语言配置', exact: true });
-  const readinessShortcut = workbenchNav.getByRole('button', { name: '准备测试数据', exact: true });
+  const languageShortcut = workbenchNav.getByRole('button', { name: '程序配置', exact: true });
+  const readinessShortcut = workbenchNav.getByRole('button', { name: '测试数据', exact: true });
   await expect(
     workbenchNav.getByRole('toolbar', { name: '出题步骤' }).getByRole('button'),
-  ).toHaveCount(5);
+  ).toHaveCount(3);
   await expect(statementShortcut).toBeInViewport();
   await expect(statementShortcut).toHaveAttribute('aria-current', 'location');
-  await expect(statementShortcut.getByText('缺 3 项', { exact: true })).toBeVisible();
+  await expect(statementShortcut).toHaveAccessibleName('题面');
   await expect(statementShortcut).toHaveAccessibleDescription('缺 3 项 · 输入说明、输出说明、样例');
   await expect(statementShortcut).toHaveAttribute(
     'title',
-    '基础信息 · 缺 3 项 · 输入说明、输出说明、样例',
+    '题面 · 缺 3 项 · 输入说明、输出说明、样例',
   );
   await expect(sampleShortcut).toHaveAccessibleDescription('未添加');
   await expect(readinessShortcut).toHaveAccessibleDescription('待准备');
@@ -1087,7 +1087,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(languageShortcut).not.toHaveAttribute('aria-current', 'location');
   await page.keyboard.press('Escape');
   await expect(testData).toBeVisible();
-  const reviewShortcut = workbenchNav.getByRole('button', { name: /^公开检查/ });
+  const reviewShortcut = page.getByRole('button', { name: /^(公开检查|返回编辑)$/ });
   await reviewShortcut.press('Enter');
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
   await expect(reviewShortcut).toHaveAttribute('aria-current', 'location');
@@ -1101,7 +1101,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await page.getByRole('textbox', { name: '题目标题' }).click();
   await expect(statementShortcut).toHaveAttribute('aria-current', 'location');
   await statementShortcut.click();
-  const gaps = page.getByRole('menu', { name: '基础信息' });
+  const gaps = page.getByRole('menu', { name: /题面/ });
   await expect(gaps.getByRole('menuitem')).toHaveText(['输入说明', '输出说明', '样例']);
   await gaps.getByRole('menuitem', { name: '输出说明' }).click();
   await expect(page.getByRole('textbox', { name: '输出说明', exact: true })).toBeFocused();
@@ -1138,14 +1138,16 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   }
   await title.press('Enter');
   await expect(statementEditor).toBeFocused();
-  for (const name of ['输入说明', '输出说明', '数据范围', '提示']) {
+  for (const name of ['输入说明', '输出说明', '数据范围']) {
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(page.getByRole('textbox', { name, exact: true })).toBeFocused();
   }
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(page.getByRole('button', { name: '添加样例' })).toBeFocused();
-  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect(page.getByRole('textbox', { name: '提示' })).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  await expect(page.getByRole('button', { name: '添加样例' })).toBeFocused();
   // 折叠选区到原题面的末尾，避免依赖点击坐标和各平台对 End 键的解释。
   await statementEditor.press('ControlOrMeta+a');
   await statementEditor.press('ArrowRight');
@@ -1180,7 +1182,7 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect.poll(() => savedTitle).toBe('两数之和');
 
   // 属性在右栏原地修改：难度是点开即选的菜单。
-  await page.getByRole('button', { name: '难度：简单' }).click();
+  await page.getByRole('button', { name: '难度：未评级' }).click();
   await page.getByRole('menuitem', { name: '中等' }).click();
   await expect(page.getByRole('button', { name: '难度：中等' })).toBeVisible();
 
@@ -1191,11 +1193,10 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
     '待检查',
   ]);
   await expect(checks.getByRole('button', { name: '打开语言配置' })).toHaveCount(0);
-  await expect(checks.getByRole('button', { name: '打开标定' })).toHaveCount(0);
+  await expect(checks.getByRole('button', { name: '设置运行限制' })).toHaveCount(0);
   await checks.getByRole('button', { name: '管理测试数据' }).click();
   await expect(page).toHaveURL(/panel=test-data/);
-  await testData.getByRole('button', { name: '更多添加方式', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'ZIP 导入', exact: true }).click();
+  await testData.getByRole('button', { name: 'ZIP 导入', exact: true }).click();
   const dropZone = testData.getByRole('region', { name: 'ZIP 拖放区' });
   await expect(dropZone.getByRole('button', { name: '选择 ZIP', exact: true })).toBeEnabled();
   await expect(dropZone.getByText('01.in', { exact: true })).toBeVisible();
@@ -1212,15 +1213,15 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(testData.getByText('再次导入 ZIP')).toBeVisible();
   await expect(dropZone).toBeHidden();
   await expect(testData.getByRole('button', { name: '查看测试点' })).toBeVisible();
-  await expect(testData.getByRole('button', { name: '开始标定' })).toBeVisible();
+  await expect(testData.getByRole('button', { name: '设置运行限制' })).toBeVisible();
   await testData.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
   await expect(checks).toBeVisible();
   await expect(page).toHaveURL(/panel=publish/);
   await expect(page).toHaveURL((url) => url.searchParams.has('list'));
-  await checks.getByRole('button', { name: '打开标定', exact: true }).press('Enter');
-  const calibration = page.getByRole('region', { name: '标定', exact: true });
+  await checks.getByRole('button', { name: '设置运行限制', exact: true }).press('Enter');
+  const calibration = page.getByRole('region', { name: '运行限制', exact: true });
   await expect(checks).toBeHidden();
-  await expect(calibration.getByRole('button', { name: /标定语言$/ })).toContainText('C++');
+  await expect(calibration.getByRole('button', { name: /基准语言$/ })).toContainText('C++');
   await expect(workbenchNav).toBeInViewport();
   await expect(page).toHaveURL(/panel=calibration/);
   await calibration.getByRole('button', { name: '返回公开检查', exact: true }).press('Enter');
@@ -1239,16 +1240,15 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await page.setViewportSize({ width: 320, height: 720 });
   await statementShortcut.focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(workbenchNav.getByRole('button', { name: /^公开检查/ })).toBeFocused();
+  await expect(reviewShortcut).toBeInViewport();
+  await expect(workbenchNav.getByRole('button', { name: '运行限制' })).toBeFocused();
   await page.keyboard.press('ArrowLeft');
-  await expect(workbenchNav.getByRole('button', { name: '开始标定' })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(workbenchNav.getByRole('button', { name: '管理测试数据' })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(languageShortcut).toBeFocused();
+  await expect(readinessShortcut).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(statementShortcut).toBeFocused();
   await page.keyboard.press('ArrowRight');
+  await expect(readinessShortcut).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(languageShortcut).toBeFocused();
   await page.keyboard.press('Alt+Slash');
   await expect(shortcuts.getByRole('heading')).toBeFocused();
@@ -1366,19 +1366,19 @@ test('publish checks locate only the missing sections and samples missing both i
 
   await page.setViewportSize({ width: 640, height: 800 });
   await page.goto(`/admin/problems/${problemId}`);
-  const openChecks = page.getByRole('button', { name: /^公开检查 \d/ });
+  const openChecks = page.getByRole('button', { name: '公开检查', exact: true });
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
   const fillStatement = checks.getByRole('button', { name: '填写题目正文', exact: true });
   const fillInput = checks.getByRole('button', { name: '填写输入说明', exact: true });
   const editSample = checks.getByRole('button', { name: '编辑样例 1', exact: true });
-  await expect(openChecks).toHaveText(/0 \/ 6/);
+  await expect(openChecks).toHaveAccessibleDescription(/0 \/ 6/);
   await openChecks.press('Enter');
   await expect(fillStatement).toBeVisible();
   await expect(fillInput).toBeVisible();
   await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(2);
   await expect(checks.getByRole('button', { name: /^编辑样例/ })).toHaveCount(1);
   const waiting = checks.getByRole('region', { name: '待检查', exact: true });
-  await expect(waiting).toContainText('C、判题节点、标定');
+  await expect(waiting).toContainText('C、判题节点、运行限制');
   await expect(waiting.getByText('测试数据就绪后检查', { exact: true })).toHaveCount(1);
   await expect(checks.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
 
@@ -1398,15 +1398,15 @@ test('publish checks locate only the missing sections and samples missing both i
   const input = page.getByRole('textbox', { name: '输入说明', exact: true });
   await expect(input).toBeFocused();
   await page.keyboard.insertText('可输入两个整数。');
-  await expect(openChecks).toHaveText(/1 \/ 6/);
+  await expect(openChecks).toHaveAccessibleDescription(/1 \/ 6/);
 
   const nav = page.getByRole('navigation', { name: '工作台分区' });
-  const basics = nav.getByRole('button', { name: '基础信息', exact: true });
+  const basics = nav.getByRole('button', { name: '题面', exact: true });
   const samplesTask = page.getByRole('button', { name: '样例', exact: true });
   const firstSample = page.getByRole('region', { name: '样例 1', exact: true });
   const sampleInput = firstSample.getByRole('textbox', { name: '样例 1输入', exact: true });
   await expect(samplesTask).toHaveAccessibleDescription('待填写');
-  await expect(basics.getByText('补样例', { exact: true })).toBeVisible();
+  await expect(basics).toHaveAttribute('title', /样例 1/);
   await expect(basics).toHaveAccessibleDescription('缺 1 项 · 样例 1');
   await expect(basics).toHaveAttribute('aria-current', 'location');
   await basics.press('Enter');
@@ -1421,9 +1421,9 @@ test('publish checks locate only the missing sections and samples missing both i
   await expect(firstSample.getByRole('checkbox')).toHaveCount(0);
   await expect(firstSample.getByText('请填写输入或输出，或删除这组样例。')).toBeVisible();
   await page.keyboard.insertText('7');
-  await expect(basics.getByText('补样例', { exact: true })).toHaveCount(0);
   await expect(basics).toHaveAccessibleDescription('已填写');
-  await expect(openChecks).toHaveText(/2 \/ 6/);
+  await expect(basics).toHaveAccessibleDescription('已填写');
+  await expect(openChecks).toHaveAccessibleDescription(/2 \/ 6/);
   expect(problem.samples.map(({ input, output }) => [input, output])).toEqual([
     ['7', ''],
     ['', '0'],
@@ -1432,8 +1432,8 @@ test('publish checks locate only the missing sections and samples missing both i
 
   await page.reload();
   await expect(sampleInput).toContainText('7');
-  const preparation = nav.getByRole('button', { name: '准备测试数据', exact: true });
-  await expect(preparation.getByText('待准备').filter({ visible: true })).toBeVisible();
+  const preparation = nav.getByRole('button', { name: '测试数据', exact: true });
+  await expect(preparation).toHaveAccessibleDescription('待准备');
   await expect(preparation).toBeInViewport();
   await expect(page.getByRole('button', { name: '选择数据来源' })).toHaveCount(0);
   await preparation.press('Enter');
@@ -1448,7 +1448,7 @@ test('publish checks locate only the missing sections and samples missing both i
     .toBeLessThanOrEqual(1);
 });
 
-test('an admin creates a core problem, writes its driver and is told to recalibrate', async ({
+test('an admin creates a core problem, writes its driver and moves to test data', async ({
   page,
 }) => {
   const timestamp = '2026-10-18T01:00:00Z';
@@ -1603,8 +1603,9 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   expect(createdCodeMode).toBeUndefined();
   await page.setViewportSize({ width: 320, height: 700 });
   await creation.getByLabel('题目标题').fill('两数相加');
-  await creation.getByRole('button', { name: '生成标识' }).click();
   const slug = creation.getByLabel('题目标识');
+  await expect(slug).toHaveValue(/^problem-[a-z0-9]+$/);
+  await creation.getByRole('button', { name: '换一个标识' }).click();
   await expect(slug).toHaveValue(/^problem-[a-z0-9]+$/);
   const generated = await slug.inputValue();
   await page.keyboard.press('Escape');
@@ -1631,17 +1632,17 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   const settings = page.getByRole('group', { name: '题目属性', exact: true });
   await expect(settings).toContainText('核心代码');
   const settingsLanguage = page
-    .getByRole('toolbar', { name: '出题步骤' })
-    .getByRole('button', { name: '语言配置', exact: true });
+    .getByRole('navigation', { name: '工作台分区' })
+    .getByRole('button', { name: '程序配置', exact: true });
   await expect(settingsLanguage).toBeInViewport();
   await page.setViewportSize({ width: 320, height: 720 });
   await expect(settingsLanguage).toBeInViewport();
-  await expect(settingsLanguage).toHaveAccessibleDescription(/门|驱动/);
-  const publishCheck = page.getByRole('button', { name: /^公开检查 \d/ });
+  await expect(settingsLanguage).toContainText('待补齐');
+  const publishCheck = page.getByRole('button', { name: '公开检查', exact: true });
   await expect(publishCheck).toBeInViewport();
   await publishCheck.press('Enter');
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
-  await expect(checks.getByRole('button', { name: '打开标定' })).toHaveCount(0);
+  await expect(checks.getByRole('button', { name: '设置运行限制' })).toHaveCount(0);
   const languageChecks = checks.getByRole('list', { name: '各语言检查' });
   const driverCheck = languageChecks.getByText('核心代码题需要填写驱动代码。');
   await expect(driverCheck).toBeHidden();
@@ -1652,7 +1653,7 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   const languageConfig = page.getByRole('region', { name: '题目语言配置' });
   await expect(languageConfig).toBeFocused();
   await expect(
-    languageConfig.getByRole('heading', { name: '语言配置', exact: true }),
+    languageConfig.getByRole('tablist', { name: '程序文件', exact: true }),
   ).toBeInViewport();
   await expect(page).not.toHaveURL(/panel=publish/);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -1660,9 +1661,13 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await test.step('edit the selected source in a modal and keep undo across closing and theme changes', async () => {
     const section = languageConfig.getByRole('region', { name: '起始代码', exact: true });
     const source = section.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
-    await expect(languageConfig.getByRole('heading', { name: /^(判题驱动|起始代码)$/ })).toHaveText(
-      ['判题驱动', '起始代码'],
+    await expect(languageConfig.getByRole('tab')).toHaveText(['判题驱动', '起始代码', '标准程序']);
+    await expect(languageConfig.getByRole('tab', { name: '判题驱动' })).toHaveAttribute(
+      'aria-selected',
+      'true',
     );
+    await expect(section).toBeHidden();
+    await languageConfig.getByRole('tab', { name: '起始代码' }).press('Enter');
     const expand = section.getByRole('button', { name: '放大编辑' });
     await expect(expand).toHaveText('');
     await expect(section.getByRole('button', { name: '自动换行' })).toHaveText('');
@@ -1712,6 +1717,7 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
     await expect(source).toHaveText('class Solution {};');
   });
 
+  await languageConfig.getByRole('tab', { name: '判题驱动' }).press('Enter');
   const driverSection = page.getByRole('region', { name: '驱动代码' });
   await expect(driverSection).toBeVisible();
   // 前缀代码只读展示，写驱动代码时能看到用户文件里已有哪些库。
@@ -1732,7 +1738,7 @@ test('an admin creates a core problem, writes its driver and is told to recalibr
   await expect.poll(() => savedDriver).toContain('#include "solution.cpp"');
   await expect(driverSection.getByRole('button', { name: '填入骨架' })).toHaveCount(0);
   await expect(driverSection.getByRole('status')).toContainText('仅填入驱动骨架');
-  await expect(driverSection.getByRole('button', { name: '重新标定' })).toHaveCount(0);
+  await expect(driverSection.getByRole('button', { name: '设置运行限制' })).toHaveCount(0);
   await driverSection.getByRole('textbox', { name: 'C++ 驱动代码' }).fill('int main() {return 0;}');
   await expect.poll(() => savedDriver).toBe('int main() {return 0;}');
   await driverSection.getByRole('button', { name: '准备测试数据' }).click();
@@ -1861,7 +1867,7 @@ test('a published problem keeps its manual save reachable without widening a 320
   });
 
   await test.step('keep undo from modifying a different language', async () => {
-    await page.getByRole('button', { name: '语言配置', exact: true }).click();
+    await page.getByRole('button', { name: '程序配置', exact: true }).click();
     const cppSource = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
     await cppSource.press('End');
     await page.keyboard.insertText(' // draft');
@@ -1877,7 +1883,7 @@ test('a published problem keeps its manual save reachable without widening a 320
   });
 
   await test.step('scroll the last workbench panel to the viewport edge', async () => {
-    await page.getByRole('button', { name: '基础信息', exact: true }).click();
+    await page.getByRole('button', { name: '题面', exact: true }).click();
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 720 });
       const geometry = await page.getByRole('main').evaluate((main) => {
@@ -2001,7 +2007,7 @@ test('at 320px preparation offers a next step and requires confirmation before a
           checks: ['LANGUAGE', 'ONLINE_JUDGE_NODE', 'CALIBRATION'].map((code) => ({
             code,
             passed: false,
-            message: code === 'CALIBRATION' ? '尚未标定' : '未就绪',
+            message: code === 'CALIBRATION' ? 'C++ 缺少适用于当前测试数据的运行限制。' : '未就绪',
           })),
         },
       ],
@@ -2049,17 +2055,16 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(`/admin/problems/${problemId}?panel=calibration`);
   const steps = page.getByRole('toolbar', { name: '出题步骤' });
-  const basics = steps.getByRole('button', { name: '基础信息', exact: true });
-  const calibrate = steps.getByRole('button', { name: '开始标定', exact: true });
-  const calibration = page.getByRole('region', { name: '标定', exact: true });
+  const basics = steps.getByRole('button', { name: '题面', exact: true });
+  const calibrate = steps.getByRole('button', { name: '运行限制', exact: true });
+  const calibration = page.getByRole('region', { name: '运行限制', exact: true });
   await expect(calibrate).toHaveAttribute('aria-current', 'location');
   await expect(steps).toBeInViewport();
-  await expect(calibration.getByText('标定需要测试数据')).toBeVisible();
+  await expect(calibration.getByText('添加测试数据后即可设置运行限制')).toBeVisible();
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
   await calibration.getByRole('button', { name: '去准备测试数据' }).press('Enter');
   const testData = page.getByRole('region', { name: '测试数据', exact: true });
-  const moreMethods = testData.getByRole('button', { name: '更多添加方式', exact: true });
-  const zip = page.getByRole('menuitem', { name: 'ZIP 导入', exact: true });
+  const zip = testData.getByRole('button', { name: 'ZIP 导入', exact: true });
   await expect(calibration).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await testData.getByRole('button', { name: '手写测试点', exact: true }).press('Enter');
@@ -2069,11 +2074,11 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await expect(testData.getByText(/留空会保存为空文件/)).toBeVisible();
   const draft = testData.getByRole('textbox', { name: 'draft.in', exact: true });
   await draft.fill('3 4');
-  const dataStep = steps.getByRole('button', { name: '准备测试数据', exact: true });
+  const dataStep = steps.getByRole('button', { name: '测试数据', exact: true });
   const unsaved = dataStep.getByText('未保存', { exact: true });
   await expect(unsaved).toBeInViewport();
   await expect(dataStep.getByText('待准备')).toHaveCount(0);
-  await testData.getByRole('button', { name: '返回标定', exact: true }).press('Enter');
+  await testData.getByRole('button', { name: '返回运行限制', exact: true }).press('Enter');
   await expect(unsaved).toBeVisible();
   await expect(calibration.getByRole('status')).toHaveText('测试数据尚未保存');
   await expect(calibration.getByText('新增 1 组 · 保存后共 1 组')).toBeVisible();
@@ -2089,22 +2094,22 @@ test('at 320px preparation offers a next step and requires confirmation before a
   await discard.press('Enter');
   await discardTestData.getByRole('button', { name: '放弃修改', exact: true }).click();
   await expect(unsaved).toHaveCount(0);
-  await expect(dataStep.getByText('待准备').filter({ visible: true })).toBeInViewport();
+  await expect(dataStep).toHaveAccessibleDescription('待准备');
   await expect(testData.getByRole('tab', { name: 'draft.in', exact: true })).toHaveCount(0);
-  await moreMethods.click();
   await zip.click();
   await expect(testData.getByText('01.in', { exact: true })).toBeVisible();
   await basics.click();
   await expect(testData).toBeHidden();
-  await expect(calibrate).toHaveAccessibleDescription('等待数据');
-  await steps.getByRole('button', { name: '准备测试数据', exact: true }).click();
+  await expect(calibrate).toHaveAccessibleDescription('等待测试数据');
+  await steps.getByRole('button', { name: '测试数据', exact: true }).click();
   await expect(testData.getByRole('button', { name: '选择 ZIP' })).toBeVisible();
   await testData.getByRole('button', { name: '返回文件列表' }).click();
-  await expect(moreMethods).toBeVisible();
+  await expect(zip).toBeVisible();
   await basics.click();
   await expect(testData).toBeHidden();
 
-  const openAuthoring = page.getByRole('button', { name: '自动出题', exact: true });
+  const openAuthoring = page.getByRole('menuitem', { name: /^自动出题/ });
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
   await openAuthoring.click();
   const dialog = page.getByRole('dialog', { name: '自动出题' });
   const history = dialog.getByRole('tab', { name: '任务记录' });
@@ -2122,11 +2127,13 @@ test('at 320px preparation offers a next step and requires confirmation before a
   hasJobs = true;
   await dialog.getByRole('button', { name: '返回题目', exact: true }).click();
   await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
   await openAuthoring.click();
   await expect(history).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByText(/C\+\+ · 验题通过/)).toBeVisible();
-  await expect(dialog.getByText('尚未标定')).toHaveCount(0);
-  await expect(dialog.getByText(/应用这 1 组后即可标定/)).toBeVisible();
+  const missingLimits = dialog.getByText('C++ 缺少适用于当前测试数据的运行限制。', { exact: true });
+  await expect(missingLimits).toHaveCount(0);
+  await expect(dialog.getByText(/应用这 1 组后即可设置限制/)).toBeVisible();
   await expect(dialog.getByRole('link', { name: '查看报告' })).toHaveAttribute(
     'href',
     `${routeBase}/${jobId}/report`,
@@ -2140,27 +2147,24 @@ test('at 320px preparation offers a next step and requires confirmation before a
   expect(applied).toBe(false);
   await confirm.getByRole('button', { name: '应用到草稿' }).focus();
   await page.keyboard.press('Enter');
-  await expect(dialog.getByRole('button', { name: '进入标定' })).toBeVisible();
-  await expect(dialog.getByText('尚未标定')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '设置运行限制' })).toBeVisible();
+  await expect(missingLimits).toBeVisible();
   expect(applied).toBe(true);
   await dialog.getByRole('button', { name: '返回题目', exact: true }).click();
   await expect(dialog).toBeHidden();
   await calibrate.click();
+  await expect(calibration.getByRole('button', { name: '保存限制' })).toBeVisible();
+  await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toHaveCount(0);
+  await calibration.getByRole('button', { name: '用标程标定' }).click();
   await expect(calibration.getByRole('textbox', { name: /参考程序编辑器/ })).toBeVisible();
   await basics.click();
   await expect(calibration).toBeHidden();
-  const hiddenData = page
-    .getByRole('toolbar', { name: '出题步骤' })
-    .getByRole('button', { name: '管理测试数据' });
+  const hiddenData = steps.getByRole('button', { name: '测试数据', exact: true });
   await expect(hiddenData).toHaveAccessibleDescription('1 组');
-  await page
-    .getByRole('navigation', { name: '工作台分区' })
-    .getByRole('button', { name: '管理测试数据', exact: true })
-    .click();
+  await hiddenData.click();
   await expect(testData.getByRole('button', { name: '01.in', exact: true })).toBeVisible();
-  await testData.getByRole('button', { name: '添加数据', exact: true }).click();
   await zip.click();
-  await expect(testData.getByText('更换为不同内容后，旧标定将过期。')).toBeVisible();
+  await expect(testData.getByText('内容变化后需重新设置运行限制。')).toBeVisible();
   await testData.getByLabel('测试数据 ZIP').setInputFiles({
     name: 'replacement.zip',
     mimeType: 'application/zip',

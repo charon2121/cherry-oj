@@ -319,7 +319,8 @@ test('an admin can recover a package under another slug and review its rebuilt f
   await expect(exportItem).toBeVisible();
   await exportItem.press('Escape');
   await expect(exportItem).toBeHidden();
-  await page.getByRole('button', { name: '自动出题', exact: true }).click();
+  await page.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^自动出题/ }).click();
   const workbench = page.getByRole('dialog', { name: '自动出题' });
   await workbench.getByRole('tab', { name: '出题材料' }).click();
   const reference = workbench.getByRole('textbox', { name: /标准解答/ });
