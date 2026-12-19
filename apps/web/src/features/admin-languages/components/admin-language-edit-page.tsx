@@ -218,7 +218,7 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
                 </Typography>
               )}
               <Typography type="body-sm">
-                所有核心代码题之后的提交、自测与标定立即使用新前缀，已判完的提交不变。已标定的题目会在公开检查里提示重新标定。
+                所有核心代码题之后的提交、自测与标定立即使用新前缀，已判完的提交不变。已设置限制的题目会在公开检查里提示重新检查。
               </Typography>
             </Modal.Body>
             <Modal.Footer>

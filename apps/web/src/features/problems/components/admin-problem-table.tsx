@@ -19,7 +19,7 @@ import {
   LockKeyhole,
   RefreshCw,
 } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useId } from 'react';
 
 import { rowTarget } from '@/components/problem-results';
 import type { AdminProblemSummary } from '@/generated/api';
@@ -62,7 +62,7 @@ function progressText({ problem, check, missing }: ProblemProgressProps) {
     SAMPLES: '样例待补全',
     LANGUAGE: '语言待检查',
     TEST_DATA: '缺少测试数据',
-    CALIBRATION: '待标定',
+    CALIBRATION: '未设置限制',
     ONLINE_JUDGE_NODE: '节点待检查',
   };
   if (check.isFetching) return '检查中…';
@@ -76,6 +76,7 @@ function progressText({ problem, check, missing }: ProblemProgressProps) {
 
 function ProblemProgress(props: ProblemProgressProps) {
   const { problem, check } = props;
+  const checkedTimeId = useId();
   const checkedAt = check.isSuccess ? `检查于 ${checkTime.format(check.dataUpdatedAt)}` : undefined;
   return (
     <span className="inline-flex w-28 max-w-full items-center justify-between gap-1">
@@ -91,6 +92,11 @@ function ProblemProgress(props: ProblemProgressProps) {
       >
         {progressText(props)}
       </span>
+      {checkedAt && (
+        <span id={checkedTimeId} hidden>
+          {checkedAt}
+        </span>
+      )}
       <Tooltip delay={500}>
         <Button
           variant="ghost"
@@ -98,7 +104,7 @@ function ProblemProgress(props: ProblemProgressProps) {
           isIconOnly
           className="text-muted hover:text-foreground relative z-10"
           aria-label={`检查进度 · ${problem.title}`}
-          {...(checkedAt ? { 'aria-description': checkedAt } : {})}
+          {...(checkedAt ? { 'aria-describedby': checkedTimeId } : {})}
           isPending={check.isFetching}
           onPress={() => void check.refetch()}
         >
@@ -235,7 +241,7 @@ function ProblemRow({
         : gap === 'LANGUAGE'
           ? { name: '配置语言', panel: 'languages' as const }
           : gap === 'CALIBRATION'
-            ? { name: '去标定', panel: 'calibration' as const }
+            ? { name: '设置限制', panel: 'calibration' as const }
             : { name: isPublic ? '公开设置' : '公开检查', panel: 'publish' as const };
   const VisibilityIcon = isPublic ? Globe : LockKeyhole;
   const visibility = (

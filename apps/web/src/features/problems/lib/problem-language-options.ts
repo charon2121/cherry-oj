@@ -32,7 +32,7 @@ export function languageReadiness(
   const failed = (code: string) => check.checks.some((item) => item.code === code && !item.passed);
   if (failed('ONLINE_JUDGE_NODE')) return '无在线节点';
   if (failed('LANGUAGE')) return '待检查';
-  if (failed('CALIBRATION')) return sharedCalibration ? '' : '待标定';
+  if (failed('CALIBRATION')) return sharedCalibration ? '' : '未设置限制';
   return '待检查';
 }
 

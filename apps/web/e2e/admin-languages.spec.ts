@@ -90,7 +90,7 @@ test('an administrator opens a language from the list, edits its prefix and conf
   await expect(page.getByRole('textbox', { name: 'C++ 前缀代码' })).toContainText('using ll');
   await page.keyboard.press('ControlOrMeta+s');
   const dialog = page.getByRole('dialog', { name: '保存 C++ 前缀代码' });
-  await expect(dialog).toContainText('已标定的题目会在公开检查里提示重新标定');
+  await expect(dialog).toContainText('已设置限制的题目会在公开检查里提示重新检查');
   expect(saved).toBeUndefined();
   await dialog.getByRole('button', { name: '保存' }).click();
 

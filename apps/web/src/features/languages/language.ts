@@ -23,6 +23,14 @@ export function editorSyntax(languageId: string | undefined): EditorSyntax {
   return (languageId && syntaxByLanguage[languageId]) || 'plain';
 }
 
+// 未知语言交给服务端校验，允许旧版前端使用新部署的语言目录。
+export function canBeLimitBase(id: string): boolean {
+  const catalog: Record<string, { limitModel?: { baseEligible: boolean } }> =
+    languageCatalog.languages;
+  const entry = catalog[id];
+  return entry === undefined || entry.limitModel?.baseEligible === true;
+}
+
 const filesByLanguage: Record<
   string,
   { files: { driverFile: string; solutionFile: string | null } }
