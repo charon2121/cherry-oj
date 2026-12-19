@@ -134,7 +134,7 @@ export function TestDataCasePicker({
   onRemove,
 }: TestDataCasePickerProps) {
   return (
-    <div className="flex min-w-0 grow basis-36 items-center gap-1 @xl:hidden">
+    <div className="flex min-w-0 flex-1 items-center gap-1 @xl:hidden">
       <div className="min-w-0 grow">
         <CaseSelect
           value={selectedKey}
@@ -321,8 +321,10 @@ const CaseRow = memo(function CaseRow({
     >
       <Button
         variant="ghost"
+        data-case-key={item.key}
+        data-case-column="case"
         aria-pressed={isSelected}
-        aria-label={isModified ? `${item.name}，已修改` : item.name}
+        aria-label={isModified ? `${item.name}，${item.source ? '已修改' : '新增'}` : item.name}
         className="aria-pressed:text-accent-soft-foreground aria-pressed:hover:text-accent-soft-foreground min-w-0 flex-1 justify-start aria-pressed:font-semibold aria-pressed:hover:bg-transparent"
         onPress={() => onChoose(item.key)}
         size="sm"

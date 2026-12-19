@@ -28,6 +28,7 @@ import {
   fileExtensions,
   type TestDataSide,
   utf8Size,
+  writesEmptyOutput,
 } from '../lib/test-data-draft';
 import { formatBytes } from './problem-workbench-dialogs';
 import { TestDataCaseActions } from './test-data-case-picker';
@@ -119,6 +120,7 @@ export function TestDataFileList({
     onSelect(next);
   }
   const modifiedId = useId();
+  const emptyOutputId = useId();
   const updateReason = useId();
   useLayoutEffect(() => {
     const target = list.current;
@@ -171,6 +173,9 @@ export function TestDataFileList({
     >
       <span id={modifiedId} hidden>
         已修改
+      </span>
+      <span id={emptyOutputId} hidden>
+        未填输出，将保存为空文件
       </span>
       {pending && (
         <section
@@ -335,7 +340,7 @@ export function TestDataFileList({
                   输出<span className="hidden @xl:inline">文件</span>
                 </span>
               </span>
-              <span className="w-8" />
+              <span className={cn('w-8', canEdit && '@3xl:w-18')} />
             </>
           )}
         </div>
@@ -370,7 +375,7 @@ export function TestDataFileList({
               <li
                 key={item.key}
                 className={cn(
-                  'hover:bg-surface-secondary/35 flex min-w-0 items-center gap-1 px-2 py-1 @xl:gap-2 @xl:px-3',
+                  'group/row hover:bg-surface-secondary/35 flex min-w-0 items-center gap-1 px-2 py-1 @xl:gap-2 @xl:px-3',
                   !item.source && 'bg-accent-soft/25',
                   selection.has(item.key) && 'bg-accent-soft/60',
                 )}
@@ -411,6 +416,7 @@ export function TestDataFileList({
                   const extension = '.' + fileExtensions[side];
                   const name = item.name + extension;
                   const changed = item.source && item[side];
+                  const empty = side === 'output' && writesEmptyOutput(item);
                   return (
                     <Button
                       key={side}
@@ -423,8 +429,13 @@ export function TestDataFileList({
                           : 'focus:bg-default focus:text-default-foreground @max-xl:bg-surface-secondary/70',
                       )}
                       data-file={name}
+                      data-case-key={item.key}
+                      data-case-column={side}
+                      {...(canEdit ? { 'aria-keyshortcuts': 'F2' } : {})}
                       aria-label={name}
-                      {...(changed ? { 'aria-describedby': modifiedId } : {})}
+                      {...(empty || changed
+                        ? { 'aria-describedby': empty ? emptyOutputId : modifiedId }
+                        : {})}
                       render={(props) => <button {...props} title={name} />}
                       onPress={() => onOpen(item, side)}
                     >
@@ -440,14 +451,31 @@ export function TestDataFileList({
                         className={cn(
                           'min-w-0 text-xs font-normal tabular-nums @xl:shrink-0',
                           selectionCount && '@max-xl:hidden',
-                          changed ? '@max-xl:leading-4 @max-xl:whitespace-normal' : 'text-muted',
+                          empty
+                            ? 'text-warning-soft-foreground'
+                            : changed
+                              ? '@max-xl:leading-4 @max-xl:whitespace-normal'
+                              : 'text-muted',
                         )}
                       >
-                        {formatBytes(fileSize(item, side))}
+                        {empty ? '未填' : formatBytes(fileSize(item, side))}
                       </span>
                     </Button>
                   );
                 })}
+                {canEdit && (
+                  <Button
+                    isIconOnly
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`重命名测试点 ${item.name}`}
+                    render={(props) => <button {...props} title={`重命名 ${item.name} (F2)`} />}
+                    className="hidden group-focus-within/row:opacity-100 group-hover/row:opacity-100 @3xl:inline-flex pointer-fine:opacity-0"
+                    onPress={() => onRename(item)}
+                  >
+                    <Pencil aria-hidden />
+                  </Button>
+                )}
                 {canEdit ? (
                   <TestDataCaseActions
                     label={'测试点操作 ' + item.name}

@@ -17,9 +17,12 @@ import { useMutation } from '@tanstack/react-query';
 import { ArrowLeft, ListFilter, Pencil, RotateCcw } from 'lucide-react';
 import {
   Fragment,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -59,6 +62,7 @@ import {
   type TestDataSide,
   type TestDataText,
   utf8Size,
+  writesEmptyOutput,
 } from '../lib/test-data-draft';
 import { appendTestDataFiles } from '../lib/test-data-import';
 import { readSelection, selectionBlock } from '../lib/test-data-selection';
@@ -82,7 +86,17 @@ import { TestDataMoveDialog } from './test-data-move-dialog';
 
 export type TestDataActivity = 'reading' | 'saving';
 
+export type TestDataSaveHandle = { requestSave: () => void };
+export type TestDataSaveState = {
+  count: number;
+  emptyOutputs: number;
+  canSave: boolean;
+  error?: string | undefined;
+};
+
 type TestDataPanelProps = {
+  ref?: Ref<TestDataSaveHandle>;
+  onSaveStateChange?: (state: TestDataSaveState) => void;
   open: boolean;
   onActivityChange: (activity: TestDataActivity | undefined) => void;
   returnAction?: { label: string; onReturn: () => void } | undefined;
@@ -114,6 +128,9 @@ function fileRows(testcases: DraftTestcase[], filter: string, editsOnly: boolean
 }
 type Confirmation = 'discard' | 'reload' | 'public-save';
 const publicTestDataImpact = '测试数据变化会使现有运行限制失效，重新设置前无法提交代码。';
+const conflictMessage =
+  '服务器上的测试数据已更新。当前草稿仍保留，可以复制内容，或放弃草稿后加载最新数据。';
+const requireTestcase = '至少保留一组测试点才能保存';
 
 function focusTestcaseName(node: HTMLInputElement | null) {
   node?.focus({ preventScroll: true });
@@ -136,6 +153,8 @@ const inactiveHeight = () => 0;
 const skipWatch = () => () => {};
 
 export function TestDataPanel({
+  ref,
+  onSaveStateChange,
   open,
   onActivityChange,
   returnAction,
@@ -168,6 +187,7 @@ export function TestDataPanel({
   const [saved, setSaved] = useState<{ digest: string; message: string }>();
   const status = saved && saved.digest === problem.testData?.digest ? saved.message : undefined;
   const [validationError, setValidationError] = useState<string>();
+  const [oversizeError, setOversizeError] = useState<string>();
   const [draft, setDraft] = useState<TestDataDraft>();
   const [pendingInputs, setPendingInputs] = useState<AnswerCases>([]);
   const listPosition = useRef<FileListPosition>({ offset: 0 });
@@ -273,12 +293,19 @@ export function TestDataPanel({
   useEffect(() => onActivityChange(activity), [activity, onActivityChange]);
   // 本地添加与编辑不会改动线上数据。提交或导入 ZIP 时才依赖题目已保存。
   const canEdit = current !== undefined && problem.status === 'ACTIVE' && !busy;
-  const canSave = canEdit && !blockedReason && dirty && testcases.length > 0 && !conflict;
+  const canSave =
+    canEdit && !blockedReason && dirty && testcases.length > 0 && !conflict && !oversizeError;
   const archiveBlockedReason = dirty ? '请先保存或放弃在线编辑的修改。' : blockedReason;
   const canImport = !archiveBlockedReason && !busy;
   const savedDigest = problem.testData?.digest ?? null;
   const archiveIsStale = archive !== undefined && archive.baseDigest !== savedDigest;
-  const emptyOutputs = testcases.filter((item) => !item.source && !item.output).length;
+  const emptyOutputs = testcases.filter(writesEmptyOutput).length;
+  const saveError = conflict
+    ? conflictMessage
+    : (oversizeError ??
+      (save.isError ? apiErrorMessage(save.error, '测试数据保存失败。') : undefined));
+  const count = testcases.length;
+  const saveBlock = blockedReason ?? (dirty && !count ? requireTestcase : undefined);
   const imported =
     zip === 'upload' && !!problem.testData && uploadedDigest === savedDigest && !isUploading;
   const allowGeneration = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
@@ -392,6 +419,7 @@ export function TestDataPanel({
       );
       nextKey.current += next.testcases.length - current.testcases.length;
       setDraft(next);
+      setOversizeError(undefined);
       setEditsOnly(false);
       setSaved(undefined);
       setUndo(undefined);
@@ -437,6 +465,8 @@ export function TestDataPanel({
     if (selection.size && !options?.keepSelection) setSelection(new Set());
     setSaved(undefined);
     setValidationError(undefined);
+    setOversizeError(undefined);
+    if (save.isError && !conflict) save.reset();
   }
 
   function remove(items: DraftTestcase[]) {
@@ -480,6 +510,7 @@ export function TestDataPanel({
 
   function saveDraft() {
     if (!canSave || !draft) return;
+    setValidationError(undefined);
     const request = testDataEditRequest(draft);
     for (const item of request.testcases) {
       for (const [extension, value] of [
@@ -489,11 +520,12 @@ export function TestDataPanel({
         if (value !== undefined && utf8Size(value) > TEST_DATA_EDIT_FILE_MAX_BYTES) {
           const file = draft.testcases.find((testcase) => testcase.name === item.name);
           if (file) {
+            setZip(undefined);
             setSelectedKey(file.key);
             setSide(extension === 'in' ? 'input' : 'output');
             if (!matchesTestcase(item.name, filter)) setFilter('');
           }
-          setValidationError(
+          setOversizeError(
             `${item.name}.${extension} 超过单文件编辑上限 ${formatBytes(TEST_DATA_EDIT_FILE_MAX_BYTES)}。`,
           );
           return;
@@ -509,6 +541,12 @@ export function TestDataPanel({
     else saveDraft();
   }
 
+  // 跨步骤只传递摘要。实际保存始终由本面板读取最新草稿、核对基线并执行公开题确认。
+  useImperativeHandle(ref, () => ({ requestSave }));
+  useEffect(() => {
+    onSaveStateChange?.({ count, emptyOutputs, canSave, error: saveError ?? saveBlock });
+  }, [count, emptyOutputs, canSave, saveError, saveBlock, onSaveStateChange]);
+
   function resetDraft() {
     setSessions(new EditorSessions());
     setUndo(undefined);
@@ -516,6 +554,7 @@ export function TestDataPanel({
     setDraft(undefined);
     setEditsOnly(false);
     setValidationError(undefined);
+    setOversizeError(undefined);
     setSaved(undefined);
     save.reset();
   }
@@ -577,22 +616,85 @@ export function TestDataPanel({
     }
   }
 
+  function appendCase(name: string) {
+    if (!canAppend) return;
+    const key = `new:${nextKey.current++}`;
+    updateCases((cases) => [...cases, { key, name }]);
+    setSelectedKey(key);
+    setEditsOnly(false);
+    setFilter('');
+    setSide('input');
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
+
   function renameOrAdd(name: string) {
     if (!canEdit || !nameAction) return;
-    if (nameAction !== 'add') {
+    if (nameAction === 'add') {
+      appendCase(name);
+    } else if (name !== nameAction.name) {
       updateCases((cases) =>
         cases.map((item) => (item.key === nameAction.key ? { ...item, name } : item)),
       );
-    } else {
-      const key = `new:${nextKey.current++}`;
-      updateCases((cases) => [...cases, { key, name }]);
-      setSelectedKey(key);
-      setEditsOnly(false);
-      setSide('input');
-      window.requestAnimationFrame(() => inputRef.current?.focus());
+      if (!matchesTestcase(name, filter) || (filtered && !hasCaseEdits({ ...nameAction, name }))) {
+        setFilter('');
+        setEditsOnly(false);
+        const index = testcases.findIndex((item) => item.key === nameAction.key);
+        if (index >= 0) showPage(Math.floor(index / pageSize), index % pageSize);
+      }
     }
-    setFilter('');
     setNameAction(undefined);
+  }
+
+  function addNext() {
+    appendCase(nextTestcaseName(testcases));
+  }
+
+  // 快捷键只作用于文件本身，不截获查找、筛选、重命名弹层或编辑器的普通换行。
+  function handleFileKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (
+      !['F2', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) ||
+      !open ||
+      zip ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.altKey ||
+      !(event.target instanceof HTMLElement) ||
+      !event.currentTarget.contains(event.target)
+    )
+      return;
+    const file = event.target.closest<HTMLButtonElement>('button[data-case-column]');
+    const inEditor =
+      event.target.matches('[role="textbox"]') && event.target.closest('[data-slot="text-editor"]');
+    if (!file && !inEditor) return;
+    if (
+      event.shiftKey &&
+      (event.metaKey || event.ctrlKey) &&
+      event.key === 'Enter' &&
+      editing &&
+      canAppend
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) addNext();
+      return;
+    }
+    if (event.shiftKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === 'F2' && canEdit) {
+      const item = file ? testcases.find(({ key }) => key === file.dataset.caseKey) : selected;
+      if (item) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) setNameAction(item);
+      }
+      return;
+    }
+    if (!file || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    const column = event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      `button[data-case-column="${file.dataset.caseColumn}"]`,
+    );
+    const index = Array.from(column).indexOf(file);
+    event.preventDefault();
+    column[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
   }
 
   const saveFromKeyboard = useEffectEvent(requestSave);
@@ -677,6 +779,7 @@ export function TestDataPanel({
         editing ? { height: `calc(${height}px - var(--studio-top,8rem) - 1.5rem)` } : undefined
       }
       hidden={!open}
+      onKeyDownCapture={handleFileKey}
       onFocusCapture={({ target }) => {
         const focusedSide = target.closest<HTMLElement>('[data-file-side]')?.dataset.fileSide;
         if (showPair && (focusedSide === 'input' || focusedSide === 'output')) {
@@ -815,7 +918,30 @@ export function TestDataPanel({
                   </div>
                 )}
                 {selected ? (
-                  <TestDataAddMenu {...actions} trigger={addTrigger} hasData={!!problem.testData} />
+                  <>
+                    {canEdit && (
+                      <Button
+                        variant="ghost"
+                        className="@max-xl:hidden"
+                        aria-keyshortcuts="F2"
+                        aria-label={`重命名测试点 ${selected.name}`}
+                        render={(props) => (
+                          <button {...props} title={`重命名 ${selected.name} (F2)`} />
+                        )}
+                        onPress={() => setNameAction(selected)}
+                      >
+                        <Pencil aria-hidden />
+                        重命名
+                      </Button>
+                    )}
+                    <TestDataAddMenu
+                      {...actions}
+                      trigger={addTrigger}
+                      hasData={!!problem.testData}
+                      nextName={nextTestcaseName(testcases)}
+                      onAddNext={addNext}
+                    />
+                  </>
                 ) : (
                   <>
                     {!emptyList && (
@@ -997,26 +1123,23 @@ export function TestDataPanel({
               )}
               <div className="studio-file-actions flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <div className="flex min-w-0 grow basis-24 flex-wrap items-center gap-x-3">
-                  {conflict ? (
-                    <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
-                      服务器上的测试数据已更新。当前草稿仍保留，可以复制内容，或放弃草稿后加载最新数据。
-                    </p>
-                  ) : validationError || save.isError ? (
-                    <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
-                      {validationError ?? apiErrorMessage(save.error, '测试数据保存失败。')}
+                  {saveError || validationError ? (
+                    <p
+                      role="alert"
+                      className="text-danger-soft-foreground min-w-0 text-sm wrap-anywhere"
+                    >
+                      {saveError ?? validationError}
                     </p>
                   ) : (
                     <p role="status" className="text-muted min-w-0 text-sm wrap-anywhere">
-                      {(dirty ? blockedReason : undefined) ??
+                      {(dirty ? saveBlock : undefined) ??
                         status ??
-                        (dirty && !testcases.length
-                          ? '至少保留一组测试点才能保存'
-                          : scope?.split(' · ').map((part, index) => (
-                              <Fragment key={part}>
-                                {index > 0 && ' · '}
-                                <span className="inline-block max-w-full break-keep">{part}</span>
-                              </Fragment>
-                            )))}
+                        scope?.split(' · ').map((part, index) => (
+                          <Fragment key={part}>
+                            {index > 0 && ' · '}
+                            <span className="inline-block max-w-full break-keep">{part}</span>
+                          </Fragment>
+                        ))}
                     </p>
                   )}
                   {emptyOutputs > 0 && (
@@ -1172,29 +1295,29 @@ export function TestDataPanel({
               }
             }}
           />
-          <ConfirmationDialog
-            confirmDisabled={confirmation === 'public-save' ? !canSave : busy}
-            open={confirmation !== undefined}
-            onOpenChange={(next) => {
-              if (!next) setConfirmation(undefined);
-            }}
-            title={confirmation === 'public-save' ? '保存公开题目的测试数据' : '放弃测试数据修改'}
-            description={
-              confirmation === 'public-save'
-                ? `${scope ?? ''}。${publicTestDataImpact}`
-                : '当前未保存的文件修改将丢失。'
-            }
-            confirmLabel={confirmation === 'public-save' ? '确认保存' : '放弃修改'}
-            onConfirm={async () => {
-              if (confirmation === 'public-save') saveDraft();
-              else {
-                if (conflict || confirmation === 'reload') await refresh();
-                resetDraft();
-              }
-            }}
-          />
         </>
       )}
+      <ConfirmationDialog
+        confirmDisabled={confirmation === 'public-save' ? !canSave : busy}
+        open={confirmation === 'public-save' || (open && confirmation !== undefined)}
+        onOpenChange={(next) => {
+          if (!next) setConfirmation(undefined);
+        }}
+        title={confirmation === 'public-save' ? '保存公开题目的测试数据' : '放弃测试数据修改'}
+        description={
+          confirmation === 'public-save'
+            ? `${scope ?? ''}。${emptyOutputs ? `${emptyOutputs} 组未填输出，将保存为空文件。` : ''}${publicTestDataImpact}`
+            : '当前未保存的文件修改将丢失。'
+        }
+        confirmLabel={confirmation === 'public-save' ? '确认保存' : '放弃修改'}
+        onConfirm={async () => {
+          if (confirmation === 'public-save') saveDraft();
+          else {
+            if (conflict || confirmation === 'reload') await refresh();
+            resetDraft();
+          }
+        }}
+      />
     </section>
   );
 }

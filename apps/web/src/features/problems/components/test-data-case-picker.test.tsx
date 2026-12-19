@@ -40,11 +40,11 @@ test('editing, renaming and switching keep both test case pickers in sync', asyn
   const renamed = { ...first, name: 'renamed' };
   rerender(picker(renamed));
   expect(select).toHaveTextContent('renamed');
-  await user.click(list.getByRole('button', { name: '02，已修改' }));
+  await user.click(list.getByRole('button', { name: '02，新增' }));
   expect(onChoose).toHaveBeenCalledWith(second.key);
   rerender(picker(renamed, second.key));
   expect(select).toHaveTextContent('02');
-  expect(list.getByRole('button', { name: '02，已修改', pressed: true })).toBeVisible();
+  expect(list.getByRole('button', { name: '02，新增', pressed: true })).toBeVisible();
 });
 
 test('the narrow picker searches long lists by name and leaves the file list filter intact', async () => {

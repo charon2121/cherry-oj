@@ -27,6 +27,11 @@ export type TestDataDraft = {
   testcases: DraftTestcase[];
 };
 
+// 只提示这次将写入空文件的输出。历史空文件、空格、换行和 BOM 均原样保留。
+export function writesEmptyOutput({ source, output }: DraftTestcase) {
+  return output ? !output.text && !output.original.bom : !source;
+}
+
 export function createTestDataDraft(data: TestData | null): TestDataDraft | undefined {
   if (!data) return { baseDigest: null, baseCaseCount: 0, testcases: [] };
 

@@ -10,6 +10,7 @@ import {
   moveTestcases,
   nextTestcaseName,
   testDataEditRequest,
+  writesEmptyOutput,
 } from './test-data-draft';
 
 const digest = 'a'.repeat(64);
@@ -21,6 +22,23 @@ test('suggests an available sequential file name without renaming existing cases
   expect(nextTestcaseName(Array.from({ length: 99 }, (_, i) => ({ name: String(i + 1) })))).toBe(
     '100',
   );
+});
+
+test('warns for newly empty outputs and cleared edits, preserving precise file contents', () => {
+  const fresh = { key: 'new:0', name: '01' };
+  const saved = { ...fresh, source: { name: '01', inputBytes: 1, outputBytes: 0 } };
+  const empty = { text: '', original: emptyTestDataFile };
+  expect(writesEmptyOutput(fresh)).toBe(true);
+  expect(writesEmptyOutput(saved)).toBe(false);
+  expect(writesEmptyOutput({ ...fresh, output: empty })).toBe(true);
+  expect(writesEmptyOutput({ ...saved, output: empty })).toBe(true);
+  expect(writesEmptyOutput({ ...fresh, output: { ...empty, text: ' \n' } })).toBe(false);
+  expect(
+    writesEmptyOutput({
+      ...fresh,
+      output: { ...empty, original: { ...empty.original, bom: true } },
+    }),
+  ).toBe(false);
 });
 
 test('moves edited and newly added pairs together in judge order, irrespective of selection order', () => {

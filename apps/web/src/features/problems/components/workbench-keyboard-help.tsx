@@ -73,7 +73,9 @@ export function WorkbenchKeyboardHelp({
       ? [
           { label: '题面 · 下一项', keys: [modKey, 'Enter'] },
           { label: '题面 · 上一项', keys: [modKey, 'Shift', 'Enter'] },
-          { label: '保存题面与语言，或保存当前测试数据', keys: [saveShortcut] },
+          { label: '测试点 · 新建下一组', keys: [modKey, 'Shift', 'Enter'] },
+          { label: '测试点 · 重命名', keys: ['F2'] },
+          { label: '保存当前分区的编辑', keys: [saveShortcut] },
         ]
       : []),
   ];

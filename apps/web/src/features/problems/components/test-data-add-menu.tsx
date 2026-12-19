@@ -1,4 +1,13 @@
-import { Button, Description, Dropdown, Header, Label, Separator } from '@heroui/react';
+import {
+  Button,
+  ButtonGroup,
+  Description,
+  Dropdown,
+  Header,
+  Kbd,
+  Label,
+  Separator,
+} from '@heroui/react';
 import {
   ChevronDown,
   CloudUpload,
@@ -11,6 +20,8 @@ import {
   Plus,
 } from 'lucide-react';
 import type { RefObject } from 'react';
+
+import { modKey } from '@/lib/use-mod-enter';
 
 type FileActions = {
   busy: boolean;
@@ -69,60 +80,81 @@ export function TestDataAddMenu({
   busy,
   canAppend,
   hasData,
+  onAddNext,
+  nextName,
   onAdd,
   onChooseFiles,
   onZip,
 }: FileActions & {
   trigger: RefObject<HTMLButtonElement | null>;
   hasData: boolean;
+  onAddNext: () => void;
+  nextName: string;
 }) {
+  const shortcut = modKey === '⌘' ? '⇧ ⌘ ↵' : 'Ctrl+Shift+Enter';
   return (
-    <Dropdown>
+    <ButtonGroup variant="secondary" className="shrink-0 @max-xl:ml-auto">
       <Button
-        ref={trigger}
-        variant="secondary"
-        aria-label="添加数据"
-        render={(props) => <button {...props} title="添加数据" />}
-        isDisabled={busy}
-        className="shrink-0 @max-xl:ml-auto"
+        aria-label={`新增下一组 ${nextName}`}
+        aria-keyshortcuts="Meta+Shift+Enter Control+Shift+Enter"
+        render={(props) => <button {...props} title={`新增下一组 ${nextName} (${shortcut})`} />}
+        isDisabled={!canAppend}
+        className="@max-xl:min-w-10 @max-xl:px-2"
+        onPress={onAddNext}
       >
         <Plus aria-hidden />
-        <span className="@max-xl:hidden">添加数据</span>
-        <ChevronDown aria-hidden className="@max-xl:hidden" />
+        <span className="@max-sm:hidden">新增下一组</span>
+        <span className="font-mono">{nextName}</span>
+        <Kbd variant="light" aria-hidden="true" className="hidden text-inherit @3xl:inline-flex">
+          <Kbd.Content>{shortcut}</Kbd.Content>
+        </Kbd>
       </Button>
-      <Dropdown.Popover placement="bottom end" className="w-64 max-w-[calc(100vw-2rem)]">
-        <Dropdown.Menu aria-label="添加测试数据">
-          <Dropdown.Item
-            id="manual"
-            textValue="手写测试点"
-            isDisabled={!canAppend}
-            onAction={onAdd}
-          >
-            <Pencil aria-hidden />
-            <Label>手写测试点</Label>
-          </Dropdown.Item>
-          <Dropdown.Item
-            id="upload"
-            textValue="上传文件对"
-            isDisabled={!canAppend}
-            onAction={onChooseFiles}
-          >
-            <Files aria-hidden />
-            <Label>上传文件对</Label>
-            <span aria-hidden className="text-muted ml-auto shrink-0 font-mono text-xs">
-              .in + .out
-            </span>
-          </Dropdown.Item>
-          <Dropdown.Item id="zip" aria-label="ZIP 导入" textValue="ZIP 导入" onAction={onZip}>
-            <FileArchive aria-hidden />
-            <Label>ZIP 导入</Label>
-            <Description className="ml-auto shrink-0">
-              {hasData ? '整份替换' : '整份导入'}
-            </Description>
-          </Dropdown.Item>
-        </Dropdown.Menu>
-      </Dropdown.Popover>
-    </Dropdown>
+      <Dropdown>
+        <Button
+          ref={trigger}
+          isIconOnly
+          variant="secondary"
+          aria-label="添加数据"
+          render={(props) => <button {...props} title="添加数据" />}
+          isDisabled={busy}
+        >
+          <ButtonGroup.Separator />
+          <ChevronDown aria-hidden />
+        </Button>
+        <Dropdown.Popover placement="bottom end" className="w-64 max-w-[calc(100vw-2rem)]">
+          <Dropdown.Menu aria-label="添加测试数据">
+            <Dropdown.Item
+              id="manual"
+              textValue="手写测试点"
+              isDisabled={!canAppend}
+              onAction={onAdd}
+            >
+              <Pencil aria-hidden />
+              <Label>手写测试点</Label>
+            </Dropdown.Item>
+            <Dropdown.Item
+              id="upload"
+              textValue="上传文件对"
+              isDisabled={!canAppend}
+              onAction={onChooseFiles}
+            >
+              <Files aria-hidden />
+              <Label>上传文件对</Label>
+              <span aria-hidden className="text-muted ml-auto shrink-0 font-mono text-xs">
+                .in + .out
+              </span>
+            </Dropdown.Item>
+            <Dropdown.Item id="zip" aria-label="ZIP 导入" textValue="ZIP 导入" onAction={onZip}>
+              <FileArchive aria-hidden />
+              <Label>ZIP 导入</Label>
+              <Description className="ml-auto shrink-0">
+                {hasData ? '整份替换' : '整份导入'}
+              </Description>
+            </Dropdown.Item>
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
+    </ButtonGroup>
   );
 }
 
