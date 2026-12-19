@@ -1,14 +1,15 @@
 # 运行限制推导协议
 
-> **状态：** 2026-11-02 确认推导模型；2026-11-10 确认第 12 节的同题多语言接口。推导、冻结及管理端接入已实现。
+> 2026-11-02 确认推导模型，2026-11-10 确认同题多语言接口。手动设置、标定和覆盖撤销流程见第 12 节。
 
-规定一道题在每门语言下的运行限制（每个测试点的 CPU 时间、内存）从哪里来：题目只做一次**基础标定**，
-其余语言由**语言限制参数**按公式推导，题目还可以为个别语言做**覆盖标定**。推导只在 judging-service 里发生，
-结果随提交冻结；judge 仍只接收算好的绝对限制，不计算任何语言倍率。
+管理员给一门**基准语言**设置每个测试点的 CPU 时间和内存，其余语言由 judging-service 按公式推导。
+个别语言可单独设置**覆盖限制**。手动保存无需参考程序，想用正式测试数据验证参考解时再做标定。
+结果随提交冻结。judge 只接收算好的绝对限制，不计算语言倍率。
 
 ## 快速使用
 
-题目 P 用 C++ 做基础标定：`cpuNs = 1s`、`memoryBytes = 256MiB`，测试点里输入加输出最大 2MB。Java 的限制参数为
+题目 P 选 C++ 作基准，手动设置 `cpuNs = 1000000000`（1s）、`memoryBytes = 268435456`（256MiB），
+测试点里输入加输出最大 2MB。Java 的限制参数为
 `a = 3.2`、`b = 280ms`、`c = 0`、`k = 1.25`、`m = 40MiB`：
 
 ```text
@@ -24,23 +25,29 @@ M_java = 1.25 × 256MiB + 40MiB                = 360MiB
 
 | 参与方 | 职责 |
 |---|---|
-| problem-service | 发起标定（代表管理员）；向 judging-service 提供测试数据地址、指纹，以及本协议新增的 `maxTestcaseIoBytes` |
-| judging-service | 保存基础标定与覆盖标定；按语言限制参数推导；在就绪检查与执行配置里返回限制及其来源 |
+| problem-service | 核对题目、语言与数据，代表管理员设置限制或发起标定。提供数据指纹和 `maxTestcaseIoBytes`，标定时另给地址与参考解 |
+| judging-service | 保存基准与覆盖限制，记录设置方式和审计，按语言参数推导，解析就绪状态与执行配置 |
 | submission-service | 创建提交时取执行配置，把限制和推导记录一起冻结进 JudgeInput |
-| judge（Go） | 不变：只接收 `JudgeLimits` 里的绝对值 |
-| `contracts/languages.json`（新） | 每门语言的限制参数，唯一真源，改动走代码审核 |
+| judge（Go） | 只接收 `JudgeLimits` 里的绝对值 |
+| `contracts/languages.json` | 每门语言的限制参数，唯一真源，改动走代码审核 |
 
 ## 2. 三种来源
 
 | 来源 `limitSource` | 怎么得到 | 数量 |
 |---|---|---|
-| `BASE` | 管理员选一门**可作基础**的语言 X，给出绝对限制，X 的参考解在节点上用正式数据验证通过 | 每道题、每个测试数据指纹最多一条 VALID |
-| `OVERRIDE` | 管理员为语言 L（L ≠ X）给出绝对限制，L 的参考解验证通过 | 每道题、每门语言最多一条 VALID |
+| `BASE` | 管理员选一门 `baseEligible` 的语言 X，设置绝对限制 | 每道题最多一条 VALID |
+| `OVERRIDE` | 管理员为语言 L（L ≠ X）单独设置绝对限制 | 每道题、每门语言最多一条 VALID |
 | `DERIVED` | 由 BASE 与语言参数推导，不运行任何程序 | 不保存，按需计算 |
 
 某门语言 L 的限制取第一个可用的：**L 的 OVERRIDE → BASE（当 L = X）→ DERIVED**。
 
-标定的验证方式不变：管理员给的限制就是这次标定的结果，参考解只证明"在这个限制内能通过"，`benchmarkSummary` 记录实测的最大值。
+管理端的 `method` 表示这条限制记录如何产生，和 `limitSource` 分开读取。
+
+- `MANUAL` 直接保存管理员填写的限制，不提交源码、不占用判题节点、没有 `benchmarkSummary`。
+- `BENCHMARK` 以管理员填写的限制在在线节点运行参考解。只有正式测试数据指纹匹配且结果为 AC 才生效，
+  `benchmarkSummary` 记录实测结果。失败保留原有效限制。
+- `DERIVED` 继承基准记录的 `method` 和 `calibrationId`。即使基准来自标定，推导语言自身也没有运行参考解。
+  无有效限制时 `method` 为 null。旧服务可能省略该字段，客户端不能据此宣称做过实测。
 
 ## 3. 语言限制参数
 
@@ -63,7 +70,7 @@ C++ 固定为 `1000 / null / 0 / 0 / 1000 / 0 / true`，它是"C++ 当量"的定
 记 `IO = maxTestcaseIoBytes`，即题目当前测试数据里各测试点 `input.sizeBytes + output.sizeBytes` 的最大值，由
 problem-service 从 `testdata.json` 读出，跟着测试数据指纹走。
 
-**第 1 步，从基础标定反推 C++ 当量**（X 为基础语言，用 X 的原始倍数，不套用上限）：
+**第 1 步，从基准限制反推 C++ 当量**（X 为基准语言，用 X 的原始倍数，不套用上限）
 
 ```text
 T_ref = max( (T_X − b_X − c_X × IO) / a_X , T_REF_MIN )
@@ -80,29 +87,36 @@ M_L = ceilMiB( k_L × M_ref + m_L )
 - `T_REF_MIN = 10ms`，`M_REF_MIN = 16MiB`，防止基础语言的参考限制很小时反推出负数或过小的值。
 - 计算用整数和有理数完成，最后一步向上取整：时间取到 10ms，内存取到 1MiB。实现必须和本文的黄金用例（见第 8 节）逐位一致。
 - 墙钟上限：推导值不带 `clockNs`，由 judge 现有的运行策略按 `cpuNs` 推算；BASE 和 OVERRIDE 仍然可以显式给出。
-- **超出平台上限就截断：** 推导出的 `cpuNs` 或 `memoryBytes` 超过 judging-service 配置的平台硬上限（`PLATFORM_MAX_CPU_NS`、`PLATFORM_MAX_MEMORY_BYTES`）时，取平台上限，**这门语言照样可用**；需要更多资源的程序会得到 TLE 或 MLE。截断要写进推导记录（`cpuCapped`、`memoryCapped`），管理端标定页要标出被截断的语言，便于管理员决定是否为它做覆盖标定。
+- **推导值超出平台上限就截断。** `cpuNs` 或 `memoryBytes` 超过 judging-service 配置的平台硬上限（`PLATFORM_MAX_CPU_NS`、`PLATFORM_MAX_MEMORY_BYTES`）时取平台上限，**这门语言照样可用**。需要更多资源的程序会得到 TLE 或 MLE。推导记录保留 `cpuCapped`、`memoryCapped`，管理端标出被截断的语言，便于管理员决定是否单独覆盖。
 - **平台上限的配置：** `cherry.judging.limits.max-cpu-ns` 与 `cherry.judging.limits.max-memory-bytes`，**必填、没有默认值**，缺失或不大于 0 时 judging-service 拒绝启动。`max-cpu-ns` 还要保证 judge 按它推算的墙钟不超过 judge 的墙钟硬界（120s），否则同样拒绝启动。本文示例按 20s / 1GiB 计，不是默认值；按 judging-service 现在的 `wall-ratio` 10，`max-cpu-ns` 最多只能到 12s。
 
 ## 5. 失效规则
 
 | 事件 | 影响 |
 |---|---|
-| 测试数据指纹变化 | BASE 和所有 OVERRIDE 一起失效（沿用现有规则），DERIVED 随之不可用；要重新做基础标定，覆盖标定也要逐个重做 |
-| 新的 BASE 变为 VALID | 旧 BASE 变为 SUPERSEDED；如果新基础语言原来有 OVERRIDE，这条 OVERRIDE 也变为 SUPERSEDED；其他语言的 OVERRIDE 不受影响 |
-| 删除某门语言的 OVERRIDE | 这门语言退回 DERIVED |
+| 测试数据指纹变化 | 旧指纹的 BASE 和所有 OVERRIDE 对新数据失效，DERIVED 随之不可用。可重新手动设置或标定 |
+| 新的 BASE 变为 VALID | 旧 BASE 和新基准语言原有的 OVERRIDE 变为 SUPERSEDED。其他语言的 OVERRIDE 不受影响 |
+| 新的 OVERRIDE 变为 VALID | 替换该语言之前的覆盖，其他语言不受影响 |
+| 撤销某门语言的 OVERRIDE | 保留历史并把当前覆盖标记为 SUPERSEDED。重新按第 2 节取值，可以推导时退回 DERIVED，否则该语言暂不可作答 |
 | `contracts/languages.json` 的参数改动 | 只影响此后解析出的执行配置；已冻结的提交不变 |
-| 驱动代码或前缀改动（CORE） | 沿用现有做法：只提示重新标定，不自动失效 |
+| 驱动代码或前缀改动（CORE） | 限制不自动失效。公开检查提示重新检查，已有实测仅适用于当时运行的代码 |
 
-## 6. 契约改动
+## 6. 契约
 
-| 契约 | 改动 |
+| 契约 | 关键字段 |
 |---|---|
 | `contracts/languages.json` | 每门语言一项，`limitModel` 定义限制参数，`files` 定义驱动与用户文件名 |
-| `calibration.schema.json` | `CalibrationRequest`、`Calibration` 增加必填字段 `kind`：`BASE` 或 `OVERRIDE`。`ReadinessCheck.code` 增加 `LIMIT_MODEL`（这门语言在 `languages.json` 里有 `limitModel`）。就绪查询增加必填参数 `maxTestcaseIoBytes`（problem-service 从当前测试数据读出），`ExecutionProfile` 增加 `limitSource` 与 `limitDerivation`，`calibrationId` 在 DERIVED 时是基础标定的编号。新增 `GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=...`，`languageIds` 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复；响应为每门语言一行 `LanguageLimits`，顺序与请求一致，不要求有在线节点：`languageId`、`limitSource`、`cpuNs`、`memoryBytes`、`clockNs`、`calibrationId`、`cpuCapped`、`memoryCapped`、`unavailableReason` |
-| `problem-test-data.schema.json` | 响应增加 `maxTestcaseIoBytes`（整数，≥ 0） |
-| `execution-profile.schema.json` | 增加必填字段 `limitSource` 与 `limitDerivation`（见下）；`languageCalibrationId` 的含义改为"依据的标定编号"：DERIVED 时是 BASE 的编号 |
-| `judge-input.schema.json` | 增加必填字段 `limitSource` 与 `limitDerivation`，与 `effectiveLimits` 一起冻结。`contractVersion` 保持 `"2"`：按既定做法不做兼容，已有数据删除 |
-| `judge.schema.json` | 不变 |
+| `calibration.schema.json` | 手动设置用 `SetProblemLimitsRequest`，标定用 `CalibrationRequest`，两者都要求 `kind` 为 `BASE` 或 `OVERRIDE`。就绪查询传入 `maxTestcaseIoBytes`，检查项含 `CALIBRATION` 和 `LIMIT_MODEL` |
+| `problem-test-data.schema.json` | 响应含 `maxTestcaseIoBytes`（整数，≥ 0） |
+| `execution-profile.schema.json` | `limitSource` 与 `limitDerivation` 描述限制的来源和计算过程。`languageCalibrationId` 指向依据的记录，DERIVED 时为 BASE 的编号 |
+| `judge-input.schema.json` | `limitSource` 与 `limitDerivation` 随 `effectiveLimits` 一起冻结。`contractVersion` 保持 `"2"` |
+| `judge.schema.json` | `JudgeLimits` 只传绝对限制 |
+
+`GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=...`
+接收 problem-service 给出的题目开放语言（1–32 个不重复的 `languageIds`），无需在线节点。
+响应按请求顺序返回每门语言的 `LanguageLimits`，含 `languageId`、`limitSource`、`method`、
+`cpuNs`、`memoryBytes`、`clockNs`、`calibrationId`、`cpuCapped`、`memoryCapped`、`unavailableReason`。
+手动设置与撤销接口见第 12 节。
 
 `limitDerivation`：`limitSource` 为 DERIVED 时必填，否则为 null。
 
@@ -130,9 +144,13 @@ M_L = ceilMiB( k_L × M_ref + m_L )
 
 ## 7. 成功与失败
 
-- **执行配置解析：** 有可用限制时返回 200 和 `limitSource`。没有可用限制时沿用现有的拒绝方式，不生成默认限制。没有可用限制只有两种：没有 VALID 的 BASE 也没有这门语言的 OVERRIDE；需要推导但这门语言没有 `limitModel`。推导值超出平台上限不算没有可用限制（见第 4 节）。
-- **标定请求：** `kind = BASE` 时，语言必须是 `baseEligible`，否则返回 400；`kind = OVERRIDE` 时，语言不能是当前 BASE 的语言，否则返回 409。管理员给出的 `cpuNs`、`memoryBytes` 超过平台上限时返回 400，手填的限制和推导值受同一组上限约束。
-- **就绪检查：** 一门语言就绪，需要满足 `ONLINE_JUDGE_NODE`、`LANGUAGE`，并且满足以下二者之一：(`CALIBRATION` 通过，即有 VALID 的 OVERRIDE)，或者 (BASE 为 VALID 且 `LIMIT_MODEL` 通过)。
+- 手动设置和标定都要求基准语言满足 `baseEligible`，否则返回 400。不能覆盖当前基准语言，冲突返回 409。
+  管理员给出的 `cpuNs`、`memoryBytes` 和显式 `clockNs` 必须为正，超过平台上限（墙钟 120s）返回 400。
+- `CALIBRATION` 检查当前指纹下有效的覆盖或基准记录，两种设置方式均可通过。
+  直接使用覆盖或基准值时 `LIMIT_MODEL` 通过，推导时基准和目标语言都需要 `limitModel`。
+  就绪还要求 `ONLINE_JUDGE_NODE` 和 `LANGUAGE` 同时通过。
+- 解析限制失败时不生成默认值。管理端按语言报告 `NO_CALIBRATION`、`NO_LIMIT_MODEL` 或
+  `BASE_LIMIT_MODEL_REMOVED`。推导值超过平台上限按第 4 节截断。
 
 ## 8. 初始参数与黄金用例
 
@@ -166,8 +184,8 @@ CPython 与 Ruby 的补偿上限 5.0（2026-11-02 定）：按 CodeNet 估算，
 ## 9. 版本与兼容
 
 - `contracts/languages.json` 带 `x-contract-version`。参数取值的变化不算协议变化；字段的增删和语义改变才算。
-- 本协议落地时直接改各服务的 V1 schema，不写迁移；已有的标定和提交数据删除（沿用去版本化时定下的原则）。
-- 消费者：judging-service（推导、就绪检查）、problem-service（语言配置、数据指纹与 IO 规模）、submission-service（冻结）、Gateway（浏览器接口与权限）、Web（标定管理与作答语言选择）。
+- 手动设置复用 `language_calibration.source_type`。历史标定保留 `BENCHMARK`，已有提交和冻结输入保持不变。
+- 消费者包括 judging-service（推导、就绪检查）、problem-service（语言配置、数据指纹与 IO 规模）、submission-service（冻结）、Gateway（浏览器接口与权限）、Web（运行限制与作答语言选择）。
 
 ## 10. 真源
 
@@ -205,25 +223,73 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
 
 ## 12. 同题多语言与管理端接入
 
-本节规定同题多语言配置、标定管理与作答选择。字段真源为
+本节规定同题多语言配置、运行限制与作答选择。字段真源为
 `contracts/web-api.openapi.json` 与 `contracts/calibration.schema.json`。
 
-### 12.1 管理员配置与标定
+### 12.1 管理员配置与运行限制
 
 - 建题仍选一门初始语言。新增 `PUT /api/admin/problems/{problemId}/languages`，请求
   `{rowVersion, allowedLanguages: [{id, starterCode, judgeTemplate}]}`，按顺序原子替换 1–32 门语言；
   不重复，且必须已在平台登记。CORE 未准备好的驱动可为 null，ACM 必须为 null；不接受客户端传入前缀。
 - `rowVersion` 沿用题目乐观锁，过期返回 `409 ROW_VERSION_CONFLICT`；归档题只读。
-  公开题修改仍立即生效，不自动取消公开。移除语言只关闭新的作答入口，不删除标定或历史输入；
-  原有基础标定仍是题目事实，可继续推导其余语言的限制。
+  公开题修改仍立即生效，不自动取消公开。移除语言只关闭新的作答入口，不删除运行限制或历史输入。
+  原有基准限制仍可用于推导其余语言的限制。
 - 旧 `PATCH /api/admin/problems/{problemId}` 保持兼容：`starterCode` 与 `judgeTemplate`
   继续只修改配置顺序第一门语言，不增删或重排语言。新工作台通过专用接口修改语言配置。
-- 标定请求新增可选 `kind`，`BASE | OVERRIDE`；省略按 BASE 处理，null 或未知值拒绝。
-  响应增加 `kind`。请求语言必须已配置，CORE 按这门语言自己的驱动和前缀合并参考代码；
-  资格、有效性、替换与资源上限沿用第 2–7 节。
-- 新增 `GET /api/admin/problems/{problemId}/limits`：problem-service 读取当前数据指纹与 IO 规模，
-  将题目配置的 languageIds 传给既有内部 limits 接口，按配置顺序返回来源、绝对限制、截断与不可用原因。
-  没有测试数据返回 `404 TEST_DATA_NOT_FOUND`；离线不影响读取限制。做题页是否展示限制不在本片变更中。
+- 读取 `GET /api/admin/problems/{problemId}/limits` 时，problem-service 取当前数据指纹与 IO 规模，
+  将题目配置的 languageIds 传给内部 limits 接口，按配置顺序返回来源、设置方式、绝对限制、截断与不可用原因。
+  没有测试数据返回 `404 TEST_DATA_NOT_FOUND`。节点离线仍可读取、手动设置和撤销。
+- 手动设置时取题目详情的 `testData.digest`，以及**所选语言**在限制列表中的 `calibrationId`。
+  例如，首次给 C++ 设置基准限制可通过 Gateway 发送以下请求。
+
+  ```http
+  PUT /api/admin/problems/0198cafe-0000-7000-8000-000000000012/limits HTTP/1.1
+  Cookie: <管理员会话>
+  X-CSRF-Token: <当前令牌>
+  Content-Type: application/json
+
+  {
+    "languageId": "cpp",
+    "kind": "BASE",
+    "cpuNs": 1000000000,
+    "memoryBytes": 268435456,
+    "clockNs": null,
+    "testDataDigest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4",
+    "expectedCalibrationId": null
+  }
+  ```
+
+  [请求体](../../contracts/web-api.openapi.json#/components/schemas/SetProblemLimitsRequest)的七个字段均必填。
+  `clockNs` 为 null 时沿用默认墙钟策略。`expectedCalibrationId` 在没有有效限制时显式填 null，
+  在推导时填基准记录编号，已有覆盖时填覆盖编号。即使本次要切换基准语言，也按所选语言当前生效的记录填写。
+
+  Gateway 转交给 `PUT /internal/admin/problems/{problemId}/limits`。problem-service 校验题目在用、
+  语言已配置、当前数据指纹一致，补入 `problemId` 和 `maxTestcaseIoBytes`，以原管理员身份调用
+  [PUT /internal/admin/limits](../../contracts/calibration.schema.json#/definitions/SetProblemLimitsRequest)。
+  judging-service 复核生效编号，跨指纹替换前回查当前数据，在本地事务中重新核对基准和目标记录、
+  替换有效限制并记审计。problem-service 返回前再次核对题目、语言和指纹。跨服务调用期间不持有数据库行锁。
+
+  成功返回 204，客户端重读限制列表。题目不存在返回 404。归档、语言移除、缺少数据、指纹或生效记录变化返回 409。
+  判题服务已写入后才发现题目变化时，题目服务在审计中记录复核冲突码并在错误详情中说明。409 不能作为跨服务回滚的凭据。超时或冲突后先刷新题目与限制，核对当前值再操作。
+- 标定作为可选的验证路径。浏览器请求中的 `kind` 可取 `BASE | OVERRIDE`，省略按 BASE 处理，拒绝 null 或未知值。
+  请求语言必须已配置，CORE 按这门语言自己的驱动和前缀合并参考代码。有效性、替换与资源上限见第 2–7 节。
+  若标定期间基准或目标记录已变，迟到的标定结果不能替换新的限制。
+- 管理员可撤销在用题目的有效覆盖。取题目详情的 `testData.digest` 和上述限制中
+  `limitSource=OVERRIDE` 那一行的 `calibrationId`，确认后通过 Gateway 发出请求，例如
+
+  ```http
+  DELETE /api/admin/problems/0198cafe-0000-7000-8000-000000000012/calibration/overrides/c?calibrationId=0198cafe-0000-7000-8000-000000000006&testDataDigest=6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4 HTTP/1.1
+  Cookie: <管理员会话>
+  X-CSRF-Token: <当前令牌>
+  ```
+
+  Gateway 转交同路径参数与查询参数给 `/internal/admin/problems/{problemId}/calibration/overrides/{languageId}`。
+  problem-service 核对题目在用、语言仍在配置中、当前测试数据指纹一致，以原管理员身份调用
+  `DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=…&calibrationId=…&testDataDigest=…`。
+  参数见 [OverrideRemoval](../../contracts/calibration.schema.json#/definitions/OverrideRemoval)，全程无请求体。
+  judging-service 在同一事务核对并撤销指定的有效覆盖、写入审计。无需在线节点，不执行代码。
+  成功返回 204。题目不存在返回 404。题目已归档、语言已移除、指纹不匹配、覆盖已变更或重复撤销均返回 409。
+  请求超时或冲突后先重读题目与运行限制，重新确认目标。基准限制、其他覆盖及已冻结的提交不变。
 
 ### 12.2 公开检查与作答语言
 
@@ -245,4 +311,4 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
 
 新增端点，放宽管理详情的语言数量，并给响应增加字段；旧客户端的单语言请求仍可用，不改 judge、
 sandbox、Kafka 或 JudgeInput 格式。客户端切换语言时按 userId、problemId、languageId 分别保存草稿，
-自测和提交必须使用当前所选语言。已经冻结的提交不随后续语言配置、标定或参数变化而改变。
+自测和提交必须使用当前所选语言。已经冻结的提交不随后续语言配置、运行限制或参数变化而改变。

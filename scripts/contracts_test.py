@@ -152,6 +152,25 @@ class ContractsTest(unittest.TestCase):
         for path in ("/api/auth/csrf", "/api/auth/session"):
             self.assertEqual(paths[path]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"], "no-store")
 
+    def test_manual_limits_require_explicit_preconditions_without_source(self) -> None:
+        web = load("web-api.openapi.json")
+        schemas = web["components"]["schemas"]
+        internal = load("calibration.schema.json")["definitions"]
+        operation = web["paths"]["/api/admin/problems/{problemId}/limits"]["put"]
+        self.assertIn("204", operation["responses"])
+        self.assertIn("#/components/parameters/CsrfToken", {p.get("$ref") for p in operation["parameters"]})
+        fields = {"languageId", "kind", "cpuNs", "memoryBytes", "clockNs", "testDataDigest", "expectedCalibrationId"}
+        for schema, extra in ((schemas, set()), (internal, {"problemId", "maxTestcaseIoBytes"})):
+            request = schema["SetProblemLimitsRequest"]
+            self.assertEqual(set(request["required"]), fields | extra)
+            self.assertEqual(set(request["properties"]), fields | extra)
+            self.assertFalse(request["additionalProperties"])
+            for field in ("clockNs", "expectedCalibrationId"):
+                self.assertIn("null", request["properties"][field]["type"])
+        for limit in (schemas["ProblemLanguageLimits"], internal["LanguageLimits"]):
+            self.assertNotIn("method", limit["required"])
+            self.assertEqual(set(limit["properties"]["method"]["enum"]), {"MANUAL", "BENCHMARK", None})
+
     def test_language_files_and_core_dependencies(self) -> None:
         for lang, entry in load("languages.json")["languages"].items():
             names = entry["files"]

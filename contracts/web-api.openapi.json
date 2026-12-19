@@ -1326,7 +1326,7 @@
       "patch": {
         "operationId": "editTestData",
         "summary": "一次保存题目测试数据的文件编辑",
-        "description": "仅 ADMIN，归档题只读。baseDigest 须匹配当前数据的指纹；没有数据时传 null。仅提交改动文本，按清单顺序写入新的完整协议目录并原子切换。指纹变化时旧标定过期，指纹不变时保留当前地址和时间。并发替换返回 409 TEST_DATA_CHANGED。测试点须为 1–1000 组；文件和数据集还受测试数据存储限额约束。JSON 请求体最多 2097152 字节。",
+        "description": "仅 ADMIN，归档题只读。baseDigest 须匹配当前数据的指纹；没有数据时传 null。仅提交改动文本，按清单顺序写入新的完整协议目录并原子切换。指纹变化时旧限制过期，指纹不变时保留当前地址和时间。并发替换返回 409 TEST_DATA_CHANGED。测试点须为 1–1000 组；文件和数据集还受测试数据存储限额约束。JSON 请求体最多 2097152 字节。",
         "security": [
           {
             "cookieAuth": []
@@ -1745,7 +1745,7 @@
     "/api/admin/problems/{problemId}/calibration": {
       "post": {
         "operationId": "calibrateProblem",
-        "summary": "用指定语言的参考解做基础或覆盖标定",
+        "summary": "用指定语言的参考解标定基准或单语言限制",
         "description": "参考源码仅用于本次同步验证，不进入响应、业务表、日志或审计正文。只有当前测试数据全 AC 才产生 VALID 校准；校准记录它所用测试数据的指纹，数据更新后即过期。 languageId 必须是本题已配置语言；kind 省略为 BASE。CORE 使用请求语言自己的驱动代码与平台前缀。基础语言资格、上限与覆盖冲突由 judging-service 按运行限制协议检查；配置不完整返回 409 RESOURCE_STATE_CONFLICT，语言未配置返回 422 UNSUPPORTED_LANGUAGE。",
         "security": [
           {
@@ -2038,7 +2038,7 @@
       "put": {
         "operationId": "updateLanguageSetting",
         "summary": "保存语言的前缀代码",
-        "description": "立即对之后的正式提交、自测与标定生效；已冻结的判题输入不变。已标定的 CORE 题会在公开检查里提示重新标定（不自动失效）。前缀必须以换行结尾，否则 422 VALIDATION_FAILED；语言不存在返回 404 LANGUAGE_NOT_FOUND；expectedUpdatedAt 过期返回 409 ROW_VERSION_CONFLICT。",
+        "description": "立即对之后的正式提交、自测与标定生效；已冻结的判题输入不变。已设置限制的 CORE 题会在公开检查里提示重新检查（不自动失效）。前缀必须以换行结尾，否则 422 VALIDATION_FAILED；语言不存在返回 404 LANGUAGE_NOT_FOUND；expectedUpdatedAt 过期返回 409 ROW_VERSION_CONFLICT。",
         "security": [
           {
             "cookieAuth": []
@@ -2154,6 +2154,60 @@
         }
       }
     },
+    "/api/admin/problems/{problemId}/calibration/overrides/{languageId}": {
+      "delete": {
+        "operationId": "revokeProblemCalibrationOverride",
+        "summary": "撤销当前语言的覆盖限制",
+        "description": "仅 ADMIN 可操作在用题。仅匹配当前测试数据指纹和生效的覆盖限制 ID 时撤销，保留历史，重新按基准限制推导。题目不存在返回 404，已归档、语言已移除、数据或覆盖状态变化返回 409，不影响已冻结的提交。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProblemId"
+          },
+          {
+            "name": "languageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LanguageId"
+            }
+          },
+          {
+            "name": "calibrationId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "testDataDigest",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContentResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
     "/api/admin/problems/{problemId}/limits": {
       "get": {
         "operationId": "getProblemLanguageLimits",
@@ -2191,6 +2245,42 @@
                 }
               }
             }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setProblemLimits",
+        "summary": "手动设置基准限制或单语言覆盖",
+        "description": "手动设置当前测试数据下的基准限制或单语言覆盖。无需参考程序或在线节点，不产生实测证据。推导、替换、撤销、平台上限和数据变更失效规则与标定一致。 仅 ADMIN 可操作在用题已配置的语言。返回 204 后重读限制列表。题目不存在返回 404，已归档、语言已移除、数据指纹或生效编号变化返回 409。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProblemId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProblemLimitsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/NoContentResponse"
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
@@ -3046,7 +3136,7 @@
           "AdminProblems"
         ],
         "operationId": "applyProblemAuthoringBuild",
-        "description": "仅 ADMIN。仅成功 BUILD 的匹配指纹可应用。锁题目行校验 ACTIVE、PRIVATE、rowVersion、测试数据地址及所选语言的配置快照。同事务更新测试数据地址、记录任务应用与审计。APPEND 将完整候选按原顺序追加在已有测试点之后，测试点重名或合并超限时整次拒绝。省略 mode 与 REPLACE 均整套替换。返回生效后的完整 TestData，同一产物重复调用返回第一次应用结果。标定与公开使用现有专用接口。",
+        "description": "仅 ADMIN。仅成功 BUILD 的匹配指纹可应用。锁题目行校验 ACTIVE、PRIVATE、rowVersion、测试数据地址及所选语言的配置快照。同事务更新测试数据地址、记录任务应用与审计。APPEND 将完整候选按原顺序追加在已有测试点之后，测试点重名或合并超限时整次拒绝。UPDATE_OUTPUTS 仅允许 ANSWERS_ONLY，每个候选必须按名称唯一匹配原有测试点且输入逐字节一致，仅更新输出，保留原顺序和其他测试点。省略 mode 与 REPLACE 均整套替换。返回生效后的完整 TestData，同一产物重复调用返回第一次应用结果。标定与公开使用现有专用接口。",
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
@@ -3124,7 +3214,7 @@
             }
           },
           "413": {
-            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或追加后超出测试数据字节限制。",
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或合并后超出测试数据字节限制。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3134,7 +3224,7 @@
             }
           },
           "422": {
-            "description": "VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限。",
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限、更新输出时模式或名称和输入不匹配。",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6300,7 +6390,7 @@
             }
           }
         },
-        "description": "整体替换语言配置，数组顺序即展示顺序，id 不得重复且必须已在平台登记。至少保留一门语言；不接受 displayName 或 solutionPrefix。移除配置只关闭该语言的新作答入口，不删除标定或改写历史提交；已有基础标定仍可作为其它语言的推导依据。"
+        "description": "整体替换语言配置，数组顺序即展示顺序，id 不得重复且必须已在平台登记。至少保留一门语言；不接受 displayName 或 solutionPrefix。移除配置只关闭该语言的新作答入口，不删除限制记录或改写历史提交；已有基准限制仍可作为其它语言的推导依据。"
       },
       "CalibrationKind": {
         "type": "string",
@@ -6312,7 +6402,7 @@
       "ProblemLanguageLimits": {
         "type": "object",
         "additionalProperties": false,
-        "description": "一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端标定页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。",
+        "description": "一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端运行限制页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。",
         "required": [
           "languageId",
           "limitSource",
@@ -6367,7 +6457,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "依据的标定编号：DERIVED 时是基础标定"
+            "description": "依据的限制记录编号：DERIVED 时是基准限制"
           },
           "cpuCapped": {
             "type": "boolean",
@@ -6387,7 +6477,19 @@
               "BASE_LIMIT_MODEL_REMOVED",
               null
             ],
-            "description": "NO_CALIBRATION=既没有对应当前数据的覆盖标定，也没有对应当前数据的基础标定；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能做覆盖标定；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，要重新做基础标定"
+            "description": "NO_CALIBRATION=既没有对应当前数据的覆盖限制，也没有对应当前数据的基准限制；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能单独设置限制；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，需要重设基准限制"
+          },
+          "method": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MANUAL",
+              "BENCHMARK",
+              null
+            ],
+            "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
           }
         }
       },
@@ -6771,6 +6873,10 @@
           },
           "reportAvailable": {
             "type": "boolean"
+          },
+          "appliedTestDataDigest": {
+            "$ref": "problem-authoring.schema.json#/$defs/Digest",
+            "description": "任务应用后实际生效的整套测试数据指纹。未应用时省略。"
           }
         },
         "description": "只有当前尝试可回填。阶段状态由任务服务维护。用户可从同题现有公开检查查看当前在线节点与标定；验题报告记录运行时的验证事实。"
@@ -6789,6 +6895,23 @@
             },
             "minItems": 0,
             "maxItems": 50
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "build",
+              "ai"
+            ],
+            "properties": {
+              "build": {
+                "type": "boolean"
+              },
+              "ai": {
+                "type": "boolean"
+              }
+            },
+            "description": "部署是否配置执行器与 AI 模型。省略表示未知，不代表实时可用或有写入权限。"
           }
         }
       },
@@ -6806,15 +6929,16 @@
           },
           "testDataDigest": {
             "$ref": "problem-authoring.schema.json#/$defs/Digest",
-            "description": "审核的候选产物指纹，追加时也使用该指纹。"
+            "description": "本次审核的候选产物指纹。"
           },
           "mode": {
             "type": "string",
             "enum": [
               "APPEND",
-              "REPLACE"
+              "REPLACE",
+              "UPDATE_OUTPUTS"
             ],
-            "description": "APPEND 保留原数据并在末尾追加，REPLACE 整套替换。省略时按 REPLACE 处理。"
+            "description": "APPEND 保留原数据并在末尾追加，REPLACE 整套替换，UPDATE_OUTPUTS 仅用 ANSWERS_ONLY 候选按同名且输入完全一致更新输出。省略时按 REPLACE 处理。"
           }
         }
       },
@@ -7107,6 +7231,55 @@
           },
           "meta": {
             "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "SetProblemLimitsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "手动设置当前测试数据下的基准限制或单语言覆盖。无需参考程序或在线节点，不产生实测证据。推导、替换、撤销、平台上限和数据变更失效规则与标定一致。",
+        "required": [
+          "languageId",
+          "kind",
+          "cpuNs",
+          "memoryBytes",
+          "clockNs",
+          "testDataDigest",
+          "expectedCalibrationId"
+        ],
+        "properties": {
+          "languageId": {
+            "$ref": "#/components/schemas/LanguageId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CalibrationKind"
+          },
+          "cpuNs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "clockNs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "testDataDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expectedCalibrationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "该语言当前限制行的 calibrationId，推导时取基准记录编号，当前无有效限制时显式传 null。"
           }
         }
       }

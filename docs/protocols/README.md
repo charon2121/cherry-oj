@@ -45,7 +45,7 @@
 | 13 | 部署配置格式 | 安装器 ↔ 执行器与 judge | `executor.conf`、`judge-start.json`、`deployment.json`（部署清单）、`plan.json` | [`deploy/sandbox-linux/install/README.md`](../../deploy/sandbox-linux/install/README.md) |
 | 14 | 安装布局 | 安装器、运维 ↔ 执行器与 judge | `/opt/cherry-oj` 的目录结构、属主、权限，以及家目录之外的系统位置 | [`install-layout.md`](./install-layout.md) |
 | 15 | benchmark | 语料 / 运行者 ↔ 被测 judge 与 sandbox | 两个入口（`POST /judge`、直接调用执行器）；语料目录、`expect.json`、运行说明、报告 JSON、退出码 | [`benchmark.md`](./benchmark.md) |
-| 16 | 运行限制推导 | judging-service 推导；problem-service、submission-service 消费 | 基础标定 + `contracts/languages.json` 的 `limitModel` 推导各语言绝对限制，随 JudgeInput 冻结；同题多语言配置、标定管理与就绪语言查询 | [`limits.md`](./limits.md) |
+| 16 | 运行限制推导 | judging-service 推导；problem-service、submission-service 消费 | 基准限制（手动设置或标程标定） + `contracts/languages.json` 的 `limitModel` 推导各语言绝对限制，随 JudgeInput 冻结；同题多语言配置、标定管理与就绪语言查询 | [`limits.md`](./limits.md) |
 | 17 | 语言运行约定 | 题目与提交服务、judging-service、judge 与工具链 | 语言 id、文件组织、运行命令、错误与预算语义 | 字段：[`languages.json`](../../contracts/languages.json)；运行：[`languages.md`](./languages.md) |
 | 18 | 应用发布与升级 | 构建器、运维工具 ↔ systemd 与 Nginx | 应用归档、release.json、deployment.json、升级回滚与中断恢复 | [`app-release.md`](./app-release.md) |
 | 19 | 自动出题 | 管理端 ↔ Gateway ↔ problem-service ↔ problem-build | 管理任务经 HTTP 提交与查询，执行器读取冻结输入并写报告和 ZIP | [`problem-authoring.md`](./problem-authoring.md) |

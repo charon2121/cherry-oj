@@ -683,7 +683,7 @@ export type ProblemLanguageInput = {
 };
 
 /**
- * 整体替换语言配置，数组顺序即展示顺序，id 不得重复且必须已在平台登记。至少保留一门语言；不接受 displayName 或 solutionPrefix。移除配置只关闭该语言的新作答入口，不删除标定或改写历史提交；已有基础标定仍可作为其它语言的推导依据。
+ * 整体替换语言配置，数组顺序即展示顺序，id 不得重复且必须已在平台登记。至少保留一门语言；不接受 displayName 或 solutionPrefix。移除配置只关闭该语言的新作答入口，不删除限制记录或改写历史提交；已有基准限制仍可作为其它语言的推导依据。
  */
 export type ReplaceProblemLanguagesRequest = {
     rowVersion: number;
@@ -693,7 +693,7 @@ export type ReplaceProblemLanguagesRequest = {
 export type CalibrationKind = 'BASE' | 'OVERRIDE';
 
 /**
- * 一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端标定页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。
+ * 一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端运行限制页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。
  */
 export type ProblemLanguageLimits = {
     languageId: LanguageId;
@@ -702,7 +702,7 @@ export type ProblemLanguageLimits = {
     memoryBytes: number | null;
     clockNs: number | null;
     /**
-     * 依据的标定编号：DERIVED 时是基础标定
+     * 依据的限制记录编号：DERIVED 时是基准限制
      */
     calibrationId: string | null;
     /**
@@ -711,9 +711,13 @@ export type ProblemLanguageLimits = {
     cpuCapped: boolean;
     memoryCapped: boolean;
     /**
-     * NO_CALIBRATION=既没有对应当前数据的覆盖标定，也没有对应当前数据的基础标定；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能做覆盖标定；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，要重新做基础标定
+     * NO_CALIBRATION=既没有对应当前数据的覆盖限制，也没有对应当前数据的基准限制；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能单独设置限制；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，需要重设基准限制
      */
     unavailableReason: 'NO_CALIBRATION' | 'NO_LIMIT_MODEL' | 'BASE_LIMIT_MODEL_REMOVED' | null;
+    /**
+     * MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。
+     */
+    method?: 'MANUAL' | 'BENCHMARK' | null;
 };
 
 export type ProblemLanguageLimitsList = {
@@ -811,22 +815,33 @@ export type ProblemAuthoringJobDetail = {
     proposal: ProblemAuthoringProposal | null;
     errorCode: 'AUTHORING_RUNNER_UNAVAILABLE' | 'AUTHORING_BUILD_FAILED' | 'AUTHORING_MODEL_UNAVAILABLE' | 'AUTHORING_MODEL_INVALID_RESULT' | 'AUTHORING_TIMEOUT' | 'AUTHORING_INTERRUPTED' | null;
     reportAvailable: boolean;
+    /**
+     * 任务应用后实际生效的整套测试数据指纹。未应用时省略。
+     */
+    appliedTestDataDigest?: Digest;
 };
 
 export type ProblemAuthoringJobList = {
     items: Array<ProblemAuthoringJobSummary>;
+    /**
+     * 部署是否配置执行器与 AI 模型。省略表示未知，不代表实时可用或有写入权限。
+     */
+    capabilities?: {
+        build: boolean;
+        ai: boolean;
+    };
 };
 
 export type ProblemAuthoringApplyRequest = {
     rowVersion: number;
     /**
-     * 审核的候选产物指纹，追加时也使用该指纹。
+     * 本次审核的候选产物指纹。
      */
     testDataDigest: Digest;
     /**
-     * APPEND 保留原数据并在末尾追加，REPLACE 整套替换。省略时按 REPLACE 处理。
+     * APPEND 保留原数据并在末尾追加，REPLACE 整套替换，UPDATE_OUTPUTS 仅用 ANSWERS_ONLY 候选按同名且输入完全一致更新输出。省略时按 REPLACE 处理。
      */
-    mode?: 'APPEND' | 'REPLACE';
+    mode?: 'APPEND' | 'REPLACE' | 'UPDATE_OUTPUTS';
 };
 
 export type ProblemAuthoringJobSuccess = {
@@ -894,6 +909,22 @@ export type ProblemPackageMaterialsSuccess = {
 export type ProblemPackageComparisonSuccess = {
     data: ProblemPackageComparison;
     meta: ApiMeta;
+};
+
+/**
+ * 手动设置当前测试数据下的基准限制或单语言覆盖。无需参考程序或在线节点，不产生实测证据。推导、替换、撤销、平台上限和数据变更失效规则与标定一致。
+ */
+export type SetProblemLimitsRequest = {
+    languageId: LanguageId;
+    kind: CalibrationKind;
+    cpuNs: number;
+    memoryBytes: number;
+    clockNs: number | null;
+    testDataDigest: string;
+    /**
+     * 该语言当前限制行的 calibrationId，推导时取基准记录编号，当前无有效限制时显式传 null。
+     */
+    expectedCalibrationId: string | null;
 };
 
 /**
@@ -2342,6 +2373,40 @@ export type ReplaceProblemLanguagesResponses = {
 
 export type ReplaceProblemLanguagesResponse = ReplaceProblemLanguagesResponses[keyof ReplaceProblemLanguagesResponses];
 
+export type RevokeProblemCalibrationOverrideData = {
+    body?: never;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path: {
+        problemId: string;
+        languageId: LanguageId;
+    };
+    query: {
+        calibrationId: string;
+        testDataDigest: string;
+    };
+    url: '/api/admin/problems/{problemId}/calibration/overrides/{languageId}';
+};
+
+export type RevokeProblemCalibrationOverrideErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type RevokeProblemCalibrationOverrideError = RevokeProblemCalibrationOverrideErrors[keyof RevokeProblemCalibrationOverrideErrors];
+
+export type RevokeProblemCalibrationOverrideResponses = {
+    /**
+     * 操作成功且无响应 body。
+     */
+    204: void;
+};
+
+export type RevokeProblemCalibrationOverrideResponse = RevokeProblemCalibrationOverrideResponses[keyof RevokeProblemCalibrationOverrideResponses];
+
 export type GetProblemLanguageLimitsData = {
     body?: never;
     path: {
@@ -2368,6 +2433,36 @@ export type GetProblemLanguageLimitsResponses = {
 };
 
 export type GetProblemLanguageLimitsResponse = GetProblemLanguageLimitsResponses[keyof GetProblemLanguageLimitsResponses];
+
+export type SetProblemLimitsData = {
+    body: SetProblemLimitsRequest;
+    headers: {
+        'X-CSRF-Token': string;
+    };
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/limits';
+};
+
+export type SetProblemLimitsErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type SetProblemLimitsError = SetProblemLimitsErrors[keyof SetProblemLimitsErrors];
+
+export type SetProblemLimitsResponses = {
+    /**
+     * 操作成功且无响应 body。
+     */
+    204: void;
+};
+
+export type SetProblemLimitsResponse = SetProblemLimitsResponses[keyof SetProblemLimitsResponses];
 
 export type GetReadyProblemLanguagesData = {
     body?: never;
@@ -2798,11 +2893,11 @@ export type ApplyProblemAuthoringBuildErrors = {
      */
     409: ApiProblem;
     /**
-     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或追加后超出测试数据字节限制。
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB，或合并后超出测试数据字节限制。
      */
     413: ApiProblem;
     /**
-     * VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限。
+     * VALIDATION_FAILED：字段或交叉约束不合法、追加时测试点重名或数量超限、更新输出时模式或名称和输入不匹配。
      */
     422: ApiProblem;
     /**

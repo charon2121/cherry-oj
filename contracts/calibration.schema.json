@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/calibration.schema.json",
   "title": "Calibration internal v1",
-  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=：响应 Readiness；maxTestcaseIoBytes 由 problem-service 从当前测试数据读出，推导限制时用。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用标定不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。",
+  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=：响应 Readiness；maxTestcaseIoBytes 由 problem-service 从当前测试数据读出，推导限制时用。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用限制不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。 DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=&calibrationId=&testDataDigest=：参数见 OverrideRemoval，无请求体，沿用 problem-service 代表 ADMIN 的身份要求。仅当指定题目、语言、测试数据指纹与标定 ID 匹配同一条 VALID OVERRIDE 时，原子标记为 SUPERSEDED 并记审计，返回 204。缺失或非法参数返回 400，不匹配返回 409 CALIBRATION_STATE_CONFLICT。 PUT /internal/admin/limits 接收 SetProblemLimitsRequest，仅允许 problem-service 代表 ADMIN 设置。成功返回 204。字段或数值非法返回 400，所选语言生效编号变化或覆盖当前基准语言返回 409。",
   "x-contract-version": 1,
   "definitions": {
     "CalibrationRequest": {
@@ -103,7 +103,7 @@
         "BASE",
         "OVERRIDE"
       ],
-      "description": "BASE=基础标定：每题每个测试数据指纹最多一条 VALID，语言必须可作基础（contracts/languages.json 的 baseEligible）；OVERRIDE=覆盖标定：取代该语言的推导值，不能用于当前基础语言。见 docs/protocols/limits.md"
+      "description": "BASE=基准限制：每题每个测试数据指纹最多一条 VALID，语言必须可作基础（contracts/languages.json 的 baseEligible）；OVERRIDE=覆盖限制：取代该语言的推导值，不能用于当前基础语言。见 docs/protocols/limits.md"
     },
     "CalibrationStatus": {
       "type": "string",
@@ -290,7 +290,7 @@
         "calibrationId": {
           "type": "string",
           "format": "uuid",
-          "description": "依据的标定编号：BASE、OVERRIDE 为该标定本身，DERIVED 为题目的基础标定"
+          "description": "依据的限制记录编号：BASE、OVERRIDE 为该记录本身，DERIVED 为题目的基准限制"
         },
         "cpuNs": {
           "type": "integer",
@@ -322,7 +322,7 @@
         },
         "calibratedAt": {
           "type": "string",
-          "description": "这条 VALID 标定的批准时间；problem-service 与驱动代码、前缀的修改时间比较，晚于它时提示重新标定"
+          "description": "这条 VALID 限制记录的批准时间；problem-service 与驱动代码、前缀的修改时间比较，晚于它时提示重新检查"
         }
       },
       "allOf": [
@@ -378,14 +378,14 @@
               "type": "null"
             }
           ],
-          "description": "ready 时为该语言解析出的限制（覆盖标定、基础标定或推导值），否则为 null"
+          "description": "ready 时为该语言解析出的限制（覆盖限制、基准限制或推导值），否则为 null"
         }
       }
     },
     "LanguageLimits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端标定页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。",
+      "description": "一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端运行限制页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。",
       "required": [
         "languageId",
         "limitSource",
@@ -439,7 +439,7 @@
             "null"
           ],
           "format": "uuid",
-          "description": "依据的标定编号：DERIVED 时是基础标定"
+          "description": "依据的限制记录编号：DERIVED 时是基准限制"
         },
         "cpuCapped": {
           "type": "boolean",
@@ -459,7 +459,19 @@
             "BASE_LIMIT_MODEL_REMOVED",
             null
           ],
-          "description": "NO_CALIBRATION=既没有对应当前数据的覆盖标定，也没有对应当前数据的基础标定；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能做覆盖标定；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，要重新做基础标定"
+          "description": "NO_CALIBRATION=既没有对应当前数据的覆盖限制，也没有对应当前数据的基准限制；NO_LIMIT_MODEL=需要推导但该语言没有限制参数，只能单独设置限制；BASE_LIMIT_MODEL_REMOVED=基础语言的参数已从语言目录移除，需要重设基准限制"
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "MANUAL",
+            "BENCHMARK",
+            null
+          ],
+          "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
         }
       }
     },
@@ -556,6 +568,91 @@
         }
       },
       "description": "每个请求 languageId 恰好一行，顺序与请求一致；计算规则与现有管理员 readiness 完全相同。只返回就绪事实，不返回 ExecutionProfile、参考源码或数据地址。"
+    },
+    "OverrideRemoval": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "路径参数 languageId，其余为各传一次的查询参数。没有 JSON 请求体。",
+      "required": [
+        "problemId",
+        "languageId",
+        "calibrationId",
+        "testDataDigest"
+      ],
+      "properties": {
+        "problemId": {
+          "$ref": "#/definitions/CalibrationRequest/properties/problemId"
+        },
+        "languageId": {
+          "$ref": "#/definitions/CalibrationRequest/properties/languageId"
+        },
+        "calibrationId": {
+          "$ref": "#/definitions/Calibration/properties/id"
+        },
+        "testDataDigest": {
+          "$ref": "#/definitions/CalibrationRequest/properties/testDataDigest"
+        }
+      }
+    },
+    "SetProblemLimitsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "手动设置当前测试数据下的基准限制或单语言覆盖。无需参考程序或在线节点，不产生实测证据。推导、替换、撤销、平台上限和数据变更失效规则与标定一致。",
+      "required": [
+        "problemId",
+        "maxTestcaseIoBytes",
+        "languageId",
+        "kind",
+        "cpuNs",
+        "memoryBytes",
+        "clockNs",
+        "testDataDigest",
+        "expectedCalibrationId"
+      ],
+      "properties": {
+        "problemId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxTestcaseIoBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "languageId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "kind": {
+          "$ref": "#/definitions/CalibrationKind"
+        },
+        "cpuNs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memoryBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clockNs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "testDataDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "expectedCalibrationId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "该语言当前限制行的 calibrationId，推导时取基准记录编号，当前无有效限制时显式传 null。"
+        }
+      }
     }
   }
 }
