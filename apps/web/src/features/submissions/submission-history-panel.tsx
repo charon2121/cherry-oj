@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
-import { languageName } from '@/features/languages/language';
+import { languageDirectoryQuery, languageLabels } from '@/features/languages/language-directory';
 import type {
   ProblemDetail,
   PublicProblemLanguage,
@@ -54,6 +54,7 @@ export function SubmissionHistoryPanel(editor: HistoryEditor) {
       search={search}
       editor={editor}
       fromResult={
+        !!editor.activeLanguageId &&
         !!search.historySubmissionId &&
         search.historyOrigin === 'result' &&
         search.submissionId === search.historySubmissionId
@@ -205,6 +206,16 @@ function OwnedHistory({ userId, editor, search, change, fromResult }: Props & { 
   });
   const shown = isPrivateAccessError(list.error) ? undefined : list.data;
   const items = shown?.items;
+  const directory = useQuery(languageDirectoryQuery());
+  const labels = languageLabels(directory.data, editor?.problem.allowedLanguages);
+  // 历史记录可能包含已移除的语言，仍允许按原始编号筛选或清除深链中的筛选。
+  for (const { languageId } of items ?? []) {
+    if (!labels.has(languageId)) labels.set(languageId, languageId);
+  }
+  if (search.historyLanguage && !labels.has(search.historyLanguage)) {
+    labels.set(search.historyLanguage, search.historyLanguage);
+  }
+  const languageName = (id: string) => labels.get(id) ?? id;
   const index = items?.findIndex((item) => item.id === detailId) ?? -1;
 
   // 只恢复本次列表的目标。路由或原生 focus 的自动滚动都不能代替恢复面板自身位置。
@@ -291,6 +302,7 @@ function OwnedHistory({ userId, editor, search, change, fromResult }: Props & { 
       <HistoryDetail
         userId={userId}
         editor={editor}
+        languageName={languageName}
         id={detailId}
         onBack={back}
         fromRow={!!lastViewed}
@@ -314,7 +326,7 @@ function OwnedHistory({ userId, editor, search, change, fromResult }: Props & { 
         <HistoryFilters
           search={search}
           personal={!editor}
-          languages={editor?.problem.allowedLanguages ?? []}
+          languages={labels}
           onChange={change}
           total={pagination?.totalElements}
           refreshRef={refreshButton}
@@ -393,7 +405,7 @@ function OwnedHistory({ userId, editor, search, change, fromResult }: Props & { 
             items={items}
             personal={!editor}
             lastViewed={lastViewed}
-            languageName={(id) => (editor ? languageName(editor.problem, id) : id)}
+            languageName={languageName}
             onOpen={open}
           />
         )}

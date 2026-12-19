@@ -1,4 +1,4 @@
-import { Button, Label, Surface, Typography } from '@heroui/react';
+import { Button, Label, Surface, Typography, typographyVariants } from '@heroui/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
@@ -6,6 +6,7 @@ import { useId, useRef, useState } from 'react';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { SelectField } from '@/components/select-field';
+import { languageDirectoryQuery, languageLabels } from '@/features/languages/language-directory';
 import { ApiError } from '@/lib/api/api-client';
 
 import { listProblems, problemKeys, type ProblemSearch } from '../api/problems-api';
@@ -86,9 +87,16 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
       availableTags.add(tag);
     }
   }
-  // 公共接口仅返回本批配置的语言。恢复已应用的条件时始终保留该选项。
+  // 题库选项仍来自本批题目。筛选结果为空时从目录恢复已选名称，包括历史链接。
+  const directory = useQuery({
+    ...languageDirectoryQuery(),
+    enabled: !!search.language && !result.isPending && !languageOptions.has(search.language),
+  });
   if (search.language && !languageOptions.has(search.language)) {
-    languageOptions.set(search.language, search.language);
+    languageOptions.set(
+      search.language,
+      languageLabels(directory.data).get(search.language) ?? search.language,
+    );
   }
 
   const appliedFilters = [
@@ -218,9 +226,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
         }}
       >
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 lg:col-span-2 xl:col-span-1 xl:pr-6">
-          <Typography type="h3" render={({ children, ...props }) => <h1 {...props}>{children}</h1>}>
-            题库
-          </Typography>
+          <h1 className={typographyVariants({ type: 'h3' }).base()}>题库</h1>
           <h2
             ref={resultsHeading}
             tabIndex={-1}
@@ -321,6 +327,8 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
             <div className="grid min-w-0 grid-cols-2 items-start gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] md:gap-3">
               <SelectField
                 label="本批可选语言"
+                searchLabel="搜索语言"
+                searchKeys
                 value={search.language ?? ''}
                 onValueChange={(value) => changeFilters({ language: value || undefined })}
                 items={[

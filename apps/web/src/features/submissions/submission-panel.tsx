@@ -4,7 +4,8 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { FileCode2, LoaderCircle, Play, Upload } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
-import { languageName, problemLanguage } from '@/features/languages/language';
+import { problemLanguage } from '@/features/languages/language';
+import { languageDirectoryQuery, languageLabels } from '@/features/languages/language-directory';
 import { catalogProgressKeys } from '@/features/problems/api/catalog-progress';
 import type { ProblemDetail } from '@/generated/api';
 import { answerSourceError } from '@/lib/answer-source';
@@ -237,6 +238,11 @@ export function SubmissionPanel({
         : undefined;
   const alsoInHistory =
     historyVisible && search.tab === 'submissions' && search.historySubmissionId === shown?.id;
+  const directory = useQuery({
+    ...languageDirectoryQuery(),
+    enabled: !!shown && !resultLanguages.some((item) => item.id === shown.languageId),
+  });
+  const labels = languageLabels(directory.data, resultLanguages);
   const results = (
     <>
       <div
@@ -267,7 +273,7 @@ export function SubmissionPanel({
           ) : null}
           <SubmissionResult
             value={shown}
-            language={languageName({ allowedLanguages: resultLanguages }, shown.languageId)}
+            language={labels.get(shown.languageId) ?? shown.languageId}
             alsoInHistory={alsoInHistory}
           >
             {onOpenHistory && !alsoInHistory ? (

@@ -5,7 +5,6 @@ import { type Ref, useId, useState } from 'react';
 import { SelectField } from '@/components/select-field';
 import { verdictLabels } from '@/lib/verdict-labels';
 
-import catalog from '../../../../../contracts/languages.json';
 import { type HistorySearch, verdictSchema } from './submission-history-api';
 
 type Apply = (patch: HistorySearch) => void;
@@ -143,7 +142,7 @@ export function HistoryFilters({
   onRefresh,
 }: {
   search: HistorySearch;
-  languages: readonly { id: string; displayName: string }[];
+  languages: ReadonlyMap<string, string>;
   personal: boolean;
   onChange: Apply;
   total: number | undefined;
@@ -151,10 +150,6 @@ export function HistoryFilters({
   refreshRef: Ref<HTMLButtonElement>;
   onRefresh: () => void;
 }) {
-  const options = new Map<string, string>(languages.map((item) => [item.id, item.displayName]));
-  for (const id of Object.keys(catalog.languages)) if (!options.has(id)) options.set(id, id);
-  if (search.historyLanguage && !options.has(search.historyLanguage))
-    options.set(search.historyLanguage, search.historyLanguage);
   const apply: Apply = (patch) => onChange({ ...patch, historyPage: 1 });
   return (
     <div className="border-separator @container/filters shrink-0 border-b">
@@ -180,12 +175,14 @@ export function HistoryFilters({
         />
         <SelectField
           label="语言"
+          searchLabel="搜索语言"
+          searchKeys
           labelPlacement="hidden"
           className="max-w-36 @max-[32rem]/filters:flex-1"
           value={search.historyLanguage ?? ''}
           items={[
             { value: '', label: '全部语言' },
-            ...[...options].map(([value, label]) => ({ value, label })),
+            ...[...languages].map(([value, label]) => ({ value, label })),
           ]}
           onValueChange={(value) => apply({ historyLanguage: value || undefined })}
         />

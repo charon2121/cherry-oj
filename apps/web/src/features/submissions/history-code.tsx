@@ -1,4 +1,4 @@
-import { Button, Chip, Tooltip, Typography } from '@heroui/react';
+import { Button, Chip, Tooltip, Typography, typographyVariants } from '@heroui/react';
 import { ArrowRightToLine, FileCode2, FileDiff } from 'lucide-react';
 import { useId } from 'react';
 
@@ -35,15 +35,14 @@ export function HistoryCode({
       <header className="bg-surface-secondary text-surface-secondary-foreground border-separator flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1.5 @sm/history-code:px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <FileCode2 aria-hidden className="text-muted size-4 @max-xs/history-code:hidden" />
-          <Typography
+          <h2
             id={heading}
-            type="body-sm"
-            weight="medium"
-            className="@max-xs/history-code:sr-only"
-            render={({ children, ...props }) => <h2 {...props}>{children}</h2>}
+            className={typographyVariants({ type: 'body-sm', weight: 'medium' }).base({
+              className: '@max-xs/history-code:sr-only',
+            })}
           >
             历史代码
-          </Typography>
+          </h2>
           <Chip size="sm" variant="tertiary">
             只读
           </Chip>

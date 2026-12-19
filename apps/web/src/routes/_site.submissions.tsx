@@ -1,4 +1,4 @@
-import { Typography } from '@heroui/react';
+import { typographyVariants } from '@heroui/react';
 import { createFileRoute } from '@tanstack/react-router';
 
 import { requireUser } from '@/features/auth/lib/route-guards';
@@ -16,13 +16,9 @@ function HistoryPage() {
   const navigate = Route.useNavigate();
   return (
     <div className="mx-auto flex h-[calc(100dvh-3.5rem)] min-h-80 w-full max-w-7xl flex-col gap-3 px-2 py-3 sm:gap-5 sm:px-6 sm:py-6">
-      <Typography
-        type="h3"
-        className="px-2 sm:px-0"
-        render={({ children, ...props }) => <h1 {...props}>{children}</h1>}
-      >
+      <h1 className={typographyVariants({ type: 'h3' }).base({ className: 'px-2 sm:px-0' })}>
         提交记录
-      </Typography>
+      </h1>
       <div className="bg-surface text-surface-foreground shadow-surface flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl">
         <SubmissionHistory
           search={search}

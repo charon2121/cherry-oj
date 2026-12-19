@@ -5,7 +5,6 @@ import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { RequestState } from '@/components/request-state';
-import { languageName } from '@/features/languages/language';
 import { listProblems, problemKeys } from '@/features/problems/api/problems-api';
 import type { SubmissionData, SubmissionSourceData } from '@/generated/api';
 
@@ -56,11 +55,13 @@ function ProblemLink({ record }: { record: SubmissionData }) {
 
 function SourceActions({
   editor,
+  languageName,
   code,
   record,
   userId,
 }: {
   editor: HistoryEditor | undefined;
+  languageName: (id: string) => string;
   code: SubmissionSourceData;
   record: SubmissionData | undefined;
   userId: string;
@@ -71,8 +72,7 @@ function SourceActions({
   const switchTo = active && target.id !== editor.activeLanguageId ? target : undefined;
   let hint: string | undefined;
   if (!editor.canLoad) hint = '当前题目或作答语言暂不可编辑。';
-  else if (!target)
-    hint = languageName(editor.problem, code.languageId) + ' 暂不可作答，可以复制历史代码。';
+  else if (!target) hint = languageName(code.languageId) + ' 暂不可作答，可以复制历史代码。';
   else if (record && record.languageId !== code.languageId)
     hint = '历史代码与提交语言不一致，请重新打开这条记录。';
   const load = record && active ? { userId, source: code, result: record } : undefined;
@@ -94,6 +94,7 @@ function SourceActions({
 export function HistoryDetail({
   userId,
   editor,
+  languageName,
   id,
   backLabel,
   onBack,
@@ -106,6 +107,7 @@ export function HistoryDetail({
 }: {
   userId: string;
   editor: HistoryEditor | undefined;
+  languageName: (id: string) => string;
   id: string;
   backLabel: string;
   onBack: () => void;
@@ -246,9 +248,7 @@ export function HistoryDetail({
               <SubmissionResult
                 historical
                 value={record}
-                language={
-                  editor ? languageName(editor.problem, record.languageId) : record.languageId
-                }
+                language={languageName(record.languageId)}
               />
             </>
           )}
@@ -294,6 +294,7 @@ export function HistoryDetail({
               key={id}
               code={code}
               editor={editor}
+              languageName={languageName}
               record={result.isError ? undefined : record}
               userId={userId}
             />
