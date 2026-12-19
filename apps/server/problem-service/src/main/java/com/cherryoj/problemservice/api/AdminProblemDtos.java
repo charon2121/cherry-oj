@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -9,6 +10,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
 
 public final class AdminProblemDtos {
 
@@ -58,6 +60,45 @@ public final class AdminProblemDtos {
     public record ReplaceProblemLanguagesRequest(
             @NotNull @Min(0) Long rowVersion,
             @NotNull @Size(min = 1, max = 32) List<@NotNull @Valid ProblemLanguageInput> allowedLanguages) {}
+
+    public record SetProblemLimitsRequest(
+            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
+            String languageId,
+
+            @NotBlank @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind,
+            @Min(1) long cpuNs,
+            @Min(1) long memoryBytes,
+            @Min(1) Long clockNs,
+            @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
+            @Pattern(regexp = UUID_PATTERN) String expectedCalibrationId) {
+
+        // 两个可空字段均须显式提交，尤其不能把漏传的并发前提解释为“尚无限制”。
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static SetProblemLimitsRequest fromJson(JsonNode body) {
+            if (!body.isObject() || body.size() != 7) throw new IllegalArgumentException("Invalid limit fields");
+            var clock = body.required("clockNs");
+            var expected = body.required("expectedCalibrationId");
+            return new SetProblemLimitsRequest(
+                    text(body.required("languageId")),
+                    text(body.required("kind")),
+                    integer(body.required("cpuNs")),
+                    integer(body.required("memoryBytes")),
+                    clock.isNull() ? null : integer(clock),
+                    text(body.required("testDataDigest")),
+                    expected.isNull() ? null : text(expected));
+        }
+
+        private static String text(JsonNode value) {
+            if (!value.isString()) throw new IllegalArgumentException("Expected a string");
+            return value.asString();
+        }
+
+        private static long integer(JsonNode value) {
+            if (!value.isIntegralNumber() || !value.canConvertToLong())
+                throw new IllegalArgumentException("Expected an integer");
+            return value.longValue();
+        }
+    }
 
     public record CalibrateProblemRequest(
             @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")

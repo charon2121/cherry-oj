@@ -10,6 +10,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -104,15 +106,38 @@ public class AdminProblemController {
         return noStore(calibration.calibrate(problemId, request, CurrentCall.requireUser(), traceparent, actor()));
     }
 
-    @org.springframework.web.bind.annotation.PutMapping("/{problemId}/languages")
+    @DeleteMapping("/{problemId}/calibration/overrides/{languageId}")
+    ResponseEntity<Void> revokeOverride(
+            @PathVariable @Pattern(regexp = ID) String problemId,
+            @PathVariable @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String languageId,
+            @RequestParam @Pattern(regexp = ID) String calibrationId,
+            @RequestParam @Pattern(regexp = AdminProblemDtos.SHA_PATTERN) String testDataDigest,
+            @RequestHeader(name = "traceparent", required = false) String traceparent) {
+        calibration.revokeOverride(
+                new JudgingDtos.OverrideRemoval(problemId, languageId, calibrationId, testDataDigest),
+                CurrentCall.requireUser(),
+                traceparent);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PutMapping("/{problemId}/languages")
     ResponseEntity<AdminProblemDtos.Problem> languages(
             @PathVariable @Pattern(regexp = ID) String problemId,
             @Valid @RequestBody AdminProblemDtos.ReplaceProblemLanguagesRequest request) {
         return noStore(problems.replaceLanguages(problemId, request, actor()));
     }
 
+    @PutMapping("/{problemId}/limits")
+    ResponseEntity<Void> setLimits(
+            @PathVariable @Pattern(regexp = ID) String problemId,
+            @Valid @RequestBody AdminProblemDtos.SetProblemLimitsRequest request,
+            @RequestHeader(name = "traceparent", required = false) String traceparent) {
+        calibration.setLimits(problemId, request, CurrentCall.requireUser(), traceparent);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
     @GetMapping("/{problemId}/limits")
-    ResponseEntity<com.cherryoj.problemservice.integration.judging.JudgingDtos.LanguageLimitsList> limits(
+    ResponseEntity<JudgingDtos.LanguageLimitsList> limits(
             @PathVariable @Pattern(regexp = ID) String problemId,
             @RequestHeader(name = "traceparent", required = false) String traceparent) {
         return noStore(calibration.limits(problemId, CurrentCall.requireUser(), traceparent));

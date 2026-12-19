@@ -88,6 +88,104 @@ class HttpJudgingClientTests {
     }
 
     @Test
+    void manualLimitsSendOnlyTheCurrentDataFactsAndRequireAConfirmedSave() throws Exception {
+        var target = new JudgingDtos.SetProblemLimitsRequest(
+                "019c8e42-7f70-7000-8000-000000000010", "cpp", "BASE", 1000, 2000, null, "b".repeat(64), 12, null);
+        var authorization = new AtomicReference<String>();
+        var request = new AtomicReference<String>();
+        var body = new AtomicReference<byte[]>();
+        var status = new AtomicReference<>(204);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/limits", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            body.set(exchange.getRequestBody().readAllBytes());
+            if (status.get() == 204) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else {
+                String code = status.get() == 409 ? "CALIBRATION_STATE_CONFLICT" : "LIMIT_ABOVE_PLATFORM";
+                respond(exchange, status.get(), "{\"code\":\"" + code + "\",\"detail\":\"private\"}");
+            }
+        });
+        server.start();
+        var client = client(Duration.ofSeconds(2));
+        client.setLimits(target, TestCallTokens.ADMIN, null);
+        assertThat(request.get()).isEqualTo("PUT /internal/admin/limits");
+        var bytes = JsonMapper.builder().build().readTree(body.get());
+        assertThat(bytes.size()).isEqualTo(9);
+        assertThat(bytes.required("expectedCalibrationId").isNull()).isTrue();
+        assertThat(bytes.required("clockNs").isNull()).isTrue();
+        assertThat(bytes.required("maxTestcaseIoBytes").asLong()).isEqualTo(12);
+        assertThat(bytes.required("testDataDigest").asString()).isEqualTo(target.testDataDigest());
+        var call = CallToken.verify(
+                authorization.get().substring("Bearer ".length()),
+                PublicKeyDirectory.load("classpath:test-service-identity"),
+                ServiceNames.JUDGING,
+                Instant.now());
+        assertThat(call.caller()).isEqualTo(ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+        status.set(409);
+        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.code()).isEqualTo("JUDGING_STATE_CONFLICT");
+                    assertThat(error.getMessage()).contains("刷新").doesNotContain("private");
+                });
+        status.set(400);
+        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status().value()).isEqualTo(422);
+                    assertThat(error.getMessage()).contains("平台上限").doesNotContain("private");
+                });
+        status.set(200);
+        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+    }
+
+    @Test
+    void overrideRemovalForwardsTheAdminAndOnlyAcceptsAnExplicitNoContentResponse() throws Exception {
+        var target = new JudgingDtos.OverrideRemoval(
+                "019c8e42-7f70-7000-8000-000000000010", "c", "019c8e42-7f70-7000-8000-000000000014", "b".repeat(64));
+        var authorization = new AtomicReference<String>();
+        var request = new AtomicReference<String>();
+        var status = new AtomicReference<>(204);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/calibrations", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            if (status.get() == 204) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            } else respond(exchange, status.get(), "{}");
+        });
+        server.start();
+        var client = client(Duration.ofSeconds(2));
+        client.revokeOverride(target, TestCallTokens.ADMIN, null);
+        assertThat(request.get())
+                .isEqualTo("DELETE /internal/admin/calibrations/overrides/c?problemId=" + target.problemId()
+                        + "&calibrationId=" + target.calibrationId() + "&testDataDigest=" + target.testDataDigest());
+        var call = CallToken.verify(
+                authorization.get().substring("Bearer ".length()),
+                PublicKeyDirectory.load("classpath:test-service-identity"),
+                ServiceNames.JUDGING,
+                Instant.now());
+        assertThat(call.caller()).isEqualTo(ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+        status.set(409);
+        assertThatThrownBy(() -> client.revokeOverride(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        status.set(200);
+        assertThatThrownBy(() -> client.revokeOverride(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+    }
+
+    @Test
     void readinessCarriesTheProblemLanguageAndDigestAsQueryParameters() throws Exception {
         AtomicReference<String> query = new AtomicReference<>();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

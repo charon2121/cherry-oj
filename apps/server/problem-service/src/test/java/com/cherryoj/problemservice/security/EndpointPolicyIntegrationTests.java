@@ -10,23 +10,28 @@ import static com.cherryoj.identity.token.testing.TestCallTokens.authorization;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallUser;
+import com.cherryoj.problemservice.api.AdminProblemDtos.SetProblemLimitsRequest;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LanguageSettingService;
+import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import com.cherryoj.problemservice.application.ProblemPackageService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.PublicProblemService;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos.OverrideRemoval;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
 import java.io.ByteArrayInputStream;
@@ -68,6 +73,9 @@ class EndpointPolicyIntegrationTests {
     ProblemPublicationService publication;
 
     @MockitoBean
+    ProblemCalibrationService calibrations;
+
+    @MockitoBean
     LanguageSettingService languages;
 
     @MockitoBean
@@ -101,6 +109,63 @@ class EndpointPolicyIntegrationTests {
             expect(get(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
             expect(get(path), SUBMISSION, ADMIN, rejected(403, "CALLER_FORBIDDEN"));
         }
+    }
+
+    @Test
+    void manualLimitsRequireGatewayAdminAndExplicitPreconditions() throws Exception {
+        String path = "/internal/admin/problems/" + PROBLEM_ID + "/limits";
+        String digest = "b".repeat(64);
+        String body = """
+                {"languageId":"cpp","kind":"BASE","cpuNs":1,"memoryBytes":2,"clockNs":null,
+                 "testDataDigest":"%s","expectedCalibrationId":null}
+                """.formatted(digest);
+        expect(put(path), GATEWAY, USER, rejected(403, "FORBIDDEN"));
+        expect(put(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
+        expect(put(path), JUDGING, ADMIN, rejected(403, "CALLER_FORBIDDEN"));
+        for (String invalid : List.of(
+                body.replace(",\"expectedCalibrationId\":null", ""),
+                body.replace(",\"clockNs\":null", ""),
+                body.replace("BASE", "DERIVED"),
+                body.replace("\"memoryBytes\":2", "\"memoryBytes\":0"),
+                body.replace("\"cpuNs\":1", "\"cpuNs\":1.5"),
+                body.replace("}", ",\"maxTestcaseIoBytes\":999}"))) {
+            expect(put(path).contentType("application/json").content(invalid), GATEWAY, ADMIN, status().isBadRequest());
+        }
+        mvc.perform(put(path)
+                        .header("Authorization", authorization(GATEWAY, PROBLEM, ADMIN))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(calibrations)
+                .setLimits(
+                        PROBLEM_ID, new SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, digest, null), ADMIN, null);
+
+        String override = body.replace("BASE", "OVERRIDE")
+                .replace("\"clockNs\":null", "\"clockNs\":3")
+                .replace("\"expectedCalibrationId\":null", "\"expectedCalibrationId\":\"" + PROBLEM_ID + "\"");
+        expect(put(path).contentType("application/json").content(override), GATEWAY, ADMIN, status().isNoContent());
+        verify(calibrations)
+                .setLimits(
+                        PROBLEM_ID,
+                        new SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, digest, PROBLEM_ID),
+                        ADMIN,
+                        null);
+    }
+
+    @Test
+    void revokeOverrideRequiresAdminAndBothPreconditions() throws Exception {
+        String id = "019c8e42-7f70-7000-8000-000000000011";
+        String digest = "b".repeat(64);
+        String base = "/internal/admin/problems/" + PROBLEM_ID + "/calibration/overrides/c?calibrationId=" + id;
+        String path = base + "&testDataDigest=" + digest;
+        expect(delete(path), GATEWAY, USER, rejected(403, "FORBIDDEN"));
+        expect(delete(path), GATEWAY, null, rejected(401, "USER_REQUIRED"));
+        expect(delete(path), JUDGING, ADMIN, rejected(403, "CALLER_FORBIDDEN"));
+        expect(delete(base), GATEWAY, ADMIN, status().isBadRequest());
+        expect(delete(path + "&testDataDigest=" + digest), GATEWAY, ADMIN, status().isBadRequest());
+        expect(delete(path), GATEWAY, ADMIN, status().isNoContent());
+        verify(calibrations).revokeOverride(new OverrideRemoval(PROBLEM_ID, "c", id, digest), ADMIN, null);
     }
 
     @Test

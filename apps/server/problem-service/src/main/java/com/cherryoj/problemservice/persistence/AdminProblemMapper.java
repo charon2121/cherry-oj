@@ -4,6 +4,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.LimitTarget;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import java.time.LocalDateTime;
@@ -27,6 +28,8 @@ public interface AdminProblemMapper {
     ProblemRow findProblem(@Param("id") String id);
 
     ProblemRow findProblemForUpdate(@Param("id") String id);
+
+    LimitTarget findLimitTarget(@Param("id") String id, @Param("languageId") String languageId);
 
     List<SampleRow> findSamples(@Param("problemId") String problemId);
 

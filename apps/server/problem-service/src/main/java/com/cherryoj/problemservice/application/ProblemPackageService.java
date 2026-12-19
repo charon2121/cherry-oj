@@ -385,7 +385,7 @@ public class ProblemPackageService {
     }
 
     private static ProblemApiException limitsUnavailable() {
-        return new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "JUDGING_UNAVAILABLE", "暂时无法核对原题的标定限额，请稍后重试。");
+        return new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "JUDGING_UNAVAILABLE", "暂时无法核对原题的运行限制，请稍后重试。");
     }
 
     private Map<String, LanguagePrefixRow> requireLanguages(ObjectNode p) {

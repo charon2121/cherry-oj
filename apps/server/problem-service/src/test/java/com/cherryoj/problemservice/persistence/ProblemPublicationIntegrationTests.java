@@ -149,6 +149,205 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
+    void manualLimitsWorkOnAnIncompleteDraftAndAnAcmProblemCanPublishWithoutCode() throws Exception {
+        var draft = admin.create(
+                new CreateProblemRequest(
+                        "basic-" + UUID.randomUUID().toString().substring(0, 8),
+                        "A + B",
+                        Difficulty.EASY,
+                        CodeMode.ACM,
+                        "cpp"),
+                ACTOR);
+        String id = draft.id();
+        var file = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("1 2\n"), "1.out", bytes("3\n"))));
+        assertThatThrownBy(() -> calibration.setLimits(
+                        id,
+                        new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, "a".repeat(64), null),
+                        TestCallTokens.ADMIN,
+                        null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        assertThat(judging.savedLimits).isNull();
+        String digest = testData.upload(id, file, ACTOR).digest();
+        String trace = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+        judging.ready = false;
+        calibration.setLimits(
+                id,
+                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1_000_000, 64_000_000, null, digest, null),
+                TestCallTokens.ADMIN,
+                trace);
+
+        assertThat(judging.savedLimits)
+                .isEqualTo(new JudgingDtos.SetProblemLimitsRequest(
+                        id, "cpp", "BASE", 1_000_000, 64_000_000, null, digest, 6L, null));
+        assertThat(judging.traceparent).isEqualTo(trace);
+        assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
+        assertThat(judging.transactionObserved.get()).isFalse();
+        assertThat(judging.readinessCalls.get()).isZero();
+        assertThat(judging.calibrateCalls.get()).isZero();
+        assertThat(calibration
+                        .limits(id, TestCallTokens.ADMIN, null)
+                        .languages()
+                        .getFirst()
+                        .method())
+                .isEqualTo("MANUAL");
+        assertThat(count(id, "PROBLEM_CALIBRATED")).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM problem_audit_event
+                WHERE problem_id = UUID_TO_BIN(?) AND action = 'PROBLEM_LIMITS_SET'
+                  AND actor_user_id = UUID_TO_BIN(?)
+                """, String.class, id, TestCallTokens.ADMIN.id()))
+                .contains("MANUAL", "BASE", "cpp", digest, "1000000", "64000000")
+                .doesNotContain("referenceSource", "benchmark", "testDataLocation");
+
+        var complete = admin.update(
+                id,
+                new UpdateProblemRequest(
+                        draft.slug(),
+                        draft.title(),
+                        "求 A + B。",
+                        "整数 A、B",
+                        "两数之和",
+                        null,
+                        null,
+                        Difficulty.EASY,
+                        List.of(),
+                        List.of(new SampleInput(1, "1 2\n", "3\n", null)),
+                        "",
+                        null,
+                        draft.rowVersion()),
+                ACTOR);
+        assertThat(publication.publishCheck(id, TestCallTokens.ADMIN, null).ready())
+                .isFalse();
+        judging.ready = true;
+        var published = publication.publish(id, complete.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        assertThat(published.visibility()).isEqualTo(Visibility.PUBLIC);
+        assertThat(published.allowedLanguages().getFirst().starterCode()).isEmpty();
+        assertThat(published.allowedLanguages().getFirst().judgeTemplate()).isNull();
+        assertThat(judging.calibrateCalls.get()).isZero();
+    }
+
+    @Test
+    void manualLimitsRejectStalePreconditionsAndOnlyAuditSuccessfulChanges() throws Exception {
+        Fixture fixture = fixture("manual");
+        String id = fixture.problemId();
+        String expected = UUID.randomUUID().toString();
+        for (var stale : List.of(
+                new AdminProblemDtos.SetProblemLimitsRequest("c", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected),
+                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, "a".repeat(64), expected))) {
+            assertThatThrownBy(() -> calibration.setLimits(id, stale, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.status().value()).isEqualTo(409));
+        }
+        assertThat(judging.savedLimits).isNull();
+        var target =
+                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected);
+        judging.calibrationFailure = new ProblemApiException(HttpStatus.CONFLICT, "JUDGING_STATE_CONFLICT", "运行限制已变化。");
+        assertThatThrownBy(() -> calibration.setLimits(id, target, TestCallTokens.ADMIN, null))
+                .isSameAs(judging.calibrationFailure);
+        assertThat(count(id, "PROBLEM_LIMITS_SET")).isZero();
+        judging.calibrationFailure = null;
+        calibration.setLimits(id, target, TestCallTokens.ADMIN, null);
+        assertThat(judging.savedLimits)
+                .isEqualTo(new JudgingDtos.SetProblemLimitsRequest(
+                        id, "cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), 6L, expected));
+        assertThat(count(id, "PROBLEM_LIMITS_SET")).isOne();
+        judging.reset();
+        admin.archive(id, fixture.rowVersion(), ACTOR);
+        assertThatThrownBy(() -> calibration.setLimits(id, target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        assertThat(judging.savedLimits).isNull();
+    }
+
+    @Test
+    void replacingDataDuringAManualSaveDoesNotConfirmTheOldLimits() throws Exception {
+        Fixture fixture = fixture("limit-race");
+        var replacement = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("3 4\n"), "1.out", bytes("7\n"))));
+        judging.afterSetLimits = () -> testData.upload(fixture.problemId(), replacement, ACTOR);
+        assertRecordedDespiteConflict(fixture, "TEST_DATA_CHANGED", "不适用于新数据");
+    }
+
+    @Test
+    void removingTheBaseLanguageDuringAManualSaveKeepsTheLimitAudit() throws Exception {
+        Fixture fixture = fixture("limit-language");
+        judging.afterSetLimits = () -> admin.replaceLanguages(
+                fixture.problemId(),
+                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                        fixture.rowVersion(), List.of(new AdminProblemDtos.ProblemLanguageInput("c", "", null))),
+                ACTOR);
+        assertRecordedDespiteConflict(fixture, "RESOURCE_STATE_CONFLICT", "语言已从本题移除");
+    }
+
+    @Test
+    void archivingDuringAManualSaveKeepsTheLimitAudit() throws Exception {
+        Fixture fixture = fixture("limit-archive");
+        judging.afterSetLimits = () -> admin.archive(fixture.problemId(), fixture.rowVersion(), ACTOR);
+        assertRecordedDespiteConflict(fixture, "RESOURCE_STATE_CONFLICT", "已归档");
+    }
+
+    private void assertRecordedDespiteConflict(Fixture fixture, String code, String reason) {
+        var target = new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, fixture.digest(), null);
+        assertThatThrownBy(() -> calibration.setLimits(fixture.problemId(), target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(error.code()).isEqualTo(code);
+                    assertThat(error.getMessage()).contains("已记录", reason, "刷新");
+                });
+        assertThat(judging.transactionObserved.get()).isFalse();
+        assertThat(judging.savedLimits.testDataDigest()).isEqualTo(fixture.digest());
+        assertThat(jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM problem_audit_event
+                WHERE problem_id = UUID_TO_BIN(?) AND action = 'PROBLEM_LIMITS_SET'
+                  AND actor_user_id = UUID_TO_BIN(?)
+                """, String.class, fixture.problemId(), TestCallTokens.ADMIN.id()))
+                .contains("MANUAL", "BASE", "cpp", fixture.digest(), "recheckCode", code);
+    }
+
+    @Test
+    void removingAnOverrideChecksTheProblemSnapshotAndAuditsOnlyAfterSuccess() throws Exception {
+        Fixture fixture = fixture("revoke");
+        String problemId = fixture.problemId();
+        String id = UUID.randomUUID().toString();
+        var target = new JudgingDtos.OverrideRemoval(problemId, "cpp", id, fixture.digest());
+        for (var stale : List.of(
+                new JudgingDtos.OverrideRemoval(problemId, "c", id, fixture.digest()),
+                new JudgingDtos.OverrideRemoval(problemId, "cpp", id, "a".repeat(64)))) {
+            assertThatThrownBy(() -> calibration.revokeOverride(stale, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.status().value()).isEqualTo(409));
+        }
+        assertThat(judging.revoked).isNull();
+        judging.calibrationFailure = new ProblemApiException(HttpStatus.CONFLICT, "JUDGING_STATE_CONFLICT", "标定已更新。");
+        assertThatThrownBy(() -> calibration.revokeOverride(target, TestCallTokens.ADMIN, null))
+                .isSameAs(judging.calibrationFailure);
+        judging.calibrationFailure = null;
+        calibration.revokeOverride(target, TestCallTokens.ADMIN, null);
+        assertThat(judging.revoked).isEqualTo(target);
+        assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
+        assertThat(judging.transactionObserved.get()).isFalse();
+        assertThat(jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM problem_audit_event
+                WHERE problem_id = UUID_TO_BIN(?) AND action = 'PROBLEM_CALIBRATION_OVERRIDE_REVOKED'
+                  AND actor_user_id = UUID_TO_BIN(?)
+                """, String.class, problemId, TestCallTokens.ADMIN.id()))
+                .contains(id, fixture.digest(), "cpp");
+        judging.reset();
+        admin.archive(problemId, fixture.rowVersion(), ACTOR);
+        assertThatThrownBy(() -> calibration.revokeOverride(target, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status().value()).isEqualTo(409));
+        assertThat(judging.revoked).isNull();
+    }
+
+    @Test
     void aRejectedReferenceIsReportedAndAudited() throws Exception {
         Fixture fixture = fixture("failed");
         judging.calibrationStatus = "FAILED";
@@ -222,11 +421,23 @@ class ProblemPublicationIntegrationTests {
         // 判题服务收到的是题目当前测试数据的指纹，用它判断标定是否过期
         assertThat(judging.readinessDigest).isEqualTo(fixture.digest());
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
+        assertThat(count(fixture.problemId(), "PROBLEM_PUBLISH_CHECKED")).isZero();
         assertThatThrownBy(() -> publication.publish(
                         fixture.problemId(), fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
-                .isInstanceOfSatisfying(
-                        ProblemApiException.class,
-                        error -> assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
+                    assertThat(error.getMessage()).contains("运行限制").doesNotContain("Calibration missing.");
+                });
+        assertThat(admin.getProblem(fixture.problemId()).rowVersion()).isEqualTo(fixture.rowVersion());
+        assertThat(count(fixture.problemId(), "PROBLEM_PUBLISHED")).isZero();
+        var detail = jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM problem_audit_event
+                WHERE problem_id = UUID_TO_BIN(?) AND actor_user_id = UUID_TO_BIN(?) AND action = 'PROBLEM_PUBLISH_CHECKED'
+                """, String.class, fixture.problemId(), ACTOR);
+        var mapper = JsonMapper.builder().build();
+        assertThat(mapper.readTree(detail))
+                .isEqualTo(mapper.readTree("{\"ready\":false,\"failedCheck\":\"CALIBRATION\"}"));
 
         judging.ready = true;
         var published =
@@ -239,6 +450,7 @@ class ProblemPublicationIntegrationTests {
                         .publishedAt())
                 .isEqualTo(published.publishedAt());
         assertThat(count(fixture.problemId(), "PROBLEM_PUBLISHED")).isEqualTo(1);
+        assertThat(count(fixture.problemId(), "PROBLEM_PUBLISH_CHECKED")).isEqualTo(2);
 
         var hidden = publication.unpublish(fixture.problemId(), published.rowVersion(), ACTOR);
         assertThat(hidden.visibility()).isEqualTo(Visibility.PRIVATE);
@@ -274,7 +486,7 @@ class ProblemPublicationIntegrationTests {
                         publication.publish(fixture.problemId(), draft.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
-                    assertThat(error.getMessage()).contains("公开检查未通过");
+                    assertThat(error.getMessage()).contains("公开检查未通过", "样例 2", "输入和输出均为空");
                 });
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
 
@@ -340,7 +552,11 @@ class ProblemPublicationIntegrationTests {
         assertThat(check.checks())
                 .filteredOn(item -> item.code().name().equals("TEST_DATA"))
                 .singleElement()
-                .satisfies(item -> assertThat(item.message()).contains("没有上传"));
+                .satisfies(item -> assertThat(item.message()).contains("没有测试数据"));
+        assertThatThrownBy(() ->
+                        publication.publish(problem.id(), problem.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("请填写题目正文、输入说明、输出说明");
         assertThat(judging.readinessCalls.get()).isZero();
     }
 
@@ -640,13 +856,13 @@ class ProblemPublicationIntegrationTests {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         judging.calibratedAt = now.plusHours(1);
-        assertThat(calibrationItem(fixture).message()).doesNotContain("建议重新标定");
+        assertThat(calibrationItem(fixture).message()).doesNotContain("建议重新检查");
 
         judging.calibratedAt = now.minusHours(1);
         var stale = calibrationItem(fixture);
         // 只是提示：标定仍然有效，检查照常通过
         assertThat(stale.passed()).isTrue();
-        assertThat(stale.message()).contains("驱动代码在最近一次标定后修改过，建议重新标定");
+        assertThat(stale.message()).contains("驱动代码在上次设置运行限制后修改过，建议重新检查");
 
         jdbc.update(
                 "UPDATE problem_language SET judge_template_updated_at = ? WHERE problem_id = UUID_TO_BIN(?)",
@@ -656,7 +872,7 @@ class ProblemPublicationIntegrationTests {
                 jdbc.queryForObject("SELECT updated_at FROM language WHERE language_id = 'cpp'", LocalDateTime.class);
         try {
             jdbc.update("UPDATE language SET updated_at = ? WHERE language_id = 'cpp'", now);
-            assertThat(calibrationItem(fixture).message()).contains("前缀代码在最近一次标定后修改过");
+            assertThat(calibrationItem(fixture).message()).contains("前缀代码在上次设置运行限制后修改过");
         } finally {
             jdbc.update("UPDATE language SET updated_at = ? WHERE language_id = 'cpp'", prefixUpdatedAt);
         }
@@ -667,7 +883,7 @@ class ProblemPublicationIntegrationTests {
         Fixture fixture = fixture("acm-hint");
         judging.calibratedAt = LocalDateTime.now(ZoneOffset.UTC).minusYears(1);
 
-        assertThat(calibrationItem(fixture).message()).doesNotContain("建议重新标定");
+        assertThat(calibrationItem(fixture).message()).doesNotContain("建议重新检查");
     }
 
     private AdminProblemDtos.PublishCheckItem calibrationItem(Fixture fixture) {
@@ -824,7 +1040,8 @@ class ProblemPublicationIntegrationTests {
                             "019c8e42-7f70-7000-8000-000000000010",
                             false,
                             false,
-                            null))
+                            null,
+                            savedLimits == null ? "BENCHMARK" : "MANUAL"))
                     .toList());
         }
 
@@ -848,6 +1065,9 @@ class ProblemPublicationIntegrationTests {
         volatile CallUser admin;
         volatile String traceparent;
         volatile JudgingDtos.CalibrationRequest calibration;
+        volatile JudgingDtos.OverrideRemoval revoked;
+        volatile JudgingDtos.SetProblemLimitsRequest savedLimits;
+        volatile Runnable afterSetLimits;
         volatile String readinessDigest;
         volatile String calibrationStatus = "VALID";
         volatile RuntimeException calibrationFailure;
@@ -864,6 +1084,9 @@ class ProblemPublicationIntegrationTests {
             admin = null;
             traceparent = null;
             calibration = null;
+            revoked = null;
+            savedLimits = null;
+            afterSetLimits = null;
             readinessDigest = null;
             calibrationStatus = "VALID";
             calibrationFailure = null;
@@ -874,6 +1097,25 @@ class ProblemPublicationIntegrationTests {
             transactionObserved.set(false);
             calibrateCalls.set(0);
             readinessCalls.set(0);
+        }
+
+        @Override
+        public void setLimits(JudgingDtos.SetProblemLimitsRequest target, CallUser admin, String trace) {
+            transactionObserved.set(TransactionSynchronizationManager.isActualTransactionActive());
+            if (calibrationFailure != null) throw calibrationFailure;
+            savedLimits = target;
+            this.admin = admin;
+            traceparent = trace;
+            if (afterSetLimits != null) afterSetLimits.run();
+        }
+
+        @Override
+        public void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String trace) {
+            transactionObserved.set(TransactionSynchronizationManager.isActualTransactionActive());
+            if (calibrationFailure != null) throw calibrationFailure;
+            revoked = target;
+            this.admin = admin;
+            traceparent = trace;
         }
 
         @Override

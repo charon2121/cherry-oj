@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 校验参考程序所需的题目状态，调用判题服务并保存标定审计。 */
+/** 校验题目的运行限制与标定条件，调用判题服务并记录审计。 */
 @Service
 public class ProblemCalibrationService {
     private final ProblemReadinessChecks readiness;
@@ -76,6 +76,69 @@ public class ProblemCalibrationService {
                 remoteStatus == CalibrationStatus.VALID ? "PROBLEM_CALIBRATED" : "PROBLEM_CALIBRATION_FAILED",
                 detail));
         return calibration(result);
+    }
+
+    public void setLimits(
+            String problemId, AdminProblemDtos.SetProblemLimitsRequest request, CallUser admin, String traceparent) {
+        var info = readiness.requireLimitTarget(problemId, request.languageId(), request.testDataDigest());
+        var target = new JudgingDtos.SetProblemLimitsRequest(
+                problemId,
+                request.languageId(),
+                request.kind(),
+                request.cpuNs(),
+                request.memoryBytes(),
+                request.clockNs(),
+                info.digest(),
+                info.maxTestcaseIoBytes(),
+                request.expectedCalibrationId());
+        judging.setLimits(target, admin, traceparent);
+
+        // 判题服务已提交。即使题目在调用期间变化，也要先提交本地审计，再向管理员报告冲突。
+        ProblemApiException conflict = transactions.execute(status -> {
+            var changed = recheckSavedLimits(target);
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("method", "MANUAL");
+            detail.put("languageId", request.languageId());
+            detail.put("kind", request.kind());
+            detail.put("testDataDigest", info.digest());
+            detail.put("expectedCalibrationId", request.expectedCalibrationId());
+            detail.put("cpuNs", request.cpuNs());
+            detail.put("memoryBytes", request.memoryBytes());
+            detail.put("clockNs", request.clockNs());
+            if (changed != null) detail.put("recheckCode", changed.code());
+            audit.append(problemId, admin.id(), "PROBLEM_LIMITS_SET", detail);
+            return changed;
+        });
+        if (conflict != null) throw conflict;
+    }
+
+    private ProblemApiException recheckSavedLimits(JudgingDtos.SetProblemLimitsRequest target) {
+        try {
+            readiness.requireLimitTarget(target.problemId(), target.languageId(), target.testDataDigest());
+            return null;
+        } catch (ProblemApiException change) {
+            // 从未公开过的题目可以连同审计一起删除，此时沿用 404，不能再向已删除的题目追加记录。
+            if (change.status() != HttpStatus.CONFLICT) throw change;
+            String message = "TEST_DATA_CHANGED".equals(change.code())
+                    ? "运行限制已记录，但测试数据已变化。本次限制不适用于新数据，请刷新后重新设置。"
+                    : "运行限制已记录。" + change.getMessage();
+            return new ProblemApiException(change.status(), change.code(), message);
+        }
+    }
+
+    public void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String traceparent) {
+        readiness.requireLimitTarget(target.problemId(), target.languageId(), target.testDataDigest());
+
+        // 不持有本地事务等待远端。判题服务只撤销该指纹下指定的覆盖，撤销与审计原子提交。
+        judging.revokeOverride(target, admin, traceparent);
+        transactions.executeWithoutResult(status -> audit.append(
+                target.problemId(),
+                admin.id(),
+                "PROBLEM_CALIBRATION_OVERRIDE_REVOKED",
+                Map.of(
+                        "calibrationId", target.calibrationId(),
+                        "languageId", target.languageId(),
+                        "testDataDigest", target.testDataDigest())));
     }
 
     public JudgingDtos.LanguageLimitsList limits(String problemId, CallUser admin, String traceparent) {

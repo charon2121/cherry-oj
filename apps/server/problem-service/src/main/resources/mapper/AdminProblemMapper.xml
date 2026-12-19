@@ -24,6 +24,13 @@
             <arg column="row_version" javaType="_long"/>
         </constructor>
     </resultMap>
+    <resultMap id="limitTarget" type="com.cherryoj.problemservice.persistence.AdminProblemRows$LimitTarget">
+        <constructor>
+            <arg column="status" javaType="com.cherryoj.problemservice.api.AdminProblemDtos$ProblemStatus"/>
+            <arg column="test_data_location" javaType="java.lang.String"/>
+            <arg column="language_enabled" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
     <resultMap id="sampleRow" type="com.cherryoj.problemservice.persistence.AdminProblemRows$SampleRow">
         <constructor>
             <arg column="ordinal" javaType="_int"/>
@@ -82,6 +89,13 @@
     </select>
     <select id="findProblemForUpdate" resultMap="problemRow">
         SELECT <include refid="problemColumns"/> FROM problem WHERE id = UUID_TO_BIN(#{id}) FOR UPDATE
+    </select>
+    <!-- 审计事务内复核时，与切换数据、改动语言和归档共用题目行锁。调用判题服务前的查询在事务外。 -->
+    <select id="findLimitTarget" resultMap="limitTarget">
+        SELECT p.status, p.test_data_location,
+               EXISTS(SELECT 1 FROM problem_language pl
+                      WHERE pl.problem_id = p.id AND pl.language_id = #{languageId}) AS language_enabled
+        FROM problem p WHERE p.id = UUID_TO_BIN(#{id}) FOR SHARE
     </select>
     <select id="findSamples" resultMap="sampleRow">
         SELECT ordinal, input_text, expected_output_text, explanation_markdown FROM problem_sample

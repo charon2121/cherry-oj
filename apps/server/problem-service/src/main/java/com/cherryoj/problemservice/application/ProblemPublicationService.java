@@ -59,6 +59,10 @@ public class ProblemPublicationService {
 
     public PublishCheck publishCheck(String problemId, CallUser admin, String traceparent) {
         PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
+        return publishCheck(local, admin, traceparent);
+    }
+
+    private PublishCheck publishCheck(PublicationSnapshot local, CallUser admin, String traceparent) {
         List<PublishCheckItem> checks = localChecks(local);
         var languages = new ArrayList<AdminProblemDtos.PublishLanguageCheck>();
         for (LanguageRow language : local.languages()) {
@@ -67,7 +71,7 @@ public class ProblemPublicationService {
             JudgingDtos.Readiness remote = local.info() == null
                     ? null
                     : judging.readiness(
-                            problemId,
+                            local.problem().id(),
                             language.languageId(),
                             local.info().digest(),
                             local.info().maxTestcaseIoBytes(),
@@ -83,8 +87,8 @@ public class ProblemPublicationService {
                             : remoteCheck(
                                     remote, "ONLINE_JUDGE_NODE", PublishCheckCode.ONLINE_JUDGE_NODE, "当前没有在线判题节点。"));
             var calibration = remote == null
-                    ? item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查标定。")
-                    : remoteCheck(remote, "CALIBRATION", PublishCheckCode.CALIBRATION, "没有有效标定。");
+                    ? item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查运行限制。")
+                    : remoteCheck(remote, "CALIBRATION", PublishCheckCode.CALIBRATION, "尚未设置运行限制。");
             if (remote != null && calibration.passed()) {
                 var model = remoteCheck(remote, "LIMIT_MODEL", PublishCheckCode.CALIBRATION, "缺少可用的语言限制参数。");
                 if (!model.passed()) calibration = model;
@@ -128,11 +132,11 @@ public class ProblemPublicationService {
         LocalDateTime calibratedAt = profile.calibratedAt();
         LocalDateTime templateAt = language.judgeTemplateUpdatedAt();
         if (templateAt != null && templateAt.isAfter(calibratedAt)) {
-            return "驱动代码在最近一次标定后修改过，建议重新标定。";
+            return "驱动代码在上次设置运行限制后修改过，建议重新检查。";
         }
         if (local.prefixes().get(language.languageId()) != null
                 && local.prefixes().get(language.languageId()).updatedAt().isAfter(calibratedAt)) {
-            return "该语言的前缀代码在最近一次标定后修改过，建议重新标定。";
+            return "该语言的前缀代码在上次设置运行限制后修改过，建议重新检查。";
         }
         return null;
     }
@@ -144,29 +148,59 @@ public class ProblemPublicationService {
             return adminProblems.getProblem(problemId);
         }
         if (before.problem().rowVersion() != rowVersion) throw conflict();
-        if (!publishCheck(problemId, admin, traceparent).ready()) {
-            throw state("公开检查未通过，请先处理所有缺项。");
-        }
-
-        transactions.executeWithoutResult(status -> {
+        // 远程检查与最终指纹校验必须使用同一份快照。检查期间不持有题目行锁。
+        PublishCheck check = publishCheck(before, admin, traceparent);
+        var failure = transactions.execute(status -> {
             PublicationSnapshot locked = readiness.load(problemId, true);
             requireActive(locked.problem());
             if (locked.problem().rowVersion() != rowVersion) throw conflict();
-            if (localChecks(locked).stream().anyMatch(value -> !value.passed())) {
-                throw state("本地公开条件已改变，请重新检查。");
-            }
-            // 远程检查之后数据又被替换：检查的是旧数据，不能据此公开。
-            if (!locked.info().digest().equals(before.info().digest())) {
-                throw state("测试数据已改变，请重新检查。");
-            }
+            var blocked = publicationBlocker(before, locked, check);
+            // 只记录管理员正式公开时的检查结论。先提交失败审计再返回 409，避免异常回滚审计。
+            audit.append(
+                    problemId,
+                    actorUserId,
+                    "PROBLEM_PUBLISH_CHECKED",
+                    blocked == null ? Map.of("ready", true) : Map.of("ready", false, "failedCheck", blocked.code()));
+            if (blocked != null) return blocked;
             if (problems.publishProblem(problemId, now(), rowVersion) != 1) throw conflict();
             audit.append(
                     problemId,
                     actorUserId,
                     "PROBLEM_PUBLISHED",
                     Map.of("testDataDigest", locked.info().digest()));
+            return null;
         });
+        if (failure != null) throw state("公开检查未通过，" + failure.message());
         return adminProblems.getProblem(problemId);
+    }
+
+    private static PublishCheckItem publicationBlocker(
+            PublicationSnapshot before, PublicationSnapshot locked, PublishCheck check) {
+        for (var item : localChecks(locked)) {
+            if (!item.passed()) return item;
+        }
+        if (before.info() == null
+                || !locked.info().digest().equals(before.info().digest())) {
+            return item(PublishCheckCode.TEST_DATA, false, "测试数据已改变，请重新检查。");
+        }
+        if (check.ready()) return null;
+
+        // 没有就绪语言时，总览对应配置顺序第一门。只按检查代码解释，避免原样转发远程诊断。
+        var failed = check.checks().stream()
+                .filter(value -> !value.passed())
+                .findFirst()
+                .orElseThrow();
+        var language = before.languages().getFirst();
+        var reason = switch (failed.code()) {
+            case CONTENT, SAMPLES, TEST_DATA -> failed.message();
+            case LANGUAGE -> {
+                String configuration = languageProblem(before, language);
+                yield configuration == null ? "没有在线判题节点支持 " + language.displayName() + "。" : configuration;
+            }
+            case ONLINE_JUDGE_NODE -> "当前没有在线判题节点。";
+            case CALIBRATION -> language.displayName() + " 缺少适用于当前测试数据的运行限制。";
+        };
+        return item(failed.code(), false, reason);
     }
 
     public Problem unpublish(String problemId, long rowVersion, String actorUserId) {

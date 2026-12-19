@@ -3,7 +3,9 @@ package com.cherryoj.problemservice.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.problemservice.application.AuthoringService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
@@ -19,6 +21,28 @@ import tools.jackson.databind.json.JsonMapper;
 class ContractAlignmentTests {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @Test
+    void authoringAdvertisesOnlyConfiguredFeaturesAndReturnsTheAppliedDigestWhenAvailable() throws Exception {
+        var schemas = schema("web-api.openapi.json").get("components").get("schemas");
+        var list = schemas.get("ProblemAuthoringJobList");
+        var detail = schemas.get("ProblemAuthoringJobDetail");
+        var capabilities = list.at("/properties/capabilities");
+        assertThat(components(AuthoringService.JobList.class)).isEqualTo(fieldNames(list.get("properties")));
+        assertThat(components(AuthoringService.Capabilities.class))
+                .isEqualTo(fieldNames(capabilities.get("properties")))
+                .isEqualTo(required(capabilities));
+        assertThat(components(AuthoringService.JobDetail.class)).isEqualTo(fieldNames(detail.get("properties")));
+        assertThat(required(list)).doesNotContain("capabilities");
+        assertThat(required(detail)).doesNotContain("appliedTestDataDigest");
+        assertThat(schemas.at("/ProblemAuthoringApplyRequest/properties/mode/enum")
+                        .valueStream()
+                        .map(JsonNode::asString)
+                        .collect(Collectors.toSet()))
+                .isEqualTo(Arrays.stream(AuthoringService.ApplyMode.values())
+                        .map(Enum::name)
+                        .collect(Collectors.toSet()));
+    }
 
     @Test
     void problemTestDataExampleDecodesIntoTheDto() throws Exception {
@@ -81,6 +105,23 @@ class ContractAlignmentTests {
                 .doesNotContain("intentionallyEmpty");
     }
 
+    @Test
+    void manualLimitFieldsMatchBothContracts() throws Exception {
+        var web = schema("web-api.openapi.json").at("/components/schemas");
+        var internal = schema("calibration.schema.json").get("definitions");
+        var request = web.get("SetProblemLimitsRequest");
+        var forwarded = internal.get("SetProblemLimitsRequest");
+        assertThat(components(AdminProblemDtos.SetProblemLimitsRequest.class))
+                .isEqualTo(fieldNames(request.get("properties")))
+                .isEqualTo(required(request));
+        assertThat(components(JudgingDtos.SetProblemLimitsRequest.class))
+                .isEqualTo(fieldNames(forwarded.get("properties")))
+                .isEqualTo(required(forwarded));
+        assertThat(components(JudgingDtos.LanguageLimits.class))
+                .isEqualTo(fieldNames(internal.at("/LanguageLimits/properties")))
+                .isEqualTo(fieldNames(web.at("/ProblemLanguageLimits/properties")));
+    }
+
     /** problem-service 与 judging-service 各有一份标定 DTO：两份都以 calibration.schema.json 为准。 */
     @Test
     void calibrationDtosHaveExactlyTheContractFields() throws Exception {
@@ -88,6 +129,8 @@ class ContractAlignmentTests {
 
         assertThat(components(com.cherryoj.problemservice.integration.judging.JudgingDtos.CalibrationRequest.class))
                 .isEqualTo(fieldNames(definitions.get("CalibrationRequest").get("properties")));
+        assertThat(components(com.cherryoj.problemservice.integration.judging.JudgingDtos.OverrideRemoval.class))
+                .isEqualTo(fieldNames(definitions.get("OverrideRemoval").get("properties")));
         assertThat(components(com.cherryoj.problemservice.integration.judging.JudgingDtos.Calibration.class))
                 .isEqualTo(fieldNames(definitions.get("Calibration").get("properties")));
         assertThat(components(com.cherryoj.problemservice.integration.judging.JudgingDtos.BenchmarkSummary.class))

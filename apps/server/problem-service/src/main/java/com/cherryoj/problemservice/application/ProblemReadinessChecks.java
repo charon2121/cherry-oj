@@ -33,7 +33,7 @@ class ProblemReadinessChecks {
         ProblemRow problem = lock ? problems.findProblemForUpdate(problemId) : problems.findProblem(problemId);
         if (problem == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
         TestDataStore.Info info = null;
-        String dataProblem = "还没有上传测试数据。";
+        String dataProblem = "还没有测试数据。";
         if (problem.testDataLocation() != null) {
             try {
                 info = testData.describe(problem.testDataLocation());
@@ -49,6 +49,24 @@ class ProblemReadinessChecks {
         }
         return new PublicationSnapshot(
                 problem, problems.findSamples(problemId), languages, prefixes, info, dataProblem);
+    }
+
+    /** 当前题目、语言和数据在同一条查询中取出。设置限制无需读取题面、样例和各门语言的代码。 */
+    TestDataStore.Info requireLimitTarget(String problemId, String languageId, String testDataDigest) {
+        var target = problems.findLimitTarget(problemId, languageId);
+        if (target == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
+        if (target.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("题目已归档，请刷新题目。");
+        if (!target.languageEnabled()) throw state("该语言已从本题移除，请刷新运行限制。");
+        if (target.testDataLocation() == null) throw state("请先添加测试数据。");
+        try {
+            var info = testData.describe(target.testDataLocation());
+            if (!testDataDigest.equals(info.digest())) {
+                throw new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
+            }
+            return info;
+        } catch (TestDataStore.AssetException error) {
+            throw state("测试数据无法读取或已损坏，请重新检查测试数据。");
+        }
     }
 
     static void requireActive(ProblemRow problem) {
