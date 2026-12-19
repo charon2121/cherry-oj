@@ -12,22 +12,21 @@ import {
   saveMaterials,
 } from '../api/problem-package-api';
 
-type MaterialRead = { status: 'ready'; data: MaterialDraft } | { status: 'error'; error: unknown };
+type MaterialRead =
+  | { status: 'ready'; data: MaterialDraft; requestedVersion: number }
+  | { status: 'error'; error: unknown };
 type ActionState = { status: 'idle' | 'pending' | 'success' } | { status: 'error'; error: unknown };
 
-export function usePackageMaterials(
+// 标程与出题材料共用整份快照和行版本。读取结果只驻留在当前页面，不进 Query 缓存。
+export function useMaterialSnapshot(
   problem: AdminProblem,
   enabled: boolean,
   refresh: () => Promise<void>,
-  selectJob: (job: AuthoringJobDetail) => Promise<void>,
-  onDirty: (dirty: boolean) => void,
+  onSaved?: () => void,
 ) {
-  const [draft, setDraft] = useState<MaterialDraft>();
   const [result, setResult] = useState<MaterialRead>();
   const [attempt, setAttempt] = useState(0);
   const [saveState, setSaveState] = useState<ActionState>({ status: 'idle' });
-  const [buildState, setBuildState] = useState<ActionState>({ status: 'idle' });
-  const repeatKey = useRef<{ version: number; key: string } | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
   const mounted = useRef(false);
 
@@ -45,7 +44,8 @@ export function usePackageMaterials(
     readRequest.current = controller;
     void getMaterials(problem.id, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setResult({ status: 'ready', data });
+        if (!controller.signal.aborted)
+          setResult({ status: 'ready', data, requestedVersion: problem.rowVersion });
       },
       (error: unknown) => {
         if (!controller.signal.aborted) setResult({ status: 'error', error });
@@ -56,6 +56,8 @@ export function usePackageMaterials(
   const query = {
     data: result?.status === 'ready' ? result.data : undefined,
     isPending: enabled && !result,
+    isRefreshing:
+      enabled && result?.status === 'ready' && result.requestedVersion !== problem.rowVersion,
     isError: result?.status === 'error',
     error: result?.status === 'error' ? result.error : null,
     refetch: () => {
@@ -64,11 +66,6 @@ export function usePackageMaterials(
       setAttempt((count) => count + 1);
     },
   };
-  function edit(value: MaterialDraft | undefined) {
-    setDraft(value);
-    setSaveState({ status: 'idle' });
-    onDirty(Boolean(value));
-  }
   async function saveDraft(value: MaterialDraft) {
     if (saveState.status === 'pending') return;
     setSaveState({ status: 'pending' });
@@ -76,17 +73,44 @@ export function usePackageMaterials(
       const saved = await saveMaterials(problem.id, value);
       if (!mounted.current) return;
       readRequest.current?.abort();
-      setResult({ status: 'ready', data: saved });
-      setDraft(undefined);
-      onDirty(false);
-      setSaveState({ status: 'success' });
+      setResult({ status: 'ready', data: saved, requestedVersion: problem.rowVersion });
+      onSaved?.();
       await refresh();
+      if (mounted.current) setSaveState({ status: 'success' });
       return true;
     } catch (error) {
       if (!mounted.current) return;
       setSaveState({ status: 'error', error });
       if (error instanceof ApiError && error.code === 'ROW_VERSION_CONFLICT') await refresh();
     }
+  }
+  const save = {
+    mutate: saveDraft,
+    isPending: saveState.status === 'pending',
+    isSuccess: saveState.status === 'success',
+    error: saveState.status === 'error' ? saveState.error : null,
+  };
+  return { query, save, mounted, resetSave: () => setSaveState({ status: 'idle' }) };
+}
+
+export function usePackageMaterials(
+  problem: AdminProblem,
+  enabled: boolean,
+  refresh: () => Promise<void>,
+  selectJob: (job: AuthoringJobDetail) => Promise<void>,
+  onDirty: (dirty: boolean) => void,
+) {
+  const [draft, setDraft] = useState<MaterialDraft>();
+  const { query, save, mounted, resetSave } = useMaterialSnapshot(problem, enabled, refresh, () => {
+    setDraft(undefined);
+    onDirty(false);
+  });
+  const [buildState, setBuildState] = useState<ActionState>({ status: 'idle' });
+  const repeatKey = useRef<{ version: number; key: string } | undefined>(undefined);
+  function edit(value: MaterialDraft | undefined) {
+    setDraft(value);
+    resetSave();
+    onDirty(Boolean(value));
   }
   async function startBuild() {
     if (buildState.status === 'pending') return;
@@ -104,12 +128,6 @@ export function usePackageMaterials(
       if (mounted.current) setBuildState({ status: 'error', error });
     }
   }
-  const save = {
-    mutate: saveDraft,
-    isPending: saveState.status === 'pending',
-    isSuccess: saveState.status === 'success',
-    error: saveState.status === 'error' ? saveState.error : null,
-  };
   const rebuild = {
     mutate: startBuild,
     isPending: buildState.status === 'pending',
