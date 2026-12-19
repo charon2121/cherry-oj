@@ -1,4 +1,5 @@
 import { Button, Disclosure, Typography } from '@heroui/react';
+import type { ReactNode } from 'react';
 
 import type { ProblemPackageComparison } from '@/generated/api';
 
@@ -12,9 +13,11 @@ const statuses = {
 export function ProblemBuildComparison({
   value,
   outputsOnly = false,
+  action,
 }: {
   value: ProblemPackageComparison;
   outputsOnly?: boolean;
+  action?: ReactNode;
 }) {
   const entries = outputsOnly
     ? value.changes.filter((item) => item.actualOrdinal !== null && item.outputChanged)
@@ -24,13 +27,16 @@ export function ProblemBuildComparison({
       aria-label="测试数据比对"
       className="bg-surface-secondary grid min-w-0 gap-2 rounded-xl p-3"
     >
-      <Typography type="body-sm" weight="semibold" className="min-w-0">
-        {outputsOnly
-          ? entries.length
-            ? `${entries.length} 组输出有变化，输入与顺序保持不变`
-            : '所选输出与原数据一致，无需更新'
-          : statuses[value.status]}
-      </Typography>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Typography type="body-sm" weight="semibold" className="min-w-0">
+          {outputsOnly
+            ? entries.length
+              ? `${entries.length} 组输出有变化，输入与顺序保持不变`
+              : '所选输出与原数据一致，无需更新'
+            : statuses[value.status]}
+        </Typography>
+        {action}
+      </div>
       {entries.length > 0 && (
         <ul className="max-h-48 overflow-y-auto text-sm">
           {entries.map((item) => {
@@ -45,7 +51,13 @@ export function ProblemBuildComparison({
             }
             return (
               <li className="py-1 wrap-anywhere" key={item.name}>
-                <span className="font-mono">{item.name}</span> · {changes.join('、')}
+                {changes.length === 1 && (item.inputChanged || item.outputChanged) ? (
+                  <span className="font-mono">{changes[0]}</span>
+                ) : (
+                  <>
+                    <span className="font-mono">{item.name}</span> · {changes.join('、')}
+                  </>
+                )}
               </li>
             );
           })}

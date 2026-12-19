@@ -41,6 +41,7 @@ import {
 } from '../api/authoring-api';
 import { compareBuild } from '../api/problem-package-api';
 import { problemKeys } from '../api/problems-api';
+import { useAuthoringCandidate } from '../hooks/use-authoring-candidate';
 import { usePackageMaterials } from '../hooks/use-package-materials';
 import type { AnswerDraft } from '../lib/answer-plan';
 import { buildTemplate, planFromMaterials, readPlan, validateBuildPlan } from '../lib/build-plan';
@@ -49,6 +50,7 @@ import { AnswerPlanEditor } from './answer-plan-editor';
 import { BuildPlanEditor } from './build-plan-editor';
 import { difficultyLabel } from './difficulty-icon';
 import { ProblemBuildComparison } from './problem-build-comparison';
+import { ProblemCandidateFiles } from './problem-candidate-files';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
@@ -240,8 +242,14 @@ export function ProblemAuthoringDialog({
     gcTime: 0,
   });
   const verifiedComparison = compare.isSuccess && !compare.isFetching ? compare.data : undefined;
-  const canApply =
-    !disabledReason &&
+  const canPreview =
+    open &&
+    view === 'jobs' &&
+    isDraft &&
+    job?.status === 'SUCCEEDED' &&
+    job.kind === 'BUILD' &&
+    !job.appliedAt &&
+    result?.status === 'SUCCEEDED' &&
     !stale &&
     !!verifiedComparison &&
     verifiedComparison.status !== 'STALE' &&
@@ -249,6 +257,16 @@ export function ProblemAuthoringDialog({
     verifiedComparison.actualDigest === result?.testDataDigest;
   const existingCount = problem.testData?.testcaseCount ?? 0;
   const candidateCount = result?.testcaseCount ?? 0;
+  const singleResult =
+    visibleJobs?.length === 1 && job?.kind === 'BUILD' && job.status === 'SUCCEEDED';
+  const candidate = useAuthoringCandidate(
+    problem.id,
+    open && view === 'jobs' ? (job?.id ?? '') : '',
+    result?.testDataDigest ?? '',
+    candidateCount,
+    canPreview,
+  );
+  const canApply = canPreview && !disabledReason && !!candidate.pair;
   // 比对只列差异。相同且同序的测试点不会出现在清单里，也属于重名。
   const addedCount = verifiedComparison?.changes.filter(
     (item) => item.expectedOrdinal === null,
@@ -260,6 +278,9 @@ export function ProblemAuthoringDialog({
     existingCount &&
     candidateCount &&
     candidateCount <= existingCount &&
+    (!updatingSelected ||
+      (answerDraft?.cases.length === candidateCount &&
+        answerDraft.cases.every((point, i) => point.name === candidate.names?.[i]))) &&
     verifiedComparison?.expectedDigest &&
     verifiedComparison.status !== 'STALE' &&
     verifiedComparison.changes.every(
@@ -272,7 +293,7 @@ export function ProblemAuthoringDialog({
     verifiedComparison?.changes.filter((item) => item.actualOrdinal !== null && item.outputChanged)
       .length ?? 0;
   const appendBlock =
-    !canApply || !existingCount
+    !canPreview || !existingCount
       ? undefined
       : !candidateCount || addedCount !== candidateCount
         ? '候选包含同名测试点，请改名后重新生成才能追加。'
@@ -815,8 +836,15 @@ export function ProblemAuthoringDialog({
         </div>
       </Tabs.Panel>
 
-      <Tabs.Panel id="jobs" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
-        <div className="grid min-w-0 gap-4">
+      <Tabs.Panel
+        id="jobs"
+        className={
+          inline
+            ? 'mt-0 min-w-0 overflow-visible p-0 px-1 text-sm'
+            : 'mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm'
+        }
+      >
+        <div className="grid min-w-0 grid-cols-1 gap-3 [&_:focus]:scroll-mb-24">
           {jobs.isPending ? (
             <Typography type="body-sm" className="min-w-0">
               正在加载出题任务…
@@ -872,7 +900,7 @@ export function ProblemAuthoringDialog({
               {null}
             </RequestState>
           ) : null}
-          {visibleJobs && visibleJobs.length > 0 ? (
+          {visibleJobs && visibleJobs.length > 0 && !singleResult ? (
             <SelectField
               label="任务"
               value={id ?? ''}
@@ -898,25 +926,41 @@ export function ProblemAuthoringDialog({
           ) : null}
           {job ? (
             <>
-              <p role="status" className="min-w-0 text-sm">
-                {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
-                  ? job.appliedAt
-                    ? appliesToCurrentData
-                      ? '测试数据已应用'
-                      : '已应用过这份候选，当前整套数据与候选不同'
-                    : answersOnly
-                      ? '候选答案已生成 · 尚未应用'
-                      : '验题完成 · 测试数据尚未应用'
-                  : statuses[job.status]}
-                {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
-                  ? ` · ${stages[job.stage]}`
-                  : null}{' '}
-                · 第 {job.attempt} 次尝试
-              </p>
-              {answersOnly && result?.status === 'SUCCEEDED' && (
-                <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
-                  仅运行了标准程序，未独立验题。请在报告中抽查输入和输出。
-                </Typography>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+                <p role="status" className="min-w-0 text-sm font-medium">
+                  {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
+                    ? job.appliedAt
+                      ? appliesToCurrentData
+                        ? '测试数据已应用'
+                        : '已应用过这份候选，当前整套数据与候选不同'
+                      : answersOnly
+                        ? '候选答案已生成 · 尚未应用'
+                        : '验题完成 · 测试数据尚未应用'
+                    : statuses[job.status]}
+                  {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
+                    ? ` · ${stages[job.stage]}`
+                    : null}{' '}
+                  {job.attempt > 1 && ` · 第 ${job.attempt} 次尝试`}
+                  {candidateCount > 0 && ` · ${candidateCount} 组`}
+                </p>
+                {singleResult && (
+                  <time className="text-muted text-xs tabular-nums" dateTime={job.createdAt}>
+                    {new Date(job.createdAt).toLocaleString()}
+                  </time>
+                )}
+                {answersOnly && result?.status === 'SUCCEEDED' && (
+                  <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
+                    仅运行了标准程序，未独立验题。
+                  </Typography>
+                )}
+              </div>
+              {canPreview && (
+                <ProblemCandidateFiles
+                  preview={candidate}
+                  onRefresh={() =>
+                    void Promise.all([refresh(), detail.refetch(), compare.refetch()])
+                  }
+                />
               )}
               {detail.data?.errorCode ? (
                 <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
@@ -933,14 +977,10 @@ export function ProblemAuthoringDialog({
                 </Typography>
               ) : null}
               {result ? (
-                <div className="grid min-w-0 gap-2">
-                  {result.testcaseCount == null ? null : (
-                    <Typography type="body-sm" className="min-w-0">
-                      {result.testcaseCount} 个测试点
-                    </Typography>
-                  )}
-                  {result.testDataDigest ? (
-                    <Disclosure className="min-w-0">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  {(!verifiedComparison || verifiedComparison.status === 'NO_BASELINE') &&
+                  result.testDataDigest ? (
+                    <Disclosure className="order-last min-w-0">
                       <Disclosure.Heading level={3}>
                         <Button slot="trigger" variant="ghost" size="sm">
                           测试数据摘要
@@ -959,7 +999,7 @@ export function ProblemAuthoringDialog({
                       {result.detail}
                     </Typography>
                   ) : null}
-                  <ul className="grid gap-2">
+                  <ul className="grid min-w-0 gap-2">
                     {problem.allowedLanguages
                       .filter(
                         (l) => !answersOnly || result.languages.some((r) => r.languageId === l.id),
@@ -1021,19 +1061,16 @@ export function ProblemAuthoringDialog({
                     </Button>
                   </div>
                 ) : verifiedComparison ? (
-                  <div className="grid min-w-0 gap-2">
-                    <Typography type="body-sm" className="min-w-0">
-                      {verifiedComparison.status === 'STALE'
-                        ? '当前数据或出题条件已变化。请重新生成后再比对。'
-                        : verifiedComparison.expectedDigest !== (problem.testData?.digest ?? null)
-                          ? '题目数据有更新，请刷新后重新核对。'
-                          : problem.testData
-                            ? `现有 ${existingCount} 组 · 候选 ${candidateCount} 组`
-                            : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可设置限制。`}
-                    </Typography>
+                  <div className="grid min-w-0 gap-2 empty:hidden">
+                    {verifiedComparison.status !== 'STALE' &&
+                      verifiedComparison.expectedDigest !== (problem.testData?.digest ?? null) && (
+                        <Typography type="body-sm" className="min-w-0">
+                          题目数据有更新，请刷新后重新核对。
+                        </Typography>
+                      )}
                     {updatingSelected && canApply && !compatibleOutputs && (
                       <p role="status" className="text-warning-soft-foreground text-sm">
-                        候选名称或输入与当前测试点不匹配，无法更新输出。
+                        候选名称或输入与所选测试点不匹配，无法更新输出。
                       </p>
                     )}
                     {!updatingSelected && !compatibleOutputs && appendBlock && (
@@ -1041,16 +1078,25 @@ export function ProblemAuthoringDialog({
                         {appendBlock}
                       </p>
                     )}
-                    <ProblemBuildComparison value={verifiedComparison} outputsOnly={outputsOnly} />
-                    {canApply && compatibleOutputs && !updatingSelected && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="w-fit"
-                        onPress={() => setReplacementId(outputsOnly ? job.id : undefined)}
-                      >
-                        {outputsOnly ? '改为整套替换并查看差异' : '改为只更新输出'}
-                      </Button>
+                    {verifiedComparison.status !== 'NO_BASELINE' && (
+                      <ProblemBuildComparison
+                        value={verifiedComparison}
+                        outputsOnly={outputsOnly}
+                        action={
+                          canApply &&
+                          compatibleOutputs &&
+                          !updatingSelected && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="w-fit"
+                              onPress={() => setReplacementId(outputsOnly ? job.id : undefined)}
+                            >
+                              {outputsOnly ? '改为整套替换并查看差异' : '改为只更新输出'}
+                            </Button>
+                          )
+                        }
+                      />
                     )}
                   </div>
                 ) : (
@@ -1118,10 +1164,10 @@ export function ProblemAuthoringDialog({
                   ) : null}
                 </div>
               ) : null}
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="bg-overlay border-border sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t py-2">
                 {detail.data?.reportAvailable ? (
                   <a
-                    className="text-default-foreground hover:text-foreground text-sm underline"
+                    className="text-default-foreground hover:text-foreground mr-auto text-sm underline"
                     href={authoringReportPath(problem.id, job.id)}
                     target="_blank"
                     rel="noreferrer"
