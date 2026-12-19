@@ -16,7 +16,7 @@ export const fileExtensions = { input: 'in', output: 'out' } as const;
 export type DraftTestcase = {
   key: string;
   name: string;
-  source?: { name: string; inputBytes: number; outputBytes: number };
+  source?: { name: string; inputBytes: number; outputBytes: number; ordinal?: number };
   input?: TestDataFileEdit;
   output?: TestDataFileEdit;
 };
@@ -52,15 +52,58 @@ export function createTestDataDraft(data: TestData | null): TestDataDraft | unde
     testcases.push({
       key: `saved:${name}`,
       name,
-      source: { name, inputBytes: pair.input, outputBytes: pair.output },
+      source: {
+        name,
+        inputBytes: pair.input,
+        outputBytes: pair.output,
+        ordinal: testcases.length + 1,
+      },
     });
   }
   return { baseDigest: data.digest, baseCaseCount: testcases.length, testcases };
 }
 
+// 比较保留项的相对顺序。只删除一个测试点时，后面的测试点只是序号前移。
+function hasOrderChange(testcases: DraftTestcase[]) {
+  let previous = 0;
+  for (const { source } of testcases) {
+    if (source?.ordinal === undefined) continue;
+    if (source.ordinal < previous) return true;
+    previous = source.ordinal;
+  }
+  return false;
+}
+
+// 目标序号为移动后第一组的位置，从 1 开始。跨页勾选的先后不影响组内判题顺序。
+export function moveTestcases(cases: DraftTestcase[], keys: ReadonlySet<string>, position: number) {
+  if (
+    !keys.size ||
+    !Number.isInteger(position) ||
+    position < 1 ||
+    position > cases.length - keys.size + 1
+  ) {
+    return cases;
+  }
+  const moved: DraftTestcase[] = [];
+  const remaining: DraftTestcase[] = [];
+  for (const item of cases) {
+    if (keys.has(item.key)) moved.push(item);
+    else remaining.push(item);
+  }
+  if (
+    moved.length !== keys.size ||
+    moved.every((item, index) => cases[position - 1 + index] === item)
+  ) {
+    return cases;
+  }
+  remaining.splice(position - 1, 0, ...moved);
+  return remaining;
+}
+
 export function isTestDataDraftDirty(draft: TestDataDraft): boolean {
   return (
     draft.testcases.length !== draft.baseCaseCount ||
+    hasOrderChange(draft.testcases) ||
     draft.testcases.some(
       ({ name, source, input, output }) =>
         name !== source?.name || input !== undefined || output !== undefined,
@@ -78,6 +121,7 @@ export function describeTestDataChanges({ testcases, baseCaseCount }: TestDataDr
     added && `新增 ${added} 组`,
     changed && `修改 ${changed} 组`,
     removed && `删除 ${removed} 组`,
+    hasOrderChange(testcases) && '判题顺序已调整',
     `保存后共 ${testcases.length} 组`,
   ]
     .filter(Boolean)

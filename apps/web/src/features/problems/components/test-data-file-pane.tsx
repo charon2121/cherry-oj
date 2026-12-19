@@ -1,7 +1,7 @@
 import { Button, buttonVariants, cn, Tabs, Toolbar, Typography } from '@heroui/react';
 import { queryOptions, useQueries } from '@tanstack/react-query';
-import { Download, Search, Space, WrapText } from 'lucide-react';
-import { type ReactNode, type RefObject, useMemo, useState } from 'react';
+import { Download, FileInput, FileOutput, Pencil, Search, Space, WrapText } from 'lucide-react';
+import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { EditorSessions } from '@/components/editors/editor-sessions';
 import { TextEditor, type TextEditorHandle } from '@/components/editors/text-editor';
@@ -27,7 +27,7 @@ import {
 } from '../lib/test-data-draft';
 import { formatBytes } from './problem-workbench-dialogs';
 
-// 仅打开当前文件。额外订阅最近访问的三份原文，便于反复核对两组输入输出。
+// 仅打开可见的文件。额外订阅最近访问的三份原文，便于反复核对两组输入输出。
 // 离开文件编辑区或指纹改变即释放旧订阅，不把隐藏数据留在全局缓存中。
 function useTestDataFile(problemId: string, digest: string | null, name: string, enabled: boolean) {
   const [recent, setRecent] = useState<string[]>([name]);
@@ -69,6 +69,7 @@ export function TestDataFilePane({
   testcase,
   side,
   fileTabs,
+  headingRef,
   readOnly,
   onChange,
   onRefresh,
@@ -80,7 +81,8 @@ export function TestDataFilePane({
   baseDigest: string | null;
   testcase: DraftTestcase;
   side: TestDataSide;
-  fileTabs: ReactNode;
+  fileTabs?: ReactNode;
+  headingRef?: RefObject<HTMLDivElement | null> | undefined;
   readOnly: boolean;
   onChange: (original: TestDataText, value: string) => void;
   onRefresh: () => void;
@@ -107,6 +109,11 @@ export function TestDataFilePane({
   const revisionChanged =
     remote.error instanceof ApiError && remote.error.code === 'TEST_DATA_CHANGED';
   const exceedsLimit = !!edit && visibleSize > TEST_DATA_EDIT_FILE_MAX_BYTES;
+  const Icon = side === 'input' ? FileInput : FileOutput;
+  // 读取文件期间用户若已转向其他任务，不让迟到的请求夺回焦点。
+  useLayoutEffect(() => {
+    if (original && headingRef?.current === document.activeElement) editorRef.current?.focus();
+  }, [original, editorRef, headingRef]);
   const fileContent = (
     <>
       <div className="min-h-0 min-w-0 grow overflow-auto">
@@ -165,7 +172,7 @@ export function TestDataFilePane({
         )}
       </div>
       <Typography
-        type="body-sm"
+        type="body-xs"
         color="muted"
         align="end"
         className={cn(
@@ -181,12 +188,34 @@ export function TestDataFilePane({
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 grow flex-col">
+    <div data-file-side={side} className="flex min-h-0 min-w-0 grow flex-col">
       <div className="bg-surface-secondary/40 flex min-w-0 shrink-0 flex-wrap items-center gap-x-1 border-b px-1 @sm:px-2 @xl:gap-x-3">
-        <div className="min-w-0 grow basis-24 @xl:basis-40">{fileTabs}</div>
+        {fileTabs ? (
+          <div className="min-w-0 grow basis-24 @xl:basis-40">{fileTabs}</div>
+        ) : (
+          <div
+            ref={headingRef}
+            tabIndex={-1}
+            role="group"
+            aria-label={name}
+            className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-sm outline-offset-2"
+          >
+            <Icon aria-hidden className="text-muted size-4 shrink-0" />
+            <span className="flex min-w-0 font-mono" title={name}>
+              <span className="truncate">{testcase.name}</span>
+              <span className="shrink-0">.{extension}</span>
+            </span>
+            {source && edit && (
+              <Pencil
+                aria-label="已修改"
+                className="text-warning-soft-foreground size-3.5 shrink-0"
+              />
+            )}
+          </div>
+        )}
         {original || download ? (
           <Toolbar
-            aria-label="当前文件工具"
+            aria-label={fileTabs ? '当前文件工具' : name + ' 文件工具'}
             className="text-muted ml-auto flex shrink-0 items-center py-1 @xl:gap-1"
           >
             {original ? (
@@ -241,17 +270,21 @@ export function TestDataFilePane({
           </Toolbar>
         ) : null}
       </div>
-      {(['input', 'output'] as const).map((panelSide) => (
-        <Tabs.Panel
-          key={panelSide}
-          id={panelSide}
-          render={(props) => <div {...props} tabIndex={original || panelSide !== side ? -1 : 0} />}
-          shouldForceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col p-0 text-sm focus-visible:-outline-offset-1 data-inert:hidden"
-        >
-          {side === panelSide ? fileContent : null}
-        </Tabs.Panel>
-      ))}
+      {fileTabs
+        ? (['input', 'output'] as const).map((panelSide) => (
+            <Tabs.Panel
+              key={panelSide}
+              id={panelSide}
+              render={(props) => (
+                <div {...props} tabIndex={original || panelSide !== side ? -1 : 0} />
+              )}
+              shouldForceMount
+              className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col p-0 text-sm focus-visible:-outline-offset-1 data-inert:hidden"
+            >
+              {side === panelSide ? fileContent : null}
+            </Tabs.Panel>
+          ))
+        : fileContent}
     </div>
   );
 }

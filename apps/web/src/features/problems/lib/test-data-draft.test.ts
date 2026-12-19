@@ -7,6 +7,7 @@ import {
   emptyTestDataFile,
   encodeTestDataText,
   isTestDataDraftDirty,
+  moveTestcases,
   nextTestcaseName,
   testDataEditRequest,
 } from './test-data-draft';
@@ -20,6 +21,58 @@ test('suggests an available sequential file name without renaming existing cases
   expect(nextTestcaseName(Array.from({ length: 99 }, (_, i) => ({ name: String(i + 1) })))).toBe(
     '100',
   );
+});
+
+test('moves edited and newly added pairs together in judge order, irrespective of selection order', () => {
+  const cases = Array.from({ length: 130 }, (_, index) => {
+    const name = String(index + 1);
+    return {
+      key: 'saved:' + name,
+      name,
+      source: { name, inputBytes: 1, outputBytes: 1, ordinal: index + 1 },
+    };
+  });
+  const edited = {
+    ...cases[0]!,
+    name: 'renamed',
+    output: { original: emptyTestDataFile, text: '42' },
+  };
+  const added = { key: 'new:0', name: 'added', input: { original: emptyTestDataFile, text: '7' } };
+  const original = [edited, ...cases.slice(1), added];
+  const keys = new Set([added.key, 'saved:65', edited.key]);
+  const moved = moveTestcases(original, keys, 129);
+  expect(moved.slice(0, 128)).toEqual([...cases.slice(1, 64), ...cases.slice(65)]);
+  expect(moved[128]).toBe(edited);
+  expect(moved[129]).toBe(cases[64]);
+  expect(moved[130]).toBe(added);
+  expect(original[0]).toBe(edited);
+  expect(
+    testDataEditRequest({
+      baseDigest: digest,
+      baseCaseCount: 130,
+      testcases: moved,
+    }).testcases.slice(-3),
+  ).toEqual([
+    { name: 'renamed', sourceName: '1', output: '42' },
+    { name: '65', sourceName: '65' },
+    { name: 'added', input: '7', output: '' },
+  ]);
+});
+
+test('ignores invalid destinations, stale keys and moves to the same position', () => {
+  const cases = ['01', '02', '03', '04'].map((key) => ({ key, name: key }));
+  const keys = new Set(['03', '02']);
+  for (const position of [0, 1.5, 2, 4, NaN]) {
+    expect(moveTestcases(cases, keys, position)).toBe(cases);
+  }
+  expect(moveTestcases(cases, new Set(), 1)).toBe(cases);
+  expect(moveTestcases(cases, new Set(['02', 'missing']), 1)).toBe(cases);
+  expect(moveTestcases(cases, new Set(['02', '04']), 2).map(({ key }) => key)).toEqual([
+    '01',
+    '02',
+    '04',
+    '03',
+  ]);
 });
 
 test('keeps paired files in manifest order, including dotted names and untouched large files', () => {
@@ -43,6 +96,25 @@ test('keeps paired files in manifest order, including dotted names and untouched
   if (!draft) throw new Error('清单应有效');
 
   expect(isTestDataDraftDirty(draft)).toBe(false);
+  const reordered = {
+    ...draft,
+    testcases: moveTestcases(draft.testcases, new Set(['saved:01']), 1),
+  };
+  expect(isTestDataDraftDirty(reordered)).toBe(true);
+  expect(describeTestDataChanges(reordered)).toContain('判题顺序已调整');
+  expect(testDataEditRequest(reordered).testcases.map(({ sourceName }) => sourceName)).toEqual([
+    '01',
+    'case.2',
+  ]);
+  expect(
+    isTestDataDraftDirty({
+      ...draft,
+      testcases: moveTestcases(reordered.testcases, new Set(['saved:01']), 2),
+    }),
+  ).toBe(false);
+  expect(describeTestDataChanges({ ...draft, testcases: draft.testcases.slice(1) })).toBe(
+    '删除 1 组 · 保存后共 1 组',
+  );
   expect(testDataEditRequest(draft)).toEqual({
     baseDigest: digest,
     testcases: [

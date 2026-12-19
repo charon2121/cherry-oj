@@ -1,12 +1,29 @@
-import { Button, Dropdown, Label, ListBox, SearchField, Select } from '@heroui/react';
-import { Files, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Button, Dropdown, Label, ListBox, SearchField, Select, Separator } from '@heroui/react';
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
+  Files,
+  MoreHorizontal,
+  MoveVertical,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 import { memo, type ReactNode, useLayoutEffect, useRef } from 'react';
 
 import { OptionFilter } from '@/components/option-filter';
 
 import type { DraftTestcase } from '../lib/test-data-draft';
 
+type TestcaseOrder = {
+  position: number;
+  count: number;
+  move: (target: number | 'choose') => void;
+};
+
 type TestDataCasePickerProps = {
+  order?: TestcaseOrder | undefined;
   testcases: DraftTestcase[];
   selectedKey: string;
   canEdit: boolean;
@@ -19,10 +36,12 @@ export function TestDataCaseActions({
   label,
   onRename,
   onRemove,
+  order,
 }: {
   label: string;
   onRename: () => void;
   onRemove: () => void;
+  order?: TestcaseOrder | undefined;
 }) {
   return (
     <Dropdown>
@@ -41,6 +60,46 @@ export function TestDataCaseActions({
             <Pencil aria-hidden="true" />
             <Label>重命名测试点</Label>
           </Dropdown.Item>
+          {order && <Separator />}
+          {order && order.position > 1 && (
+            <Dropdown.Item
+              id="up"
+              textValue="上移测试点"
+              onAction={() => order.move(order.position - 1)}
+            >
+              <ArrowUp aria-hidden />
+              <Label>上移测试点</Label>
+            </Dropdown.Item>
+          )}
+          {order && order.position < order.count && (
+            <Dropdown.Item
+              id="down"
+              textValue="下移测试点"
+              onAction={() => order.move(order.position + 1)}
+            >
+              <ArrowDown aria-hidden />
+              <Label>下移测试点</Label>
+            </Dropdown.Item>
+          )}
+          {order && order.position > 2 && (
+            <Dropdown.Item id="first" textValue="移到最前" onAction={() => order.move(1)}>
+              <ArrowUpToLine aria-hidden />
+              <Label>移到最前</Label>
+            </Dropdown.Item>
+          )}
+          {order && order.position < order.count - 1 && (
+            <Dropdown.Item id="last" textValue="移到最后" onAction={() => order.move(order.count)}>
+              <ArrowDownToLine aria-hidden />
+              <Label>移到最后</Label>
+            </Dropdown.Item>
+          )}
+          {order && order.count > 2 && (
+            <Dropdown.Item id="position" textValue="移动到…" onAction={() => order.move('choose')}>
+              <MoveVertical aria-hidden />
+              <Label>移动到…</Label>
+            </Dropdown.Item>
+          )}
+          <Separator />
           <Dropdown.Item id="remove" textValue="移除测试点" variant="danger" onAction={onRemove}>
             <Trash2 aria-hidden="true" />
             <Label>移除测试点</Label>
@@ -68,6 +127,7 @@ export function hasCaseEdits(item: DraftTestcase) {
 export function TestDataCasePicker({
   testcases,
   selectedKey,
+  order,
   canEdit,
   onChoose,
   onRename,
@@ -83,7 +143,12 @@ export function TestDataCasePicker({
         />
       </div>
       {canEdit && (
-        <TestDataCaseActions label="测试点操作" onRename={onRename} onRemove={onRemove} />
+        <TestDataCaseActions
+          label="测试点操作"
+          order={order}
+          onRename={onRename}
+          onRemove={onRemove}
+        />
       )}
     </div>
   );
@@ -92,6 +157,7 @@ export function TestDataCasePicker({
 export function TestDataCaseList({
   testcases,
   selectedKey,
+  order,
   filter,
   canEdit,
   onFilterChange,
@@ -119,12 +185,17 @@ export function TestDataCaseList({
     const observer = new ResizeObserver(showActive);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [selectedKey, filter]);
+  }, [selectedKey, filter, order?.position]);
   const visibleCases = filter
     ? testcases.filter((item) => matchesTestcase(item.name, filter))
     : testcases;
   const actions = (
-    <TestDataCaseActions label="测试点操作" onRename={onRename} onRemove={onRemove} />
+    <TestDataCaseActions
+      label="测试点操作"
+      order={filter.trim() ? undefined : order}
+      onRename={onRename}
+      onRemove={onRemove}
+    />
   );
   return (
     <aside
