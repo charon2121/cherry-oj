@@ -1,10 +1,18 @@
 package com.cherryoj.gatewayservice.problem;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.cherryoj.gatewayservice.TestCalls;
 import com.cherryoj.gatewayservice.api.ApiProblemHandler;
 import com.cherryoj.gatewayservice.api.RequestIdWebFilter;
+import com.cherryoj.gatewayservice.auth.ActingUser;
+import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
+import com.cherryoj.identity.token.ServiceNames;
+import com.cherryoj.identity.token.testing.TestCallTokens;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -13,14 +21,18 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.mock.http.client.reactive.MockClientHttpRequest;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
+import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.json.JsonMapper;
 
 class ProblemGatewayHttpTests {
 
@@ -42,10 +54,145 @@ class ProblemGatewayHttpTests {
                     .build());
         });
         ProblemServiceClient client = new ProblemServiceClient(upstream, properties, TestCalls.SIGNER);
-        browser = WebTestClient.bindToController(new ProblemsController(client))
+        var access = mock(AdminGatewayAccess.class);
+        when(access.actingUser(any(), anyString()))
+                .thenAnswer(invocation -> Mono.just(new ActingUser(TestCallTokens.ADMIN, invocation.getArgument(1))));
+        browser = WebTestClient.bindToController(
+                        new ProblemsController(client), new AdminProblemsController(access, client))
                 .controllerAdvice(new ApiProblemHandler())
                 .webFilter(new RequestIdWebFilter())
                 .build();
+    }
+
+    @Test
+    void manualLimitsRequireAllFieldsAndForwardTheAdminWithoutStartingABenchmark() {
+        String path = "/admin/problems/019c8e42-7f70-7000-8000-000000000101/limits";
+        String values = """
+                {"languageId":"cpp","kind":"BASE","cpuNs":1000000,"memoryBytes":64000000,"clockNs":null,
+                 "testDataDigest":"%s","expectedCalibrationId":null}
+                """.formatted("a".repeat(64));
+        for (String invalid : new String[] {
+            values.replace(",\"expectedCalibrationId\":null", ""),
+            values.replace(",\"clockNs\":null", ""),
+            values.replace("1000000", "1.5"),
+            values.replace("64000000", "\"64000000\""),
+            values.replace("}", ",\"referenceSource\":\"private\"}")
+        }) {
+            browser.put()
+                    .uri("/api" + path)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(invalid)
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest();
+        }
+        browser.put()
+                .uri("/api" + path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(values.replace("1000000", "0"))
+                .exchange()
+                .expectStatus()
+                .isEqualTo(422);
+        assertThat(upstreamRequest.get()).isNull();
+
+        status.set(204);
+        body.set("");
+        browser.put()
+                .uri("/api" + path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(values)
+                .exchange()
+                .expectStatus()
+                .isNoContent()
+                .expectHeader()
+                .valueEquals("Cache-Control", "no-store")
+                .expectBody()
+                .isEmpty();
+        ClientRequest put = upstreamRequest.get();
+        assertThat(put.method()).isEqualTo(HttpMethod.PUT);
+        assertThat(put.url().getRawPath()).isEqualTo("/internal" + path);
+        assertThat(put.url().getRawQuery()).isNull();
+        var sink = new MockClientHttpRequest(put.method(), put.url());
+        put.writeTo(sink, ExchangeStrategies.withDefaults()).block(Duration.ofSeconds(2));
+        var json = JsonMapper.builder().build();
+        assertThat(json.readTree(sink.getBodyAsString().block(Duration.ofSeconds(2))))
+                .isEqualTo(json.readTree(values));
+        var call = TestCalls.verify(put.headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+
+        status.set(409);
+        body.set("{\"code\":\"JUDGING_STATE_CONFLICT\",\"detail\":\"运行限制已变化，请刷新后重试。\"}");
+        browser.put()
+                .uri("/api" + path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(values)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(409)
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("JUDGING_STATE_CONFLICT")
+                .jsonPath("$.detail")
+                .isEqualTo("运行限制已变化，请刷新后重试。");
+
+        status.set(200);
+        body.set("""
+                {"languages":[{"languageId":"cpp","limitSource":"BASE","method":"MANUAL",
+                 "cpuNs":1000000,"memoryBytes":64000000,"clockNs":null,"cpuCapped":false,"memoryCapped":false,
+                 "calibrationId":"019c8e42-7f70-7000-8000-000000000102","unavailableReason":null}]}
+                """);
+        browser.get()
+                .uri("/api" + path)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.languages[0].method")
+                .isEqualTo("MANUAL");
+        browser.put()
+                .uri("/api" + path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(values)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(502);
+    }
+
+    @Test
+    void revokingAnOverrideForwardsBothPreconditionsAndTheAdminAndKeepsConflictsVisible() {
+        String path = "/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration/overrides/c";
+        String query = "?calibrationId=019c8e42-7f70-7000-8000-000000000102&testDataDigest=" + "b".repeat(64);
+        browser.delete().uri("/api" + path).exchange().expectStatus().isBadRequest();
+        assertThat(upstreamRequest.get()).isNull();
+        status.set(204);
+        body.set("");
+        browser.delete()
+                .uri("/api" + path + query)
+                .exchange()
+                .expectStatus()
+                .isNoContent()
+                .expectHeader()
+                .valueEquals("Cache-Control", "no-store")
+                .expectHeader()
+                .exists("X-Request-Id")
+                .expectBody()
+                .isEmpty();
+        ClientRequest request = upstreamRequest.get();
+        assertThat(request.method()).isEqualTo(HttpMethod.DELETE);
+        assertThat(request.url().getRawPath()).isEqualTo("/internal" + path);
+        assertThat(request.url().getRawQuery()).isEqualTo(query.substring(1));
+        var call = TestCalls.verify(request.headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+        status.set(409);
+        body.set("{\"code\":\"JUDGING_STATE_CONFLICT\"}");
+        browser.delete()
+                .uri("/api" + path + query)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(409)
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("JUDGING_STATE_CONFLICT");
     }
 
     @Test

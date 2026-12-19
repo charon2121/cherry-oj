@@ -23,6 +23,7 @@ class OpenApiAlignmentTests {
         assertAligned("AdminProblem", ProblemDtos.AdminProblem.class);
         assertAligned("AdminProblemSummary", ProblemDtos.AdminProblemSummary.class);
         assertAligned("TestData", ProblemDtos.TestData.class);
+        assertAligned("ProblemLanguageLimits", ProblemDtos.ProblemLanguageLimits.class);
         assertAligned("LanguageCalibration", ProblemDtos.LanguageCalibration.class);
         assertAligned("ProblemSummary", ProblemDtos.ProblemSummary.class);
         assertAligned("ProblemDetail", ProblemDtos.ProblemDetail.class);
@@ -45,6 +46,7 @@ class OpenApiAlignmentTests {
     @Test
     void requestsMatchTheContract() {
         assertAligned("UpdateProblemRequest", AdminProblemsController.UpdateProblemRequest.class);
+        assertAligned("SetProblemLimitsRequest", AdminProblemsController.SetProblemLimitsRequest.class);
         assertAligned("CalibrateProblemRequest", AdminProblemsController.CalibrateProblemRequest.class);
         assertAligned("RowVersionRequest", AdminProblemsController.RowVersionRequest.class);
         assertAligned("UpdateLanguageSettingRequest", AdminLanguagesController.UpdateLanguageSettingRequest.class);

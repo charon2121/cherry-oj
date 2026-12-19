@@ -21,7 +21,8 @@ final class ProblemDtos {
             String calibrationId,
             boolean cpuCapped,
             boolean memoryCapped,
-            String unavailableReason) {}
+            String unavailableReason,
+            String method) {}
 
     record ProblemLanguageLimitsList(List<ProblemLanguageLimits> languages) {}
 

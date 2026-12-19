@@ -177,6 +177,14 @@ final class ProblemServiceClient {
                 ProblemDtos.AdminProblem.class);
     }
 
+    Mono<Void> setLimits(
+            ActingUser identity, String problemId, AdminProblemsController.SetProblemLimitsRequest request) {
+        return noContent(requests.authenticated(
+                        client.put().uri("/internal/admin/problems/{problemId}/limits", problemId), identity)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request));
+    }
+
     Mono<ProblemDtos.ProblemLanguageLimitsList> limits(ActingUser identity, String problemId) {
         return json(
                 requests.authenticated(
@@ -248,6 +256,18 @@ final class ProblemServiceClient {
                         .uri(builder -> builder.path("/internal/admin/problems/{problemId}")
                                 .queryParam("rowVersion", rowVersion)
                                 .build(problemId)),
+                identity));
+    }
+
+    Mono<Void> revokeOverride(
+            ActingUser identity, String problemId, String languageId, String calibrationId, String testDataDigest) {
+        return noContent(requests.authenticated(
+                client.delete()
+                        .uri(builder -> builder.path(
+                                        "/internal/admin/problems/{problemId}/calibration/overrides/{languageId}")
+                                .queryParam("calibrationId", calibrationId)
+                                .queryParam("testDataDigest", testDataDigest)
+                                .build(problemId, languageId)),
                 identity));
     }
 
@@ -381,7 +401,7 @@ final class ProblemServiceClient {
     }
 
     private Mono<Void> noContent(WebClient.RequestHeadersSpec<?> request) {
-        return request.exchangeToMono(response -> response.statusCode().is2xxSuccessful()
+        return request.exchangeToMono(response -> response.statusCode().value() == 204
                         ? response.releaseBody()
                         : error(response.statusCode(), response.bodyToMono(InternalError.class)))
                 .timeout(properties.metadataTimeout());

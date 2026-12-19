@@ -17,6 +17,8 @@ import com.cherryoj.identity.token.testing.TestCallTokens;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
@@ -66,15 +68,16 @@ class AdminProblemsControllerTests {
         assertThat(response.getBody().data()).isEqualTo(result);
     }
 
-    @Test
-    void applyingAnAppendForwardsTheCandidateFingerprintAndReturnsTheMergedData() {
+    @ParameterizedTest
+    @ValueSource(strings = {"APPEND", "UPDATE_OUTPUTS"})
+    void applyingAMergeForwardsTheCandidateFingerprintAndReturnsTheMergedData(String mode) {
         var access = mock(AdminGatewayAccess.class);
         var service = mock(ProblemServiceClient.class);
         String jobId = "019c8e42-7f70-7000-8000-000000000102";
         String path = "/api/admin/problems/" + PROBLEM_ID + "/authoring/jobs/" + jobId + "/apply";
         String payload = """
-                {"rowVersion":3,"testDataDigest":"%s","mode":"APPEND"}
-                """.formatted(DIGEST);
+                {"rowVersion":3,"testDataDigest":"%s","mode":"%s"}
+                """.formatted(DIGEST, mode);
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.post(path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(payload));
@@ -93,6 +96,49 @@ class AdminProblemsControllerTests {
                 .block();
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().data()).isEqualTo(result);
+    }
+
+    @Test
+    void jobQueriesPreserveCapabilitiesAndTheAppliedDigestWithoutCaching() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var identity = identity("req_0123456789abcdef0123456789abcdef");
+        when(access.actingUser(any(ServerWebExchange.class), anyString())).thenReturn(Mono.just(identity));
+        var mapper = JsonMapper.builder().build();
+        var list = mapper.readTree("""
+                {"items":[],"capabilities":{"build":true,"ai":false}}
+                """);
+        var detail = mapper.createObjectNode().put("appliedTestDataDigest", DIGEST);
+        String jobId = "019c8e42-7f70-7000-8000-000000000102";
+        when(service.authoring(identity, HttpMethod.GET, PROBLEM_ID, null, null, new byte[0]))
+                .thenReturn(Mono.just(list));
+        when(service.authoring(identity, HttpMethod.GET, PROBLEM_ID, jobId, null, new byte[0]))
+                .thenReturn(Mono.just(detail));
+        String path = "/api/admin/problems/" + PROBLEM_ID + "/authoring/jobs";
+        var browser = WebTestClient.bindToController(new AdminAuthoringController(access, service))
+                .build();
+        browser.get()
+                .uri(path)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.data.capabilities.build")
+                .isEqualTo(true)
+                .jsonPath("$.data.capabilities.ai")
+                .isEqualTo(false);
+        browser.get()
+                .uri(path + "/" + jobId)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.data.appliedTestDataDigest")
+                .isEqualTo(DIGEST);
     }
 
     @Test
