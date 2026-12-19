@@ -9,6 +9,7 @@ import {
   FileCode2,
   History,
   Maximize2,
+  RefreshCw,
   Terminal,
 } from 'lucide-react';
 import {
@@ -148,7 +149,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const headerTarget = useContext(ProblemHeaderTarget);
   const identity = useQuery({ ...sessionQueryOptions(), refetchInterval: 15_000 });
   const guest = identity.isSuccess && !identity.data.authenticated;
-  const canChooseSample =
+  const activeAccount =
     !identity.isError &&
     identity.data?.authenticated &&
     identity.data.user.status === 'ACTIVE' &&
@@ -161,6 +162,8 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const readyLanguages = languages.isError ? undefined : languages.data;
   const language =
     readyLanguages?.find((item) => item.id === selectedLanguageId) ?? readyLanguages?.[0];
+  // 恢复时即使配置顺序有变，也优先回到最初打开的那门语言和它的草稿。
+  if (!selectedLanguageId && language) setSelectedLanguageId(language.id);
   const selectLanguage = (languageId: string) => {
     const next = readyLanguages?.find((item) => item.id === languageId);
     if (!next) return;
@@ -203,10 +206,12 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     </nav>
   );
   const viewingHistory = historySearch.tab === 'submissions';
-  const visiblePane = !wide && viewingHistory ? 'statement' : pane;
+  // 没有可用语言时保留用户上次的编辑位置，只临时切换到阅读区。
+  const visiblePane = !language || (!wide && viewingHistory) ? 'statement' : pane;
   const hasStarter = guest && !viewingHistory && !unavailable && !!language?.starterCode.trim();
   function selectReadingTab(value: string) {
     setPreviewStarter(value === 'starter');
+    if (value === 'submissions') setFocusEditing(false);
     if ((value === 'submissions') === viewingHistory) return;
     void navigate({
       search: (previous) => ({
@@ -226,6 +231,49 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     // 否则后续提交链接刷新时会优先打开旧记录。
     if (!wide && viewingHistory) selectReadingTab('statement');
   }
+  const availability =
+    !language && !unavailable && !viewingHistory ? (
+      <div className="border-separator bg-surface-secondary text-surface-secondary-foreground flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-2 sm:px-6">
+        <Typography type="body-sm" role="status" className="flex-auto">
+          {languages.isPending
+            ? '正在检查可用语言…'
+            : languages.isError
+              ? '无法获取可用语言'
+              : '暂时无法作答，正在自动检查'}
+        </Typography>
+        {activeAccount && historySearch.submissionId && !languages.isPending && (
+          <Link
+            to="/problems/$slug"
+            params={{ slug: data.slug }}
+            search={{
+              ...historySearch,
+              tab: 'submissions',
+              historyOrigin: undefined,
+              historySubmissionId: historySearch.submissionId,
+            }}
+            className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            onClick={() => setFocusEditing(false)}
+          >
+            查看本次提交
+          </Link>
+        )}
+        {!languages.isPending && (
+          <Button
+            size="sm"
+            variant="ghost"
+            isPending={languages.isFetching}
+            aria-label={languages.isError ? '重试可用语言' : '刷新可用语言'}
+            onPress={() => void languages.refetch()}
+          >
+            <RefreshCw
+              aria-hidden
+              className={cn(languages.isFetching && 'motion-safe:animate-spin')}
+            />
+            {languages.isError ? '重试' : '刷新'}
+          </Button>
+        )}
+      </div>
+    ) : null;
   const statement = (
     <Tabs
       variant="secondary"
@@ -280,7 +328,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           <ProblemStatement
             data={data}
             languages={data.allowedLanguages}
-            onChooseSample={canChooseSample && language ? chooseSample : undefined}
+            onChooseSample={activeAccount && language ? chooseSample : undefined}
           />
         )}
       </Tabs.Panel>
@@ -355,39 +403,28 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         <div className="flex min-h-0 flex-1 sm:px-4 sm:pb-3">
           <Pane label="题目" className="mx-auto max-w-5xl">
             {statement}
-            {!viewingHistory && !unavailable ? (
+            {availability}
+            {!viewingHistory && !unavailable && language ? (
               <div className="flex min-w-0 shrink-0 items-center gap-2 border-t px-3 py-2 sm:px-6 sm:py-3">
-                {language ? (
-                  <>
-                    <AnswerLanguagePicker
-                      languages={readyLanguages ?? []}
-                      value={language.id}
-                      onChange={selectLanguage}
-                    />
-                    <Link
-                      to="/login"
-                      search={{
-                        returnTo: router.buildLocation({
-                          to: '/problems/$slug',
-                          params: { slug: data.slug },
-                          search: { ...historySearch, answerLanguage: language.id },
-                        }).href,
-                      }}
-                      className={buttonVariants({ className: 'ml-auto shrink-0' })}
-                    >
-                      <Code2 aria-hidden="true" />
-                      登录后编写代码
-                    </Link>
-                  </>
-                ) : languages.isError ? (
-                  <Button variant="outline" onPress={() => void languages.refetch()}>
-                    重试可用语言
-                  </Button>
-                ) : (
-                  <Typography type="body-sm" color="muted" role="status" className="py-2">
-                    {languages.isPending ? '正在检查可用语言…' : '此题目暂时没有就绪的作答语言。'}
-                  </Typography>
-                )}
+                <AnswerLanguagePicker
+                  languages={readyLanguages ?? []}
+                  value={language.id}
+                  onChange={selectLanguage}
+                />
+                <Link
+                  to="/login"
+                  search={{
+                    returnTo: router.buildLocation({
+                      to: '/problems/$slug',
+                      params: { slug: data.slug },
+                      search: { ...historySearch, answerLanguage: language.id },
+                    }).href,
+                  }}
+                  className={buttonVariants({ className: 'ml-auto shrink-0' })}
+                >
+                  <Code2 aria-hidden="true" />
+                  登录后编写代码
+                </Link>
               </div>
             ) : null}
           </Pane>
@@ -395,7 +432,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
       </div>
     );
   }
-  const canTest = Boolean(canChooseSample && language);
+  const canTest = Boolean(activeAccount && language);
   const code = (
     <ProblemCode
       key={identity.data?.authenticated ? identity.data.user.id : 'anonymous'}
@@ -427,10 +464,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
         )
       }
       language={language}
-      languages={languages}
+      languages={readyLanguages ?? []}
       onRequestLanguage={requestLanguage}
       onSelectLanguage={selectLanguage}
-      actionsTarget={actionsTarget}
+      actionsTarget={language ? actionsTarget : null}
       testsVisible={visiblePane === 'tests' && canTest}
       onShowTests={() => showAnswer('tests')}
       onShowCode={() => showAnswer('code')}
@@ -453,21 +490,25 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
     />
   );
 
-  const layout = wide
-    ? focusEditing
-      ? 'second'
-      : 'split'
-    : visiblePane === 'statement'
-      ? 'first'
-      : 'second';
+  const layout = !language
+    ? 'first'
+    : wide
+      ? focusEditing
+        ? 'second'
+        : 'split'
+      : visiblePane === 'statement'
+        ? 'first'
+        : 'second';
   const showStatement = layout !== 'second';
   const showCode = layout !== 'first';
   const mobileTab =
-    visiblePane === 'statement' && viewingHistory
-      ? 'submissions'
-      : pane === 'tests' && !canTest
+    visiblePane === 'statement'
+      ? viewingHistory
+        ? 'submissions'
+        : 'statement'
+      : visiblePane === 'tests' && !canTest
         ? 'code'
-        : pane;
+        : visiblePane;
   const header = (
     <div className="flex min-w-0 items-center">
       {breadcrumb}
@@ -504,7 +545,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
                   ['submissions', '提交记录', History],
                 ] as const
               ).map(([key, label, Icon]) =>
-                key === 'tests' && !canTest ? null : (
+                (key === 'code' && !language) || (key === 'tests' && !canTest) ? null : (
                   <Tabs.Tab
                     key={key}
                     id={key}
@@ -541,7 +582,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
           label="调整题目与代码的宽度"
           storageKey="cherry-oj.problem-split.columns"
           defaultRatio={0.48}
-          className="h-full"
+          className={cn('h-full', !language && 'mx-auto max-w-5xl')}
           first={
             <div
               id={paneId + '-reading'}
@@ -555,7 +596,10 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
               }}
               className="flex min-h-0 min-w-0 flex-1 flex-col text-sm"
             >
-              <Pane label="题目">{statement}</Pane>
+              <Pane label="题目">
+                {statement}
+                {availability}
+              </Pane>
             </div>
           }
           second={
@@ -597,7 +641,7 @@ function ProblemCode({
   wide,
   historyVisible,
   editorViewControl,
-  language,
+  language: readyLanguage,
   languages,
   onRequestLanguage,
   onSelectLanguage,
@@ -617,7 +661,7 @@ function ProblemCode({
   historyVisible: boolean;
   editorViewControl: ReactNode;
   language: PublicProblemLanguage | undefined;
-  languages: UseQueryResult<PublicProblemLanguage[]>;
+  languages: PublicProblemLanguage[];
   onRequestLanguage: (languageId: string) => void;
   onSelectLanguage: (languageId: string) => void;
   onShowCode: () => void;
@@ -630,12 +674,14 @@ function ProblemCode({
   const inputs = useRunInputs(data);
   const { submissionId } = useSearch({ from: '/_site/problems/$slug' });
   const returnTo = useLocation({ select: (location) => location.href });
-  // ACM 与核心代码都可以作答：核心代码的前缀与驱动代码在服务端合并，编辑器里只有用户自己的代码。
-  // 题目开放了语言就能作答；平台能不能判由服务端在提交时回答，前端不维护语言名单。
-  const supported = language !== undefined;
+  // 同一账号和题目内暂停编辑器，保留内存中的草稿、撤销栈和自测输入。
+  // 暂停期间不允许执行、提交或载入历史代码，面板和工具栏都不可交互。
+  const [lastLanguage, setLastLanguage] = useState(readyLanguage);
+  if (readyLanguage && readyLanguage !== lastLanguage) setLastLanguage(readyLanguage);
+  const language = readyLanguage ?? lastLanguage;
+  if (!language) return null;
   const user = session.data?.authenticated ? session.data.user : undefined;
-  const editableIdentity =
-    user && user.status === 'ACTIVE' && !user.passwordChangeRequired && supported;
+  const editableIdentity = user && user.status === 'ACTIVE' && !user.passwordChangeRequired;
   const notice = session.isPending
     ? '正在确认登录状态…'
     : session.isError
@@ -644,21 +690,9 @@ function ProblemCode({
         ? '请修改密码后继续编写代码。'
         : user?.status === 'DISABLED'
           ? '当前账号不可用，代码为只读预览。'
-          : !user
-            ? null
-            : !supported
-              ? languages.isPending
-                ? '正在检查可用语言…'
-                : languages.isError
-                  ? '可用语言暂时无法确认，请重试。'
-                  : '此题目暂时没有就绪的作答语言。'
-              : null;
-  const header = language ? (
-    <AnswerLanguagePicker
-      languages={languages.data ?? []}
-      value={language.id}
-      onChange={onRequestLanguage}
-    />
+          : null;
+  const header = readyLanguage ? (
+    <AnswerLanguagePicker languages={languages} value={language.id} onChange={onRequestLanguage} />
   ) : null;
   const noticeBar = notice ? (
     <div
@@ -666,11 +700,6 @@ function ProblemCode({
       role="status"
     >
       {notice ? <span>{notice}</span> : null}
-      {languages.isError ? (
-        <Button variant="outline" onPress={() => void languages.refetch()}>
-          重试可用语言
-        </Button>
-      ) : null}
       {session.isError ? (
         <Button variant="outline" onPress={() => void session.refetch()}>
           重试登录状态
@@ -687,17 +716,17 @@ function ProblemCode({
     </div>
   ) : null;
 
-  if (!(editableIdentity && language)) {
+  if (!editableIdentity) {
     return (
       <Pane label="代码">
-        {language ? <PaneHeader start={header} /> : null}
+        <PaneHeader start={header} />
         {noticeBar}
-        {!session.isPending && language?.starterCode ? (
+        {!session.isPending && language.starterCode ? (
           <SourceEditor
-            value={language?.starterCode ?? ''}
+            value={language.starterCode}
             onChange={() => undefined}
-            languageId={language?.id ?? ''}
-            languageName={language?.displayName ?? ''}
+            languageId={language.id}
+            languageName={language.displayName}
             readOnly
           />
         ) : null}
@@ -711,7 +740,7 @@ function ProblemCode({
     requestAnimationFrame(() => draftRef.current?.focusCode());
   }
   const submissionProblem = { ...data, allowedLanguages: [language] };
-  const disabled = session.isError || unavailable;
+  const disabled = session.isError || unavailable || !readyLanguage;
 
   return (
     <DraftEditor
@@ -722,7 +751,7 @@ function ProblemCode({
       languageName={language.displayName}
       codeMode={data.codeMode}
       starterCode={language.starterCode}
-      readOnly={session.isError || unavailable}
+      readOnly={disabled}
       ref={draftRef}
       onSelectLanguage={onSelectLanguage}
       onShowCode={() => {

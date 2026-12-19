@@ -229,6 +229,9 @@ export function DraftEditor({
   const unsavedLoad = offerDownload && draft.status === 'error' && draft.hasUnsavedChanges;
   const [resetOpen, setResetOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
+  if (readOnly && resetOpen) setResetOpen(false);
+  if (readOnly && conflictOpen) setConflictOpen(false);
+  if (readOnly && pendingLanguageId) setPendingLanguageId(undefined);
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !draft.flush(),
     enableBeforeUnload: false,
