@@ -203,7 +203,7 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 浏览器只访问 Gateway。主要入口按下游服务归属如下，具体路径见 [Web API 契约](../contracts/web-api.openapi.json)。
 
 - `/api/auth/**` 由 Gateway 管理会话并通过 user-service 认证。`/api/admin/users/**` 由 user-service 管理账号。
-- `/api/problems/**` → problem-service
+- `/api/problems/**`、`GET /api/languages` → problem-service
 - `/api/submissions/**`、`/api/submission-requests/**` → submission-service
 - `/api/custom-runs` → submission-service → judging-service
 - `/api/admin/problems/**`、`/api/admin/languages/**` → problem-service
@@ -221,6 +221,9 @@ judge 按契约中每门语言固定的驱动文件名与用户文件名写入�
 判定 `verdict` 和 UTC 时间区间 `[createdFrom, createdBefore)` 取交集，再按提交时间和提交 ID 降序分页。
 列表不含源码，查看源码仍由提交服务核对记录归属。返回做题时，浏览器通过 `GET /api/problems?problemId=…`
 查找题目当前的公开入口。未公开、已归档或不存在的题目均返回空列表，历史记录不依赖题目当前的可见性。
+
+匿名只读的 `GET /api/languages` 由 Gateway 调用题目服务的 `GET /internal/public/languages`。
+目录只含语言编号和显示名，包含已停用语言，供历史记录识别语言，不表示某道题当前可以使用它作答。
 
 浏览器请求 body 直接使用 endpoint DTO，不增加通用 wrapper。普通 JSON 成功响应统一为
 `{ data, meta: { requestId, pagination? } }`；失败使用 RFC 9457 `application/problem+json`，在标准
@@ -465,6 +468,7 @@ problem-service 用当前数据补齐参数，委托 `PUT /internal/admin/limits
 problem-service 回查当前指纹。手动设置和标定生效时都在本地事务内锁定并复核基准与目标记录，
 把被替换的记录标记为 `SUPERSEDED`，同时写入有效记录和审计。首次并发写入由唯一索引裁决。
 若测试数据指纹变化，需要对新数据重新手动设置或标定。已冻结进 JudgeInput 的限制不受影响。
+管理员可核对同一语言尚未撤销或替换的旧限制。它仅出现在管理端的 `previous`，不进入执行配置。
 推导、撤销和冲突处理见[运行限制推导协议](./protocols/limits.md)。
 
 ---
