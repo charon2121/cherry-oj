@@ -16,7 +16,7 @@ type SampleUpdate = (samples: EditableProblemSample[]) => EditableProblemSample[
 type SampleTarget = { id: number; move?: -1 | 1 } | 'add';
 
 const sampleEditorClass =
-  'bg-surface text-surface-foreground hover:border-foreground/25 has-[.cm-editor:focus-within]:border-focus has-[.cm-editor:focus-within]:ring-0';
+  'bg-surface-secondary/50 text-surface-secondary-foreground border-transparent hover:border-separator-secondary has-[.cm-editor:focus-within]:border-focus';
 
 function focusTarget(block: HTMLElement, next: SampleTarget) {
   if (next === 'add') return block;
@@ -156,16 +156,12 @@ export function ProblemSampleList({
       {disabled ? null : (
         <Button
           id={idPrefix + '-add'}
-          variant="outline"
-          className={
-            value.length
-              ? 'scroll-mt-32 justify-self-start'
-              : 'text-default-foreground hover:border-foreground/25 scroll-mt-32 border-dashed'
-          }
+          variant="ghost"
+          className="text-muted scroll-mt-32 justify-self-start"
           isDisabled={value.length >= maxProblemSamples}
           data-add-sample
           onPress={add}
-          size="lg"
+          size="sm"
         >
           <Plus aria-hidden="true" />
           {value.length >= maxProblemSamples ? '已达 ' + maxProblemSamples + ' 组上限' : '添加样例'}
@@ -260,10 +256,7 @@ const SampleBlock = memo(function SampleBlock({
       className="group/sample grid min-w-0 gap-2"
     >
       <div className="flex min-h-7 items-center justify-between gap-2">
-        <h3
-          id={headingId}
-          className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}
-        >
+        <h3 id={headingId} className={typographyVariants({ type: 'h6' }).base()}>
           {label}
         </h3>
         {disabled ? null : (
@@ -340,7 +333,7 @@ const SampleBlock = memo(function SampleBlock({
           {message}
         </p>
       )}
-      <div className="grid min-w-0 gap-x-4 gap-y-3 @3xl:grid-cols-2">
+      <div className="grid min-w-0 gap-2">
         <CodeBlockEditor
           className={sampleEditorClass}
           mode="sample"
@@ -364,10 +357,16 @@ const SampleBlock = memo(function SampleBlock({
           onChange={(output) => update({ output })}
         />
       </div>
-      <span className="mt-2 text-sm font-medium">样例解释</span>
       <RichMarkdownEditor
         aria-label={`${label}解释`}
-        className="bg-surface dark:bg-surface text-surface-foreground hover:not-focus-within:border-foreground/25 focus-within:border-focus transition-colors duration-[120ms] focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:min-h-14 [&_.tiptap]:px-3.5 [&_.tiptap]:py-3"
+        renderToolbar={(controls) => (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+            <span className="text-sm font-medium">样例解释</span>
+            {controls && (
+              <div className="invisible group-focus-within/writing:visible">{controls}</div>
+            )}
+          </div>
+        )}
         value={sample.explanationMarkdown}
         disabled={disabled}
         onChange={(explanationMarkdown) => update({ explanationMarkdown })}

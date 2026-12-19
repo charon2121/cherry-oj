@@ -82,7 +82,7 @@ function RichMarkdownEditor({
         'aria-multiline': 'true',
         class: cn(
           markdownEditorClasses,
-          'min-h-10 px-3 py-2 outline-none',
+          'min-h-11 py-1.5 outline-none',
           // 占位文字：只在空文档的第一段显示。
           '[&_p.is-editor-empty:first-child]:before:text-muted [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
         ),
@@ -136,10 +136,10 @@ function RichMarkdownEditor({
       data-slot="rich-markdown-editor"
       data-disabled={disabled ? '' : undefined}
       className={cn(
-        'rounded-field border-border min-w-0 border',
-        disabled
-          ? 'bg-surface-secondary'
-          : 'dark:bg-field/30 focus-within:border-focus focus-within:ring-focus/50 bg-transparent focus-within:ring-3',
+        'group/writing relative min-w-0',
+        // 留在同一张纸上书写。章节标记位于页边，切换焦点时不挤压正文。
+        !disabled &&
+          'hover:before:bg-separator-secondary focus-within:before:bg-focus before:pointer-events-none before:absolute before:inset-y-1 before:-start-2 before:w-0.5 before:rounded-full before:transition-colors motion-reduce:before:transition-none @md:before:-start-3 forced-colors:focus-within:outline',
         className,
       )}
     >

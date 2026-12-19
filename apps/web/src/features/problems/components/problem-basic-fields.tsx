@@ -8,7 +8,7 @@ import {
   Tooltip,
   typographyVariants,
 } from '@heroui/react';
-import { ArrowDown, Check, ChevronDown, Pencil, Plus, X } from 'lucide-react';
+import { ArrowDown, Check, ChevronDown, Plus, X } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useState } from 'react';
 
 import { RichMarkdownEditor } from '@/components/editors/rich-markdown-editor';
@@ -53,12 +53,14 @@ export function ProblemBasicHeader({
     <Button
       variant="ghost"
       size="sm"
-      className="ml-auto shrink-0 px-1.5"
+      className="text-muted ml-auto shrink-0"
       aria-label="样例"
       aria-describedby={statusId}
       {...(!chooseSample && { onPress: onSamples })}
     >
-      <span className="tabular-nums">{sampleCount} 组样例</span>
+      <span className="tabular-nums">
+        {sampleCount > 0 && <span className="hidden @xs:inline">{sampleCount} 组</span>}样例
+      </span>
       {chooseSample ? (
         <ChevronDown aria-hidden className="text-muted" />
       ) : (
@@ -72,7 +74,7 @@ export function ProblemBasicHeader({
       <div
         role="group"
         aria-label="题目属性"
-        className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-sm"
+        className="border-separator mt-1 flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1 border-b pb-3 text-sm @md:gap-x-2"
       >
         <ProblemProperties {...props} />
         {chooseSample ? (
@@ -150,14 +152,14 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
             <label
               htmlFor={titleId}
               className={cn(
-                'group/title flex min-w-0 items-center gap-2 border-b border-transparent transition-colors motion-reduce:transition-none',
+                'flex min-w-0 items-center gap-2 border-b border-transparent transition-colors motion-reduce:transition-none',
                 editable &&
                   'hover:not-focus-within:border-foreground/30 focus-within:border-focus cursor-text',
                 missing && 'border-danger',
               )}
             >
               <TextArea
-                fullWidth={false}
+                fullWidth
                 maxLength={problemTitleLimit}
                 required={editable}
                 aria-invalid={missing}
@@ -184,19 +186,13 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
                   if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
                   document.getElementById(ids + '-statement')?.focus();
                 }}
-                className="field-sizing-content min-w-0 resize-none border-0 bg-transparent px-0 py-1 text-xl leading-tight font-semibold tracking-tight shadow-none focus:grow focus:ring-0 aria-invalid:ring-0 sm:text-xl md:text-2xl dark:bg-transparent"
+                className="field-sizing-content min-w-0 resize-none border-0 bg-transparent px-0 py-1 text-xl leading-tight font-semibold tracking-tight shadow-none focus:ring-0 aria-invalid:ring-0 md:text-2xl dark:bg-transparent"
               />
-              {editable &&
-                (title.length >= problemTitleLimit - 50 ? (
-                  <span aria-hidden className="text-muted ml-auto shrink-0 text-xs tabular-nums">
-                    {title.length} / {problemTitleLimit}
-                  </span>
-                ) : (
-                  <Pencil
-                    aria-hidden
-                    className="text-muted group-hover/title:text-foreground size-4 shrink-0 group-focus-within/title:invisible"
-                  />
-                ))}
+              {editable && title.length >= problemTitleLimit - 50 && (
+                <span aria-hidden className="text-muted ml-auto shrink-0 text-xs tabular-nums">
+                  {title.length} / {problemTitleLimit}
+                </span>
+              )}
             </label>
             {missing ? (
               <p
@@ -222,7 +218,7 @@ const ProblemProperties = memo(function ProblemProperties({
 }: BasicProps) {
   return (
     <>
-      <Chip size="lg">
+      <Chip size="sm" variant="soft">
         <Chip.Label>
           <span className="sr-only">代码模式</span>
           {codeModeLabels[codeMode]}
@@ -238,7 +234,9 @@ const ProblemProperties = memo(function ProblemProperties({
                 className="min-w-0 justify-start"
                 aria-label={`难度：${difficultyLabel(field.state.value)}`}
               >
-                <DifficultyIcon difficulty={field.state.value} />
+                <span aria-hidden className="hidden @xs:inline">
+                  <DifficultyIcon difficulty={field.state.value} />
+                </span>
                 {difficultyLabel(field.state.value)}
                 <ChevronDown className="text-muted" aria-hidden="true" />
               </Button>
@@ -254,7 +252,9 @@ const ProblemProperties = memo(function ProblemProperties({
                         onChange();
                       }}
                     >
-                      <DifficultyIcon difficulty={value} />
+                      <span aria-hidden>
+                        <DifficultyIcon difficulty={value} />
+                      </span>
                       <Label>{difficultyLabel(value)}</Label>
                       {value === field.state.value ? (
                         <Check className="text-default-foreground" aria-hidden="true" />
@@ -320,28 +320,31 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
     const required = name !== 'constraintsMarkdown' && name !== 'hintMarkdown';
     const label = sectionLabels[name];
     const id = primary ? statementId : ids + '-' + name;
-    function heading(value: string) {
+    function renderToolbar(controls: ReactNode, value: string, canCollapse: boolean) {
       return (
-        <h3 className={typographyVariants({ type: 'body-sm', weight: 'medium' }).base()}>
-          {label}
-          {editable && required && (
-            <span
-              aria-hidden
-              className={cn('text-danger-soft-foreground ml-1', value.trim() && 'invisible')}
-            >
-              *
-            </span>
+        <div className="bg-surface text-surface-foreground sticky top-(--studio-header-height) z-10 flex min-w-0 flex-wrap items-center gap-x-1 @max-xs:grid @max-xs:grid-cols-[minmax(0,1fr)_auto] @md:gap-x-3">
+          <h3
+            className={typographyVariants({ type: 'h6' }).base({
+              class:
+                'shrink-0 @max-xs:col-start-1 @max-xs:row-start-1 @max-xs:group-focus-within/writing:opacity-0',
+            })}
+          >
+            {label}
+            {editable && required && (
+              <span
+                aria-hidden
+                className={cn('text-danger-soft-foreground ml-1', value.trim() && 'invisible')}
+              >
+                *
+              </span>
+            )}
+          </h3>
+          {controls && (
+            <div className="invisible group-focus-within/writing:visible @max-xs:col-start-1 @max-xs:row-start-1">
+              {controls}
+            </div>
           )}
-        </h3>
-      );
-    }
-    function renderToolbar(controls: ReactNode, value: string) {
-      return (
-        <div className="bg-surface-secondary/60 flex min-h-11 flex-wrap items-center gap-x-1 rounded-t-[inherit] border-b py-1 pr-1 pl-3 @md:gap-x-3 @md:pr-2 @md:pl-4">
-          <div className={controls ? 'basis-full @sm:basis-auto' : undefined}>{heading(value)}</div>
-          {controls && <span aria-hidden className="bg-border hidden h-4 w-px @sm:block" />}
-          {controls}
-          {editable && (
+          {primary && editable && (
             <div className="ml-auto">
               <StatementPasteDialog
                 getValues={() => form.state.values}
@@ -360,6 +363,24 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
               />
             </div>
           )}
+          {canCollapse && (
+            <Tooltip delay={350}>
+              <Button
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                className="ml-auto"
+                aria-label={'收起' + label}
+                onPress={() => {
+                  setExpanded((open) => ({ ...open, [name]: false }));
+                  requestAnimationFrame(() => document.getElementById(id + '-add')?.focus());
+                }}
+              >
+                <X aria-hidden />
+              </Button>
+              <Tooltip.Content>收起{label}</Tooltip.Content>
+            </Tooltip>
+          )}
         </div>
       );
     }
@@ -374,7 +395,7 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
                 id={id + '-add'}
                 size="sm"
                 variant="ghost"
-                className="text-default-foreground"
+                className="text-muted justify-self-start"
                 onPress={() => setExpanded((open) => ({ ...open, [name]: true }))}
               >
                 <Plus aria-hidden />
@@ -383,57 +404,16 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
             ) : null;
           }
           return (
-            <div
-              data-statement-part={name}
-              className={cn(
-                'min-w-0',
-                !primary && 'grid grid-rows-[auto_1fr] gap-2',
-                !required && 'grow basis-full @3xl:basis-[45%]',
-              )}
-            >
-              {!primary && (
-                <div
-                  className={cn('flex items-center justify-between gap-2', !required && 'min-h-8')}
-                >
-                  {heading(field.state.value)}
-                  {editable && emptyOptional && (
-                    <Tooltip delay={350}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        isIconOnly
-                        aria-label={'收起' + label}
-                        onPress={() => {
-                          setExpanded((open) => ({ ...open, [name]: false }));
-                          requestAnimationFrame(() =>
-                            document.getElementById(id + '-add')?.focus(),
-                          );
-                        }}
-                      >
-                        <X aria-hidden />
-                      </Button>
-                      <Tooltip.Content>收起{label}</Tooltip.Content>
-                    </Tooltip>
-                  )}
-                </div>
-              )}
+            <div data-statement-part={name} className="min-w-0 basis-full">
               <RichMarkdownEditor
                 id={id}
                 aria-label={label}
                 required={required}
-                {...(primary
-                  ? {
-                      renderToolbar: (controls: ReactNode) =>
-                        renderToolbar(controls, field.state.value),
-                    }
-                  : {})}
+                renderToolbar={(controls) =>
+                  renderToolbar(controls, field.state.value, editable && emptyOptional)
+                }
                 initialFocus={primary ? focusEmptyStatement : !!expanded[name]}
-                className={cn(
-                  'bg-surface dark:bg-surface text-surface-foreground hover:not-focus-within:border-foreground/25 focus-within:border-focus transition-colors duration-[120ms] focus-within:ring-0 motion-reduce:transition-none [&_.tiptap]:px-3.5 [&_.tiptap]:py-3',
-                  primary
-                    ? '[&_.tiptap]:min-h-36 [&_.tiptap]:px-4 [&_.tiptap]:py-3'
-                    : '[&_.tiptap]:h-full [&_.tiptap]:min-h-16 [&>div]:h-full',
-                )}
+                className={primary ? '[&_.tiptap]:min-h-14' : ''}
                 value={field.state.value}
                 disabled={!editable}
                 onChange={(value) => {
@@ -452,28 +432,25 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
 
   return (
     <>
-      <section aria-label="题面" className="mt-4 grid min-w-0 gap-4">
+      <section aria-label="题面" className="mt-3 grid min-w-0 gap-3">
         <h2 className="sr-only">题面</h2>
         {markdownField('statementMarkdown')}
-        <div className="grid min-w-0 gap-4 @3xl:grid-cols-2">
-          {markdownField('inputDescriptionMarkdown')}
-          {markdownField('outputDescriptionMarkdown')}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-stretch gap-3 empty:hidden @md:gap-x-4">
-          {markdownField('constraintsMarkdown')}
-          {markdownField('hintMarkdown')}
-        </div>
+        {markdownField('inputDescriptionMarkdown')}
+        {markdownField('outputDescriptionMarkdown')}
       </section>
-
-      <section
-        id={samplesId}
-        aria-label="样例"
-        tabIndex={-1}
-        className="mt-5 grid min-w-0 gap-3 border-t pt-4 outline-none"
-      >
+      <div className="mt-4 flex min-w-0 flex-wrap gap-x-1 gap-y-4">
+        {markdownField('constraintsMarkdown')}
         <form.Subscribe selector={(state) => state.values.samples}>
           {(samples) => (
-            <>
+            <section
+              id={samplesId}
+              aria-label="样例"
+              tabIndex={-1}
+              className={cn(
+                'grid min-w-0 gap-3 outline-none',
+                (!editable || samples.length > 0 || sampleBlockReason) && 'basis-full',
+              )}
+            >
               <h2
                 className={typographyVariants({ type: 'h6' }).base({
                   class: editable || samples.length ? 'sr-only' : undefined,
@@ -495,10 +472,11 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
                 blocked={!!sampleBlockReason}
                 onChange={changeSamples}
               />
-            </>
+            </section>
           )}
         </form.Subscribe>
-      </section>
+        {markdownField('hintMarkdown')}
+      </div>
     </>
   );
 });
