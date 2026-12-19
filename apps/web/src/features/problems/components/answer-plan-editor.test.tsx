@@ -1,10 +1,12 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { useState } from 'react';
 import { expect, test, vi } from 'vitest';
 
 import type { AdminProblem } from '@/generated/api';
 import { ThemeProvider } from '@/lib/theme';
+import { server } from '@/test/mocks/server';
 
 import { type AnswerDraft, newAnswerDraft } from '../lib/answer-plan';
 import { AnswerPlanEditor } from './answer-plan-editor';
@@ -34,6 +36,23 @@ const problem: AdminProblem = {
   rowVersion: 4,
 };
 
+const materials = `/api/admin/problems/${problem.id}/package/materials`;
+function saved(referenceSource: string | null, rowVersion = 4) {
+  const requestId = 'req_answer_reference_test';
+  return HttpResponse.json(
+    {
+      data: {
+        rowVersion,
+        references: [{ languageId: 'cpp', referenceSource }],
+        authoring: null,
+        limitHints: [],
+      },
+      meta: { requestId },
+    },
+    { headers: { 'X-Request-Id': requestId } },
+  );
+}
+
 function renderPlan(initial?: AnswerDraft) {
   const user = userEvent.setup();
   const onGenerate = vi.fn();
@@ -62,7 +81,9 @@ function renderPlan(initial?: AnswerDraft) {
 }
 
 test('缺少输入时定位文件入口，手填后再次生成定位缺少的标程', async () => {
+  server.use(http.get(materials, () => saved(null)));
   const { user, onGenerate, submit } = renderPlan();
+  await screen.findByText('尚无标程，可直接填写');
   await submit();
   const files = within(screen.getByRole('region', { name: '输入文件拖放区' }));
   expect(files.getByRole('alert')).toHaveTextContent('请选择或填写 1 至 64 组输入');
@@ -100,4 +121,50 @@ test('切到重名测试点并聚焦文件名，改名后自动展开出错的�
   await waitFor(() => expect(clock).toHaveFocus());
   expect(clock).toHaveAccessibleDescription(/须大于 0/);
   expect(onGenerate).not.toHaveBeenCalled();
+});
+
+test('载入标程期间不能抢先提交，载入完成后保留同期新增的输入', async () => {
+  let release: () => void = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(materials, async () => {
+      await wait;
+      return saved('int main(){}');
+    }),
+  );
+  const { user, onGenerate, submit } = renderPlan();
+  await user.click(screen.getByRole('button', { name: '手填输入' }));
+  await user.type(screen.getByRole('textbox', { name: '输入内容' }), '5 6');
+  expect(screen.getByRole('button', { name: '生成候选答案' })).toBeDisabled();
+  expect(onGenerate).not.toHaveBeenCalled();
+  release();
+  await screen.findByText('来自已保存标程');
+  expect(screen.getByRole('button', { name: '生成候选答案' })).toBeEnabled();
+  await submit();
+  expect(screen.queryByRole('alert')?.textContent).toBeUndefined();
+  expect(onGenerate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      referenceSource: 'int main(){}',
+      cases: [expect.objectContaining({ input: '5 6' })],
+    }),
+  );
+});
+
+test('旧版本标程不能用于生成，重试只使用新读取的同语言标程', async () => {
+  let reads = 0;
+  server.use(http.get(materials, () => (++reads === 1 ? saved('stale', 3) : saved('current'))));
+  const { user, onGenerate, submit } = renderPlan({
+    ...newAnswerDraft('cpp'),
+    cases: [{ name: '01', input: '2 3' }],
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('题目已更新');
+  expect(screen.getByRole('textbox', { name: 'C++ 生成答案的标程' })).not.toHaveTextContent(
+    'stale',
+  );
+  await user.click(screen.getByRole('button', { name: '重新读取标程' }));
+  await screen.findByText('来自已保存标程');
+  await submit();
+  expect(onGenerate).toHaveBeenCalledWith(expect.objectContaining({ referenceSource: 'current' }));
 });

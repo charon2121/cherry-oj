@@ -22,6 +22,7 @@ import { SelectField } from '@/components/select-field';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, AnswerPlan } from '@/generated/api';
 
+import { useSavedReference } from '../hooks/use-saved-reference';
 import {
   type AnswerDraft,
   type AnswerIssue,
@@ -33,7 +34,8 @@ import {
 import { hasLocalLanguageIssue } from '../lib/publish-check-status';
 import { nextTestcaseName, utf8Size } from '../lib/test-data-draft';
 import { AuthoringLimits } from './authoring-limits';
-import { ConfirmationDialog, LoadReference } from './problem-workbench-dialogs';
+import { ConfirmationDialog } from './problem-workbench-dialogs';
+import { SavedReference } from './saved-reference';
 
 type Props = {
   problem: AdminProblem;
@@ -57,7 +59,7 @@ export function AnswerPlanEditor({
   const value = draft ?? newAnswerDraft(problem.allowedLanguages[0]?.id ?? '');
   const { cases, languageId, limits, sources } = value;
   const updating = Boolean(value.updateDigest);
-  const referenceSource = sources[languageId] ?? '';
+
   const index = Math.min(value.selected ?? 0, Math.max(0, cases.length - 1));
   const point = cases[index];
   const [remove, setRemove] = useState<'case' | 'all'>();
@@ -99,6 +101,17 @@ export function AnswerPlanEditor({
   const busy = loading || reading;
   const locked = busy || disabled;
   const language = problem.allowedLanguages.find((item) => item.id === languageId);
+  const local = sources[languageId];
+  const saved = useSavedReference(
+    problem,
+    languageId,
+    !language || disabled || generationBlocked || local
+      ? false
+      : local === undefined
+        ? 'preview'
+        : changeSource,
+  );
+  const referenceSource = local || saved.source || '';
   const setupIssue = !language
     ? '请重新选择已配置的作答语言。'
     : hasLocalLanguageIssue(problem.codeMode, language)
@@ -144,7 +157,7 @@ export function AnswerPlanEditor({
     }
   }
   function submit() {
-    if (locked || generationBlocked || setupIssue) return;
+    if (locked || generationBlocked || setupIssue || saved.loading) return;
     const plan: AnswerPlan = { mode: 'ANSWERS_ONLY', languageId, limits, cases, referenceSource };
     const issue = validateAnswers(plan);
     if (issue) {
@@ -332,14 +345,7 @@ export function AnswerPlanEditor({
               value={languageId}
               onValueChange={(id) => update({ languageId: id })}
             />
-            {!locked && !referenceSource && language && (
-              <LoadReference
-                key={languageId + ':' + problem.rowVersion}
-                problem={problem}
-                languageId={languageId}
-                onLoad={changeSource}
-              />
-            )}
+            <SavedReference value={saved} />
           </div>
           {setupIssue && (
             <p role="alert" className="text-danger-soft-foreground text-sm">
@@ -404,7 +410,7 @@ export function AnswerPlanEditor({
           </Button>
         )}
         <Button
-          isDisabled={locked || generationBlocked || !!setupIssue}
+          isDisabled={locked || generationBlocked || !!setupIssue || saved.loading}
           isPending={loading}
           onPress={submit}
           size="lg"

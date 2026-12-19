@@ -17,6 +17,7 @@ import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, LanguagePlan } from '@/generated/api';
 
 import type { AuthoringPlan as BuildPlan } from '../api/authoring-api';
+import { useSavedReference } from '../hooks/use-saved-reference';
 import {
   newBuildLanguage,
   type PlanIssue,
@@ -26,7 +27,8 @@ import {
   validateBuildPlan,
 } from '../lib/build-plan';
 import { AuthoringLimits } from './authoring-limits';
-import { ConfirmationDialog, LoadReference } from './problem-workbench-dialogs';
+import { ConfirmationDialog } from './problem-workbench-dialogs';
+import { SavedReference } from './saved-reference';
 
 type Panel = 'tools' | 'cases' | 'languages' | 'json';
 type Case = BuildPlan['cases'][number];
@@ -88,6 +90,13 @@ export function BuildPlanEditor({
           '，无法用于完整验题。'
         : undefined;
   const language = plan?.languages[languageIndex];
+  const saved = useSavedReference(
+    problem,
+    language?.languageId ?? '',
+    !disabled && panel === 'languages' && language && !language.referenceSource
+      ? (referenceSource) => changeLanguage({ ...language, referenceSource })
+      : false,
+  );
   const wrong = language?.wrongSolutions[wrongIndex];
   const nameOf = (id: string) =>
     problem.allowedLanguages.find((item) => item.id === id)?.displayName ?? id;
@@ -152,6 +161,7 @@ export function BuildPlanEditor({
     setPanel(next);
   }
   function submit(destination: 'materials' | 'build') {
+    if (saved.loading) return;
     const result = raw ? readPlan(value) : { data: value };
     if (result.issue) {
       showError(result.issue);
@@ -525,16 +535,7 @@ export function BuildPlanEditor({
             limits={language.limits}
             onChange={(limits) => changeLanguage({ ...language, limits })}
           />
-          {!disabled && !language.referenceSource && (
-            <div className="flex flex-wrap gap-2">
-              <LoadReference
-                key={language.languageId + ':' + problem.rowVersion}
-                problem={problem}
-                languageId={language.languageId}
-                onLoad={(referenceSource) => changeLanguage({ ...language, referenceSource })}
-              />
-            </div>
-          )}
+          <SavedReference value={saved} />
           <div data-plan-field={langPath + 'referenceSource'}>
             <CodeBlockEditor
               key={language.languageId}
@@ -652,14 +653,14 @@ export function BuildPlanEditor({
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="outline"
-            isDisabled={transferBlocked || loading || !dirty}
+            isDisabled={transferBlocked || loading || !dirty || saved.loading}
             onPress={() => submit('materials')}
             size="lg"
           >
             转到出题材料
           </Button>
           <Button
-            isDisabled={disabled || !!prerequisite}
+            isDisabled={disabled || !!prerequisite || saved.loading}
             isPending={loading}
             onPress={() => submit('build')}
             size="lg"
