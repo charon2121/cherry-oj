@@ -1,6 +1,5 @@
 import {
   Button,
-  Checkbox,
   Form,
   Input,
   Label,
@@ -21,30 +20,37 @@ import {
   adminLanguageKeys,
   listLanguageSettings,
 } from '@/features/admin-languages/api/admin-languages-api';
-import type { ProblemCodeMode, ProblemDifficulty } from '@/generated/api';
+import type { CreateProblemRequest } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
 import { codeModeLabels } from '../lib/code-mode';
-import { problemTitleLimit, validProblemSlug } from '../lib/problem-identity';
+import {
+  problemTitleLimit,
+  randomSlugSuffix,
+  suggestProblemSlug,
+  validProblemSlug,
+} from '../lib/problem-identity';
 import { ProblemSlugField } from './problem-slug-field';
 
-type CreateValues = {
-  slug: string;
-  title: string;
-  difficulty: ProblemDifficulty;
-  codeMode: ProblemCodeMode;
-  languageId: string;
+type CreateDraft = Pick<CreateProblemRequest, 'title' | 'codeMode' | 'languageId'> & {
+  // null 跟随题名，手动清空则保留空串，让管理员继续输入。
+  slug: string | null;
 };
 
-// 初始语言由管理员明确选择：按编号取第一项会落到 C，写死 C++ 又回到前端维护语言名单的老路。
-const defaults: CreateValues & { start: 'statement' | 'test-data' } = {
-  slug: '',
+const defaults: CreateDraft = {
+  slug: null,
   title: '',
-  difficulty: 'UNRATED',
   codeMode: 'ACM',
   languageId: '',
-  start: 'statement',
 };
+
+function recentLanguage(key: string | undefined) {
+  try {
+    return key ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
 
 function createErrorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return '创建失败，请稍后重试。';
@@ -61,12 +67,20 @@ function slugErrorMessage(error: unknown) {
 }
 
 export function AdminProblemCreateDialog({
+  adminId,
   creating,
   onCreate,
 }: {
+  adminId?: string | undefined;
   creating: boolean;
-  onCreate: (values: CreateValues, start: 'statement' | 'test-data') => Promise<void>;
+  onCreate: (values: CreateProblemRequest) => Promise<void>;
 }) {
+  const preferenceKey = adminId && 'cherry-oj.create-language.' + adminId;
+  const [recent, setRecent] = useState(() => recentLanguage(preferenceKey));
+  const [suffix, setSuffix] = useState(randomSlugSuffix);
+  function slugFor({ slug, title }: CreateDraft) {
+    return slug ?? (title.trim() ? suggestProblemSlug(title, '', suffix) : '');
+  }
   const [open, setOpen] = useState(false);
   const {
     data: languages,
@@ -86,6 +100,8 @@ export function AdminProblemCreateDialog({
   const slugInputRef = useRef<HTMLInputElement>(null);
   const languageRef = useRef<HTMLButtonElement>(null);
   const unavailable = !languages?.length;
+  // 目录变化后不能把已移除的语言带入新题，也不随意选中第一项。
+  const preferred = languages?.find(({ id }) => id === recent)?.id ?? '';
   const loadError = languageError
     ? '语言目录加载失败。'
     : languages?.length === 0
@@ -106,19 +122,19 @@ export function AdminProblemCreateDialog({
 
   const form = useForm({
     defaultValues: defaults,
-    onSubmit: async ({ value: { start, ...value } }) => {
+    onSubmit: async ({ value }) => {
       if (unavailable || languageError || creating) return;
       const nextErrors: typeof errors = {};
       const title = value.title.trim();
-      const slug = value.slug.trim();
+      const slug = slugFor(value).trim();
+      const languageId = value.languageId || preferred;
       if (!title) nextErrors.title = '请输入题目标题。';
       else if (title.length > problemTitleLimit) nextErrors.title = '标题不能超过 512 个字符。';
       if (!slug) nextErrors.slug = '请输入题目标识。';
       else if (!validProblemSlug(slug)) {
         nextErrors.slug = '请用小写字母或数字，单词间用一个连字符分隔。';
       }
-      if (!languages?.some(({ id }) => id === value.languageId))
-        nextErrors.language = '请选择题目语言。';
+      if (!languages?.some(({ id }) => id === languageId)) nextErrors.language = '请选择题目语言。';
       if (Object.keys(nextErrors).length > 0) {
         setErrors(nextErrors);
         (nextErrors.title
@@ -130,17 +146,35 @@ export function AdminProblemCreateDialog({
         return;
       }
       try {
-        await onCreate({ ...value, title, slug }, start);
-        form.reset();
-        setErrors({});
-        setOpen(false);
+        await onCreate({
+          title,
+          slug,
+          languageId,
+          codeMode: value.codeMode,
+          difficulty: 'UNRATED',
+        });
       } catch (error) {
         const slugError = slugErrorMessage(error);
         if (slugError) window.requestAnimationFrame(() => slugInputRef.current?.focus());
         setErrors(slugError ? { slug: slugError } : { form: createErrorMessage(error) });
+        return;
       }
+      setRecent(languageId);
+      try {
+        if (preferenceKey) window.localStorage.setItem(preferenceKey, languageId);
+      } catch {
+        // 禁用本机存储时仅保留本次会话的偏好，不影响已经创建的题目。
+      }
+      resetDraft();
+      setOpen(false);
     },
   });
+
+  function resetDraft() {
+    form.reset();
+    setSuffix(randomSlugSuffix());
+    setErrors({});
+  }
 
   function focusNext(slugError?: string) {
     if (!form.getFieldValue('title').trim()) titleInputRef.current?.focus();
@@ -148,7 +182,7 @@ export function AdminProblemCreateDialog({
       unavailable ||
       languageError ||
       slugError ||
-      !validProblemSlug(form.getFieldValue('slug').trim())
+      !validProblemSlug(slugFor(form.state.values).trim())
     )
       slugInputRef.current?.focus();
     else languageRef.current?.focus();
@@ -210,85 +244,75 @@ export function AdminProblemCreateDialog({
                       disabled={creating}
                       onChange={(event) => {
                         field.handleChange(event.target.value);
+                        if (form.getFieldValue('slug') === null) clearError('slug');
                         clearError('title');
                       }}
                     />
                   </FormField>
                 )}
               </form.Field>
-              <form.Field name="slug">
+              <form.Subscribe selector={({ values }) => slugFor(values)}>
+                {(slug) => (
+                  <form.Field name="slug">
+                    {(field) => (
+                      <ProblemSlugField
+                        label="题目标识"
+                        generatedPrefix={
+                          field.state.value === null ? slug.replace('-' + suffix, '') : undefined
+                        }
+                        inputRef={slugInputRef}
+                        onKeyDown={advanceOnEnter}
+                        onGenerated={focusNext}
+                        getTitle={() => form.getFieldValue('title')}
+                        disabled={creating}
+                        value={slug}
+                        error={errors.slug}
+                        onChange={(value) => {
+                          field.handleChange(value);
+                          clearError('slug');
+                        }}
+                      />
+                    )}
+                  </form.Field>
+                )}
+              </form.Subscribe>
+              <form.Field name="languageId">
                 {(field) => (
-                  <ProblemSlugField
-                    label="题目标识"
-                    inputRef={slugInputRef}
-                    onKeyDown={advanceOnEnter}
-                    onGenerated={focusNext}
-                    getTitle={() => form.getFieldValue('title')}
-                    disabled={creating}
-                    value={field.state.value}
-                    error={errors.slug}
-                    onChange={(value) => {
-                      field.handleChange(value);
-                      clearError('slug');
-                    }}
-                  />
+                  <div className="grid min-w-0 gap-1">
+                    <SelectField
+                      label="初始语言"
+                      searchLabel="搜索语言"
+                      searchKeys
+                      required
+                      triggerRef={languageRef}
+                      error={loadError ?? errors.language}
+                      placeholder={
+                        loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
+                      }
+                      disabled={creating || unavailable || languageError}
+                      value={field.state.value || preferred}
+                      onValueChange={(value) => {
+                        field.handleChange(value);
+                        clearError('language');
+                      }}
+                      items={(languages ?? []).map((language) => ({
+                        value: language.id,
+                        label: language.displayName,
+                      }))}
+                    />
+                    {loadError && (
+                      <Button
+                        variant="ghost"
+                        isPending={loadingLanguages}
+                        onPress={() => void refetch()}
+                      >
+                        {loadingLanguages && <Spinner size="sm" color="current" />}
+                        重新加载语言
+                      </Button>
+                    )}
+                  </div>
                 )}
               </form.Field>
-              <div className="grid min-w-0 grid-cols-2 items-start gap-3 sm:gap-4">
-                <form.Field name="languageId">
-                  {(field) => (
-                    <div className="grid min-w-0 gap-1">
-                      <SelectField
-                        label="初始语言"
-                        searchLabel="搜索语言"
-                        searchKeys
-                        required
-                        triggerRef={languageRef}
-                        error={loadError ?? errors.language}
-                        placeholder={
-                          loadError ? '语言不可用' : unavailable ? '正在加载语言…' : '选择语言'
-                        }
-                        disabled={creating || unavailable || languageError}
-                        value={field.state.value}
-                        onValueChange={(value) => {
-                          field.handleChange(value);
-                          clearError('language');
-                        }}
-                        items={(languages ?? []).map((language) => ({
-                          value: language.id,
-                          label: language.displayName,
-                        }))}
-                      />
-                      {loadError && (
-                        <Button
-                          variant="ghost"
-                          isPending={loadingLanguages}
-                          onPress={() => void refetch()}
-                        >
-                          {loadingLanguages && <Spinner size="sm" color="current" />}
-                          重新加载语言
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                </form.Field>
-                <form.Field name="difficulty">
-                  {(field) => (
-                    <SelectField
-                      label="初始难度"
-                      disabled={creating}
-                      value={field.state.value}
-                      onValueChange={(value) => field.handleChange(value as ProblemDifficulty)}
-                      items={[
-                        { value: 'UNRATED', label: '暂不评级' },
-                        { value: 'EASY', label: '简单' },
-                        { value: 'MEDIUM', label: '中等' },
-                        { value: 'HARD', label: '困难' },
-                      ]}
-                    />
-                  )}
-                </form.Field>
-              </div>
               <form.Field name="codeMode">
                 {(field) => (
                   <fieldset className="min-w-0" disabled={creating}>
@@ -327,22 +351,6 @@ export function AdminProblemCreateDialog({
                   </fieldset>
                 )}
               </form.Field>
-              <form.Field name="start">
-                {(field) => (
-                  <Checkbox
-                    isSelected={field.state.value === 'test-data'}
-                    onChange={(checked) => field.handleChange(checked ? 'test-data' : 'statement')}
-                    isDisabled={creating}
-                  >
-                    <Checkbox.Content className="gap-2 text-sm">
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      创建后直接准备测试数据
-                    </Checkbox.Content>
-                  </Checkbox>
-                )}
-              </form.Field>
               {errors.form ? (
                 <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
                   {errors.form}
@@ -358,8 +366,7 @@ export function AdminProblemCreateDialog({
                           className="mr-auto"
                           isDisabled={creating}
                           onPress={() => {
-                            form.reset();
-                            setErrors({});
+                            resetDraft();
                             titleInputRef.current?.focus();
                           }}
                           size="lg"

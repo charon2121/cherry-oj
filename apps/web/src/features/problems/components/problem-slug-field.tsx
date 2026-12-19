@@ -1,11 +1,17 @@
 import { Button, FieldError, InputGroup, Label, TextField } from '@heroui/react';
 import { type KeyboardEventHandler, type Ref, useRef, useState } from 'react';
 
-import { problemSlugLimit, suggestProblemSlug, validProblemSlug } from '../lib/problem-identity';
+import {
+  problemSlugLimit,
+  randomSlugSuffix,
+  suggestProblemSlug,
+  validProblemSlug,
+} from '../lib/problem-identity';
 
 export function ProblemSlugField({
   label,
   value,
+  generatedPrefix,
   onChange,
   onGenerated,
   onKeyDown,
@@ -16,6 +22,7 @@ export function ProblemSlugField({
 }: {
   label: string;
   value: string;
+  generatedPrefix?: string | undefined;
   onChange: (value: string) => void;
   onGenerated?: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
@@ -30,10 +37,9 @@ export function ProblemSlugField({
   const composingWord = editing && value.endsWith('-') && validProblemSlug(value.slice(0, -1));
   const invalid = value !== '' && !composingWord && !validProblemSlug(value);
   function generate() {
-    const original = generated.current?.value === value ? generated.current.original : value;
-    const suffix = (crypto.getRandomValues(new Uint32Array(1))[0] ?? 0)
-      .toString(36)
-      .padStart(7, '0');
+    const original =
+      generated.current?.value === value ? generated.current.original : (generatedPrefix ?? value);
+    const suffix = randomSlugSuffix();
     const result = suggestProblemSlug(getTitle(), original, suffix);
     generated.current = { original: original || result.replace('-' + suffix, ''), value: result };
     onChange(result);

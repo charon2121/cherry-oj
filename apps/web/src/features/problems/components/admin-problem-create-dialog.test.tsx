@@ -1,27 +1,36 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { adminLanguageKeys } from '@/features/admin-languages/api/admin-languages-api';
 
 import { AdminProblemCreateDialog } from './admin-problem-create-dialog';
 
-async function openCreateDialog() {
+beforeEach(() => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+async function openCreateDialog(adminId?: string) {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
   client.setQueryData(adminLanguageKeys.all, [{ id: 'cpp', displayName: 'C++' }]);
   const onCreate = vi.fn().mockResolvedValue(undefined);
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={client}>
-      <AdminProblemCreateDialog creating={false} onCreate={onCreate} />
+      <AdminProblemCreateDialog creating={false} adminId={adminId} onCreate={onCreate} />
     </QueryClientProvider>,
   );
   await user.click(screen.getByRole('button', { name: '新建题目' }));
   const title = screen.getByRole('textbox', { name: '题目标题' });
-  const slug = screen.getByRole('textbox', { name: '题目标识' });
+  const slug = screen.getByRole<HTMLInputElement>('textbox', { name: '题目标识' });
   const language = screen.getByRole('button', { name: /初始语言$/ });
-  return { user, title, slug, language, onCreate };
+  return { user, title, slug, language, onCreate, unmount };
 }
 
 test('empty creation highlights all required fields and focuses the title', async () => {
@@ -45,8 +54,9 @@ test('Enter advances to the missing identifier or language without submitting or
   fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 });
   expect(title).toHaveFocus();
   await user.keyboard('{Enter}');
-  expect(slug).toHaveFocus();
-  expect(slug).toHaveValue('');
+  expect(language).toHaveFocus();
+  expect(slug.value).toMatch(/^problem-[a-z0-9]{7}$/);
+  await user.clear(slug);
   await user.paste('two-');
   await user.keyboard('{Enter}');
   expect(slug).toHaveFocus();
@@ -61,15 +71,19 @@ test('Enter advances to the missing identifier or language without submitting or
   expect(onCreate).not.toHaveBeenCalled();
 });
 
-test('the starting section is retained and reset with the draft', async () => {
-  const { user } = await openCreateDialog();
-  const testData = () => screen.getByRole('checkbox', { name: '创建后直接准备测试数据' });
-  await user.click(testData());
+test('an automatic identifier survives temporary dismissal and resets with the title', async () => {
+  const { user, title, slug } = await openCreateDialog();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByText('初始难度')).toBeNull();
+  await user.type(title, '区间');
+  const generated = slug.value;
+  await user.type(title, '求和');
+  expect(slug).toHaveValue(generated);
   await user.click(screen.getByRole('button', { name: '暂时关闭' }));
   await user.click(screen.getByRole('button', { name: '继续新建题目' }));
-  expect(testData()).toBeChecked();
+  expect(screen.getByRole('textbox', { name: '题目标识' })).toHaveValue(generated);
   await user.click(screen.getByRole('button', { name: '清空' }));
-  expect(testData()).not.toBeChecked();
+  expect(screen.getByRole('textbox', { name: '题目标识' })).toHaveValue('');
 });
 
 test('the slug example is a placeholder and each code mode can be selected through its explanation', async () => {
@@ -86,11 +100,51 @@ test('the slug example is a placeholder and each code mode can be selected throu
   expect(core).not.toBeChecked();
 });
 
-test('generating an identifier explicitly advances to the language selector', async () => {
+test('the slug follows the title until regenerated or manually edited', async () => {
   const { user, title, slug, language } = await openCreateDialog();
-  await user.type(title, 'Two Sum');
-  expect(slug).toHaveValue('');
-  await user.click(screen.getByRole('button', { name: '生成标识' }));
+  await user.type(title, 'Two');
+  expect(slug).toHaveValue('two');
+  await user.type(title, ' Sum');
   expect(slug).toHaveValue('two-sum');
+  await user.click(screen.getByRole('button', { name: '换一个标识' }));
   expect(language).toHaveFocus();
+  const generated = slug.value;
+  expect(generated).toMatch(/^two-sum-[a-z0-9]{7}$/);
+  await user.type(title, ' Extended');
+  expect(slug).toHaveValue(generated);
+});
+
+test('successful creation reuses only this account’s last available language', async () => {
+  const initial = await openCreateDialog('author');
+  await initial.user.type(initial.title, 'Sum');
+  await initial.user.click(initial.language);
+  await initial.user.click(screen.getByRole('option', { name: 'C++' }));
+  await initial.user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(initial.onCreate).toHaveBeenCalledWith({
+    title: 'Sum',
+    slug: 'sum',
+    languageId: 'cpp',
+    difficulty: 'UNRATED',
+    codeMode: 'ACM',
+  });
+  initial.unmount();
+
+  const another = await openCreateDialog('another-author');
+  expect(another.language).toHaveTextContent('选择语言');
+  another.unmount();
+  const again = await openCreateDialog('author');
+  expect(again.language).toHaveTextContent('C++');
+  await again.user.type(again.title, 'Product');
+  await again.user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(again.onCreate).toHaveBeenCalledWith(expect.objectContaining({ languageId: 'cpp' }));
+});
+
+test('a stale initial language is never silently replaced', async () => {
+  window.localStorage.setItem('cherry-oj.create-language.stale', 'retired');
+  const { user, title, language, onCreate } = await openCreateDialog('stale');
+  expect(language).toHaveTextContent('选择语言');
+  await user.type(title, 'Sum');
+  await user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(await screen.findByText('请选择题目语言。')).toBeVisible();
+  expect(onCreate).not.toHaveBeenCalled();
 });
