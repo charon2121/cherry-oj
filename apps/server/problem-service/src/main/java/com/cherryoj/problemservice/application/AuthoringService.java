@@ -75,6 +75,10 @@ public class AuthoringService {
             boolean reportAvailable,
             @JsonInclude(JsonInclude.Include.NON_NULL) String appliedTestDataDigest) {}
 
+    public record Candidate(String testDataDigest, List<String> names, int ordinal, String input, String output) {}
+
+    private record Review(PackageComparison comparison, Candidate candidate) {}
+
     public enum ApplyMode {
         APPEND,
         REPLACE,
@@ -222,6 +226,19 @@ public class AuthoringService {
     }
 
     public PackageComparison comparison(String problemId, String id) {
+        return review(problemId, id, null, 0).comparison();
+    }
+
+    public Candidate candidate(String problemId, String id, String digest, int ordinal) {
+        if (!digest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
+            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "候选指纹或测试点序号无效。");
+        var candidate = review(problemId, id, digest, ordinal).candidate();
+        if (candidate == null) throw inputChanged();
+        return candidate;
+    }
+
+    // 比对与逐组查看共享快照和产物校验。未请求单组预览时无需读取文件原文。
+    private Review review(String problemId, String id, String requestedDigest, int ordinal) {
         return transactions.execute(tx -> {
             var draft = problem(problemId, true);
             var job = require(jobs.lock(problemId, id));
@@ -230,26 +247,46 @@ public class AuthoringService {
             }
             String actual =
                     json.readTree(job.resultJson()).path("testDataDigest").asText();
+            if (requestedDigest != null && !actual.equals(requestedDigest))
+                throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
             var frozen = json.readTree(job.inputJson());
             String expected = frozen.path("baselineDigest").stringValue(null);
+            var stale = new Review(new PackageComparison("STALE", expected, actual, List.of()), null);
             if (draft.visibility() != Visibility.PRIVATE
                     || draft.status() != ProblemStatus.ACTIVE
                     || draft.rowVersion() != job.rowVersion()
                     || !materialsMatch(draft, job, frozen)) {
-                return new PackageComparison("STALE", expected, actual, List.of());
+                return stale;
             }
             var baseline = testData.baseline(draft, true);
             if (frozen.has("runner") && !Objects.equals(expected, baseline == null ? null : baseline.digest())) {
-                return new PackageComparison("STALE", expected, actual, List.of());
+                return stale;
             }
             var artifact = jobs.archive(problemId, id);
             if (artifact == null || artifact.archive() == null) {
                 throw conflict("AUTHORING_COMPARISON_UNAVAILABLE", "当前任务的产物已不可读取，请重新构建。");
             }
-            var candidate = testData.inspectArtifact(
-                    problemId, new ByteArrayInputStream(artifact.archive()), order(frozen), actual);
-            if (!environmentMatches(frozen)) return new PackageComparison("STALE", expected, actual, List.of());
-            return PackageComparison.between(baseline, candidate);
+            return testData.inspectArtifact(
+                    problemId, new ByteArrayInputStream(artifact.archive()), order(frozen), actual, prepared -> {
+                        if (!environmentMatches(frozen)) return stale;
+                        var info = prepared.info();
+                        var comparison = PackageComparison.between(baseline, info);
+                        if (requestedDigest == null) return new Review(comparison, null);
+                        if (ordinal > info.testcaseCount())
+                            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "测试点序号超出候选范围。");
+                        var names = info.testcases().stream()
+                                .map(item -> item.name())
+                                .toList();
+                        String name = names.get(ordinal - 1);
+                        return new Review(
+                                comparison,
+                                new Candidate(
+                                        actual,
+                                        names,
+                                        ordinal,
+                                        testData.readCandidateFile(prepared, name + ".in"),
+                                        testData.readCandidateFile(prepared, name + ".out")));
+                    });
         });
     }
 

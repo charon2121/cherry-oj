@@ -142,6 +142,54 @@ class AdminProblemsControllerTests {
     }
 
     @Test
+    void candidatePreviewUsesAdminIdentityAndReturnsOnlyTheRequestedPairWithoutCaching() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var identity = identity("req_0123456789abcdef0123456789abcdef");
+        when(access.actingUser(any(ServerWebExchange.class), anyString())).thenReturn(Mono.just(identity));
+        String jobId = "019c8e42-7f70-7000-8000-000000000102";
+        var mapper = JsonMapper.builder().build();
+        for (int ordinal : List.of(1, 2)) {
+            var pair = mapper.createObjectNode()
+                    .put("testDataDigest", DIGEST)
+                    .put("ordinal", ordinal)
+                    .put("input", " 1 2\r\n")
+                    .put("output", "");
+            pair.putArray("names").add("b").add("a");
+            when(service.authoringCandidate(identity, PROBLEM_ID, jobId, DIGEST, ordinal))
+                    .thenReturn(Mono.just(pair));
+        }
+        var browser = WebTestClient.bindToController(new AdminAuthoringController(access, service))
+                .build();
+        String path = "/api/admin/problems/" + PROBLEM_ID + "/authoring/jobs/" + jobId + "/candidate?testDataDigest="
+                + DIGEST;
+        browser.get()
+                .uri(path)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.data.ordinal")
+                .isEqualTo(1);
+        browser.get()
+                .uri(path + "&ordinal=2")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.ordinal")
+                .isEqualTo(2)
+                .jsonPath("$.data.names[1]")
+                .isEqualTo("a")
+                .jsonPath("$.data.input")
+                .isEqualTo(" 1 2\r\n")
+                .jsonPath("$.data.output")
+                .isEqualTo("");
+    }
+
+    @Test
     void readUsesExactlyOneActingUserAndNeverOwnsRecovery() {
         AdminGatewayAccess adminAccess = mock(AdminGatewayAccess.class);
         ProblemServiceClient problemService = mock(ProblemServiceClient.class);

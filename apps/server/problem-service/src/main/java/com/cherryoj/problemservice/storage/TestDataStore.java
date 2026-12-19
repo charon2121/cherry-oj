@@ -30,6 +30,9 @@ public interface TestDataStore {
 
     OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException;
 
+    /** 仅读取本次审核已验证的暂存文件，不发布目录。 */
+    String readCandidateFile(Prepared candidate, String fileName, int maxBytes) throws AssetException;
+
     /** 写好目录后返回其绝对地址，供调用方写入数据库。 */
     String seal(Prepared prepared) throws AssetException;
 

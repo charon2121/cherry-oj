@@ -82,6 +82,27 @@ class FileTestDataStoreTests {
     }
 
     @Test
+    void previewReadsOnlyTheSelectedPreparedFilesAndPreservesUtf8AndWhitespace() throws Exception {
+        var store = store(temporary.resolve("preview"), 100);
+        String input = "\uFEFF中文 \r\n";
+        var archive = zip(Map.of("a.in", input.getBytes(StandardCharsets.UTF_8), "a.out", new byte[0]));
+        var prepared = store.prepare(PROBLEM, new ByteArrayInputStream(archive));
+        try {
+            assertThat(store.readCandidateFile(prepared, "a.in", 64)).isEqualTo(input);
+            assertThat(store.readCandidateFile(prepared, "a.out", 64)).isEmpty();
+            assertThatThrownBy(() -> store.readCandidateFile(prepared, "a.in", 4))
+                    .isInstanceOf(AssetException.class)
+                    .hasMessage("TEST_DATA_ENTRY_TOO_LARGE");
+            assertThatThrownBy(() -> store.readCandidateFile(prepared, "../a.in", 64))
+                    .isInstanceOf(AssetException.class)
+                    .hasMessage("TEST_DATA_FILE_NOT_FOUND");
+            assertThat(store.storedDirectories()).isEmpty();
+        } finally {
+            store.discard(prepared);
+        }
+    }
+
+    @Test
     void orderedArtifactMustContainExactlyTheReviewedNames() throws Exception {
         var store = store(temporary.resolve("ordered-artifact"), 100);
         byte[] zip = zip(goldenEntries());

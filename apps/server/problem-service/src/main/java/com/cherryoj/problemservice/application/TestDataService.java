@@ -193,12 +193,25 @@ public class TestDataService {
                 record);
     }
 
-    Info inspectArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
+    <T> T inspectArtifact(
+            String problemId,
+            InputStream archive,
+            List<String> order,
+            String expectedDigest,
+            Function<Prepared, T> inspect) {
         Prepared prepared = prepareArtifact(problemId, archive, order, expectedDigest);
         try {
-            return prepared.info();
+            return inspect.apply(prepared);
         } finally {
             store.discard(prepared);
+        }
+    }
+
+    String readCandidateFile(Prepared prepared, String fileName) {
+        try {
+            return store.readCandidateFile(prepared, fileName, 64 << 10);
+        } catch (AssetException error) {
+            throw assetProblem(error);
         }
     }
 

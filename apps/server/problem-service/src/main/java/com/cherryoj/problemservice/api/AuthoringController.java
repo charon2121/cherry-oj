@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -98,6 +99,15 @@ public class AuthoringController {
                         + result.job().id()))
                 .cacheControl(CacheControl.noStore())
                 .body(result);
+    }
+
+    @GetMapping("/authoring/jobs/{jobId}/candidate")
+    ResponseEntity<AuthoringService.Candidate> candidate(
+            @PathVariable @Pattern(regexp = ID) String problemId,
+            @PathVariable @Pattern(regexp = ID) String jobId,
+            @RequestParam String testDataDigest,
+            @RequestParam(defaultValue = "1") int ordinal) {
+        return reply(HttpStatus.OK, jobs.candidate(problemId, jobId, testDataDigest, ordinal));
     }
 
     @GetMapping("/authoring/jobs/{jobId}/comparison")

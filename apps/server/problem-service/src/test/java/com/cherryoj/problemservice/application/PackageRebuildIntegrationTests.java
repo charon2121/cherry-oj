@@ -180,6 +180,15 @@ class PackageRebuildIntegrationTests {
         assertThat(detail.buildResult().path("mode").asText()).isEqualTo("ANSWERS_ONLY");
         assertThat(admin.getProblem(id).testData()).isNull();
         assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo("NO_BASELINE");
+        assertThat(jobs.candidate(id, task.job().id(), DIGEST, 2))
+                .isEqualTo(new AuthoringService.Candidate(DIGEST, List.of("sample", "negative"), 2, "-3 -2\n", "-5\n"));
+        assertThatThrownBy(() -> jobs.candidate(id, task.job().id(), DIGEST, 3))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> jobs.candidate(id, task.job().id(), "a".repeat(64), 1))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+        assertThat(admin.getProblem(id).testData()).isNull();
         var apply =
                 json.createObjectNode().put("rowVersion", problem.rowVersion()).put("testDataDigest", DIGEST);
         assertThatThrownBy(
@@ -457,6 +466,7 @@ class PackageRebuildIntegrationTests {
         assertThat(second.job().id()).isNotEqualTo(first.job().id());
         complete(id, second.job().id());
         assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("MATCH");
+        assertThat(jobs.candidate(id, second.job().id(), DIGEST, 1).input()).isEqualTo("2 3\n");
         assertThatThrownBy(
                         () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
                 .isInstanceOfSatisfying(
@@ -473,6 +483,9 @@ class PackageRebuildIntegrationTests {
                                 new EditedCase("negative", "negative", null, "-6\n"))),
                 ACTOR);
         assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("STALE");
+        assertThatThrownBy(() -> jobs.candidate(id, second.job().id(), DIGEST, 1))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
         assertThatThrownBy(
                         () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "APPEND"), ACTOR))
                 .isInstanceOfSatisfying(

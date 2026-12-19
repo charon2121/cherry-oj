@@ -6,6 +6,7 @@ import com.cherryoj.problemservice.storage.TestDataMetadata.TestcaseEntry;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
@@ -259,14 +260,47 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     @Override
-    public OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException {
+    public String readCandidateFile(Prepared candidate, String fileName, int maxBytes) throws AssetException {
+        var entry = fileEntry(candidate.info(), fileName);
+        if (entry.sizeBytes() > maxBytes)
+            throw new AssetException(
+                    Kind.PAYLOAD_TOO_LARGE,
+                    "TEST_DATA_ENTRY_TOO_LARGE",
+                    fileName,
+                    TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
+        var path = candidateDirectory(candidate).resolve(fileName);
+        try (var file = openRegularFile(path, entry.sizeBytes())) {
+            var bytes = file.readNBytes(maxBytes + 1);
+            if (bytes.length != entry.sizeBytes()
+                    || !HexFormat.of()
+                            .formatHex(TestDataMetadata.sha256().digest(bytes))
+                            .equals(entry.sha256())) {
+                throw new IOException("Candidate file does not match the manifest");
+            }
+            return StandardCharsets.UTF_8
+                    .newDecoder()
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException error) {
+            throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_FILE_NOT_UTF8", fileName, null);
+        } catch (IOException error) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+        }
+    }
+
+    private static TestDataMetadata.FileEntry fileEntry(Info info, String fileName) throws AssetException {
         var name = EDIT_FILE_NAME.matcher(fileName);
         if (!name.matches()) throw new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND");
         var testcase = info.testcases().stream()
                 .filter(entry -> entry.name().equals(name.group(1)))
                 .findFirst()
                 .orElseThrow(() -> new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND"));
-        long size = (name.group(2).equals("in") ? testcase.input() : testcase.output()).sizeBytes();
+        return name.group(2).equals("in") ? testcase.input() : testcase.output();
+    }
+
+    @Override
+    public OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException {
+        long size = fileEntry(info, fileName).sizeBytes();
         Path file = editableDirectory(problemId, location).resolve(fileName);
         try {
             return new OpenFile(openRegularFile(file, size), size);

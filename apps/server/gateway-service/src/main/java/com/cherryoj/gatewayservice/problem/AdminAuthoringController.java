@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -56,6 +57,26 @@ public class AdminAuthoringController {
             @PathVariable @Pattern(regexp = UUID) String jobId,
             ServerWebExchange exchange) {
         return call(exchange, HttpMethod.GET, problemId, jobId, null, HttpStatus.OK, false);
+    }
+
+    @GetMapping("/{jobId}/candidate")
+    Mono<ResponseEntity<ApiSuccess<JsonNode>>> candidate(
+            @PathVariable @Pattern(regexp = UUID) String problemId,
+            @PathVariable @Pattern(regexp = UUID) String jobId,
+            @RequestParam String testDataDigest,
+            @RequestParam(defaultValue = "1") int ordinal,
+            ServerWebExchange exchange) {
+        String requestId = ApiRequestContext.requestId(exchange);
+        return access.actingUser(exchange, requestId)
+                .flatMap(identity -> {
+                    if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
+                        throw new ApiProblemException(
+                                HttpStatus.BAD_REQUEST, "INVALID_QUERY", "查询参数无效", "候选指纹或测试点序号无效。");
+                    return problems.authoringCandidate(identity, problemId, jobId, testDataDigest, ordinal);
+                })
+                .onErrorMap(error -> ProblemApiErrors.map(error, false, requestId))
+                .map(value ->
+                        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiSuccess.of(value, requestId)));
     }
 
     @GetMapping("/{jobId}/comparison")

@@ -106,6 +106,20 @@ final class ProblemServiceClient {
                 JsonNode.class);
     }
 
+    Mono<JsonNode> authoringCandidate(
+            ActingUser identity, String problemId, String jobId, String testDataDigest, int ordinal) {
+        return streamingJson(
+                requests.authenticated(
+                        authoringClient
+                                .get()
+                                .uri(builder -> authoringPath(builder, problemId, jobId, "candidate")
+                                        .queryParam("testDataDigest", testDataDigest)
+                                        .queryParam("ordinal", ordinal)
+                                        .build()),
+                        identity),
+                JsonNode.class);
+    }
+
     Mono<String> authoringReport(ActingUser identity, String problemId, String jobId) {
         return streamingJson(
                 requests.authenticated(
