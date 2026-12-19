@@ -150,6 +150,44 @@ class JudgingReadinessIntegrationTests {
         assertThat(service.limits(problem, List.of("cpp", "java"), DIGEST, 0).languages())
                 .isEqualTo(before);
         assertThat(status(current.calibrationId())).isEqualTo("SUPERSEDED");
+        assertThat(service.limits(problem, List.of("java"), "e".repeat(64), 0)
+                        .languages()
+                        .getFirst()
+                        .previous())
+                .isNull();
+    }
+
+    @Test
+    void previousLimitsOnlyDescribeTheSameLanguagesUnreplacedDirectSettings() throws Exception {
+        String problem = UUID.randomUUID().toString();
+        when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
+        var base = calibrations.calibrate(calibration(problem, DIGEST, "// ref"), ACTOR, null);
+        calibrations.setLimits(manual(problem, "java", "OVERRIDE", DIGEST, base.id()), ACTOR, null);
+        String fresh = "b".repeat(64);
+        var languages = List.of("cpp", "java", "c");
+        var rows = service.limits(problem, languages, fresh, 0).languages();
+        assertThat(rows)
+                .allMatch(row -> row.limitSource() == null && row.cpuNs() == null && row.calibrationId() == null);
+        assertThat(service.readyLimits(problem, "cpp", fresh, 0)).isNull();
+        assertThat(rows.getFirst().previous().kind()).isEqualTo("BASE");
+        assertThat(rows.getFirst().previous().method()).isEqualTo("BENCHMARK");
+        assertThat(rows.getFirst().previous().cpuNs()).isEqualTo(base.cpuNs());
+        var previous = rows.get(1).previous();
+        assertThat(previous.kind()).isEqualTo("OVERRIDE");
+        assertThat(previous.method()).isEqualTo("MANUAL");
+        assertThat(previous.clockNs()).isEqualTo(5_000_000_000L);
+        assertThat(previous.memoryBytes()).isEqualTo(256L << 20);
+        assertThat(rows.getLast().previous()).isNull();
+        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L));
+        calibrations.setLimits(manual(problem, "cpp", "BASE", fresh, null), ACTOR, null);
+        var updated = service.limits(problem, languages, fresh, 0).languages();
+        assertThat(updated.getFirst().previous()).isNull();
+        assertThat(updated.get(1).limitSource()).isEqualTo("DERIVED");
+        assertThat(updated.get(1).clockNs()).isNull();
+        assertThat(updated.get(1).previous()).isEqualTo(previous);
+        calibrations.setLimits(
+                manual(problem, "java", "OVERRIDE", fresh, updated.get(1).calibrationId()), ACTOR, null);
+        assertThat(service.limits(problem, languages, fresh, 0).languages()).allMatch(row -> row.previous() == null);
     }
 
     @Test

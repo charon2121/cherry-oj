@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.application;
 
 import com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimitsList;
+import com.cherryoj.judgingservice.api.JudgingDtos.PreviousLanguageLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCheck;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -106,16 +107,25 @@ public class JudgingReadinessService {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
         return readTransactions.execute(status -> new LanguageLimitsList(languageIds.stream()
                 .map(languageId -> languageLimits(
-                        languageId, inspect(problemId, languageId, testDataDigest, false), maxTestcaseIoBytes))
+                        languageId,
+                        inspect(problemId, languageId, testDataDigest, false),
+                        maxTestcaseIoBytes,
+                        testDataDigest))
                 .toList()));
     }
 
-    private LanguageLimits languageLimits(String languageId, Resolution r, long io) {
+    private LanguageLimits languageLimits(String languageId, Resolution r, long io, String testDataDigest) {
+        // 仅管理端可核对旧值。新基准可能已经提供推导值，旧覆盖仍属于另一份测试数据。
+        var own = r.own();
+        var previous = own != null && !testDataDigest.equals(own.testDataDigest())
+                ? new PreviousLanguageLimits(
+                        own.kind(), own.sourceType(), own.cpuNs(), own.memoryBytes(), own.clockNs())
+                : null;
         String reason = !r.calibrated()
                 ? "NO_CALIBRATION"
                 : r.modelPassed() ? null : r.target() == null ? "NO_LIMIT_MODEL" : "BASE_LIMIT_MODEL_REMOVED";
         if (reason != null)
-            return new LanguageLimits(languageId, null, null, null, null, null, false, false, reason, null);
+            return new LanguageLimits(languageId, null, null, null, null, null, false, false, reason, null, previous);
         ResolvedLanguageLimits limits = resolveLimits(r, io);
         var derivation = limits.limitDerivation();
         return new LanguageLimits(
@@ -128,7 +138,8 @@ public class JudgingReadinessService {
                 derivation != null && derivation.cpuCapped(),
                 derivation != null && derivation.memoryCapped(),
                 null,
-                r.effective().sourceType());
+                r.effective().sourceType(),
+                previous);
     }
 
     /** 解析一门语言的限制所需的全部事实；对应旧数据的标定一律按过期处理。 */

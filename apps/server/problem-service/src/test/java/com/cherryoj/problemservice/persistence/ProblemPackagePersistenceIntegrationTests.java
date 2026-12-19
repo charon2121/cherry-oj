@@ -227,7 +227,8 @@ class ProblemPackagePersistenceIntegrationTests {
                                     false,
                                     false,
                                     null,
-                                    "MANUAL"))
+                                    "MANUAL",
+                                    null))
                             .toList());
                 });
         try (var file = packages.exportPackage(created.id(), actor, null)) {

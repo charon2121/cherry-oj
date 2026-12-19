@@ -93,7 +93,10 @@ public final class JudgingDtos {
             boolean cpuCapped,
             boolean memoryCapped,
             String unavailableReason,
-            String method) {}
+            String method,
+            @JsonInclude(JsonInclude.Include.NON_NULL) PreviousLanguageLimits previous) {}
+
+    public record PreviousLanguageLimits(String kind, String method, long cpuNs, long memoryBytes, Long clockNs) {}
 
     public record LanguageLimitsList(List<LanguageLimits> languages) {}
 }

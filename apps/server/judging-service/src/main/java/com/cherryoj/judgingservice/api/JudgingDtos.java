@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.api;
 
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -125,7 +126,10 @@ public final class JudgingDtos {
             boolean cpuCapped,
             boolean memoryCapped,
             String unavailableReason,
-            String method) {}
+            String method,
+            @JsonInclude(JsonInclude.Include.NON_NULL) PreviousLanguageLimits previous) {}
+
+    public record PreviousLanguageLimits(String kind, String method, long cpuNs, long memoryBytes, Long clockNs) {}
 
     public record LanguageLimitsList(List<LanguageLimits> languages) {}
 }

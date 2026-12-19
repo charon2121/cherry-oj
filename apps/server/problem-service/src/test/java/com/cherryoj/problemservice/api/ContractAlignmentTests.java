@@ -120,6 +120,9 @@ class ContractAlignmentTests {
         assertThat(components(JudgingDtos.LanguageLimits.class))
                 .isEqualTo(fieldNames(internal.at("/LanguageLimits/properties")))
                 .isEqualTo(fieldNames(web.at("/ProblemLanguageLimits/properties")));
+        assertThat(components(JudgingDtos.PreviousLanguageLimits.class))
+                .isEqualTo(fieldNames(internal.at("/PreviousLanguageLimits/properties")))
+                .isEqualTo(required(web.get("PreviousLanguageLimits")));
     }
 
     /** problem-service 与 judging-service 各有一份标定 DTO：两份都以 calibration.schema.json 为准。 */

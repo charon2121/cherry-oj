@@ -35,6 +35,8 @@ class CalibrationContractTests {
         assertThat(components(JudgingDtos.ReadinessCheck.class)).isEqualTo(properties(definitions, "ReadinessCheck"));
         assertThat(components(ResolvedLanguageLimits.class)).isEqualTo(properties(definitions, "ExecutionProfile"));
         assertThat(components(JudgingDtos.LanguageLimits.class)).isEqualTo(properties(definitions, "LanguageLimits"));
+        assertThat(components(JudgingDtos.PreviousLanguageLimits.class))
+                .isEqualTo(properties(definitions, "PreviousLanguageLimits"));
         assertThat(components(JudgingDtos.LanguageLimitsList.class))
                 .isEqualTo(properties(definitions, "LanguageLimitsList"));
 

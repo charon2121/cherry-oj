@@ -139,7 +139,10 @@ class ProblemGatewayHttpTests {
         body.set("""
                 {"languages":[{"languageId":"cpp","limitSource":"BASE","method":"MANUAL",
                  "cpuNs":1000000,"memoryBytes":64000000,"clockNs":null,"cpuCapped":false,"memoryCapped":false,
-                 "calibrationId":"019c8e42-7f70-7000-8000-000000000102","unavailableReason":null}]}
+                 "calibrationId":"019c8e42-7f70-7000-8000-000000000102","unavailableReason":null},
+                 {"languageId":"c","limitSource":null,"method":null,"cpuNs":null,"memoryBytes":null,"clockNs":null,
+                 "cpuCapped":false,"memoryCapped":false,"calibrationId":null,"unavailableReason":"NO_CALIBRATION",
+                 "previous":{"kind":"OVERRIDE","method":"MANUAL","cpuNs":2000000,"memoryBytes":64000000,"clockNs":null}}]}
                 """);
         browser.get()
                 .uri("/api" + path)
@@ -148,7 +151,13 @@ class ProblemGatewayHttpTests {
                 .isOk()
                 .expectBody()
                 .jsonPath("$.data.languages[0].method")
-                .isEqualTo("MANUAL");
+                .isEqualTo("MANUAL")
+                .jsonPath("$.data.languages[0].previous")
+                .doesNotHaveJsonPath()
+                .jsonPath("$.data.languages[1].previous.cpuNs")
+                .isEqualTo(2000000)
+                .jsonPath("$.data.languages[1].previous.clockNs")
+                .hasJsonPath();
         browser.put()
                 .uri("/api" + path)
                 .contentType(MediaType.APPLICATION_JSON)

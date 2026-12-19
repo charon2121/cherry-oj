@@ -1041,7 +1041,8 @@ class ProblemPublicationIntegrationTests {
                             false,
                             false,
                             null,
-                            savedLimits == null ? "BENCHMARK" : "MANUAL"))
+                            savedLimits == null ? "BENCHMARK" : "MANUAL",
+                            null))
                     .toList());
         }
 

@@ -24,6 +24,7 @@ class OpenApiAlignmentTests {
         assertAligned("AdminProblemSummary", ProblemDtos.AdminProblemSummary.class);
         assertAligned("TestData", ProblemDtos.TestData.class);
         assertAligned("ProblemLanguageLimits", ProblemDtos.ProblemLanguageLimits.class);
+        assertAligned("PreviousLanguageLimits", ProblemDtos.PreviousLanguageLimits.class);
         assertAligned("LanguageCalibration", ProblemDtos.LanguageCalibration.class);
         assertAligned("ProblemSummary", ProblemDtos.ProblemSummary.class);
         assertAligned("ProblemDetail", ProblemDtos.ProblemDetail.class);
