@@ -89,7 +89,9 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 - 保存题目允许的语言、起始代码，以及 CORE 的驱动代码（judgeTemplate）；保存每门语言的 CORE 前缀代码（所有题目复用）。
 - 公开/取消公开题目；向 submission-service 提供 `ProblemJudgeSnapshot`，向 judging-service 提供当前测试数据的地址与指纹。
 - 保存自动出题任务、冻结输入和产物，并按管理员审核结果应用测试数据。详见[自动出题协议](./protocols/problem-authoring.md)。
-- 不保存用户提交，不选择判题节点，不保存标定后的绝对限制，不执行判题。
+- 代表管理员核对在用题目、已配置语言与当前测试数据，向 judging-service 转发手动设置、撤销覆盖或标程标定请求。
+  手动设置无需完整题面、参考程序或在线节点。公开时仍要求题面、样例及数据完整，且至少一门语言通过全部检查。
+- 不保存用户提交，不选择判题节点，不负责解析生效限制，不执行判题。
 
 技术：Spring MVC、MyBatis、MySQL、Flyway。
 
@@ -112,7 +114,8 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 职责：
 
 - 消费判题请求，创建和调度 JudgeTask / JudgeAttempt。
-- 持有判题节点（身份、租约、语言）和按「题目 × 语言」的 LanguageCalibration（带标定时的测试数据指纹）。
+- 持有判题节点（身份、租约、语言）和绑定测试数据指纹的运行限制记录（`LanguageCalibration`）。
+  手动设置与标程标定都可建立每题的基准限制或单语言覆盖。推导值按需计算，详见[运行限制协议](./protocols/limits.md)。
 - 根据题目和语言解析当前可用 ExecutionProfile；判题时向 problem-service 取最新的测试数据地址。
 - 通过租约领取任务，调用 Go judge，并处理超时、退避重试和死任务。
 - Worker 根据 submissionId 从 submission-service 内部 API 拉取不可变 JudgeInput。

@@ -20,7 +20,8 @@
   驱动文件单独成文件；不建立通用函数类型系统。代码模式在创建题目时选定，之后不可修改。
 - C++ 优先。
 - 题目**没有版本**：题面、样例、语言、测试数据都直接属于 Problem，改了就是改了；只有 PRIVATE/PUBLIC 与 ACTIVE/ARCHIVED 两组状态。
-- 限制按「题目 × 语言」保存绝对值，并记录标定时的测试数据指纹；判题节点只带身份，不归并成「判题环境」。
+- 每题可选一门语言设置基准限制，其他语言可按模型推导或单独覆盖。手动设置和标程标定都绑定当前测试数据指纹。
+  判题节点只带身份，不归并成「判题环境」。详见[运行限制协议](./protocols/limits.md)。
 - 正式提交通过 Kafka 异步判题；web 轮询 Submission。
 - Kafka 至少一次投递；Outbox、Inbox、条件更新和租约负责幂等。
 - 每个服务独立 MySQL schema；不跨库 JOIN，不共享 Mapper，不建立跨服务数据库外键。
@@ -67,7 +68,7 @@ submission-service
 | 用户、密码、角色、账号状态 | user-service | 会话接口 / 受权用户接口 |
 | 题目、样例、CORE 驱动代码、语言前缀 | problem-service | ProblemJudgeSnapshot HTTP |
 | 测试数据（协议目录）与它的地址 | problem-service | 内部 `GET /internal/judging/problems/{id}/test-data`（地址、指纹、测试点数） |
-| 判题节点、语言标定 | judging-service | ExecutionProfile HTTP |
+| 判题节点、基准及覆盖限制 | judging-service | 运行限制、就绪检查与 ExecutionProfile HTTP |
 | 用户原始源码与 Submission 状态 | submission-service | Gateway API；内部 JudgeInput API |
 | 完整送判源码与限制快照 | submission-service | judging-service 内部拉取 |
 | 调度、租约、尝试与重试 | judging-service | 管理 API / 生命周期事件 |
@@ -89,7 +90,7 @@ Problem p-a-plus-b  （PUBLIC / ACTIVE）
 
 管理员改了题目，改动立即生效。公开题目须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空。在线编辑、ZIP 导入和生成产物应用成功后，题目的测试数据地址指向新的完整目录。追加时先保留原顺序，再放入新增测试点。判题按领取时的地址
 读对应的完整目录，结果记录实际读取的数据指纹（`testDataDigest`）。
-标定绑定数据指纹：数据换了，旧标定过期，新提交被挡住，直到按新数据重新标定。
+当前指纹变更后，旧指纹下的基准、推导和覆盖都不适用于新数据。可手动设置或通过标程标定恢复可用限制。
 
 ### 2.2 Submission 与 JudgeInput
 
@@ -105,11 +106,11 @@ JudgeInput
   ├─ completeSource（ACM 为用户程序；CORE 为驱动文件）
   ├─ CORE：solutionSource（前缀 + 用户代码）与 solutionPrefixLineCount
   ├─ problemId / languageId（不含测试数据地址：判题时才向 problem-service 取）
-  ├─ languageCalibrationId / effectiveLimits
+  ├─ languageCalibrationId / effectiveLimits / limitSource / limitDerivation
   └─ 创建后永久不可修改
 ```
 
-JudgeInput 与 Submission 在同一个 submission-service 本地事务创建。修改题目、替换测试数据或重新标定
+JudgeInput 与 Submission 在同一个 submission-service 本地事务创建。修改题目、替换测试数据或调整运行限制
 都不会改变已有 JudgeInput。
 
 ### 2.3 删除规则
@@ -117,7 +118,7 @@ JudgeInput 与 Submission 在同一个 submission-service 本地事务创建。�
 - 从未公开过的题目（`published_at` 为空）可以删除。题面、样例、语言和审计事件一并删除，已发出的测试数据地址
   按[测试数据协议](./protocols/testdata.md)保留和回收。
 - 公开过的题目只能归档，不得物理删除。
-- 被 JudgeInput 引用的 LanguageCalibration 不得物理删除，只能被新的标定替代（SUPERSEDED）。
+- 被 JudgeInput 引用的 LanguageCalibration 不得物理删除，替代或撤销时将旧记录标为 `SUPERSEDED`。
 - Submission、JudgeInput、JudgeTask、JudgeAttempt 和审计事件默认不级联删除。
 - 跨服务删除不依赖数据库 cascade；将来实现用户数据删除时单独设计保留与匿名化流程。
 
@@ -211,9 +212,9 @@ user_audit_event
 | `problemId` | 是 | 本库外键 |
 | `languageId` | 是 | 稳定 token，例如 cpp |
 | `displayOrder` | 是 | 前端顺序 |
-| `starterCode` | 是 | 用户编辑器起始内容 |
-| `judgeTemplate` | 条件 | CORE 的驱动代码，公开前必须非空；ACM 必须为空 |
-| `judgeTemplateUpdatedAt` | 否 | 驱动代码最近一次修改时间；晚于当前标定时，管理端提示"建议重新标定" |
+| `starterCode` | 是 | 用户编辑器起始内容，允许空字符串 |
+| `judgeTemplate` | 条件 | CORE 语言就绪时必须有驱动代码，ACM 必须为空 |
+| `judgeTemplateUpdatedAt` | 否 | 驱动代码最近一次修改时间，晚于限制生效时间时提示重新检查 |
 
 `(problemId, languageId)` 唯一。
 
@@ -237,7 +238,7 @@ user_audit_event
 | `languageId` | 是 | 主键，例如 cpp |
 | `displayName` | 是 | 展示名 |
 | `solutionPrefix` | 是 | CORE 前缀代码：挑选过的常用库 include/import，以换行结尾 |
-| `updatedAt` | 是 | 最近修改时间；晚于标定时管理端提示"建议重新标定" |
+| `updatedAt` | 是 | 最近修改时间，晚于限制生效时间时提示重新检查 |
 
 在管理端"语言"页（`/admin/languages`，接口 `GET /api/admin/languages`、`PUT /api/admin/languages/{languageId}`）修改：手动保存，保存时以读到的 `updatedAt` 作为并发前提（过期返回 409），页面补齐末尾换行，服务端拒绝 `\r` 与空字符；修改留一条只含 sha256 的结构化日志 `language.prefix_changed`（语言不是题目，不进题目审计表）。CORE 题的工作台只读展示当前前缀（`AdminProblemLanguage.solutionPrefix`）。前缀挑选常用库而不是"所有库"，
 避免名字冲突（如 Java 的 `java.util.*` 与 `java.awt.*` 都有 `List`）。
@@ -264,9 +265,9 @@ ProblemJudgeSnapshot {
 
 problem-service 在公开前完成本库检查，并调用 judging-service 的只读 readiness API：
 
-1. 校验题面、样例、语言、模板和测试数据（`CONTENT / SAMPLES / LANGUAGE / TEST_DATA`）。
-2. 以 `problemId + languageId + testDataDigest` 检查在线节点和标定是否齐全且标定对应当前数据
-   （`ONLINE_JUDGE_NODE / CALIBRATION`）。
+1. 校验题面、样例、已配置语言和测试数据（`CONTENT / SAMPLES / LANGUAGE / TEST_DATA`）。
+2. 逐门语言检查配置、在线节点和当前数据下的生效限制（`LANGUAGE / ONLINE_JUDGE_NODE / CALIBRATION`）。
+   至少一门语言须同时通过三项。ACM 不要求起始代码或标程，CORE 还要有驱动与前缀配置。
 3. 检查成功后，仅在 problem-service 本地事务写 PUBLIC、首次公开时间和审计事件；若检查之后测试数据被替换，拒绝公开。
 
 没有跨服务事务。readiness 是公开前置证据，最终创建 Submission 时仍会重新解析 ExecutionProfile。取消公开把题目变回
@@ -288,7 +289,7 @@ problem_package_import
 
 ---
 
-## 5. judging-service：节点、标定与调度
+## 5. judging-service：节点、运行限制与调度
 
 ### 5.1 JudgeNode
 
@@ -312,9 +313,10 @@ problem_package_import
 | `id` | 是 | UUIDv7 |
 | `problemId` | 是 | problem-service 外部引用 |
 | `languageId` | 是 | 如 cpp |
-| `testDataDigest` | 是 | 标定时所用测试数据的指纹；与题目当前指纹不同即已过期 |
+| `testDataDigest` | 是 | 设置限制所用数据的指纹，与当前指纹不符时不可用 |
 | `status` | 是 | `DRAFT | RUNNING | VALID | FAILED | SUPERSEDED` |
-| `sourceType` | 是 | `MANUAL | BENCHMARK` |
+| `kind` | 是 | `BASE` 为基准，`OVERRIDE` 为单语言覆盖 |
+| `sourceType` | 是 | `MANUAL` 为手动设置，`BENCHMARK` 为标程标定。管理端读取限制时用 `method` 表达 |
 | `cpuNs` | 条件 | VALID 时正整数 |
 | `memoryBytes` | 条件 | VALID 时正整数 |
 | `clockNs` | 否 | 显式墙钟限制 |
@@ -322,15 +324,19 @@ problem_package_import
 | `approvedBy` | 否 | VALID 时外部 userId |
 | `approvedAt` | 否 | VALID 时必填 |
 | `createdAt` | 是 | 创建时间 |
-| `supersedesId` | 否 | 本库旧标定 |
+| `supersedesId` | 否 | 被替代的本库记录 |
 
-同一 `(problemId, languageId)` 同时最多一个当前 VALID。标定不绑定机器，但绑定数据指纹；重新标定产生新的 VALID
-记录并把旧记录转为 SUPERSEDED，已冻结进 JudgeInput 的限制不受影响。标定请求带 problem-service 给出的地址与指纹，
-判题结果里的指纹与之不一致说明标定中途数据被替换，这次标定作废。
+每题最多一条 `VALID` 基准，每题每门语言最多一条 `VALID` 显式限制。换基准时替代旧基准及新基准语言的旧覆盖，
+其他语言的覆盖保留。撤销覆盖后，有可用基准和语言模型时恢复推导。推导值不单独插入本表。
+
+手动设置时，管理员提交当前数据指纹和所选语言生效记录的 `expectedCalibrationId`，推导时传基准 ID，
+尚无生效记录时显式传 `null`。题目在用、语言已配置且数据可读时即可设置，不依赖完整题面、参考程序或在线节点。
+判题服务校验并发前提和平台上限后直接写入 `VALID`，不生成标定摘要。
+标程标定另需在线运行参考程序。判题结果的指纹与请求不符时，本次标定失败，旧记录保留。
 
 ### 5.3 可用节点
 
-标定、自测和正式判题都路由给「可用节点」：租约未过期、声明了该语言。节点不持有数据，按请求里的地址自己读取。
+标程标定、自测和正式判题都路由给「可用节点」：租约未过期、声明了该语言。节点不持有数据，按请求里的地址自己读取。
 任务不绑定某台机器，派发时再选节点。
 
 ### 5.4 ExecutionProfile
@@ -343,12 +349,15 @@ ExecutionProfile {
   languageId,
   languageCalibrationId,
   effectiveLimits { cpuNs, memoryBytes, clockNs? },
-  executionBudgetNs      // 按题目此刻的测试点数算出的传输预算
+  limitSource,            // BASE、OVERRIDE 或 DERIVED
+  limitDerivation,        // 仅 DERIVED 有推导记录，其他情况为 null
+  executionBudgetNs?      // 正式提交按当前测试点数计，自测按一个测试点计
 }
 ```
 
-解析必须同时验证：存在支持该语言的在线节点、题目有可读的测试数据、该语言存在 VALID 标定且其数据指纹等于
-题目当前指纹。任何一项缺失都返回明确不可提交原因，不生成默认值。
+解析需要支持该语言的在线节点和可读的测试数据。仅采用匹配当前指纹的 `VALID` 记录，优先取语言自身的覆盖或基准。
+其他语言按基准、语言参数和 `maxTestcaseIoBytes` 推导。推导时 `languageCalibrationId` 指向基准记录，
+`method` 也继承基准的设置方式，仅用于管理端展示。无法解析时拒绝提交，不生成默认值。
 
 ### 5.5 JudgeTask
 
@@ -395,8 +404,8 @@ Worker 记录 STALE 或直接丢弃，不能发布完成事件。
 
 ### 5.7 judging-service 表
 
-节点与标定互相独立：`judge_node` 以稳定 nodeId 记录节点身份、语言与租约，已接受会话由 `judge_node_session` 留存，
-拒绝旧进程抢回身份；`language_calibration` 按题目 × 语言保存绝对限制与数据指纹。
+节点与运行限制互相独立。`judge_node` 以稳定 nodeId 记录节点身份、语言与租约，已接受会话由 `judge_node_session` 留存，
+拒绝旧进程抢回身份。`language_calibration` 按题目 × 语言保存显式限制与数据指纹。
 
 
 ```text
@@ -425,8 +434,6 @@ judging_audit_event
 | `problemTitle` | 是 | 展示快照，避免历史页面显示新标题 |
 | `languageId` | 是 | 如 cpp |
 | `codeMode` | 是 | `ACM | CORE` 快照 |
-| `languageCalibrationId` | 是 | judging-service 外部引用 |
-| `effectiveLimits` | 是 | `{cpuNs, memoryBytes, clockNs?}` JSON 快照 |
 | `source` | 是 | 用户原始源码；CORE 不含前缀与驱动代码 |
 | `status` | 是 | `PENDING | JUDGING | DONE` |
 | `verdict` | 否 | DONE 后必填 |
@@ -455,8 +462,10 @@ JudgeInput 与 Submission 一对一，只能由 submission-service 内部读取�
 | `solutionSource` | 条件 | CORE 必填：用户文件 = 前缀 + 用户代码；ACM 禁止 |
 | `solutionSha256` | 条件 | solutionSource 完整性摘要 |
 | `solutionPrefixLineCount` | 条件 | 前缀行数（前缀中换行符的个数）；judging-service 改写报错行号用 |
-| `languageCalibrationId` | 是 | 本次限制的来源标定 |
+| `languageCalibrationId` | 是 | 本次限制依据的记录 ID，推导时为基准 ID |
 | `effectiveLimits` | 是 | 绝对限制快照 |
+| `limitSource` | 是 | `BASE`、`OVERRIDE` 或 `DERIVED` |
+| `limitDerivation` | 是 | 推导时的参数、计算与截断记录，非推导时显式为 `null` |
 | `createdAt` | 是 | 冻结时间 |
 
 JudgeInput 创建后禁止 UPDATE。它不包含密码、JWT、题面、隐藏输入或标准答案。
@@ -642,20 +651,19 @@ judging-service trial API（CORE 带上驱动文件、用户文件与前缀行�
 ### 8.4 公开题目
 
 1. problem-service 做本库检查（内容、样例、语言、模板、测试数据）。
-2. 调 judging-service 验证 readiness（在线节点、语言、对应当前数据指纹的有效标定）。
+2. 调 judging-service 验证至少一门已配置语言同时具有在线节点和适用于当前数据的生效限制。
 3. 本地事务写 PUBLIC、首次公开时间、追加审计；检查之后数据被替换则拒绝。
 
 ### 8.5 更换测试数据
 
 管理员可上传 ZIP 或在工作台按当前指纹明确保存文件修改。problem-service 校验后写成新的协议目录并原子切换地址，立即生效。
-在线编辑未改动的文件保留原始字节。旧标定因指纹不同而过期，
-新提交被挡住（`JUDGING_NOT_READY`）直到重新标定；已冻结的 JudgeInput 不变，进行中的判题读到的是完整的旧数据或新数据，
-不会读到半份。
+在线编辑未改动的文件保留原始字节。指纹变化后，只有对新数据重新设置或标定并可解析限制的语言才能继续提交。
+已冻结的 JudgeInput 不变，进行中的判题读取完整的旧数据或新数据。
 
 ### 8.6 更换或升级判题节点
 
-新节点以自己的 nodeId 注册后即可参与路由，不需要环境切换，也不需要交付任何数据（它按地址自己读）。标定不绑定机器，
-只有性能差异需要重新标定时，才对题目重做一次标定。已有 JudgeInput 冻结的限制不受影响。
+新节点以自己的 nodeId 注册后即可参与路由，不需要环境切换，也不需要交付任何数据（它按地址自己读）。运行限制不绑定机器。
+性能差异需要调整时，可重新设置或标定。已有 JudgeInput 冻结的限制不受影响。
 
 ---
 
@@ -729,7 +737,7 @@ createdAt, startedAt?, finishedAt?
 管理页面可以由 Gateway/BFF 组合：
 
 - problem-service：题目、语言、驱动代码、前缀修改时间、测试数据指纹。
-- judging-service：节点、标定、任务和 Attempt。
+- judging-service：节点、生效限制及其设置方式、标定、任务和 Attempt。
 - submission-service：结果与失败分布。
 
 组合查询不是跨服务写事务；各响应必须保留 source service。
@@ -771,7 +779,8 @@ inbox_event(event_id) unique
 ```text
 judge_node(node_id) primary key
 judge_node_session(node_id, session_id) primary key
-同一 problem/language 最多一个当前 VALID calibration
+language_calibration(problem_id, language_id, valid_slot) unique
+language_calibration(problem_id, base_valid_slot) unique
 judge_task(submission_id) unique
 judge_task(status, next_attempt_at, lease_until) index
 judge_attempt(task_id, attempt_no) unique
@@ -790,10 +799,10 @@ inbox_event(event_id) unique
 ```text
 problem-service:
   p-1(codeMode=ACM, testDataLocation=<root>/p-1)
-  p-1/cpp(starterCode 含 main, judgeTemplate=null)
+  p-1/cpp(starterCode="", judgeTemplate=null)
 
 judging-service:
-  p-1 + cpp → cal-1 VALID(1s, 256MB, testDataDigest=d-1)
+  p-1 + cpp → cal-1 VALID(kind=BASE, sourceType=MANUAL, cpuNs=1000000000, memoryBytes=268435456, testDataDigest=d-1)
 
 submission-service:
   source = 完整 C++
@@ -887,7 +896,8 @@ contracts → Go contract/实现 → Java DTO/服务 → Gateway OpenAPI → web
 - 多工作空间与完整 RBAC。
 - SPJ、交互题、部分分、子任务和 hack 数据。
 - 通用 CORE 函数签名和值编解码框架；驱动代码自动生成。
-- 修改驱动代码或前缀后标定自动失效（目前只提示）；改前缀前用样例程序试编译（§5.7）；新增语言。
+- 修改驱动代码或前缀时自动作废运行限制（目前只提示重新检查）。
+- 改前缀前用样例程序试编译或新增语言。
 - 自动重判和面向用户的重判任务。
 - WebSocket/SSE 推送；web 先轮询。
 - Agent、模型供应商和提示词模型。
@@ -904,7 +914,7 @@ contracts → Go contract/实现 → Java DTO/服务 → Gateway OpenAPI → web
 - [ ] role 枚举严格使用 USER/ADMIN。
 - [ ] 公开题目的修改立即生效，须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空；只有从未公开过的题目可以删除。
 - [ ] ProblemJudgeSnapshot 只在题目公开且测试数据可读时返回，不含测试数据地址。
-- [ ] ExecutionProfile 同时验证在线节点、可读测试数据和对应当前数据指纹的有效标定。
+- [ ] ExecutionProfile 同时验证在线节点、可读测试数据和适用于当前数据的有效限制。
 - [ ] 创建提交失败时不留下半条 Submission。
 - [ ] Submission、JudgeInput、幂等记录和 JudgeRequested Outbox 同事务创建。
 - [ ] CORE 的驱动文件、用户文件（前缀 + 用户代码）与前缀行数冻结在 JudgeInput；报错中的用户文件行号与编辑器一致。
@@ -913,7 +923,7 @@ contracts → Go contract/实现 → Java DTO/服务 → Gateway OpenAPI → web
 - [ ] 租约过期 Worker 的迟到结果不能覆盖当前结果。
 - [ ] Submission DONE 不回退，最终基础设施失败映射为 DONE + SE。
 - [x] judge 按 testDataLocation 读取数据，结果带回数据指纹。
-- [ ] 重新标定不修改旧 JudgeInput，旧任务仍按冻结的限制判题。
+- [ ] 调整运行限制不修改旧 JudgeInput，旧任务仍按冻结的限制判题。
 - [ ] 普通用户 API 不返回驱动代码、隐藏数据或完整标准答案。
 - [x] contracts 先于 Go/Java/web 实现迁移。
 

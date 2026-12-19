@@ -14,7 +14,7 @@ Cherry OJ 的业务后端由五个 Java 服务组成，正式提交通过 Kafka 
 ## 1. 架构原则
 
 1. **产品事实与执行事实分开。** 题目、语言模板和当前测试数据地址属于 problem-service。判题节点、
-   标定和判题任务属于 judging-service。
+   运行限制、标定和判题任务属于 judging-service。
 2. **一次提交先冻结，再异步执行。** submission-service 在自己的事务中保存 Submission、不可变
    JudgeInput 和 Outbox；Kafka 消息不携带源码或隐藏数据。
 3. **每个服务只写自己的数据库。** 跨服务不连表、不共享 Mapper、不直接读取对方 schema。
@@ -113,9 +113,10 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 
 - 面向用户和管理员的题库、详情、编辑和公开 API。测试数据支持在线编辑和 ZIP 整套替换，出题任务提供报告查询和产物追加、替换接口。
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
-- 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`：当前测试数据的地址、指纹、测试点数（只接受 judging-service 的调用）。
+- 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`，返回当前测试数据的地址、指纹、测试点数和单点最大输入输出总字节数（只接受 judging-service 的调用）。
+- 代理管理员读取和设置运行限制、撤销覆盖、发起标定。手动设置时，在调用 judging-service 前后核对题目在用、语言已配置及测试数据指纹一致，跨服务请求期间不持有本地事务。
 
-problem-service 不保存 Submission，不选择判题节点，不保存标定后的绝对限制，不执行判题。
+problem-service 不保存 Submission，不选择判题节点，不维护生效的绝对限制，不执行判题。
 后台出题调用独立的验题工具，由部署方指定受信原生节点。AI 提案与验题任务共用队列，公开由管理员通过现有入口发起。
 出题输入、进度和产物见[自动出题协议](./protocols/problem-authoring.md)。
 
@@ -144,14 +145,15 @@ JudgeInput 只能通过受服务身份保护的内部接口提供给 judging-ser
 唯一写入：
 
 - JudgeNode：节点身份、租约、声明的语言（没有逐节点的数据安装记录）。
-- LanguageCalibration：题目的一条基础标定与各语言可选的覆盖标定，绑定测试数据指纹；其它语言由参数推导，见[运行限制推导协议](./protocols/limits.md)。
+- LanguageCalibration 保存题目的基准限制与各语言可选的覆盖限制，区分手动设置与参考解标定，绑定测试数据指纹。其余语言通过参数推导，见[运行限制推导协议](./protocols/limits.md)。
 - JudgeTask、JudgeAttempt、租约和重试状态。
 - Outbox / Inbox 与执行侧审计。
 
 它提供：
 
 - `ResolveExecutionProfile`：输入 `problemId + languageId`，向 problem-service 取当前测试数据的指纹和测试点数，
-  确认有在线节点声明了该语言、且标定的数据指纹等于当前指纹，解析出绝对限制和执行预算。
+  确认有在线节点声明了该语言、当前指纹下有可用限制，解析出绝对限制和执行预算。
+- 管理端运行限制接口接受 problem-service 的管理员委托。读取、手动设置和撤销覆盖均不执行程序，也不要求节点在线。
 - 正式判题 Worker：消费 JudgeRequested、拉取 JudgeInput，**判题时**再向 problem-service 取最新的测试数据地址，
   任选一个在线节点调用 Go judge，并保存判题实际读取的数据指纹。
 - 自定义测试内部接口：接收已经准备好的源码（CORE 为驱动文件与用户文件）和文本 testcases，同步调用 Go judge 的 trial 模式。
@@ -164,9 +166,8 @@ sessionId、访问地址和能判的语言，不上报机器信息，也不归�
 新 sessionId 注册即接替旧进程；已被接替的旧 sessionId 不能再夺回 nodeId。租约过期只停止路由，不删除节点或
 历史事实。节点不需要交付任何数据：它按请求里的地址自己读取。
 
-可用节点 = 租约未过期 + 声明了该语言。标定、自测和正式判题都路由给可用节点，不把任务绑定到某一台机器；
-换机器或升级判题机不会让已有标定失效，需要时对题目重新标定即可。题目的测试数据换了（指纹变了），旧标定
-才会过期。
+可用节点 = 租约未过期 + 声明了该语言。参考解标定、自测和正式判题都路由给可用节点，不把任务绑定到某一台机器。
+换机器或升级判题机不会让已有运行限制失效。测试数据指纹变化时，旧指纹的限制对新数据失效。
 
 judging-service 不读取 problem-service 或 submission-service 数据库；需要的内容来自版本化 HTTP
 响应或 Kafka 事件。
@@ -250,7 +251,8 @@ submission-service 调用 judging-service：
 
 ```text
 ResolveExecutionProfile(problemId, languageId, purpose?)
-  → languageCalibrationId
+  → languageCalibrationId（直接记录或推导所依赖的基准记录）
+  → limitSource + limitDerivation
   → effectiveLimits { cpuNs, memoryBytes, clockNs? }
   → executionBudgetNs   （按题目此刻的测试点数算出的传输预算）
 ```
@@ -259,7 +261,7 @@ ResolveExecutionProfile(problemId, languageId, purpose?)
 
 - 有在线节点声明了目标语言。
 - 题目有可读的测试数据（judging-service 向 problem-service 取到当前指纹）。
-- 对当前测试数据存在有效的覆盖标定、基础标定或可推导限制，选择顺序与截断规则见[运行限制推导协议](./protocols/limits.md)。
+- 对当前测试数据存在有效的单语言覆盖、基准限制或可推导限制，选择顺序与截断规则见[运行限制推导协议](./protocols/limits.md)。
 
 失败时不创建 Submission，不用默认限制降级。
 
@@ -414,14 +416,14 @@ int main() {
 - **报错改写：** judging-service 把展示给用户的编译诊断和运行错误片段中，用户文件的行号减去前缀行数（落在前缀里的行显示为
   `[预置代码]:行`），路径只保留文件名；驱动文件的位置与源码行照常显示；程序的标准输出不改。
 - **可见性：** 驱动代码不通过任何接口下发给普通用户，也不刻意遮掩报错中带出的驱动代码，因此驱动代码里不放答案。
-- **标定：** 标定用参考核心代码按同一规则合并后，与驱动文件一起在判题节点上通过正式数据。修改驱动代码或前缀不会让标定自动失效，
-  管理端只提示"建议重新标定"。
+- **运行限制。** 手动设置不需要参考核心代码。选择标定时，参考核心代码按同一规则合并，与驱动文件一起在判题节点上运行正式数据。
+  修改驱动代码或前缀不会让限制自动失效。公开和作答仍需对应语言的驱动配置完整。
 - **代码模式：** 创建题目时选定，之后不可修改。
 - judge、执行层、测试数据格式和 checker 不区分 ACM/CORE；两者都使用 stdin/stdout `.in/.out`。
 
 ---
 
-## 8. 测试数据、节点与标定
+## 8. 测试数据、节点与运行限制
 
 ### 8.1 测试数据（协议目录）
 
@@ -446,18 +448,24 @@ int main() {
 
 ### 8.3 LanguageCalibration
 
-由 judging-service 保存，唯一对应：
+judging-service 保留历史记录。每题最多一条有效基准记录，每题每语言最多一条有效直接记录。
 
 ```text
-problemId + languageId
+problemId + languageId + testDataDigest
+  → kind（BASE 或 OVERRIDE）
+  → source_type（MANUAL 或 BENCHMARK）
   → cpuNs + memoryBytes + clockNs?
-  → testDataDigest（标定时所用测试数据的指纹）
 ```
 
-标定不绑定机器，但绑定数据：题目的测试数据换了，旧标定过期，新提交被挡住，直到按新数据重新标定。重新标定产生
-新的 VALID 记录并替换旧记录；已经冻结进 JudgeInput 的限制不受影响。
+管理员可通过 `PUT /api/admin/problems/{problemId}/limits` 直接设置基准或单语言覆盖。
+problem-service 用当前数据补齐参数，委托 `PUT /internal/admin/limits` 写入 `MANUAL` 记录，无实测摘要。
+可选的参考解标定在正式数据上通过且指纹匹配后写入有效的 `BENCHMARK` 记录。两者共用推导与就绪规则。
 
-题目保留一条基础标定，其余语言按参数推导，也可用覆盖标定替代；规则见[运行限制推导协议](./protocols/limits.md)。
+手动设置核对所选语言当前生效的记录编号，推导时核对基准编号。跨指纹替换前，judging-service 向
+problem-service 回查当前指纹。手动设置和标定生效时都在本地事务内锁定并复核基准与目标记录，
+把被替换的记录标记为 `SUPERSEDED`，同时写入有效记录和审计。首次并发写入由唯一索引裁决。
+若测试数据指纹变化，需要对新数据重新手动设置或标定。已冻结进 JudgeInput 的限制不受影响。
+推导、撤销和冲突处理见[运行限制推导协议](./protocols/limits.md)。
 
 ---
 

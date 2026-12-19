@@ -31,7 +31,7 @@ judging-service     → cherry_oj_judging
 数据库。测试数据按协议写成目录，生成产物和大报告进入私有文件/对象存储，MySQL 只保存目录地址和必要状态。
 
 本设计覆盖传统 OJ 纵向 MVP：用户、题目（无版本）、ACM/CORE 模板、测试数据地址、判题节点、
-按数据指纹过期的标定、提交快照、Outbox/Inbox、判题任务与尝试。PRD 阶段 2 的生成器、校验器、oracle、参考程序、
+绑定数据指纹的运行限制、提交快照、Outbox/Inbox、判题任务与尝试。PRD 阶段 2 的生成器、校验器、oracle、参考程序、
 原始基准样本和验证报告需要在题目工厂开工前另行扩展，不在首批 migration 中提前建空表。
 
 ### 1.2 明确不做
@@ -267,9 +267,9 @@ problem
 | `problem_id` | `BINARY(16)` | 否 | 所属题目；与 `language_id` 组成主键。 |
 | `language_id` | `VARCHAR(32)` | 否 | 稳定语言 token，例如 cpp。 |
 | `display_order` | `SMALLINT UNSIGNED` | 否 | 前端展示顺序。 |
-| `starter_code` | `MEDIUMTEXT` | 否 | 用户编辑器起始内容。 |
-| `judge_template` | `MEDIUMTEXT` | 是 | CORE 的驱动代码（完整驱动文件，按固定文件名引用用户文件），公开前必须非空；ACM 必须为空。 |
-| `judge_template_updated_at` | `DATETIME(6)` | 是 | 驱动代码最近一次修改时间；晚于当前标定时管理端提示"建议重新标定"。 |
+| `starter_code` | `MEDIUMTEXT` | 否 | 用户编辑器起始内容，可为空字符串。 |
+| `judge_template` | `MEDIUMTEXT` | 是 | CORE 语言就绪时必需的驱动代码，按固定文件名引用用户文件。ACM 必须为空。 |
+| `judge_template_updated_at` | `DATETIME(6)` | 是 | 驱动代码最近一次修改时间，晚于限制生效时间时提示重新检查。 |
 
 #### `language`
 
@@ -280,7 +280,7 @@ problem
 | `language_id` | `VARCHAR(32)` | 否 | 主键，稳定语言 token，例如 cpp。 |
 | `display_name` | `VARCHAR(64)` | 否 | 展示名。 |
 | `solution_prefix` | `MEDIUMTEXT` | 否 | CORE 前缀代码：挑选过的常用库 include/import，以换行结尾。 |
-| `updated_at` | `DATETIME(6)` | 否 | 最近修改时间；晚于标定时管理端提示"建议重新标定"。 |
+| `updated_at` | `DATETIME(6)` | 否 | 最近修改时间，晚于限制生效时间时提示重新检查。 |
 
 #### `problem_audit_event`
 
@@ -289,7 +289,7 @@ problem
 | `id` | `BINARY(16)` | 否 | UUIDv7 主键。 |
 | `problem_id` | `BINARY(16)` | 否 | 所属题目（服务内外键）。 |
 | `actor_user_id` | `BINARY(16)` | 否 | 执行题目操作的 user-service 用户 UUID，仅作跨服务引用。 |
-| `action` | `VARCHAR(64)` | 否 | 稳定的审计操作类型（含测试数据上传、公开、取消公开）。 |
+| `action` | `VARCHAR(64)` | 否 | 稳定的审计操作类型，包括测试数据上传、设置限制、公开与取消公开。 |
 | `trace_id` | `VARCHAR(128)` | 是 | 跨服务调用与日志关联标识。 |
 | `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、JWT 或其它敏感正文。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，UTC。 |
@@ -415,15 +415,17 @@ CREATE TABLE problem_audit_event (
 
 ### 4.4 数据库不能单独表达的不变量
 
-以下规则跨行或跨表，必须由 problem-service 在事务中校验，并用 MySQL 集成测试钉住：
+以下规则由 problem-service 校验，跨服务检查在本地写事务外执行。
 
-1. ACM 的 `judge_template` 必须为空；CORE 公开前，每门允许语言都必须有非空的驱动代码，且该语言在 `language` 表中有前缀。
-   代码模式创建后不可修改。
+1. 代码模式创建后不可修改。ACM 的 `judge_template` 必须为空。CORE 语言要有非空驱动代码和平台前缀才能作答。
 2. 公开题目的修改立即生效，但不能被改成空题面或没有样例（数据库只约束「PUBLIC 必有地址和首次公开时间」）。
-3. 公开前，样例、语言、测试数据和 judging-service 的就绪检查（含对应当前数据指纹的有效标定）必须通过；
+3. 公开时要求题面、样例、测试数据完整，且至少一门语言同时通过配置、在线节点和当前数据下的运行限制检查。
    检查之后测试数据被替换则拒绝公开。
 4. 上传测试数据：慢的部分（读 ZIP、写目录）在数据库事务之外，事务里只有「切换地址 + 更新 `test_data_updated_at` + 审计」。
 5. 只有 `published_at` 为空的题目可以删除；删除时样例、语言、审计事件一并删除，测试数据目录在提交后清理。
+6. 手动设置限制时，用题目主键和 `problem_language` 联合主键检查题目在用、语言已配置，并核对当前测试数据指纹。
+   调用判题服务期间不持有本地事务。远端成功后，在题目审计事务内用 `FOR SHARE` 复核上述条件，再写 `PROBLEM_LIMITS_SET`。
+   复核发现归档、语言移除或数据变更时，审计同时记录复核冲突码，事务提交后返回 409。旧指纹的限制不能用于新数据。
 
 ---
 
@@ -440,9 +442,9 @@ outbox_event                发布 JudgeRequested
 inbox_event                 消费 JudgeStarted/Completed/Failed
 ```
 
-`effectiveLimits` 在物理表中拆为 `limit_cpu_ns / limit_memory_bytes / limit_clock_ns`，HTTP DTO 再组装为
-contracts 中的对象。这三列是核心执行事实，不能只埋在 JSON 中。用户原始源码只在 `submission`，CORE
-的驱动文件与合并后的用户文件（前缀 + 用户代码）只在 `judge_input`；都不进入 Kafka。
+下列字段字典和 DDL 保留首期设计。现行 [submission-service 迁移](../apps/server/submission-service/src/main/resources/db/migration/V1__create_formal_submissions.sql)
+使用 `submission.read_model` 存展示快照，`judge_input.payload` 冻结 `languageCalibrationId`、`effectiveLimits`、
+`limitSource`、`limitDerivation` 和送判文件。用户原文在 `submission.source`。源码与限制快照均不进入 Kafka。
 
 ### 5.2 字段字典
 
@@ -766,7 +768,7 @@ judge_node_registry_lock   串行化注册与心跳
 judge_node
   └─ judge_node_session
 
-language_calibration        按题目 × 语言，带标定时的测试数据指纹，不关联节点
+language_calibration        基准或覆盖限制，带设置时的测试数据指纹，不关联节点
 
 judge_task
   └─ judge_attempt
@@ -776,10 +778,11 @@ inbox_event      消费 JudgeRequested
 judging_audit_event
 ```
 
-`ExecutionProfile` 不建表。它找一个可用节点（租约未过期、`languages_json` 含目标语言），再取该题目 × 语言当前 VALID
-且 `test_data_digest` 等于题目当前指纹的 calibration，返回冻结所需字段。节点只带身份，不归并成「判题环境」，也不持有数据
-（按请求里的地址自己读）。`valid_slot` 是生成列：MySQL 唯一索引允许多个 NULL，但只允许一个值为 1，因此可以在数据库层约束
-“每个题目 × 语言最多一个 VALID”。
+`ExecutionProfile` 按需解析，不建表。判题节点只带身份，按请求里的地址读取数据。
+`language_calibration` 同时存手动设置与标程标定的显式限制。推导值不单独存表。
+[现行 V1 迁移](../apps/server/judging-service/src/main/resources/db/migration/V1__create_judging_tables.sql)
+已有 `kind`、`source_type` 和两个生成列，无需新增表或迁移历史数据。MySQL 唯一索引允许多个 NULL，
+因此 `uq_calibration_one_valid` 约束每题每门语言最多一条 VALID，`uq_calibration_one_valid_base` 约束每题最多一条 VALID 基准。
 
 ### 6.2 字段字典
 
@@ -812,17 +815,19 @@ judging_audit_event
 | `id` | `BINARY(16)` | 否 | 该记录的 UUIDv7 主键。 |
 | `problem_id` | `BINARY(16)` | 否 | problem-service 的题目 UUID；跨服务表中仅保存值。 |
 | `language_id` | `VARCHAR(32)` | 否 | 稳定语言 token，例如 cpp。 |
-| `test_data_digest` | `CHAR(64)` | 否 | 标定时所用测试数据的指纹；与题目当前指纹不同即已过期，需要重新标定。 |
+| `test_data_digest` | `CHAR(64)` | 否 | 设置限制时的数据指纹。指纹不匹配时忽略该行，可重新设置或标定。 |
 | `status` | `VARCHAR(16)` | 否 | 标定状态：DRAFT、RUNNING、VALID、FAILED 或 SUPERSEDED。 |
-| `valid_slot` | `TINYINT` | 生成列 | 仅 VALID 行生成 1 的内部列，用唯一索引限制同组合最多一个有效标定。 |
-| `source_type` | `VARCHAR(16)` | 否 | 限制来源：MANUAL 或 BENCHMARK。 |
+| `kind` | `VARCHAR(16)` | 否 | 基准 `BASE` 或单语言覆盖 `OVERRIDE`。 |
+| `valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 时取 1，其余取 NULL。与 `problem_id`、`language_id` 组成唯一索引。 |
+| `base_valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 且为 BASE 时取 1，其余取 NULL。与 `problem_id` 组成唯一索引。 |
+| `source_type` | `VARCHAR(16)` | 否 | 手动设置 `MANUAL` 或标程标定 `BENCHMARK`。管理接口通过 `method` 返回设置方式。 |
 | `cpu_ns` | `BIGINT` | 是 | 批准的每测试点 CPU 时间上限，单位 ns。 |
 | `memory_bytes` | `BIGINT` | 是 | 批准的每测试点内存上限，单位 bytes。 |
 | `clock_ns` | `BIGINT` | 是 | 可选墙钟上限，单位 ns。 |
-| `benchmark_summary_json` | `JSON` | 是 | 标定样本与统计摘要；MVP 手工标定时可以为空。 |
-| `approved_by` | `BINARY(16)` | 是 | 批准该标定生效的 user-service 用户 UUID。 |
-| `approved_at` | `DATETIME(6)` | 是 | 该标定被批准为 VALID 的时间。 |
-| `supersedes_id` | `BINARY(16)` | 是 | 被当前标定替代的本服务旧标定 UUID。 |
+| `benchmark_summary_json` | `JSON` | 是 | 标程运行的统计摘要，手动设置时为 NULL。 |
+| `approved_by` | `BINARY(16)` | 是 | 批准该限制生效的 user-service 用户 UUID。 |
+| `approved_at` | `DATETIME(6)` | 是 | 该记录成为 VALID 的时间。 |
+| `supersedes_id` | `BINARY(16)` | 是 | 被替代的旧记录 UUID。更换基准且同时替代旧覆盖时指向旧基准。 |
 | `error_message` | `TEXT` | 是 | 标定失败的安全摘要。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，使用 UTC。 |
 | `updated_at` | `DATETIME(6)` | 否 | 记录最后更新时间，使用 UTC。 |
@@ -921,6 +926,8 @@ judging_audit_event
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，使用 UTC。 |
 
 ### 6.3 DDL
+
+以下 DDL 保留首期结构。运行限制的现行列和唯一索引见 §6.1、§6.2 所列 Flyway 迁移。
 
 ```sql
 -- 串行化注册与心跳，防止同一 nodeId 的两个进程竞争。
@@ -1170,22 +1177,21 @@ CREATE TABLE judging_audit_event (
 
 ### 6.4 ExecutionProfile 解析
 
-解析请求携带 `problem_id + language_id`。实现先向 problem-service 取题目此刻的测试数据指纹和测试点数（取不到即不可提交），
-再在同一只读事务/一致性视图中完成：
+1. 取得当前测试数据指纹、测试点数与 `maxTestcaseIoBytes`，并确认有支持目标语言的在线节点。
+2. 优先取目标语言匹配当前指纹的 VALID 覆盖或基准。否则从当前基准按语言参数与 IO 规模推导，
+   规则见[运行限制协议](./protocols/limits.md)。无法解析时拒绝提交。
+3. 返回依据记录 ID、绝对限制、来源与推导依据，并计算执行预算。推导时记录 ID 指向基准。
 
-1. 至少一个在线节点（`lease_expires_at` 未过期）的 `languages_json` 含目标语言。
-2. 读取该题目 × 语言唯一的 `status = 'VALID'` calibration，且其 `test_data_digest` 等于当前指纹（否则视为已过期）。
-3. 返回标定 ID 和拆列后的绝对限制，并按当前测试点数算出执行预算；任一缺失都返回明确不可提交原因，不生成默认值。
+### 6.5 运行限制生效
 
-### 6.5 标定生效
-
-- 生效新标定时锁定同一 `(problem_id, language_id)` 的当前 VALID 记录，先把旧 VALID 改为
-  SUPERSEDED，再把新记录改为 VALID；`uq_calibration_one_valid` 防止并发双生效。
-- 标定请求带 problem-service 给出的测试数据地址与指纹；judge 返回的结果指纹与之不一致（或没有指纹），
-  说明标定中途数据被替换，这次标定作废（FAILED，`TEST_DATA_CHANGED`），不会替代旧 VALID。
-- 标定不绑定节点；换机器或升级判题机不会让已有标定失效，需要时对题目重新标定。
-- 跨服务的 problem_id、approved_by 只保存 UUID，不建立外键。
-- 历史 JudgeInput 已冻结旧标定和旧限制；标定被替代不能修改历史输入。
+- 手动保存核对 `expectedCalibrationId` 与所选语言的生效记录 ID。推导时传基准 ID，无生效记录时显式传 `null`。
+  校验通过后直接写入 `MANUAL` 的 VALID 记录和 `MANUAL_LIMITS_SET` 审计，无需在线节点或标程。
+- 标程标定以 `BENCHMARK` 记录运行过程。实际数据指纹缺失或不匹配时记为 FAILED，旧限制保留。
+- 替代不同指纹的旧记录时，先在事务外向题目服务确认当前指纹。写事务按基准、目标语言的顺序加锁并复核，
+  记录变化时拒绝写入。新基准取代旧基准及目标语言原有覆盖，其他语言的覆盖保留。
+- 设置覆盖只替代该语言的旧覆盖。当前基准语言不能单独覆盖。撤销覆盖按 ID 和指纹匹配当前 VALID 覆盖，
+  将其置为 SUPERSEDED 并保留历史。能推导时恢复推导。
+- `problem_id`、`approved_by` 只保存外部 UUID。限制不绑定节点，历史 JudgeInput 不随限制变化。
 
 ### 6.6 租约、Attempt 与迟到结果
 
@@ -1228,7 +1234,8 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 ### 7.3 judging-service
 
 - 在线节点：`idx_node_online(lease_expires_at, node_id)`；语言用 `JSON_CONTAINS` 在在线节点上过滤。
-- ExecutionProfile：`idx_calibration_resolve(problem_id, language_id, status)` 覆盖精确查询。
+- 解析 ExecutionProfile 时，`uq_calibration_one_valid(problem_id, language_id, valid_slot)` 支持目标语言查询，
+  `uq_calibration_one_valid_base(problem_id, base_valid_slot)` 支持基准查询。
 - 可领取任务：`idx_judge_task_available(status, next_attempt_at, id)`。
 - 过期租约：`idx_judge_task_expired_lease(status, lease_until, id)`。
 - 节点任务/Attempt 排障：`idx_judge_attempt_node_started`。
@@ -1249,7 +1256,7 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 - judging-service：JudgeRequested Inbox + 唯一 JudgeTask。
 - judging-service：Attempt 完成 + Task 状态 + lifecycle Outbox。
 - submission-service：lifecycle Inbox + Submission 条件更新。
-- judging-service：标定替代 + 审计。
+- judging-service 以本地事务提交手动设置、标定生效或撤销覆盖及对应审计。
 
 HTTP、Kafka 发布、对象存储传输和 Go judge 调用都不允许发生在上述数据库事务内部。
 
@@ -1257,7 +1264,7 @@ HTTP、Kafka 发布、对象存储传输和 Go judge 调用都不允许发生在
 
 - 默认使用 MySQL `READ COMMITTED`，减少长事务和范围锁；需要稳定多表快照的只读解析显式在同一事务中
   完成。
-- 发布、标定生效和任务领取使用精确主键/唯一键 `SELECT ... FOR UPDATE`；节点注册与心跳共用单行 registry lock。
+- 发布、运行限制生效和任务领取通过精确主键或唯一键执行 `SELECT ... FOR UPDATE`。节点注册与心跳共用单行 registry lock。
 - Relay 和 Worker 批量领取允许使用 `FOR UPDATE SKIP LOCKED`，批次必须小，领取后立即提交。
 - 乐观更新同时校验 `row_version`；状态机更新还必须在 `WHERE` 中带当前状态，不能只按 ID 覆盖。
 
@@ -1267,14 +1274,14 @@ HTTP、Kafka 发布、对象存储传输和 Go judge 调用都不允许发生在
 
 - 本服务内引用存在性、唯一用户名/slug/幂等键/Submission Task。
 - 状态和基础字段取值、正数资源限制、终态字段组合。
-- 每个题目 × 语言最多一个 VALID 标定。
+- 每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。
 - EventId Inbox 去重、Kafka position 唯一、任务和 Attempt 次数唯一。
 
 应用事务约束：
 
 - ACM/CORE 驱动代码条件；代码模式创建后不可修改；CORE 的 judge_input 必须带用户文件且与 submission 的 code_mode 一致。
 - 公开题目的修改不能清空题面或样例；只有从未公开过的题目可以删除。
-- 标定对应的测试数据指纹等于 judge 实际读取的指纹。
+- 手动设置须匹配当前数据指纹与所选语言的生效记录。标程标定还须匹配 judge 实际读取的指纹。
 - JudgeInput 和历史有效事实不可修改。
 - lifecycle 事件的 `aggregateId`、Kafka key 与 payload submissionId 一致。
 - 只有当前 fencing token 可以接受 Attempt 结果。
@@ -1330,7 +1337,7 @@ apps/server/judging-service/src/main/resources/db/migration/
 4. problem 公开并发只有一个结果；上传测试数据并发收敛到一致状态；公开题目不能被改成空题面；只有从未公开过的题目可删除。
 5. Submission 创建事务在任一步故障时不留下半条数据；幂等键并发只产生一个 Submission。
 6. Inbox 重投不重复推进状态；DONE 不回退。
-7. 同一题目 × 语言并发标定只允许一个 VALID；测试数据指纹不同的旧标定视为过期。
+7. 并发设置或标定时，每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。旧指纹限制不能用于新数据。
 8. 两个 Worker 竞争只会有一个租约成功；旧 token 的迟到结果不能改变 Task 或发布完成事件。
 9. Outbox `SKIP LOCKED` 多 Relay 领取不重复占用同一行，过期租约可以恢复。
 10. 关键查询使用预期索引；准备代表性数据后保存 `EXPLAIN ANALYZE` 断言或基线报告。
@@ -1388,19 +1395,20 @@ UUID 转标准带连字符字符串；CORE 返回 `judge_template`（驱动代�
 
 ```text
 online judge_node declaring the language
-  → unique VALID language_calibration for problem × language
-    whose test_data_digest equals the problem's current digest
+  → matching VALID OVERRIDE or BASE for the target language
+  → otherwise derive from the matching VALID BASE and language models
 ```
 
-calibration 的 `cpu_ns / memory_bytes / clock_ns` 组装为 contracts 的 `effectiveLimits`。解析结果随后被
-submission-service 同时冻结到 Submission 和 JudgeInput；未来标定变化不能回写历史记录。
+显式限制直接使用 `cpu_ns / memory_bytes / clock_ns`，推导使用模型计算出的绝对值。
+submission-service 将 `effectiveLimits`、`languageCalibrationId`、`limitSource` 和 `limitDerivation` 冻结到
+`judge_input.payload`，后续调整不回写历史。
 
 ### 11.3 JudgeInput 与 JudgeRequest
 
-`judge_input` 保存内部 contracts v2 所需的完整源码和限制。judging-service 拉取后构造 Go JudgeRequest：
+`judge_input.payload` 保存内部 contracts v2 所需的完整源码和限制。judging-service 拉取后构造 Go JudgeRequest。
 
-- `complete_source` → `source`
-- `limit_cpu_ns / limit_memory_bytes / limit_clock_ns` → `limits`
+- `completeSource` → `source`
+- `effectiveLimits` → `limits`
 - 测试数据地址不在 `judge_input` 里：判题时由 judging-service 向 problem-service 取，放进 `testDataLocation`
 
 ---
@@ -1412,9 +1420,9 @@ submission-service 同时冻结到 Submission 和 JudgeInput；未来标定变�
 - [x] UUIDv7 使用 `BINARY(16)`；hash 使用 `BINARY(32)`；UTC 时间使用 `DATETIME(6)`。
 - [x] 题目没有版本；ACM/CORE 模板按 Problem × Language 保存。
 - [x] 大测试数据不进 MySQL，只保存目录地址，指纹与清单以 `testdata.json` 为准。
-- [x] 判题节点和语言标定属于 judging-service，绝对限制按题目 × 语言保存并带测试数据指纹。
-- [x] 数据库约束每个题目 × 语言最多一个 VALID calibration。
-- [x] Submission 冻结题目标题、语言、标定和绝对限制快照（不冻结测试数据地址）。
+- [x] 判题节点和显式限制属于 judging-service，每条基准或覆盖都带测试数据指纹。
+- [x] 数据库约束每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。
+- [x] Submission 保存题目标题和语言，JudgeInput 冻结限制与依据，不冻结测试数据地址。
 - [x] 用户源码与完整送判源码分开；JudgeInput 与 Submission 一对一且同事务创建。
 - [x] 创建幂等键、Inbox eventId、Task submissionId 和 Attempt 次数都有唯一约束。
 - [x] Outbox/Inbox、任务租约、fencing token 和迟到结果边界可由物理列支持。
