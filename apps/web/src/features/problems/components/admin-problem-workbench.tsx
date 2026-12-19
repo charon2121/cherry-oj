@@ -35,7 +35,15 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
-import { memo, type ReactNode, useDeferredValue, useId, useRef, useState } from 'react';
+import {
+  memo,
+  type ReactNode,
+  useDeferredValue,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { CopyButton } from '@/components/copy-button';
 import { RequestState } from '@/components/request-state';
@@ -76,7 +84,12 @@ import { ProblemStatement } from './problem-statement';
 import { ProblemStatementPreview } from './problem-statement-preview';
 import { ConfirmationDialog, PublishPanel } from './problem-workbench-dialogs';
 import { StatementConflictDialog } from './statement-conflict-dialog';
-import { type TestDataActivity, TestDataPanel } from './test-data-panel';
+import {
+  type TestDataActivity,
+  TestDataPanel,
+  type TestDataSaveHandle,
+  type TestDataSaveState,
+} from './test-data-panel';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
 import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 
@@ -255,6 +268,8 @@ function WorkbenchEditor({
   const [dataChanges, setDataChanges] = useState<string>();
   const hasTestDataDraft = dataChanges !== undefined;
   const [dataActivity, setDataActivity] = useState<TestDataActivity>();
+  const dataSave = useRef<TestDataSaveHandle>(null);
+  const [dataSaveState, setDataSaveState] = useState<TestDataSaveState>();
 
   function openPanel(next: ProblemWorkbenchPanel | undefined) {
     checkOrigin.current = null;
@@ -295,6 +310,7 @@ function WorkbenchEditor({
     formValues,
     previewDraft,
     saveLabel,
+    saveSubject,
     title,
     titleMissing,
     draftIssues,
@@ -341,6 +357,23 @@ function WorkbenchEditor({
     ? 'uploading'
     : (dataActivity ?? (hasTestDataDraft ? 'dirty' : undefined));
   const dataBlock = dataState && testDataStatus[dataState];
+  const savingFrom = useRef<WorkbenchStage | undefined>(undefined);
+  // 原保存按钮随提示一起移除时，将键盘焦点交给下一步，不打断已切换分区的用户。
+  useLayoutEffect(() => {
+    if (dataState === 'saving') {
+      savingFrom.current ??= stage;
+      return;
+    }
+    if (!savingFrom.current || calibration.readingLimits) return;
+    const origin = savingFrom.current;
+    savingFrom.current = undefined;
+    if (origin !== stage || dataState || document.activeElement !== document.body) return;
+    if (stage === 'calibration') calibrationLanguage.current?.focus({ preventScroll: true });
+    if (stage === 'publish')
+      document
+        .querySelector<HTMLElement>('[data-publication-summary]')
+        ?.focus({ preventScroll: true });
+  }, [dataState, stage, calibration.readingLimits]);
   const dependencyBlock = unsavedReason ?? dataBlock?.reason;
   const override = calibration.override;
   const revokeBlocked =
@@ -363,11 +396,32 @@ function WorkbenchEditor({
           {dataState === 'dirty' ? '测试数据尚未保存' : dataBlock.reason}
         </Alert.Title>
         {dataChanges && <Alert.Description>{dataChanges}</Alert.Description>}
+        {dataState === 'dirty' && dataSaveState && dataSaveState.emptyOutputs > 0 && (
+          <Alert.Description>
+            {dataSaveState.emptyOutputs} 组未填输出，将保存为空文件。
+          </Alert.Description>
+        )}
+        {dataState === 'dirty' && dataSaveState?.error && (
+          <Alert.Description role="alert" className="wrap-anywhere">
+            {dataSaveState.error}
+          </Alert.Description>
+        )}
       </Alert.Content>
-      <Button className="ml-auto" size="sm" onPress={() => resolveCheck('TEST_DATA')}>
-        <ArrowLeft aria-hidden />
-        返回测试数据
-      </Button>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        <Button variant="ghost" size="sm" onPress={() => resolveCheck('TEST_DATA')}>
+          <ArrowLeft aria-hidden />
+          返回测试数据
+        </Button>
+        {dataState === 'dirty' && dataSaveState && dataSaveState.count > 0 && (
+          <Button
+            size="sm"
+            isDisabled={!dataSaveState.canSave || !!unsavedReason}
+            onPress={() => dataSave.current?.requestSave()}
+          >
+            保存 {dataSaveState.count} 组并继续
+          </Button>
+        )}
+      </div>
     </Alert>
   );
   const activePlan =
@@ -547,10 +601,28 @@ function WorkbenchEditor({
       openPanel(fromReview.current);
       return;
     }
+    if (returningToReview) {
+      returnToPreviousTool();
+      return;
+    }
+    if (stage === 'calibration' && !dataBlock)
+      focusOnArrival(() => document.querySelector<HTMLElement>('[data-publication-summary]'));
     fromReview.current = panel === 'authoring' ? previousTool : panel;
     openPanel('publish');
   }
-  const publishLabel = isPublic ? '公开设置' : '公开检查';
+  const returningToReview = previousTool === 'publish' && panel !== 'authoring';
+  const publishLabel = (returningToReview ? '返回' : '') + (isPublic ? '公开设置' : '公开检查');
+  const publishedLanguages = !publication.checkError && publication.check?.languages;
+  const paused =
+    isPublic &&
+    !!publishedLanguages &&
+    publishedLanguages.length > 0 &&
+    !publishedLanguages.some((row) => row.ready);
+  const limitsDone = calibration.benchmark ? !!calibration.resultMessage : calibration.unchanged;
+  const emphasizeReview =
+    stage !== 'publish' &&
+    !publicationBlock &&
+    (stage === 'calibration' ? limitsDone : !isPublic && readyToPublish && stage !== 'test-data');
   function openAuthoring(view: AuthoringView) {
     setUpdatingOutputs(false);
     setAnswerTool(false);
@@ -735,17 +807,22 @@ function WorkbenchEditor({
                 params={{ slug: problem.slug }}
                 target="_blank"
                 rel="noopener"
-                aria-label="查看已公开题面"
-                title="查看已公开题面"
+                aria-label={paused ? '查看已公开题面，暂不可作答' : '查看已公开题面'}
+                title={paused ? '题面已公开，暂不可作答' : '查看已公开题面'}
                 className={buttonVariants({
                   variant: 'ghost',
                   size: 'sm',
                   isIconOnly: true,
-                  class: 'text-success-soft-foreground @2xl:w-auto @2xl:px-3',
+                  class: cn(
+                    '@2xl:w-auto @2xl:px-3',
+                    paused ? 'text-warning-soft-foreground' : 'text-success-soft-foreground',
+                  ),
                 })}
               >
                 <ExternalLink aria-hidden className="size-3.5" />
-                <span className="hidden @2xl:inline">已公开</span>
+                <span className="hidden @2xl:inline">
+                  {paused ? '已公开 · 暂不可作答' : '已公开'}
+                </span>
               </Link>
             ) : (
               <span className="text-muted mr-1 flex shrink-0 items-center gap-1.5 text-xs @lg:pr-2">
@@ -761,6 +838,7 @@ function WorkbenchEditor({
             )}
             {editable && (basic || configuring || hasUnsavedEdits || isSaving) && (
               <SaveStatus
+                subject={saveSubject}
                 autosave={autosave}
                 isDirty={hasUnsavedEdits}
                 isSaving={isSaving}
@@ -822,7 +900,7 @@ function WorkbenchEditor({
             </ButtonGroup>
             <Button
               id={publishId}
-              variant={!isPublic && stage !== 'publish' && !hasUnsavedEdits ? 'primary' : 'outline'}
+              variant={emphasizeReview ? 'primary' : 'outline'}
               size="sm"
               isIconOnly
               className="ml-1 @sm:w-auto @sm:px-3"
@@ -834,7 +912,11 @@ function WorkbenchEditor({
               )}
               onPress={reviewProblem}
             >
-              {stage === 'publish' ? <ArrowLeft aria-hidden /> : <Globe aria-hidden />}
+              {stage === 'publish' || returningToReview ? (
+                <ArrowLeft aria-hidden />
+              ) : (
+                <Globe aria-hidden />
+              )}
               <span className="@max-sm:sr-only">
                 {stage === 'publish' ? '返回编辑' : publishLabel}
               </span>
@@ -956,18 +1038,6 @@ function WorkbenchEditor({
           }}
         >
           <div className="@container min-w-0">
-            {(basic || configuring) && previousTool === 'publish' && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="text-accent-soft-foreground mb-2"
-                onPress={returnToPreviousTool}
-              >
-                <ArrowLeft aria-hidden />
-                {isPublic ? '返回公开设置' : '返回公开检查'}
-              </Button>
-            )}
             {sampleBlockReason && !basic && (
               <p role="alert" className="text-warning-soft-foreground mb-2 text-sm">
                 {sampleBlockReason}
@@ -1119,6 +1189,8 @@ function WorkbenchEditor({
       </div>
 
       <TestDataPanel
+        ref={dataSave}
+        onSaveStateChange={setDataSaveState}
         buildAvailable={capabilities?.build}
         onUpdateAnswers={(cases, updateDigest) => {
           const draft = updateDraft ?? newAnswerDraft(problem.allowedLanguages[0]?.id ?? '');
@@ -1133,14 +1205,9 @@ function WorkbenchEditor({
         onPendingInputsChange={setHasPendingInputs}
         onActivityChange={setDataActivity}
         returnAction={
-          panel === 'test-data' && previousTool
+          panel === 'test-data' && previousTool === 'calibration'
             ? {
-                label:
-                  previousTool === 'calibration'
-                    ? '返回运行限制'
-                    : isPublic
-                      ? '返回公开设置'
-                      : '返回公开检查',
+                label: '返回运行限制',
                 onReturn: returnToPreviousTool,
               }
             : undefined
@@ -1209,13 +1276,6 @@ function WorkbenchEditor({
           editable={editable}
           blockedReason={dependencyBlock}
           onOpenTestData={() => openPrerequisite('test-data')}
-          onReturnToCheck={
-            panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
-          }
-          onReview={() => {
-            focusOnArrival(() => document.querySelector<HTMLElement>('[data-publication-summary]'));
-            reviewProblem();
-          }}
           onRevoke={revokeBlocked ? undefined : override.review}
         />
       )}
@@ -1226,7 +1286,7 @@ function WorkbenchEditor({
           description={
             override.changed
               ? '数据或限制已变化，请关闭并核对当前限制。'
-              : `撤销后将按基准限制重新推导。无法推导时，该语言将暂不可提交。${isPublic ? '这会立即影响公开题的新提交。' : ''}已提交的记录不受影响。`
+              : `当前为 ${override.target.summary}。撤销后按基准重新推导，无法推导时该语言暂不可提交。${isPublic ? '这会立即影响公开题的新提交。' : ''}历史提交不变。`
           }
           confirmLabel="撤销覆盖"
           confirmDisabled={revokeBlocked || override.changed}
@@ -1356,6 +1416,7 @@ function WorkbenchEditor({
 }
 
 function SaveStatus({
+  subject,
   autosave,
   isDirty,
   isSaving,
@@ -1363,6 +1424,7 @@ function SaveStatus({
   titleMissing,
   lastSavedAt,
 }: {
+  subject: string;
   autosave: boolean;
   isDirty: boolean;
   isSaving: boolean;
@@ -1371,7 +1433,7 @@ function SaveStatus({
   lastSavedAt: Date | undefined;
 }) {
   let content: ReactNode = '';
-  if (isSaving) content = '正在保存…';
+  if (isSaving) content = subject + '正在保存…';
   else if (onErrorClick)
     content = (
       <Button
@@ -1384,8 +1446,8 @@ function SaveStatus({
         保存失败
       </Button>
     );
-  else if (isDirty && titleMissing) content = '暂未保存';
-  else if (isDirty) content = autosave ? '等待自动保存' : '有未保存修改';
+  else if (isDirty && titleMissing) content = '题面暂未保存';
+  else if (isDirty) content = subject + (autosave ? '等待自动保存' : '未保存');
   else if (lastSavedAt) {
     content = `已保存 ${lastSavedAt.toLocaleTimeString('zh-CN', {
       hour: '2-digit',
@@ -1399,7 +1461,7 @@ function SaveStatus({
       aria-live="polite"
       className={cn(
         'text-muted inline-flex min-w-0 items-center justify-end gap-1.5 text-xs tabular-nums',
-        '@lg:mr-1 @lg:w-28',
+        '@lg:mr-1 @lg:w-32',
         !onErrorClick && !autosave && '@max-lg:sr-only',
         !onErrorClick && autosave && '@max-lg:mr-1 @max-lg:w-5',
       )}

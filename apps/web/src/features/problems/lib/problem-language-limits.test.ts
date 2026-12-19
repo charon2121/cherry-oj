@@ -2,7 +2,13 @@ import { expect, test } from 'vitest';
 
 import type { ProblemLanguageLimits } from '@/generated/api';
 
-import { limitFields, parseLimits, problemLimitSource } from './problem-language-limits';
+import {
+  limitFields,
+  limitProposal,
+  limitSummary,
+  parseLimits,
+  problemLimitSource,
+} from './problem-language-limits';
 
 const limit: ProblemLanguageLimits = {
   languageId: 'cpp',
@@ -55,4 +61,30 @@ test('a derived value identifies the source without suggesting an independent ru
     '由标定基准推导',
   );
   expect(problemLimitSource({ ...limit, method: null })).toBe('基准');
+});
+
+test('the prior override never replaces a derived value or becomes a base suggestion', () => {
+  const previous = {
+    kind: 'OVERRIDE',
+    method: 'MANUAL',
+    cpuNs: 2_000_000_000,
+    memoryBytes: 256 * 1_048_576,
+    clockNs: 5_000_000_000,
+  } as const;
+  const current = {
+    ...limit,
+    limitSource: 'DERIVED',
+    cpuNs: 1_260_000_000,
+    memoryBytes: 128 * 1_048_576,
+    clockNs: null,
+    previous,
+  } as const;
+  expect(limitSummary(limitFields(current))).toBe('1260\u00a0ms · 128\u00a0MiB · 墙钟\u00a0自动');
+  expect(limitProposal(current, 'BASE')).toEqual({
+    previous: undefined,
+    fields: limitFields(current),
+  });
+  expect(limitSummary(limitProposal(current, 'OVERRIDE').fields)).toBe(
+    '2000\u00a0ms · 256\u00a0MiB · 墙钟\u00a05000\u00a0ms',
+  );
 });

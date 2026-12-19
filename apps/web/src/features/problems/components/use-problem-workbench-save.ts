@@ -362,6 +362,7 @@ export function useProblemWorkbenchSave(
     previewDraft,
     requestSave,
     confirmLeave,
+    saveSubject: languagesDirty ? (isDirty ? '题面和语言' : '语言配置') : '题面',
     saveLabel:
       isDirty && languagesDirty
         ? '保存题面和语言并生效'

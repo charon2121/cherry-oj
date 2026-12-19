@@ -24,8 +24,7 @@ import type {
 } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import { getMaterials } from '../api/problem-package-api';
-import { problemLimitSource } from '../lib/problem-language-limits';
+import { limitFields, limitSummary, problemLimitSource } from '../lib/problem-language-limits';
 import {
   getPublishCheckLanguage,
   getPublishCheckStatus,
@@ -49,59 +48,6 @@ function BlockedReason({ children }: { children: ReactNode }) {
     <p role="status" className="text-muted min-w-0 text-sm">
       {children}
     </p>
-  );
-}
-
-// 按需读取并立即提取当前语言的标程。切换题目、语言、输入源码或关闭时取消读取。
-export function LoadReference({
-  problem,
-  languageId,
-  onLoad,
-}: {
-  problem: AdminProblem;
-  languageId: string;
-  onLoad: (source: string) => void;
-}) {
-  const request = useRef<AbortController | null>(null);
-  const handleSource = useRef(onLoad);
-  useEffect(() => {
-    handleSource.current = onLoad;
-  }, [onLoad]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => () => request.current?.abort(), []);
-  async function load() {
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
-    setError('');
-    try {
-      const material = await getMaterials(problem.id, controller.signal);
-      if (controller.signal.aborted) return;
-      const source = material.references.find(
-        (item) => item.languageId === languageId,
-      )?.referenceSource;
-      if (material.rowVersion !== problem.rowVersion) setError('题目已更新，请刷新后再载入。');
-      else if (source?.trim()) handleSource.current(source);
-      else setError('出题材料中没有这门语言的标程，可直接填写。');
-    } catch (error) {
-      if (!controller.signal.aborted) setError(apiErrorMessage(error, '标程读取失败，请重试。'));
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }
-  return (
-    <>
-      <Button variant="outline" size="sm" isPending={loading} onPress={() => void load()}>
-        {loading && <Spinner size="sm" color="current" />}
-        载入已保存标程
-      </Button>
-      {error && (
-        <span className="text-danger-soft-foreground text-sm" role="alert">
-          {error}
-        </span>
-      )}
-    </>
   );
 }
 
@@ -151,6 +97,7 @@ export function CalibrationMeasurements({ result }: { result: LanguageCalibratio
 }
 
 export function EffectiveLimits({
+  revoked,
   compact = false,
   onRevoke,
   onEdit,
@@ -158,6 +105,7 @@ export function EffectiveLimits({
   languages,
 }: {
   compact?: boolean;
+  revoked?: { languageId: string; summary: string } | undefined;
   onEdit?: ((id: string) => void) | undefined;
   onRevoke?: ((id: string) => void) | undefined;
   limits: ProblemLanguageLimits[];
@@ -200,17 +148,31 @@ export function EffectiveLimits({
         {matches.map((limit) => {
           const name = names.get(limit.languageId) ?? limit.languageId;
           const base = limit.limitSource === 'BASE';
+          const editLabel = base
+            ? '编辑基准'
+            : limit.previous?.kind === 'BASE'
+              ? '核对基准'
+              : '单独设置';
           return (
             <li
               key={limit.languageId}
               className={cn(
                 'grid min-w-0 items-center gap-x-3 gap-y-1 py-2',
-                !compact && 'sm:grid-cols-[minmax(0,1fr)_auto_auto]',
+                !compact && 'md:grid-cols-[minmax(0,1fr)_minmax(0,auto)_auto]',
               )}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-medium wrap-anywhere">{name}</span>
-                <span className="text-muted">{problemLimitSource(limit)}</span>
+                {(limit.limitSource ||
+                  !limit.previous ||
+                  limit.unavailableReason !== 'NO_CALIBRATION') && (
+                  <span className="text-muted">{problemLimitSource(limit)}</span>
+                )}
+                {!compact && limit.previous && (
+                  <span className="text-warning-soft-foreground">
+                    上次{limit.previous.kind === 'BASE' ? '基准' : '单独设置'}已失效
+                  </span>
+                )}
                 {(limit.cpuCapped || limit.memoryCapped) && (
                   <span className="text-warning-soft-foreground">
                     {[limit.cpuCapped && 'CPU', limit.memoryCapped && '内存']
@@ -220,13 +182,8 @@ export function EffectiveLimits({
                   </span>
                 )}
               </div>
-              <span>
-                {limit.cpuNs !== null && limit.memoryBytes !== null && (
-                  <>
-                    {formatTime(limit.cpuNs)} · {formatBytes(limit.memoryBytes)}
-                    {limit.clockNs !== null && ' · 墙钟 ' + formatTime(limit.clockNs)}
-                  </>
-                )}
+              <span className="min-w-0 wrap-anywhere">
+                {limit.limitSource && limitSummary(limitFields(limit))}
               </span>
               {onEdit && (
                 <div className={cn('flex items-center justify-end gap-1', hasRevoke && 'sm:w-40')}>
@@ -243,12 +200,23 @@ export function EffectiveLimits({
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label={`${base ? '编辑基准' : '单独设置'} ${name}`}
+                    aria-label={`${editLabel} ${name}`}
                     onPress={() => onEdit(limit.languageId)}
                   >
-                    {base ? '编辑基准' : '单独设置'}
+                    {editLabel}
                   </Button>
                 </div>
+              )}
+              {revoked?.languageId === limit.languageId && (
+                <p role="status" className="text-muted col-span-full wrap-anywhere">
+                  已撤销 {name} 的覆盖 · 原值 {revoked.summary}。
+                  {limit.limitSource
+                    ? '当前' +
+                      (limit.limitSource === 'DERIVED' ? '推导' : '生效') +
+                      '值 ' +
+                      limitSummary(limitFields(limit))
+                    : '当前无有效限制。'}
+                </p>
               )}
             </li>
           );
@@ -710,13 +678,23 @@ export function PublishPanel({
           className="bg-surface text-surface-foreground shadow-surface focus-visible:outline-focus grid min-w-0 scroll-mt-[calc(var(--studio-top,8rem)+1rem)] gap-3 rounded-xl p-4 focus-visible:outline-2 lg:sticky lg:top-[calc(var(--studio-top,8rem)+1rem)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:p-5"
         >
           <h2 className={typographyVariants({ type: 'h6' }).base()}>
-            {isPublic ? '公开设置' : '检查与公开'}
+            {isPublic
+              ? '公开设置'
+              : check?.ready && !blockedReason && !checkError
+                ? '已满足公开条件'
+                : '公开检查'}
           </h2>
           <Typography type="body-sm" color="muted" className="wrap-anywhere">
             {dataNotice && '已保存 '}
             {problem.testData?.testcaseCount ?? 0} 组测试数据
             {readyNames.length === 1 && ` · 可作答语言 ${readyNames[0]}`}
             {readyNames.length > 1 && ` · ${readyNames.length} 门语言可作答`}
+            {isPublic &&
+              !checkError &&
+              !checkPending &&
+              languageRows.length > 0 &&
+              !readyNames.length &&
+              ' · 暂不可作答'}
           </Typography>
           {justPublished && (
             <p
@@ -957,7 +935,7 @@ export function PublishPanel({
               <Disclosure.Heading level={3}>
                 <Button slot="trigger" variant="ghost" size="sm" className="text-muted">
                   <CheckCircle2 aria-hidden className="text-success-soft-foreground" />
-                  已通过 {groups.passed.length} 项检查
+                  已满足 {groups.passed.length} 项公开条件
                   <Disclosure.Indicator />
                 </Button>
               </Disclosure.Heading>

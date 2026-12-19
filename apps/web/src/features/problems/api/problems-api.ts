@@ -432,6 +432,15 @@ const languageLimitsSchema = z
   .object({
     languageId: languageIdSchema,
     method: z.enum(['MANUAL', 'BENCHMARK']).nullable().default(null),
+    previous: z
+      .object({
+        kind: z.enum(['BASE', 'OVERRIDE']),
+        method: z.enum(['MANUAL', 'BENCHMARK']),
+        cpuNs: z.number().int().positive(),
+        memoryBytes: z.number().int().positive(),
+        clockNs: z.number().int().positive().nullable(),
+      })
+      .optional(),
     limitSource: z.enum(['BASE', 'OVERRIDE', 'DERIVED']).nullable(),
     cpuNs: z.number().int().positive().nullable(),
     memoryBytes: z.number().int().positive().nullable(),
@@ -443,7 +452,8 @@ const languageLimitsSchema = z
       .enum(['NO_CALIBRATION', 'NO_LIMIT_MODEL', 'BASE_LIMIT_MODEL_REMOVED'])
       .nullable(),
   })
-  .strip();
+  .strip()
+  .transform(({ previous, ...effective }) => (previous ? { ...effective, previous } : effective));
 
 export function languageLimitsQuery(problem: Pick<AdminProblem, 'id' | 'testData'>, active = true) {
   return queryOptions({

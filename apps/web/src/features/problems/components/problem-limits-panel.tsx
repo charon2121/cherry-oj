@@ -9,7 +9,7 @@ import {
   typographyVariants,
 } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Check, ChevronRight, Play, Plus } from 'lucide-react';
+import { ArrowLeft, Check, Play, Plus } from 'lucide-react';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 
 import { CodeBlockEditor } from '@/components/editors/code-block-editor';
@@ -26,13 +26,15 @@ import {
 import type { AdminProblem } from '@/generated/api';
 
 import type { useProblemCalibration } from '../hooks/use-problem-calibration';
+import { useSavedReference } from '../hooks/use-saved-reference';
+import { limitFields, limitSummary } from '../lib/problem-language-limits';
 import { LanguageList } from './problem-language-choices';
 import {
   CalibrationMeasurements,
   ConfirmationDialog,
   EffectiveLimits,
-  LoadReference,
 } from './problem-workbench-dialogs';
+import { SavedReference } from './saved-reference';
 
 type Limits = ReturnType<typeof useProblemCalibration>;
 type Props = {
@@ -47,9 +49,7 @@ type Props = {
   onRevoke: ((id: string) => void) | undefined;
   onAddLanguages: (ids: string[]) => void;
   onConfigure: () => void;
-  onReview: () => void;
   onOpenTestData: () => void;
-  onReturnToCheck: (() => void) | undefined;
 };
 
 function AddLanguages({ problem, onAddLanguages }: Pick<Props, 'problem' | 'onAddLanguages'>) {
@@ -95,6 +95,11 @@ function BenchmarkSource({
     setReferenceSource: onReferenceSourceChange,
     language: { id: languageId, displayName: languageName },
   } = calibration;
+  const saved = useSavedReference(
+    problem,
+    languageId,
+    editable && !running && !referenceSource ? onReferenceSourceChange : false,
+  );
   const { codeMode } = problem;
   const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   return (
@@ -121,14 +126,7 @@ function BenchmarkSource({
               载入验题计划标程
             </Button>
           )}
-        {editable && !running && !referenceSource && (
-          <LoadReference
-            key={languageId + ':' + problem.rowVersion}
-            problem={problem}
-            languageId={languageId}
-            onLoad={onReferenceSourceChange}
-          />
-        )}
+        <SavedReference value={saved} />
       </div>
       <CodeBlockEditor
         key={languageId}
@@ -160,8 +158,6 @@ export function ProblemLimitsPanel(props: Props) {
     blockedReason,
     dataNotice,
     onOpenTestData,
-    onReturnToCheck,
-    onReview,
     onConfigure,
     onRevoke,
   } = props;
@@ -187,13 +183,18 @@ export function ProblemLimitsPanel(props: Props) {
     ((!!calibration.baseRecordId && calibration.baseId !== language.id) ||
       currentLimit?.limitSource === 'OVERRIDE');
   const isPublic = problem.visibility === 'PUBLIC';
+  const { previous, override } = calibration;
+  const hasCurrent = !!currentLimit?.limitSource;
+  const reviewValues = language.displayName + ' · ' + limitSummary(limits);
+  const showingPrevious = previous && !calibration.draft;
+  const submitted = benchmark ? !!calibration.resultMessage : calibration.unchanged;
   const impact = [
     changingBase ? '将改用' + language.displayName + '作为基准，重新推导其他语言的限制。' : '',
     base && currentLimit?.limitSource === 'OVERRIDE' ? '这门语言的单独设置会被替换。' : '',
     isPublic ? '保存后立即影响公开题的新提交，历史提交不变。' : '',
   ].join('');
   const reason = calibration.blockedReason(blockedReason);
-  const disabled = !editable || isRunning || !currentLimit || calibration.stale;
+  const disabled = !editable || isRunning || !currentLimit || calibration.stale || !!dataNotice;
   const cannotSubmit =
     disabled ||
     !!reason ||
@@ -205,6 +206,8 @@ export function ProblemLimitsPanel(props: Props) {
     problem.testData?.digest,
     currentLimit?.calibrationId,
     calibration.baseRecordId,
+    previous,
+    isPublic,
     benchmark,
     limits,
   ]);
@@ -213,7 +216,7 @@ export function ProblemLimitsPanel(props: Props) {
   const referenceLabel = problem.codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   const action = benchmark ? '运行' + referenceLabel + '标定' : base ? '保存限制' : '保存覆盖';
   function submit() {
-    if (cannotSubmit || success || confirmation) return;
+    if (cannotSubmit || submitted || confirmation) return;
     if (impact) {
       setConfirmation(version);
       if (changingBase) calibration.retry();
@@ -226,7 +229,13 @@ export function ProblemLimitsPanel(props: Props) {
     });
   }
   function editLanguage(id: string) {
-    calibration.selectLanguage(id, id === calibration.baseId ? 'BASE' : 'OVERRIDE');
+    const oldBase = languageLimits?.some(
+      (row) => row.languageId === id && row.previous?.kind === 'BASE',
+    );
+    calibration.selectLanguage(
+      id,
+      id === calibration.baseId || (oldBase && canBeLimitBase(id)) ? 'BASE' : 'OVERRIDE',
+    );
     focusForm();
   }
   return (
@@ -248,12 +257,6 @@ export function ProblemLimitsPanel(props: Props) {
       className="studio-panel grid min-w-0 gap-5 pb-8"
     >
       {dataNotice}
-      {onReturnToCheck && !success && (
-        <Button variant="ghost" className="-ml-2 w-fit" onPress={onReturnToCheck}>
-          <ArrowLeft aria-hidden />
-          {isPublic ? '返回公开设置' : '返回公开检查'}
-        </Button>
-      )}
       {!problem.testData ? (
         !dataNotice && (
           <div className="bg-surface shadow-surface flex flex-wrap items-center gap-3 rounded-xl p-5">
@@ -306,6 +309,25 @@ export function ProblemLimitsPanel(props: Props) {
                 {benchmark ? <ArrowLeft aria-hidden /> : <Play aria-hidden />}
                 {benchmark ? '手动设置' : '用标程标定'}
               </Button>
+            )}
+          </div>
+          <div className="grid min-w-0 gap-1 text-sm tabular-nums" aria-live="polite">
+            {hasCurrent && (
+              <p className="text-balance wrap-anywhere">
+                <span className="text-muted">当前生效 · </span>
+                {language.displayName} · {limitSummary(limitFields(currentLimit))}
+              </p>
+            )}
+            {previous ? (
+              <p className="text-warning-soft-foreground text-balance wrap-anywhere">
+                {showingPrevious ? '已填入上次' : '上次'}
+                {previous.kind === 'BASE' ? '基准' : '单独设置'}
+                {previous.method === 'BENCHMARK' ? '（标程标定）' : '（手动）'}
+                {showingPrevious ? '' : ' · ' + limitSummary(limitFields(previous))}
+                {' · 已失效'}
+              </p>
+            ) : (
+              !hasCurrent && !calibration.draft && <p className="text-muted">初始建议 · 尚未生效</p>
             )}
           </div>
           <div className="grid min-w-0 items-start gap-3 @xs/limits:grid-cols-2 @2xl/limits:grid-cols-4">
@@ -364,7 +386,7 @@ export function ProblemLimitsPanel(props: Props) {
               </p>
             )
           )}
-          {editable && (
+          {editable && (!submitted || success) && (
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
               {success && !dataNotice ? (
                 <span
@@ -377,6 +399,7 @@ export function ProblemLimitsPanel(props: Props) {
               ) : (
                 base &&
                 problem.allowedLanguages.length > 1 &&
+                !previous &&
                 !reason &&
                 !dataNotice && (
                   <span className="text-muted mr-auto text-sm">
@@ -397,14 +420,10 @@ export function ProblemLimitsPanel(props: Props) {
                   {calibration.stale ? '放弃草稿并重新载入' : '放弃草稿'}
                 </Button>
               )}
-              {success && !dataNotice && !reason ? (
-                <Button type="button" onPress={onReview}>
-                  {isPublic ? '公开设置' : '检查与公开'}
-                  <ChevronRight aria-hidden />
-                </Button>
-              ) : (
+              {!submitted && (
                 <Button
                   type="submit"
+                  variant={cannotSubmit ? 'outline' : 'primary'}
                   isDisabled={cannotSubmit}
                   isPending={isRunning && !calibration.override.pending}
                 >
@@ -473,12 +492,8 @@ export function ProblemLimitsPanel(props: Props) {
               </Button>
             )}
           </div>
-          {calibration.override.revoked && (
-            <p role="status" className="text-sm">
-              已撤销 {calibration.override.revoked} 的覆盖。
-            </p>
-          )}
           <EffectiveLimits
+            revoked={override.revoked}
             limits={languageLimits}
             languages={problem.allowedLanguages}
             onEdit={editable && !isRunning ? editLanguage : undefined}
@@ -490,7 +505,11 @@ export function ProblemLimitsPanel(props: Props) {
         <ConfirmationDialog
           open
           title={changingBase ? '更换基准语言？' : '更新公开题的运行限制？'}
-          description={version === confirmation ? impact : '限制已变化，请关闭并核对最新值。'}
+          description={
+            version === confirmation
+              ? reviewValues + '。' + impact
+              : '限制已变化，请关闭并核对最新值。'
+          }
           confirmLabel={action}
           confirmDisabled={cannotSubmit || calibration.fetching || version !== confirmation}
           onOpenChange={(open) => {

@@ -1,4 +1,8 @@
-import type { ProblemLanguageLimits } from '@/generated/api';
+import type {
+  CalibrationKind,
+  PreviousLanguageLimits,
+  ProblemLanguageLimits,
+} from '@/generated/api';
 
 const sourceLabels: Record<NonNullable<ProblemLanguageLimits['limitSource']>, string> = {
   BASE: '基准',
@@ -39,14 +43,33 @@ function memoryMib(bytes: number) {
   return fraction ? whole + '.' + fraction : String(whole);
 }
 
-export function limitFields(limit: ProblemLanguageLimits | undefined): LimitFields {
-  if (!limit?.limitSource || limit.cpuNs === null || limit.memoryBytes === null)
+export function limitFields(
+  limit: ProblemLanguageLimits | PreviousLanguageLimits | undefined,
+): LimitFields {
+  if (
+    !limit ||
+    ('limitSource' in limit && !limit.limitSource) ||
+    limit.cpuNs === null ||
+    limit.memoryBytes === null
+  )
     return { cpuMs: '1000', memoryMib: '256', clockMs: '' };
   return {
     cpuMs: String(limit.cpuNs / 1_000_000),
     memoryMib: memoryMib(limit.memoryBytes),
     clockMs: limit.clockNs === null ? '' : String(limit.clockNs / 1_000_000),
   };
+}
+
+// 同一行可以同时有新基准的推导结果和旧数据的单独设置。只有编辑原类型时才回填旧值。
+export function limitProposal(limit: ProblemLanguageLimits | undefined, kind: CalibrationKind) {
+  const previous = limit?.previous?.kind === kind ? limit.previous : undefined;
+  const fields = limitFields(previous ?? limit);
+  return { previous, fields };
+}
+
+export function limitSummary(fields: LimitFields) {
+  const clock = fields.clockMs ? fields.clockMs + '\u00a0ms' : '自动';
+  return `${fields.cpuMs}\u00a0ms · ${fields.memoryMib}\u00a0MiB · 墙钟\u00a0${clock}`;
 }
 
 // 小数按十进制精确换算，避免把不足 1 ns / 1 byte 的输入四舍五入为有效限制。

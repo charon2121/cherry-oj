@@ -6,6 +6,7 @@ import type {
   AdminProblem,
   CalibrationKind,
   LanguageCalibration,
+  ProblemLanguageLimits,
   PublishCheck,
   SetProblemLimitsRequest,
 } from '@/generated/api';
@@ -19,13 +20,20 @@ import {
   revokeCalibrationOverride,
   setProblemLimits,
 } from '../api/problems-api';
-import { type LimitFields, limitFields, parseLimits } from '../lib/problem-language-limits';
+import {
+  type LimitFields,
+  limitFields,
+  limitProposal,
+  limitSummary,
+  parseLimits,
+} from '../lib/problem-language-limits';
 
 type OverrideTarget = {
   languageId: string;
   calibrationId: string;
   testDataDigest: string;
   displayName: string;
+  summary: string;
 };
 
 type LimitDraft = {
@@ -58,7 +66,8 @@ export function useProblemCalibration(
   const [drafts, setDrafts] = useState<Record<string, LimitDraft>>({});
   const effective = useQuery(languageLimitsQuery(problem));
   const isCore = problem.codeMode === 'CORE';
-  const languageLimits = problem.testData && effective.isSuccess ? effective.data : undefined;
+  const languageLimits: ProblemLanguageLimits[] | undefined =
+    problem.testData && effective.isSuccess ? effective.data : undefined;
   const base = languageLimits?.find((item) => item.limitSource === 'BASE');
   const baseId = base?.languageId;
   // 基准语言可以从作答入口移除，此时仅推导行仍携带基准编号。
@@ -68,6 +77,14 @@ export function useProblemCalibration(
   const findLanguage = (id?: string) => problem.allowedLanguages.find((item) => item.id === id);
   const baseLanguage =
     findLanguage(baseId) ??
+    findLanguage(
+      languageLimits?.find(
+        (item) => item.previous?.kind === 'BASE' && canBeLimitBase(item.languageId),
+      )?.languageId,
+    ) ??
+    problem.allowedLanguages.find(
+      ({ id }) => canBeLimitBase(id) && limitFor(id)?.previous?.kind !== 'OVERRIDE',
+    ) ??
     problem.allowedLanguages.find(({ id }) => canBeLimitBase(id)) ??
     problem.allowedLanguages[0];
   if (!baseLanguage) throw new Error('题目语言配置为空。');
@@ -82,6 +99,7 @@ export function useProblemCalibration(
     return !canBeLimitBase(id) ||
       limit?.limitSource === 'DERIVED' ||
       limit?.limitSource === 'OVERRIDE' ||
+      limit?.previous?.kind === 'OVERRIDE' ||
       limit?.unavailableReason === 'NO_LIMIT_MODEL'
       ? 'OVERRIDE'
       : 'BASE';
@@ -90,9 +108,10 @@ export function useProblemCalibration(
   const kind = selected && selection ? selection.kind : kindFor(languageId);
   const draftKey = languageId + ':' + kind;
   const draft = drafts[draftKey];
-  const original = limitFields(currentLimit);
+  const { fields: original, previous } = limitProposal(currentLimit, kind);
   const limits = draft?.fields ?? original;
   const { values, errors } = parseLimits(limits);
+  const unchanged = !draft && currentLimit?.limitSource === kind;
   const readingLimits = problem.testData !== null && effective.isPending;
   const stale =
     !!draft &&
@@ -109,11 +128,11 @@ export function useProblemCalibration(
   const setLimits = (fields: LimitFields) => {
     if (!currentLimit || !problem.testData || isRunning) return;
     resetResult();
-    const unchanged =
+    const matchesOriginal =
       fields.cpuMs === original.cpuMs &&
       fields.memoryMib === original.memoryMib &&
       fields.clockMs === original.clockMs;
-    if (unchanged && !stale) return clearDraft(draftKey);
+    if (matchesOriginal && !stale) return clearDraft(draftKey);
     const baseline = draft ?? {
       languageId,
       kind,
@@ -165,6 +184,7 @@ export function useProblemCalibration(
       calibrationId: limit.calibrationId,
       testDataDigest: problem.testData.digest,
       displayName: problem.allowedLanguages.find((item) => item.id === id)?.displayName ?? id,
+      summary: limitSummary(limitFields(limit)),
     });
   }
   const manual = useMutation({
@@ -245,6 +265,8 @@ export function useProblemCalibration(
     baseRecordId,
     baseLanguage,
     currentLimit,
+    previous,
+    unchanged,
     languageLimits,
     benchmark,
     switchMode,
@@ -289,7 +311,10 @@ export function useProblemCalibration(
       confirm: async () => {
         if (target && !changed) await revoke.mutateAsync(target);
       },
-      revoked: revoke.isSuccess ? revoke.variables.displayName : undefined,
+      revoked:
+        revoke.isSuccess && revoke.variables.testDataDigest === problem.testData?.digest
+          ? revoke.variables
+          : undefined,
     },
     isRunning,
     resultMessage:
@@ -304,7 +329,7 @@ export function useProblemCalibration(
     setLimits,
     setReferenceSource,
     run: () => {
-      if (isRunning || !values || stale || !problem.testData) return;
+      if (isRunning || !values || stale || !problem.testData || (!benchmark && unchanged)) return;
       resetResult();
       setSelection({ id: languageId, kind });
       if (benchmark) {
