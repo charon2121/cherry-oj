@@ -30,14 +30,25 @@ export function TestDataArchivePanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [invalidSelection, setInvalidSelection] = useState(false);
   const disabled = blockedReason !== undefined || isUploading;
+
+  function select(files: FileList | null) {
+    if (disabled || !files?.length) return;
+    const file = files[0];
+    if (files.length !== 1 || !file?.name.toLowerCase().endsWith('.zip')) {
+      setInvalidSelection(true);
+      return;
+    }
+    setInvalidSelection(false);
+    onUpload(file);
+  }
 
   const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    const file = event.dataTransfer.files[0];
-    if (file && !disabled) onUpload(file);
+    select(event.dataTransfer.files);
   };
 
   const dropZone = (
@@ -81,13 +92,18 @@ export function TestDataArchivePanel({
         </Typography>
         {testData ? (
           <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
-            更换为不同内容后，旧标定将过期。
+            内容变化后需重新设置运行限制。
           </Typography>
         ) : null}
       </div>
       <Button ref={chooseRef} isDisabled={disabled} onPress={() => inputRef.current?.click()}>
         选择 ZIP
       </Button>
+      {invalidSelection && (
+        <p role="alert" className="text-danger-soft-foreground text-sm">
+          请一次仅选择一份 ZIP 文件。
+        </p>
+      )}
     </section>
   );
   return (
@@ -124,8 +140,7 @@ export function TestDataArchivePanel({
         tabIndex={-1}
         disabled={disabled}
         onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) onUpload(file);
+          select(event.currentTarget.files);
           event.currentTarget.value = '';
         }}
       />

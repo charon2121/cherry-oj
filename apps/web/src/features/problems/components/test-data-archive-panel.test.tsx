@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
@@ -20,6 +20,34 @@ const saved: TestData = {
     ],
   },
 };
+
+test('ZIP drop rejects mixed files and lets the user retry with a single archive', () => {
+  const upload = vi.fn();
+  render(
+    <TestDataArchivePanel
+      chooseRef={null}
+      testData={null}
+      imported={false}
+      isPublic={false}
+      blockedReason={undefined}
+      isUploading={false}
+      uploadMessage={undefined}
+      onUpload={upload}
+      onCancelUpload={vi.fn()}
+    />,
+  );
+  const target = screen.getByRole('region', { name: 'ZIP 拖放区' });
+  const archive = new File(['archive'], 'data.ZIP');
+  const testcase = new File(['1'], '01.in');
+  for (const files of [[archive, testcase], [testcase]]) {
+    fireEvent.drop(target, { dataTransfer: { files } });
+    expect(screen.getByRole('alert')).toHaveTextContent('请一次仅选择一份 ZIP 文件。');
+    expect(upload).not.toHaveBeenCalled();
+  }
+  fireEvent.drop(target, { dataTransfer: { files: [archive] } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(upload).toHaveBeenCalledExactlyOnceWith(archive);
+});
 
 test('reviewing a digest keeps the next ZIP import closed until explicitly requested', async () => {
   const user = userEvent.setup();

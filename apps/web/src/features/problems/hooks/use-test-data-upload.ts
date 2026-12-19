@@ -36,7 +36,7 @@ export function useTestDataUpload(problemId: string, refreshTestData: () => Prom
             ? summary
             : uploaded.digest === baseDigest
               ? `${summary}内容与原测试数据一致。`
-              : `${summary}测试数据指纹已变化，请检查并重新标定。`,
+              : `${summary}测试数据已变化，请重新设置运行限制。`,
         );
       }
       await refreshTestData();
