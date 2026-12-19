@@ -177,6 +177,12 @@ final class ProblemServiceClient {
                 ProblemDtos.ProblemDetail.class);
     }
 
+    Mono<ProblemDtos.PublicLanguageDirectory> languageDirectory(String requestId) {
+        return json(
+                requests.request(client.get().uri("/internal/public/languages"), requestId),
+                ProblemDtos.PublicLanguageDirectory.class);
+    }
+
     Mono<ProblemDtos.PublicProblemLanguages> readyLanguages(String slug, String requestId) {
         return json(
                 requests.request(client.get().uri("/internal/public/problems/{slug}/languages", slug), requestId),

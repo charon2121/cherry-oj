@@ -87,4 +87,9 @@
         </foreach>
         ORDER BY pl.problem_id, pl.display_order ASC
     </select>
+    <select id="findLanguageNames" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$LanguageNameRow">
+        SELECT language_id, display_name
+        FROM language
+        ORDER BY language_id
+    </select>
 </mapper>

@@ -20,7 +20,7 @@ import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 
 @RestController
-@RequestMapping("/api/problems")
+@RequestMapping("/api")
 @Validated
 public class ProblemsController {
 
@@ -30,7 +30,37 @@ public class ProblemsController {
         this.problemService = problemService;
     }
 
-    @GetMapping
+    @GetMapping("/languages")
+    Mono<ResponseEntity<ApiSuccess<ProblemDtos.PublicLanguageDirectory>>> languageDirectory(
+            ServerWebExchange exchange) {
+        String requestId = ApiRequestContext.requestId(exchange);
+        return problemService
+                .languageDirectory(requestId)
+                .map(ProblemsController::validateDirectory)
+                .onErrorMap(error -> ProblemApiErrors.map(error, true))
+                .map(directory -> ResponseEntity.ok().body(ApiSuccess.of(directory, requestId)));
+    }
+
+    private static ProblemDtos.PublicLanguageDirectory validateDirectory(
+            ProblemDtos.PublicLanguageDirectory directory) {
+        if (directory.items() == null) throw new IllegalStateException("missing language directory items");
+        String previous = "";
+        for (var item : directory.items()) {
+            if (item == null
+                    || item.id() == null
+                    || !item.id().matches("^[a-z][a-z0-9-]{0,31}$")
+                    || item.id().compareTo(previous) <= 0
+                    || item.displayName() == null
+                    || item.displayName().isBlank()
+                    || item.displayName().codePointCount(0, item.displayName().length()) > 64) {
+                throw new IllegalStateException("invalid language directory");
+            }
+            previous = item.id();
+        }
+        return directory;
+    }
+
+    @GetMapping("/problems")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemListData>>> list(
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) @Pattern(regexp = "^(UNRATED|EASY|MEDIUM|HARD)$") String difficulty,
@@ -63,7 +93,7 @@ public class ProblemsController {
                                 new CursorPagination(result.nextCursor(), result.hasMore()))));
     }
 
-    @GetMapping("/{slug}")
+    @GetMapping("/problems/{slug}")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemDetail>>> get(
             @PathVariable @Pattern(regexp = "^[a-z0-9]+(?:-[a-z0-9]+)*$") @Size(max = 128) String slug,
             ServerWebExchange exchange) {
@@ -95,7 +125,7 @@ public class ProblemsController {
         return result;
     }
 
-    @GetMapping("/{slug}/languages")
+    @GetMapping("/problems/{slug}/languages")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.PublicProblemLanguages>>> languages(
             @PathVariable @Pattern(regexp = "^[a-z0-9]+(?:-[a-z0-9]+)*$") @Size(max = 128) String slug,
             ServerWebExchange exchange) {

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Validated
 @RestController
-@RequestMapping("/internal/public/problems")
+@RequestMapping("/internal/public")
 public class PublicProblemController {
 
     private final PublicProblemService problems;
@@ -27,7 +27,12 @@ public class PublicProblemController {
         this.problems = problems;
     }
 
-    @GetMapping
+    @GetMapping("/languages")
+    PublicProblemDtos.LanguageDirectory languageDirectory() {
+        return problems.languageDirectory();
+    }
+
+    @GetMapping("/problems")
     PublicProblemDtos.ProblemList list(
             @RequestParam(required = false) @Pattern(regexp = "(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
                     String problemId,
@@ -42,7 +47,7 @@ public class PublicProblemController {
         return problems.list(problemId, q, difficulty, tags, codeMode, language, sort, cursor, size);
     }
 
-    @GetMapping("/{slug}")
+    @GetMapping("/problems/{slug}")
     PublicProblemDtos.ProblemDetail detail(
             @PathVariable @Pattern(regexp = "^[a-z0-9]+(?:-[a-z0-9]+)*$") @Size(max = 128) String slug) {
         return problems.detail(slug);

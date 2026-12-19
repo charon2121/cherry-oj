@@ -17,6 +17,7 @@ class SecurityConfig {
         return EndpointPolicies.builder()
                 .endpoint(
                         HttpMethod.GET,
+                        "/internal/public/languages",
                         "/internal/public/problems",
                         "/internal/public/problems/*",
                         "/internal/public/problems/*/languages")

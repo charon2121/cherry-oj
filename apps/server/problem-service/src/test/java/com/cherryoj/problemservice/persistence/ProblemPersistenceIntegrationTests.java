@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageSummary;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemDetail;
 import com.cherryoj.problemservice.application.PublicProblemService;
 import com.cherryoj.problemservice.bootstrap.DevProblemSeed;
@@ -58,6 +59,22 @@ class ProblemPersistenceIntegrationTests {
 
     @Autowired
     ObjectMapper json;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void directoryIncludesRegisteredLanguagesWithoutAnyProblemOrJudge() {
+        jdbc.update(
+                "INSERT INTO language (language_id, display_name, solution_prefix, updated_at) VALUES (?, ?, ?, NOW(6))",
+                "retired",
+                "历史语言",
+                "private prefix\n");
+        var directory = problems.languageDirectory();
+        assertThat(directory.items()).extracting(LanguageSummary::id).isSorted().doesNotHaveDuplicates();
+        assertThat(directory.items())
+                .contains(new LanguageSummary("cpp", "C++"), new LanguageSummary("retired", "历史语言"));
+        assertThat(json.writeValueAsString(directory))
+                .doesNotContain("solutionPrefix", "starterCode", "problemId", "private prefix");
+    }
 
     @Test
     void migrationSeedQueriesAndPublicWhitelistHoldOnMysql84() throws Exception {

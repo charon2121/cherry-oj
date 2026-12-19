@@ -95,6 +95,9 @@ class EndpointPolicyIntegrationTests {
 
     @Test
     void publicProblemsAreForTheGatewayWithoutAUser() throws Exception {
+        expect(get("/internal/public/languages"), GATEWAY, null, status().isOk());
+        expect(get("/internal/public/languages"), JUDGING, null, rejected(403, "CALLER_FORBIDDEN"));
+        mvc.perform(get("/internal/public/languages")).andExpect(rejected(401, "CALL_UNAUTHENTICATED"));
         expect(get("/internal/public/problems"), GATEWAY, null, status().isOk());
         expect(get("/internal/public/problems/two-sum"), GATEWAY, USER, status().isOk());
         expect(get("/internal/public/problems"), JUDGING, null, rejected(403, "CALLER_FORBIDDEN"));

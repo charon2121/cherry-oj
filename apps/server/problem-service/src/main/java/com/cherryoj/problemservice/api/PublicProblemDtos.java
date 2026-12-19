@@ -9,6 +9,8 @@ public final class PublicProblemDtos {
 
     public record LanguageSummary(String id, String displayName) {}
 
+    public record LanguageDirectory(List<LanguageSummary> items) {}
+
     public record ProblemLanguage(String id, String displayName, String starterCode) {}
 
     public record ProblemSample(int ordinal, String input, String output, String explanationMarkdown) {}

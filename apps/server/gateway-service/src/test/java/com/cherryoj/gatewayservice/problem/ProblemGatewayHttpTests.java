@@ -205,6 +205,53 @@ class ProblemGatewayHttpTests {
     }
 
     @Test
+    void anonymousLanguageDirectoryExposesOnlyIdsAndDisplayNames() {
+        body.set("""
+                {"items":[{"id":"c","displayName":"C","solutionPrefix":"secret"},
+                          {"id":"cpp","displayName":"C++","problemId":"secret","starterCode":"secret"}]}
+                """);
+        var result = browser.get()
+                .uri("/api/languages")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.data.items[0].id")
+                .isEqualTo("c")
+                .jsonPath("$.data.items[1].displayName")
+                .isEqualTo("C++")
+                .returnResult();
+        String requestId = result.getResponseHeaders().getFirst("X-Request-Id");
+        assertThat(new String(result.getResponseBody(), StandardCharsets.UTF_8))
+                .contains(requestId)
+                .doesNotContain("secret", "solutionPrefix", "problemId", "starterCode");
+        var request = upstreamRequest.get();
+        assertThat(request.url().getPath()).isEqualTo("/internal/public/languages");
+        assertThat(request.headers().getFirst("X-Request-Id")).isEqualTo(requestId);
+        var call = TestCalls.verify(request.headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
+        assertThat(call.user()).isEmpty();
+    }
+
+    @Test
+    void languageDirectoryRejectsMissingLabelsAndConflictingIds() {
+        for (var invalid : new String[] {"""
+            {"items":[{"id":"cpp"}]}
+            """, """
+            {"items":[{"id":"cpp","displayName":"C++"},{"id":"cpp","displayName":"C"}]}
+            """}) {
+            body.set(invalid);
+            browser.get()
+                    .uri("/api/languages")
+                    .exchange()
+                    .expectStatus()
+                    .isEqualTo(502)
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo("BAD_GATEWAY");
+        }
+    }
+
+    @Test
     void anonymousListForwardsOpaqueCursorAndWhitelistsResponse() {
         EntityExchangeResult<byte[]> result = browser.get()
                 .uri(builder -> builder.path("/api/problems")

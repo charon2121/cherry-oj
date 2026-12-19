@@ -1,6 +1,7 @@
 package com.cherryoj.problemservice.application;
 
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageDirectory;
 import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageSummary;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemDetail;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemLanguage;
@@ -45,6 +46,13 @@ public class PublicProblemService {
         this.mapper = mapper;
         this.cursors = cursors;
         this.objectMapper = objectMapper;
+    }
+
+    @Transactional(readOnly = true)
+    public LanguageDirectory languageDirectory() {
+        return new LanguageDirectory(mapper.findLanguageNames().stream()
+                .map(row -> new LanguageSummary(row.languageId(), row.displayName()))
+                .toList());
     }
 
     @Transactional(readOnly = true)

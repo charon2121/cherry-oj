@@ -25,4 +25,6 @@ public final class PublicProblemRows {
 
     public record LanguageRow(
             String problemId, String languageId, String displayName, int displayOrder, String starterCode) {}
+
+    public record LanguageNameRow(String languageId, String displayName) {}
 }

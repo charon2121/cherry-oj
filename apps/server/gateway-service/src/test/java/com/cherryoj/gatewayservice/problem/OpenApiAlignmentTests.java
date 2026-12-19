@@ -28,6 +28,8 @@ class OpenApiAlignmentTests {
         assertAligned("LanguageCalibration", ProblemDtos.LanguageCalibration.class);
         assertAligned("ProblemSummary", ProblemDtos.ProblemSummary.class);
         assertAligned("ProblemDetail", ProblemDtos.ProblemDetail.class);
+        assertAligned("PublicLanguageDirectory", ProblemDtos.PublicLanguageDirectory.class);
+        assertAligned("PublicLanguageSummary", ProblemDtos.LanguageSummary.class);
         assertAligned("AdminLanguageSetting", ProblemDtos.AdminLanguageSetting.class);
         assertAligned("AdminLanguageSettingListData", ProblemDtos.AdminLanguageSettingListData.class);
     }
