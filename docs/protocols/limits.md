@@ -116,6 +116,11 @@ M_L = ceilMiB( k_L × M_ref + m_L )
 接收 problem-service 给出的题目开放语言（1–32 个不重复的 `languageIds`），无需在线节点。
 响应按请求顺序返回每门语言的 `LanguageLimits`，含 `languageId`、`limitSource`、`method`、
 `cpuNs`、`memoryBytes`、`clockNs`、`calibrationId`、`cpuCapped`、`memoryCapped`、`unavailableReason`。
+内部与管理端列表可额外返回 `previous {kind, method, cpuNs, memoryBytes, clockNs}`。
+仅当这门语言尚未被替换或撤销的直接记录与当前测试数据指纹不同才返回，其他情况省略。
+例如重设基准后，同一行可以同时有当前推导值和旧数据上的单独设置。旧值仅供管理员核对，
+不参与就绪、判题或题包导出。确认沿用时仍按当前生效编号和数据指纹发起手动设置，
+旧记录的标定结论不沿用。旧服务省略该字段时客户端仍可编辑现有限制。
 手动设置与撤销接口见第 12 节。
 
 `limitDerivation`：`limitSource` 为 DERIVED 时必填，否则为 null。

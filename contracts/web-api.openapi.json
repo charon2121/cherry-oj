@@ -523,6 +523,34 @@
         }
       }
     },
+    "/api/languages": {
+      "get": {
+        "operationId": "listPublicLanguages",
+        "summary": "读取语言显示名目录",
+        "description": "匿名可读，按语言编号升序返回全部已登记语言（含已停用语言）的编号和当前显示名。仅供显示与历史筛选，不含语言配置、题目关联或可作答状态。作答仍以题目就绪语言接口为准。",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "语言显示名目录",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLanguageDirectorySuccess"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
     "/api/problems": {
       "get": {
         "operationId": "listProblems",
@@ -3714,6 +3742,100 @@
         }
       }
     },
+    "/api/admin/problems/{problemId}/authoring/jobs/{jobId}/candidate": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "jobId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "getProblemAuthoringCandidate",
+        "description": "仅管理员可预览在用私有题成功 BUILD 的候选测试点。以候选指纹、题目及基线核对当前产物，过期或不匹配返回 409，序号无效或超出测试点数返回 400。只读，不应用。",
+        "responses": {
+          "200": {
+            "description": "候选主名按判题顺序排列，返回指定序号的输入和输出原文。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemAuthoringCandidateSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "parameters": [
+          {
+            "name": "testDataDigest",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "./problem-package.schema.json#/$defs/Digest"
+            }
+          },
+          {
+            "name": "ordinal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64,
+              "default": 1
+            }
+          }
+        ]
+      }
+    },
     "/api/admin/problems/{problemId}/authoring/jobs/{jobId}/comparison": {
       "parameters": [
         {
@@ -5028,6 +5150,37 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          }
+        }
+      },
+      "PublicLanguageDirectory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicLanguageSummary"
+            }
+          }
+        }
+      },
+      "PublicLanguageDirectorySuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PublicLanguageDirectory"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
           }
         }
       },
@@ -6399,6 +6552,45 @@
           "OVERRIDE"
         ]
       },
+      "PreviousLanguageLimits": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "同一语言因测试数据指纹不同而失效的最近一条未撤销、未替换的直接限制，仅供管理员核对。即使当前可推导也可返回上次覆盖，不参与就绪或判题。",
+        "required": [
+          "kind",
+          "method",
+          "cpuNs",
+          "memoryBytes",
+          "clockNs"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/CalibrationKind"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "MANUAL",
+              "BENCHMARK"
+            ]
+          },
+          "cpuNs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "clockNs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          }
+        }
+      },
       "ProblemLanguageLimits": {
         "type": "object",
         "additionalProperties": false,
@@ -6490,6 +6682,9 @@
               null
             ],
             "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/PreviousLanguageLimits"
           }
         }
       },
@@ -7089,6 +7284,47 @@
           }
         }
       },
+      "ProblemAuthoringCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "testDataDigest",
+          "names",
+          "ordinal",
+          "input",
+          "output"
+        ],
+        "properties": {
+          "testDataDigest": {
+            "$ref": "./problem-package.schema.json#/$defs/Digest"
+          },
+          "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            }
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8 至多 64 KiB，原样保留空字符串、空白与换行。"
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8 至多 64 KiB，原样保留空字符串、空白与换行。"
+          }
+        }
+      },
       "ProblemPackageComparison": {
         "type": "object",
         "additionalProperties": false,
@@ -7212,6 +7448,22 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ProblemPackageMaterials"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "ProblemAuthoringCandidateSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ProblemAuthoringCandidate"
           },
           "meta": {
             "$ref": "#/components/schemas/ApiMeta"

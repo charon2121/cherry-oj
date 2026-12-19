@@ -382,6 +382,45 @@
         }
       }
     },
+    "PreviousLanguageLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "同一语言因测试数据指纹不同而失效的最近一条未撤销、未替换的直接限制，仅供管理员核对。即使当前可推导也可返回上次覆盖，不参与就绪或判题。",
+      "required": [
+        "kind",
+        "method",
+        "cpuNs",
+        "memoryBytes",
+        "clockNs"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/CalibrationKind"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "MANUAL",
+            "BENCHMARK"
+          ]
+        },
+        "cpuNs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memoryBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clockNs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
     "LanguageLimits": {
       "type": "object",
       "additionalProperties": false,
@@ -472,6 +511,9 @@
             null
           ],
           "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
+        },
+        "previous": {
+          "$ref": "#/definitions/PreviousLanguageLimits"
         }
       }
     },

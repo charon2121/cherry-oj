@@ -297,6 +297,15 @@ export type PublicLanguageSummary = {
     displayName: string;
 };
 
+export type PublicLanguageDirectory = {
+    items: Array<PublicLanguageSummary>;
+};
+
+export type PublicLanguageDirectorySuccess = {
+    data: PublicLanguageDirectory;
+    meta: ApiMeta;
+};
+
 export type PublicProblemLanguage = {
     id: LanguageId;
     displayName: string;
@@ -693,6 +702,17 @@ export type ReplaceProblemLanguagesRequest = {
 export type CalibrationKind = 'BASE' | 'OVERRIDE';
 
 /**
+ * 同一语言因测试数据指纹不同而失效的最近一条未撤销、未替换的直接限制，仅供管理员核对。即使当前可推导也可返回上次覆盖，不参与就绪或判题。
+ */
+export type PreviousLanguageLimits = {
+    kind: CalibrationKind;
+    method: 'MANUAL' | 'BENCHMARK';
+    cpuNs: number;
+    memoryBytes: number;
+    clockNs: number | null;
+};
+
+/**
  * 一门语言在这道题上的限制及其来源（docs/protocols/limits.md），管理端运行限制页用。不要求有在线节点：这里只回答“限制是多少、从哪来”。解析不出限制时 limitSource 与各限制为 null，unavailableReason 给出原因。
  */
 export type ProblemLanguageLimits = {
@@ -718,6 +738,7 @@ export type ProblemLanguageLimits = {
      * MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。
      */
     method?: 'MANUAL' | 'BENCHMARK' | null;
+    previous?: PreviousLanguageLimits;
 };
 
 export type ProblemLanguageLimitsList = {
@@ -878,6 +899,20 @@ export type ProblemPackageMaterials = {
     limitHints: Array<LimitHint>;
 };
 
+export type ProblemAuthoringCandidate = {
+    testDataDigest: ProblemPackageSchemaDigest;
+    names: Array<string>;
+    ordinal: number;
+    /**
+     * UTF-8 至多 64 KiB，原样保留空字符串、空白与换行。
+     */
+    input: string;
+    /**
+     * UTF-8 至多 64 KiB，原样保留空字符串、空白与换行。
+     */
+    output: string;
+};
+
 export type ProblemPackageComparison = {
     status: 'MATCH' | 'DIFFERENT' | 'NO_BASELINE' | 'STALE';
     expectedDigest: ProblemPackageSchemaDigest | null;
@@ -903,6 +938,11 @@ export type ImportedProblemSuccess = {
 
 export type ProblemPackageMaterialsSuccess = {
     data: ProblemPackageMaterials;
+    meta: ApiMeta;
+};
+
+export type ProblemAuthoringCandidateSuccess = {
+    data: ProblemAuthoringCandidate;
     meta: ApiMeta;
 };
 
@@ -1479,6 +1519,31 @@ export type GetSubmissionRequestResponses = {
 };
 
 export type GetSubmissionRequestResponse = GetSubmissionRequestResponses[keyof GetSubmissionRequestResponses];
+
+export type ListPublicLanguagesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/languages';
+};
+
+export type ListPublicLanguagesErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type ListPublicLanguagesError = ListPublicLanguagesErrors[keyof ListPublicLanguagesErrors];
+
+export type ListPublicLanguagesResponses = {
+    /**
+     * 语言显示名目录
+     */
+    200: PublicLanguageDirectorySuccess;
+};
+
+export type ListPublicLanguagesResponse = ListPublicLanguagesResponses[keyof ListPublicLanguagesResponses];
 
 export type ListProblemsData = {
     body?: never;
@@ -3262,6 +3327,65 @@ export type RebuildProblemPackageResponses = {
 };
 
 export type RebuildProblemPackageResponse = RebuildProblemPackageResponses[keyof RebuildProblemPackageResponses];
+
+export type GetProblemAuthoringCandidateData = {
+    body?: never;
+    path: {
+        problemId: string;
+        jobId: string;
+    };
+    query: {
+        testDataDigest: ProblemPackageSchemaDigest;
+        ordinal?: number;
+    };
+    url: '/api/admin/problems/{problemId}/authoring/jobs/{jobId}/candidate';
+};
+
+export type GetProblemAuthoringCandidateErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    401: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    403: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+};
+
+export type GetProblemAuthoringCandidateError = GetProblemAuthoringCandidateErrors[keyof GetProblemAuthoringCandidateErrors];
+
+export type GetProblemAuthoringCandidateResponses = {
+    /**
+     * 候选主名按判题顺序排列，返回指定序号的输入和输出原文。
+     */
+    200: ProblemAuthoringCandidateSuccess;
+};
+
+export type GetProblemAuthoringCandidateResponse = GetProblemAuthoringCandidateResponses[keyof GetProblemAuthoringCandidateResponses];
 
 export type CompareProblemPackageData = {
     body?: never;

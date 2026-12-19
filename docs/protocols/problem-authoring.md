@@ -25,6 +25,24 @@ HTTP 202 返回现有或新任务，`Location` 指向详情。详情显示当前
 任务摘要和执行结果回显 `mode`。成功时唯一语言的 `verdict=RAN` 表示标程已运行，`status=NOT_RUN` 表示未执行独立验题。
 管理员审核候选与原数据的差异后主动应用，再手动设置运行限制或用标程标定。未传模式的完整验题和题包重建保留全部校验条件。
 
+## 候选预览
+
+对成功的 BUILD 任务，管理员在应用前可以按判题顺序逐组核对候选文件。
+
+```sh
+curl -fsS -b "$COOKIE_JAR" \
+  "$CHERRY/api/admin/problems/$PROBLEM_ID/authoring/jobs/$JOB_ID/candidate?testDataDigest=$DIGEST&ordinal=1"
+```
+
+`testDataDigest` 取任务结果中的候选指纹。`ordinal` 从 1 起，省略时读取第一组。响应见
+[ProblemAuthoringCandidate](../../contracts/web-api.openapi.json#/components/schemas/ProblemAuthoringCandidate)，
+`names` 是全部文件主名，`input` 和 `output` 是本组 UTF-8 原文，各自至多 64 KiB，保留空白和换行。
+Gateway 和题目服务均返回 `Cache-Control: no-store`。内部请求使用对应的 `/internal/admin/problems` 路径及同名参数。
+
+仅在用私有题可读取，沿用比对的材料、运行环境、原数据和候选校验。指纹格式或序号无效返回 400。
+基线过期、指纹不匹配或候选已不可读取时返回 409，需重新核对或构建。预览不发布数据，也不改变应用确认流程。
+这项读取兼容完整验题、题包重建和仅生成答案三种来源，原有任务详情和报告格式保持不变。
+
 ## 参与方
 
 - 浏览器使用 [Web API](../../contracts/web-api.openapi.json)，Gateway 以现有调用令牌代表 ADMIN。
