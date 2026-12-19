@@ -56,6 +56,7 @@ export function AnswerPlanEditor({
 }: Props) {
   const value = draft ?? newAnswerDraft(problem.allowedLanguages[0]?.id ?? '');
   const { cases, languageId, limits, sources } = value;
+  const updating = Boolean(value.updateDigest);
   const referenceSource = sources[languageId] ?? '';
   const index = Math.min(value.selected ?? 0, Math.max(0, cases.length - 1));
   const point = cases[index];
@@ -101,14 +102,14 @@ export function AnswerPlanEditor({
   const setupIssue = !language
     ? '请重新选择已配置的作答语言。'
     : hasLocalLanguageIssue(problem.codeMode, language)
-      ? '请先在语言配置中补齐核心代码驱动和语言前缀。'
+      ? '请先在程序区补齐驱动，并检查语言前缀。'
       : problem.codeMode === 'CORE' &&
           utf8Size((language.solutionPrefix ?? '') + referenceSource) > 65536
         ? '标程与语言前缀合计不能超过 64 KiB。'
         : undefined;
   function update(change: Partial<AnswerDraft>) {
     setError(undefined);
-    onChange({ ...value, ...change });
+    onChange({ ...value, ...change, ...(updating && change.limits && { limitsEdited: true }) });
   }
   function changeSource(source: string) {
     update({ sources: { ...sources, [languageId]: source } });
@@ -170,87 +171,89 @@ export function AnswerPlanEditor({
             </Chip>
             <span className="text-muted ml-auto text-xs">UTF-8 · 每份 ≤ 64 KiB</span>
           </div>
-          <section
-            aria-label="输入文件拖放区"
-            className={cn(
-              'flex flex-wrap gap-2',
-              !point &&
-                'bg-surface-secondary/30 min-h-36 content-center justify-center rounded-lg border border-dashed px-3 py-6 @3xl:min-h-72',
-              dragging && 'bg-accent-soft outline-focus rounded-lg outline-2',
-            )}
-            onDragOver={(event) => {
-              if (!event.dataTransfer.types.includes('Files')) return;
-              event.preventDefault();
-              event.dataTransfer.dropEffect = locked ? 'none' : 'copy';
-              setDragging(!locked);
-            }}
-            onDragLeave={(event) => {
-              if (
-                event.relatedTarget instanceof Node &&
-                event.currentTarget.contains(event.relatedTarget)
-              )
-                return;
-              setDragging(false);
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              void load(Array.from(event.dataTransfer.files));
-            }}
-          >
-            <input
-              ref={files}
-              type="file"
-              multiple
-              accept=".in"
-              aria-label="选择输入文件"
-              hidden
-              disabled={locked || cases.length >= maxAnswerCases}
-              onChange={(e) => {
-                void load(Array.from(e.currentTarget.files ?? []));
-                e.currentTarget.value = '';
+          {!updating && (
+            <section
+              aria-label="输入文件拖放区"
+              className={cn(
+                'flex flex-wrap gap-2',
+                !point &&
+                  'bg-surface-secondary/30 min-h-36 content-center justify-center rounded-lg border border-dashed px-3 py-6 @3xl:min-h-72',
+                dragging && 'bg-accent-soft outline-focus rounded-lg outline-2',
+              )}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes('Files')) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = locked ? 'none' : 'copy';
+                setDragging(!locked);
               }}
-            />
-            {!point && (
-              <Typography type="body-sm" color="muted" align="center" className="w-full pb-1">
-                拖入 .in 文件
-              </Typography>
-            )}
-            <Button
-              ref={upload}
-              {...(error?.field === 'cases' && { 'aria-describedby': uploadError })}
-              variant="outline"
-              isDisabled={locked || cases.length >= maxAnswerCases}
-              isPending={reading}
-              onPress={() => files.current?.click()}
-              className="min-w-0"
+              onDragLeave={(event) => {
+                if (
+                  event.relatedTarget instanceof Node &&
+                  event.currentTarget.contains(event.relatedTarget)
+                )
+                  return;
+                setDragging(false);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                void load(Array.from(event.dataTransfer.files));
+              }}
             >
-              {reading ? <Spinner size="sm" color="current" /> : <Upload aria-hidden />}
-              选择 .in 文件
-            </Button>
-            <Button
-              variant="outline"
-              isDisabled={locked || cases.length >= maxAnswerCases}
-              onPress={add}
-              className="min-w-0"
-            >
-              <FilePlus2 aria-hidden />
-              手填输入
-            </Button>
-            {error?.field === 'cases' && (
-              <p
-                id={uploadError}
-                role="alert"
-                className={cn(
-                  errorMessageVariants(),
-                  'w-full wrap-anywhere',
-                  !point && 'text-center',
-                )}
+              <input
+                ref={files}
+                type="file"
+                multiple
+                accept=".in"
+                aria-label="选择输入文件"
+                hidden
+                disabled={locked || cases.length >= maxAnswerCases}
+                onChange={(e) => {
+                  void load(Array.from(e.currentTarget.files ?? []));
+                  e.currentTarget.value = '';
+                }}
+              />
+              {!point && (
+                <Typography type="body-sm" color="muted" align="center" className="w-full pb-1">
+                  拖入 .in 文件
+                </Typography>
+              )}
+              <Button
+                ref={upload}
+                {...(error?.field === 'cases' && { 'aria-describedby': uploadError })}
+                variant="outline"
+                isDisabled={locked || cases.length >= maxAnswerCases}
+                isPending={reading}
+                onPress={() => files.current?.click()}
+                className="min-w-0"
               >
-                {error.message}
-              </p>
-            )}
-          </section>
+                {reading ? <Spinner size="sm" color="current" /> : <Upload aria-hidden />}
+                选择 .in 文件
+              </Button>
+              <Button
+                variant="outline"
+                isDisabled={locked || cases.length >= maxAnswerCases}
+                onPress={add}
+                className="min-w-0"
+              >
+                <FilePlus2 aria-hidden />
+                手填输入
+              </Button>
+              {error?.field === 'cases' && (
+                <p
+                  id={uploadError}
+                  role="alert"
+                  className={cn(
+                    errorMessageVariants(),
+                    'w-full wrap-anywhere',
+                    !point && 'text-center',
+                  )}
+                >
+                  {error.message}
+                </p>
+              )}
+            </section>
+          )}
           {point && (
             <>
               <div className="flex min-w-0 items-end gap-2">
@@ -266,33 +269,42 @@ export function AnswerPlanEditor({
                   disabled={locked}
                   onValueChange={(id) => update({ selected: Number(id) })}
                 />
-                <Button variant="ghost" isDisabled={locked} onPress={() => setRemove('case')}>
-                  移除
-                </Button>
+                {!updating && (
+                  <Button variant="ghost" isDisabled={locked} onPress={() => setRemove('case')}>
+                    移除
+                  </Button>
+                )}
               </div>
-              <TextField
-                value={point.name}
-                isInvalid={error?.field === 'name'}
-                isDisabled={locked}
-                onChange={(name) => changePoint({ ...point, name })}
-                fullWidth
-              >
-                <Label>文件主名</Label>
-                <InputGroup>
-                  <InputGroup.Input ref={filename} maxLength={124} className="min-w-0 font-mono" />
-                  <InputGroup.Suffix className="font-mono">.in</InputGroup.Suffix>
-                </InputGroup>
-                {error?.field === 'name' && <FieldError>{error.message}</FieldError>}
-              </TextField>
+              {!updating && (
+                <TextField
+                  value={point.name}
+                  isInvalid={error?.field === 'name'}
+                  isDisabled={locked}
+                  onChange={(name) => changePoint({ ...point, name })}
+                  fullWidth
+                >
+                  <Label>文件主名</Label>
+                  <InputGroup>
+                    <InputGroup.Input
+                      ref={filename}
+                      maxLength={124}
+                      className="min-w-0 font-mono"
+                    />
+                    <InputGroup.Suffix className="font-mono">.in</InputGroup.Suffix>
+                  </InputGroup>
+                  {error?.field === 'name' && <FieldError>{error.message}</FieldError>}
+                </TextField>
+              )}
               <FormField
                 label="输入内容"
                 error={error?.field === 'input' && error.message}
-                description={point.input ? undefined : '留空将传入空输入。'}
+                description={point.input ? undefined : updating ? '空输入' : '留空将传入空输入。'}
               >
                 <TextArea
                   ref={input}
                   className="min-h-32 font-mono leading-6"
                   value={point.input}
+                  readOnly={updating}
                   disabled={locked}
                   onChange={(e) => changePoint({ ...point, input: e.target.value })}
                 />
@@ -388,7 +400,7 @@ export function AnswerPlanEditor({
         </div>
         {draft && (
           <Button variant="ghost" isDisabled={busy} onPress={() => setRemove('all')}>
-            放弃本次输入
+            {updating ? '重置标程和限制' : '放弃本次输入'}
           </Button>
         )}
         <Button
@@ -398,7 +410,7 @@ export function AnswerPlanEditor({
           size="lg"
         >
           {loading && <Spinner size="sm" color="current" />}
-          生成候选答案
+          {updating ? '生成答案' : '生成候选答案'}
         </Button>
       </div>
       <ConfirmationDialog
@@ -406,17 +418,27 @@ export function AnswerPlanEditor({
         onOpenChange={(open) => {
           if (!open) setRemove(undefined);
         }}
-        title={remove === 'case' ? '移除这组输入' : '放弃本次输入'}
+        title={remove === 'case' ? '移除这组输入' : updating ? '重置标程和限制' : '放弃本次输入'}
         description={
           remove === 'case'
             ? '将移除 ' + point?.name + '.in 的内容。'
-            : '将清空本次输入和临时标程，已提交的任务不受影响。'
+            : updating
+              ? '保留选中的测试点，清空本次更新的临时标程并恢复默认限制。'
+              : '将清空本次输入和临时标程，已提交的任务不受影响。'
         }
-        confirmLabel={remove === 'case' ? '移除' : '放弃'}
+        confirmLabel={remove === 'case' ? '移除' : updating ? '重置' : '放弃'}
         onConfirm={() => {
           if (remove === 'case') update({ cases: cases.filter((_, i) => index !== i) });
           else {
-            onChange(undefined);
+            onChange(
+              updating
+                ? {
+                    ...newAnswerDraft(languageId),
+                    cases,
+                    ...(value.updateDigest && { updateDigest: value.updateDigest }),
+                  }
+                : undefined,
+            );
             setError(undefined);
           }
           setRemove(undefined);

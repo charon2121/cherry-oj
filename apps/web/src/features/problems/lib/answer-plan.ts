@@ -6,9 +6,11 @@ import { testcaseNamePattern, utf8Size } from './test-data-draft';
 export type AnswerDraft = Pick<AnswerPlan, 'cases' | 'languageId' | 'limits'> & {
   sources: Record<string, string>;
   selected?: number;
+  updateDigest?: string;
+  limitsEdited?: boolean;
 };
 
-const textLimit = 64 * 1024;
+export const answerTextMaxBytes = 64 * 1024;
 export const maxAnswerCases = 64;
 
 export function newAnswerDraft(id: string): AnswerDraft {
@@ -42,7 +44,7 @@ export async function readAnswerFiles(files: File[], existing: AnswerCases): Pro
   // 文件全部通过后再加入草稿。保留换行和 BOM，拒绝替换损坏字符。
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   for (const { file, name } of inputs) {
-    if (file.size > textLimit) throw new Error(file.name + ' 超过 64 KiB。');
+    if (file.size > answerTextMaxBytes) throw new Error(file.name + ' 超过 64 KiB。');
     try {
       added.push({ name, input: decoder.decode(await file.arrayBuffer()) });
     } catch {
@@ -70,12 +72,12 @@ export function validateAnswers(plan: AnswerPlan): AnswerIssue | undefined {
   for (const [index, item] of plan.cases.entries()) {
     const error = nameError(item.name, names);
     if (error) return { field: 'name', index, message: '第 ' + (index + 1) + ' 组 · ' + error };
-    if (utf8Size(item.input) > textLimit)
+    if (utf8Size(item.input) > answerTextMaxBytes)
       return { field: 'input', index, message: item.name + '.in 超过 64 KiB。' };
   }
   if (!plan.referenceSource.trim())
     return { field: 'referenceSource', message: '请填写或载入标准程序。' };
-  if (utf8Size(plan.referenceSource) > textLimit)
+  if (utf8Size(plan.referenceSource) > answerTextMaxBytes)
     return { field: 'referenceSource', message: '标准程序超过 64 KiB。' };
   for (const field of Object.keys(unitFields) as (keyof typeof unitFields)[]) {
     const value = plan.limits[field];

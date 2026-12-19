@@ -9,23 +9,36 @@ const statuses = {
   NO_BASELINE: '已生成，尚无原数据可比对',
 };
 
-export function ProblemBuildComparison({ value }: { value: ProblemPackageComparison }) {
+export function ProblemBuildComparison({
+  value,
+  outputsOnly = false,
+}: {
+  value: ProblemPackageComparison;
+  outputsOnly?: boolean;
+}) {
+  const entries = outputsOnly
+    ? value.changes.filter((item) => item.actualOrdinal !== null && item.outputChanged)
+    : value.changes;
   return (
     <section
       aria-label="测试数据比对"
       className="bg-surface-secondary grid min-w-0 gap-2 rounded-xl p-3"
     >
       <Typography type="body-sm" weight="semibold" className="min-w-0">
-        {statuses[value.status]}
+        {outputsOnly
+          ? entries.length
+            ? `${entries.length} 组输出有变化，输入与顺序保持不变`
+            : '所选输出与原数据一致，无需更新'
+          : statuses[value.status]}
       </Typography>
-      {value.changes.length > 0 && (
+      {entries.length > 0 && (
         <ul className="max-h-48 overflow-y-auto text-sm">
-          {value.changes.map((item) => {
+          {entries.map((item) => {
             const changes = [];
             if (item.expectedOrdinal === null) changes.push('仅候选包含');
             else if (item.actualOrdinal === null) changes.push('仅原数据包含');
             else {
-              if (item.actualOrdinal !== item.expectedOrdinal)
+              if (!outputsOnly && item.actualOrdinal !== item.expectedOrdinal)
                 changes.push(`顺序 ${item.expectedOrdinal} → ${item.actualOrdinal}`);
               if (item.inputChanged) changes.push(item.name + '.in 已变化');
               if (item.outputChanged) changes.push(item.name + '.out 已变化');
