@@ -1,14 +1,8 @@
-import {
-  Button,
-  Disclosure,
-  Popover,
-  Spinner,
-  Typography,
-  typographyVariants,
-} from '@heroui/react';
+import { Button, Disclosure, Popover, Spinner, Tabs, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
+  type ReactNode,
   type Ref,
   useEffect,
   useEffectEvent,
@@ -34,7 +28,6 @@ import type {
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { languageLimitsQuery, problemKeys, replaceProblemLanguages } from '../api/problems-api';
-import { codeModeLabels } from '../lib/code-mode';
 import { problemLimitSource } from '../lib/problem-language-limits';
 import {
   allAwaitCalibration,
@@ -42,6 +35,7 @@ import {
   problemLanguageOptions,
 } from '../lib/problem-language-options';
 import { inlineLanguageLimit, ProblemLanguageChoices } from './problem-language-choices';
+import { ProblemReferenceEditor, useReferenceDrafts } from './problem-reference-editor';
 import { ConfirmationDialog } from './problem-workbench-dialogs';
 import { AUTOSAVE_DELAY_MS } from './use-problem-workbench-save';
 
@@ -141,6 +135,7 @@ function values(problem: AdminProblem): ProblemLanguageInput[] {
 
 export type ProblemLanguagesHandle = {
   save: (rowVersion: number) => Promise<AdminProblem>;
+  add: (ids: string[]) => void;
   selectForRepair: (id: string) => void;
   stage: (languages: ProblemLanguageInput[]) => void;
 };
@@ -159,6 +154,13 @@ export function ProblemLanguagesEditor({
   onPrepareTestData,
   onDriverStatus,
   validatedCalibrations,
+  tools,
+  onProgramDirty,
+  materialsDirty,
+  onUseReference,
+  calibrating,
+  buildAvailable,
+  refresh,
 }: {
   active: boolean;
   readiness: PublishLanguageCheck[] | undefined;
@@ -169,10 +171,17 @@ export function ProblemLanguagesEditor({
   onDirtyChange: (dirty: boolean) => void;
   saveRef: Ref<ProblemLanguagesHandle>;
   onRequestSave: () => void;
-  onCalibrate: (languageId: string) => void;
+  onCalibrate: (languageId: string, benchmark?: boolean) => void;
   onPrepareTestData: () => void;
   onDriverStatus: (status: string | undefined) => void;
   validatedCalibrations: Record<string, string>;
+  tools?: ReactNode;
+  onProgramDirty: (dirty: boolean) => void;
+  materialsDirty: boolean;
+  onUseReference: (languageId: string, source: string, target: 'answers' | 'calibration') => void;
+  calibrating?: boolean;
+  buildAvailable?: boolean | undefined;
+  refresh: () => Promise<void>;
 }) {
   const client = useQueryClient();
   const [sessions] = useState(() => new EditorSessions());
@@ -186,11 +195,13 @@ export function ProblemLanguagesEditor({
     enabled: active || problem.codeMode === 'CORE',
     refetchOnWindowFocus: problem.codeMode === 'CORE' ? 'always' : true,
   });
-  const limits = useQuery(languageLimitsQuery(problem.id, active && problem.testData !== null));
+  const limits = useQuery(languageLimitsQuery(problem, active));
   const [drafts, setDrafts] = useState(() => values(problem));
   const [saved, setSaved] = useState(() => values(problem));
   const [seen, setSeen] = useState(problem);
   const [selected, setSelected] = useState(problem.allowedLanguages[0]?.id ?? '');
+  const primaryFile = problem.codeMode === 'CORE' ? 'driver' : 'starter';
+  const [file, setFile] = useState<'driver' | 'starter' | 'reference'>(primaryFile);
   const [removing, setRemoving] = useState<string>();
   const [edited, setEdited] = useState<Record<string, DriverEdit>>({});
   const dirty =
@@ -230,6 +241,13 @@ export function ProblemLanguagesEditor({
   const selectedOption =
     options.find((option) => option.id === selected && option.draft) ?? options[0];
   const current = selectedOption?.draft;
+  const reference = useReferenceDrafts(
+    problem,
+    current?.id ?? '',
+    active && file === 'reference' && !!selectedOption?.original,
+    refresh,
+    onProgramDirty,
+  );
   const displayName = selectedOption?.displayName ?? '';
   const prefix = selectedOption?.prefix;
   const driverStatus = selectedOption?.issue;
@@ -258,8 +276,12 @@ export function ProblemLanguagesEditor({
     },
   });
   useImperativeHandle(saveRef, () => ({
+    add: addLanguages,
     save: (rowVersion) => save.mutateAsync({ languages: drafts, rowVersion }),
-    selectForRepair: setSelected,
+    selectForRepair: (id) => {
+      setSelected(id);
+      setFile(primaryFile);
+    },
     stage: (languages) => {
       save.reset();
       setDrafts(languages);
@@ -314,19 +336,24 @@ export function ProblemLanguagesEditor({
     );
   }
 
-  function addLanguage(id: string, original: ProblemLanguageInput | undefined) {
+  function addLanguages(ids: string[]) {
+    if (!ids.length || drafts.length + ids.length > 32 || save.isPending) return;
     save.reset();
     const next = [...drafts];
-    if (original) {
-      // 撤销移除时复用原配置和展示顺序，避免把已保存的模板清空。
-      const preceding = saved.slice(0, saved.indexOf(original));
-      const index = preceding.filter((item) => next.some((draft) => draft.id === item.id)).length;
-      next.splice(index, 0, original);
-    } else {
-      next.push({ id, starterCode: '', judgeTemplate: null });
+    for (const id of ids) {
+      const original = saved.find((item) => item.id === id);
+      if (original) {
+        // 撤销移除时复用原配置和展示顺序，避免把已保存的模板清空。
+        const preceding = saved.slice(0, saved.indexOf(original));
+        const index = preceding.filter((item) => next.some((draft) => draft.id === item.id)).length;
+        next.splice(index, 0, original);
+      } else {
+        next.push({ id, starterCode: '', judgeTemplate: null });
+      }
     }
     setDrafts(next);
-    setSelected(id);
+    if (ids[0]) setSelected(ids[0]);
+    setFile(primaryFile);
   }
 
   const isSkeleton = driverStatus === '仅有骨架';
@@ -337,17 +364,22 @@ export function ProblemLanguagesEditor({
     limits.isSuccess &&
     !checked?.some((item) => item.ready) &&
     allAwaitCalibration(saved, limits.data);
-  const blockedForLanguage = checked
-    ?.find((item) => item.languageId === current?.id)
-    ?.checks.some((item) => item.code !== 'CALIBRATION' && !item.passed);
+  const languageCheck = checked?.find((item) => item.languageId === current?.id);
+  const blockedForLanguage = languageCheck?.checks.some(
+    (item) => item.code !== 'CALIBRATION' && !item.passed,
+  );
   const driverReady = Boolean(current?.judgeTemplate?.trim()) && prefix != null && !isSkeleton;
   const needsCalibration =
     driverReady && problem.testData && (driverStatus === '驱动待验证' || !calibrated);
   const prepareData = driverReady && !problem.testData;
-  const canCalibrate =
-    editable && !dirty && !blockedForLanguage && (problem.codeMode === 'ACM' || driverReady);
+  const canCalibrate = editable && !dirty;
   const verifyDriver =
-    canCalibrate && driverStatus === '驱动待验证' && limits.isSuccess && !!problem.testData;
+    canCalibrate &&
+    !blockedForLanguage &&
+    driverReady &&
+    driverStatus === '驱动待验证' &&
+    limits.isSuccess &&
+    !!problem.testData;
   const driverNotice = isSkeleton
     ? '仅填入驱动骨架，请补全读入、调用和输出逻辑。'
     : needsCalibration && dirty
@@ -389,31 +421,6 @@ export function ProblemLanguagesEditor({
       aria-label="题目语言配置"
     >
       <div className="grid min-w-0 grid-cols-1 gap-2">
-        <div className="flex min-h-8 items-center justify-between gap-2">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className={typographyVariants({ type: 'h6' }).base()}>语言配置</h2>
-            <span className="text-muted contents text-sm">
-              <span>{codeModeLabels[problem.codeMode]}</span>
-              {added > 0 || removed > 0 ? (
-                <span role="status">
-                  已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
-                  {removed > 0 && ` · 待移除 ${removed} 门`}
-                </span>
-              ) : (
-                <span>
-                  已配置 {drafts.length} 门
-                  {!dirty &&
-                    checked &&
-                    ` · 可作答 ${checked.filter((item) => item.ready).length} 门`}
-                </span>
-              )}
-              {incomplete.length > 0 && drafts.length <= inlineLanguageLimit && (
-                <span>{incomplete.length} 门待补齐</span>
-              )}
-            </span>
-          </div>
-          {saveStatus}
-        </div>
         <ProblemLanguageChoices
           sectionId={sectionId}
           options={options}
@@ -421,13 +428,30 @@ export function ProblemLanguagesEditor({
           checked={problem.testData ? checked : undefined}
           sharedCalibration={sharedCalibration}
           editable={editable}
-          saving={save.isPending}
+          saving={save.isPending || reference.saving}
           catalogError={catalog.isError}
-          onChoose={({ id, draft, original }) =>
-            draft ? setSelected(id) : addLanguage(id, original)
-          }
+          onSelect={setSelected}
+          onAdd={addLanguages}
           onRemove={setRemoving}
+          pendingReferences={reference.drafts}
+          tools={
+            <>
+              {saveStatus}
+              {tools}
+            </>
+          }
         />
+        {added > 0 || removed > 0 ? (
+          <span className="text-muted text-sm" role="status">
+            已保存 {saved.length} 门{added > 0 && ` · 待新增 ${added} 门`}
+            {removed > 0 && ` · 待移除 ${removed} 门`}
+          </span>
+        ) : drafts.length > inlineLanguageLimit ? (
+          <span className="text-muted text-sm">
+            已配置 {drafts.length} 门
+            {!dirty && checked && ` · 可作答 ${checked.filter((item) => item.ready).length} 门`}
+          </span>
+        ) : null}
         {catalog.isPending ? (
           <p className="text-muted text-sm" role="status">
             正在读取可添加语言…
@@ -447,154 +471,212 @@ export function ProblemLanguagesEditor({
           </Button>
         </p>
       ) : null}
-      {problem.testData && current && (
-        <div
-          className="bg-surface-secondary text-surface-secondary-foreground -mt-1 flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2 text-sm"
-          role="group"
-          aria-label={`${displayName} 运行限制`}
+      {visited && current ? (
+        <Tabs
+          className="min-w-0 gap-3"
+          selectedKey={file}
+          keyboardActivation="manual"
+          onSelectionChange={(key) => {
+            if (key === 'driver' || key === 'starter' || key === 'reference') setFile(key);
+          }}
         >
-          {!selectedOption?.original ? (
-            <span className="text-muted">保存后检查运行限制</span>
-          ) : limits.isPending ? (
-            <span className="text-muted">正在读取限制…</span>
-          ) : limits.isError ? (
-            <span className="text-danger-soft-foreground" role="alert">
-              {apiErrorMessage(limits.error, '限制读取失败。')}
-              <Button type="button" size="sm" variant="ghost" onPress={() => void limits.refetch()}>
-                重试限制
-              </Button>
-            </span>
-          ) : limit ? (
-            <>
-              <LimitSummary limit={limit} />
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
-                {canCalibrate && !verifyDriver && (
-                  <Button
-                    type="button"
-                    variant={calibrated ? 'ghost' : 'primary'}
-                    size="sm"
-                    className="max-w-full min-w-0"
-                    onPress={() => onCalibrate(current.id)}
-                  >
-                    {calibrated ? (
-                      '调整标定'
-                    ) : (
-                      <>
-                        开始标定 <span className="truncate">{displayName}</span>
-                      </>
-                    )}
-                  </Button>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <Tabs.ListContainer className="max-w-full min-w-0">
+              <Tabs.List aria-label="程序文件">
+                {problem.codeMode === 'CORE' && (
+                  <Tabs.Tab id="driver" className="w-auto">
+                    判题驱动
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
                 )}
-                {limits.data.length > 1 && !sharedCalibration && (
-                  <Popover>
-                    <Button type="button" variant="ghost" size="sm">
-                      对比限制
+                <Tabs.Tab id="starter" className="w-auto">
+                  起始代码
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="reference" className="w-auto">
+                  标准程序
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
+            {problem.testData && current && (
+              <div
+                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                role="group"
+                aria-label={`${displayName} 运行限制`}
+              >
+                {!selectedOption?.original ? (
+                  <span className="text-muted">保存后检查运行限制</span>
+                ) : limits.isPending ? (
+                  <span className="text-muted">正在读取限制…</span>
+                ) : limits.isError ? (
+                  <span className="text-danger-soft-foreground" role="alert">
+                    {apiErrorMessage(limits.error, '限制读取失败。')}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => void limits.refetch()}
+                    >
+                      重试限制
                     </Button>
-                    <Popover.Content placement="bottom end" className="w-[min(26rem,92vw)]">
-                      <LimitComparison
-                        items={limits.data}
-                        languages={problem.allowedLanguages}
-                        current={current.id}
-                      />
-                    </Popover.Content>
-                  </Popover>
+                  </span>
+                ) : limit ? (
+                  <>
+                    <LimitSummary limit={limit} />
+                    <div className="flex min-w-0 flex-wrap items-center gap-1">
+                      {canCalibrate && !verifyDriver && (
+                        <Button
+                          type="button"
+                          variant={calibrated ? 'ghost' : 'primary'}
+                          size="sm"
+                          className="max-w-full min-w-0"
+                          onPress={() => onCalibrate(current.id)}
+                        >
+                          {calibrated ? (
+                            '调整限制'
+                          ) : (
+                            <>
+                              设置限制 <span className="truncate">{displayName}</span>
+                            </>
+                          )}
+                        </Button>
+                      )}
+                      {limits.data.length > 1 && !sharedCalibration && (
+                        <Popover>
+                          <Button type="button" variant="ghost" size="sm">
+                            对比限制
+                          </Button>
+                          <Popover.Content placement="bottom end" className="w-[min(26rem,92vw)]">
+                            <LimitComparison
+                              items={limits.data}
+                              languages={problem.allowedLanguages}
+                              current={current.id}
+                            />
+                          </Popover.Content>
+                        </Popover>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-muted">尚无有效限制</span>
                 )}
               </div>
-            </>
-          ) : (
-            <span className="text-muted">尚无有效限制</span>
-          )}
-        </div>
-      )}
-      {visited && current ? (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-5 @3xl:grid-cols-2">
+            )}
+          </div>
           {problem.codeMode === 'CORE' ? (
+            <Tabs.Panel id="driver" className="m-0 min-w-0 p-0">
+              <section
+                data-driver-editor
+                aria-label="驱动代码"
+                className="grid min-w-0 grid-cols-1 gap-2"
+              >
+                <CodeBlockEditor
+                  caption={
+                    <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
+                      <span className="text-foreground truncate" title={displayName}>
+                        {displayName}
+                      </span>
+                      <span className="text-muted font-normal">驱动必填</span>
+                      {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
+                        <Button
+                          type="button"
+                          className="ml-auto"
+                          variant="outline"
+                          size="sm"
+                          onPress={() => change('judgeTemplate', driverSkeleton(current.id) ?? '')}
+                        >
+                          填入骨架
+                        </Button>
+                      ) : null}
+                    </div>
+                  }
+                  session={{ sessions, id: `driver:${current.id}` }}
+                  mode="code"
+                  size="compact"
+                  className="@xl:[&_.cm-editor]:min-h-[clamp(14rem,46svh,36rem)]"
+                  language={editorSyntax(current.id)}
+                  value={current.judgeTemplate ?? ''}
+                  readOnly={!editable}
+                  aria-label={`${displayName} 驱动代码`}
+                  onChange={(value) => change('judgeTemplate', value)}
+                />
+                {editable && (driverNotice || prepareData || verifyDriver) ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {driverNotice && (
+                      <span role="status" className="text-warning-soft-foreground mr-auto text-sm">
+                        {driverNotice}
+                      </span>
+                    )}
+                    {prepareData ? (
+                      <Button onPress={onPrepareTestData}>准备测试数据</Button>
+                    ) : verifyDriver ? (
+                      <Button
+                        variant={calibrated ? 'outline' : 'primary'}
+                        className="max-w-full min-w-0"
+                        onPress={() => onCalibrate(current.id, true)}
+                      >
+                        {calibrated ? '重新标定' : '开始标定'}{' '}
+                        <span className="truncate">{displayName}</span>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </section>
+            </Tabs.Panel>
+          ) : null}
+          <Tabs.Panel id="starter" className="m-0 min-w-0 p-0">
             <section
-              data-driver-editor
-              aria-label="驱动代码"
-              className="grid min-w-0 grid-cols-1 gap-2"
+              aria-label="起始代码"
+              className="grid min-w-0 grid-cols-1 gap-2 only:col-span-full"
             >
               <CodeBlockEditor
                 caption={
                   <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
-                    <h3
-                      className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}
-                    >
-                      判题驱动
-                    </h3>
-                    <span className="text-muted text-sm font-normal">必填</span>
-                    {editable && !current.judgeTemplate?.trim() && driverSkeleton(current.id) ? (
-                      <Button
-                        type="button"
-                        className="ml-auto"
-                        variant="outline"
-                        size="sm"
-                        onPress={() => change('judgeTemplate', driverSkeleton(current.id) ?? '')}
-                      >
-                        填入骨架
-                      </Button>
-                    ) : null}
+                    <span className="text-foreground truncate" title={displayName}>
+                      {displayName}
+                    </span>
+                    <span className="text-muted font-normal">作答模板 · 可选</span>
                   </div>
                 }
-                session={{ sessions, id: `driver:${current.id}` }}
+                session={{ sessions, id: `starter:${current.id}` }}
                 mode="code"
                 size="compact"
-                className="@3xl:[&_.cm-editor]:min-h-[clamp(12rem,32svh,20rem)]"
+                className="@xl:[&_.cm-editor]:min-h-[clamp(14rem,46svh,36rem)]"
                 language={editorSyntax(current.id)}
-                value={current.judgeTemplate ?? ''}
+                value={current.starterCode}
                 readOnly={!editable}
-                aria-label={`${displayName} 驱动代码`}
-                onChange={(value) => change('judgeTemplate', value)}
+                aria-label={`${displayName} 起始代码`}
+                onChange={(value) => change('starterCode', value)}
               />
-              {editable && (driverNotice || prepareData || verifyDriver) ? (
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {driverNotice && (
-                    <span role="status" className="text-warning-soft-foreground mr-auto text-sm">
-                      {driverNotice}
-                    </span>
-                  )}
-                  {prepareData ? (
-                    <Button onPress={onPrepareTestData}>准备测试数据</Button>
-                  ) : verifyDriver ? (
-                    <Button
-                      variant={calibrated ? 'outline' : 'primary'}
-                      className="max-w-full min-w-0"
-                      onPress={() => onCalibrate(current.id)}
-                    >
-                      {calibrated ? '重新标定' : '开始标定'}{' '}
-                      <span className="truncate">{displayName}</span>
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
             </section>
-          ) : null}
-          <section
-            aria-label="起始代码"
-            className="grid min-w-0 grid-cols-1 gap-2 only:col-span-full"
-          >
-            <CodeBlockEditor
-              caption={
-                <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
-                  <h3
-                    className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}
-                  >
-                    起始代码
-                  </h3>
-                  <span className="text-muted text-sm font-normal">可选</span>
-                </div>
-              }
-              session={{ sessions, id: `starter:${current.id}` }}
-              mode="code"
-              size="compact"
-              className="@3xl:[&_.cm-editor]:min-h-[clamp(12rem,32svh,20rem)]"
-              language={editorSyntax(current.id)}
-              value={current.starterCode}
-              readOnly={!editable}
-              aria-label={`${displayName} 起始代码`}
-              onChange={(value) => change('starterCode', value)}
-            />
-          </section>
+          </Tabs.Panel>
+          <Tabs.Panel id="reference" className="m-0 min-w-0 p-0">
+            {selectedOption?.original ? (
+              <ProblemReferenceEditor
+                key={current.id}
+                id={current.id}
+                displayName={displayName}
+                codeMode={problem.codeMode}
+                editable={editable}
+                blocked={blocked || dirty}
+                materialsDirty={materialsDirty}
+                reference={reference}
+                sessions={sessions}
+                canGenerate={
+                  problem.visibility === 'PRIVATE' && (problem.codeMode === 'ACM' || driverReady)
+                }
+                canCalibrate={!!problem.testData && !!languageCheck && canCalibrate}
+                calibrating={!!calibrating}
+                buildAvailable={buildAvailable !== false}
+                onUse={(target) => onUseReference(current.id, reference.text, target)}
+              />
+            ) : (
+              <Typography type="body-sm" color="muted">
+                保存新增语言后即可编辑标程。
+              </Typography>
+            )}
+          </Tabs.Panel>
           {problem.codeMode === 'CORE' ? (
             <section aria-label="前缀代码" className="col-span-full min-w-0 wrap-anywhere">
               {prefix != null ? (
@@ -657,7 +739,7 @@ export function ProblemLanguagesEditor({
               )}
             </section>
           ) : null}
-        </div>
+        </Tabs>
       ) : null}
       <ConfirmationDialog
         open={removing !== undefined}
@@ -665,7 +747,12 @@ export function ProblemLanguagesEditor({
           if (!open) setRemoving(undefined);
         }}
         title="移除这门语言？"
-        description={`保存后关闭 ${displayName} 的新作答入口，保留标定事实与历史提交。该语言未保存的代码会被移除。`}
+        description={
+          reference.draft
+            ? `请先保存或放弃 ${displayName} 的标程草稿。`
+            : `保存后关闭 ${displayName} 的新作答入口，保留运行限制与历史提交。该语言未保存的代码会被移除。`
+        }
+        confirmDisabled={!!reference.draft || reference.saving || save.isPending}
         confirmLabel="移除语言"
         onConfirm={() => {
           save.reset();

@@ -3,36 +3,29 @@ import {
   cn,
   Disclosure,
   Dropdown,
-  Input,
   Label,
   Modal,
   SearchField,
   Spinner,
-  TextField,
   Typography,
   typographyVariants,
 } from '@heroui/react';
-import {
-  ArrowLeft,
-  CheckCircle2,
-  ChevronRight,
-  CircleDashed,
-  Database,
-  Play,
-  RotateCcw,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, ChevronRight, CircleDashed, RotateCcw, XCircle } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { OptionFilter } from '@/components/option-filter';
 import { RequestState } from '@/components/request-state';
-import { editorSyntax } from '@/features/languages/language';
-import type { AdminProblem, ProblemLanguageLimits, PublishCheckItem } from '@/generated/api';
+import { SearchInput } from '@/components/search-input';
+import type {
+  AdminProblem,
+  LanguageCalibration,
+  ProblemLanguageLimits,
+  PublishCheckItem,
+} from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { getMaterials } from '../api/problem-package-api';
-import type { CalibrationLimits, CalibrationLimitsContext } from '../hooks/use-problem-calibration';
+import { problemLimitSource } from '../lib/problem-language-limits';
 import {
   getPublishCheckLanguage,
   getPublishCheckStatus,
@@ -42,6 +35,7 @@ import {
   type PublishDraftIssues,
   type WorkbenchPublishCheck,
 } from '../lib/publish-check-status';
+import { ProblemStatement } from './problem-statement';
 
 export function formatBytes(value: number | null): string {
   if (value === null) return '大小未知';
@@ -55,38 +49,6 @@ function BlockedReason({ children }: { children: ReactNode }) {
     <p role="status" className="text-muted min-w-0 text-sm">
       {children}
     </p>
-  );
-}
-
-function LimitInput({
-  label,
-  unit,
-  value,
-  disabled,
-  placeholder,
-  onChange,
-}: {
-  label: string;
-  unit: string;
-  value: string;
-  disabled: boolean;
-  placeholder?: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <TextField
-      className="min-w-0"
-      fullWidth
-      inputMode="decimal"
-      value={value}
-      isDisabled={disabled}
-      onChange={onChange}
-    >
-      <Label>
-        {label} <span className="text-muted">({unit})</span>
-      </Label>
-      <Input {...(placeholder ? { placeholder } : {})} />
-    </TextField>
   );
 }
 
@@ -143,261 +105,156 @@ export function LoadReference({
   );
 }
 
-export function CalibrationPanel({
-  problem,
-  dataNotice,
-  answerSource,
-  planSource,
-  limits,
-  limitsContext,
-  onLimitsChange,
-  codeMode,
-  configuration,
-  languageId,
-  languageName,
-  referenceSource,
-  hasReferenceSource,
-  onReferenceSourceChange,
-  editable,
-  blockedReason,
-  hasTestData,
-  onOpenTestData,
-  onReturnToCheck,
-  onReview,
-  running,
-  resultMessage,
-  errorMessage,
-  onRun,
-}: {
-  problem: AdminProblem;
-  dataNotice: ReactNode;
-  limits: CalibrationLimits;
-  limitsContext: CalibrationLimitsContext;
-  onLimitsChange: (limits: CalibrationLimits) => void;
-  codeMode: AdminProblem['codeMode'];
-  configuration?: ReactNode;
-  /** 题目的语言：参考源码按它高亮，标签里写它的显示名。 */
-  languageId: string;
-  languageName: string;
-  referenceSource: string;
-  answerSource: string | undefined;
-  planSource: string | undefined;
-  hasReferenceSource: boolean;
-  onReferenceSourceChange: (value: string) => void;
-  editable: boolean;
-  blockedReason: string | undefined;
-  hasTestData: boolean;
-  onOpenTestData: () => void;
-  onReturnToCheck?: (() => void) | undefined;
-  onReview: () => void;
-  running: boolean;
-  resultMessage: string | undefined;
-  errorMessage: string | undefined;
-  onRun: () => void;
-}) {
-  const showForm = hasTestData || hasReferenceSource || running;
-  const canEditLimits = editable && !running && !limitsContext.loading;
-  const referenceLabel = codeMode === 'CORE' ? '参考核心代码' : '参考程序';
-  const actions = useRef<HTMLDivElement>(null);
-  const submittedHere = useRef(false);
+function formatTime(ns: number | null) {
+  if (ns === null) return '—';
+  if (ns > 0 && ns < 10_000) return '< 0.01 ms';
+  return Number((ns / 1_000_000).toFixed(2)) + ' ms';
+}
 
-  // 结果会改变操作区高度。只在本次运行结束且仍停留在操作区时，补齐被挤出视口的部分。
-  useEffect(() => {
-    if (!submittedHere.current || running || !(resultMessage || errorMessage)) return;
-    submittedHere.current = false;
-    const area = actions.current;
-    if (
-      !area ||
-      (document.activeElement !== document.body && !area.contains(document.activeElement))
-    )
-      return;
-    const bounds = area.getBoundingClientRect();
-    if (bounds.top < window.innerHeight && bounds.bottom > 0)
-      area.scrollIntoView({ block: 'nearest' });
-  }, [running, resultMessage, errorMessage]);
+export function CalibrationMeasurements({ result }: { result: LanguageCalibration }) {
+  const summary = result.benchmarkSummary;
+  if (!summary) return null;
+  const rows = [
+    { name: 'CPU', used: summary.maxCpuNs, limit: result.cpuNs, format: formatTime },
+    { name: '内存', used: summary.maxMemoryBytes, limit: result.memoryBytes, format: formatBytes },
+    { name: '墙钟', used: summary.maxClockNs, limit: result.clockNs, format: formatTime },
+  ].filter((row) => row.used !== null);
+  if (!rows.length) return null;
   return (
-    <section aria-label="标定" className="studio-panel grid min-w-0 gap-4 pb-8">
-      {dataNotice}
-      {onReturnToCheck && !resultMessage && (
-        <Button variant="ghost" className="-ml-2 w-fit" onPress={onReturnToCheck}>
-          <ArrowLeft aria-hidden="true" />
-          {problem.visibility === 'PUBLIC' ? '返回公开设置' : '返回公开检查'}
-        </Button>
+    <table aria-label="本次标定实测" className="w-full text-right text-sm tabular-nums">
+      <thead className="text-muted">
+        <tr>
+          <th scope="col" className="text-left font-normal">
+            指标
+          </th>
+          <th scope="col" className="font-normal">
+            实测峰值
+          </th>
+          <th scope="col" className="font-normal">
+            本次限额
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(({ name, used, limit, format }) => (
+          <tr key={name}>
+            <th scope="row" className="py-1 text-left font-medium">
+              {name}
+            </th>
+            <td>{format(used)}</td>
+            <td>{limit === null ? '—' : format(limit)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function EffectiveLimits({
+  compact = false,
+  onRevoke,
+  onEdit,
+  limits,
+  languages,
+}: {
+  compact?: boolean;
+  onEdit?: ((id: string) => void) | undefined;
+  onRevoke?: ((id: string) => void) | undefined;
+  limits: ProblemLanguageLimits[];
+  languages: AdminProblem['allowedLanguages'];
+}) {
+  const [query, setQuery] = useState('');
+  const searchable = !compact && limits.length > 7;
+  const filter = searchable ? query.trim().toLowerCase() : '';
+  const names = new Map(languages.map(({ id, displayName }) => [id, displayName]));
+  const matches = filter
+    ? limits.filter(
+        ({ languageId }) =>
+          languageId.includes(filter) || names.get(languageId)?.toLowerCase().includes(filter),
+      )
+    : limits;
+  const hasRevoke = !!onRevoke && limits.some((item) => item.limitSource === 'OVERRIDE');
+  return (
+    <>
+      {searchable && (
+        <SearchInput
+          aria-label="搜索作答语言"
+          placeholder="按名称或语言 ID 搜索"
+          containerClassName="my-2 sm:max-w-xs"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
       )}
-      {!showForm && blockedReason && !dataNotice ? (
-        <BlockedReason>{blockedReason}</BlockedReason>
-      ) : null}
-      {!hasTestData && !dataNotice ? (
-        <div className="bg-surface flex min-w-0 flex-wrap items-center gap-3 rounded-xl border p-4 sm:p-5">
-          <Database aria-hidden className="text-muted size-5" />
-          <Typography type="body-sm" weight="medium" className="mr-auto">
-            标定需要测试数据
-          </Typography>
-          <Button variant={showForm ? 'outline' : 'primary'} onPress={onOpenTestData} size="lg">
-            去准备测试数据
-          </Button>
-        </div>
-      ) : null}
-      {showForm ? (
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(19rem,2fr)] lg:gap-6">
-          <section aria-label="标定用正确解法" className="grid min-w-0 gap-3">
-            {configuration}
-            <div className="flex min-h-9 flex-wrap items-center gap-2">
-              <h3
-                className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base({
-                  class: 'mr-auto',
-                })}
-              >
-                标定用正确解法
-              </h3>
-              {editable && !running && !referenceSource && answerSource?.trim() && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onPress={() => onReferenceSourceChange(answerSource)}
-                >
-                  使用生成答案的标程
-                </Button>
+      {filter && !matches.length && (
+        <p role="status" className="text-muted py-2 text-sm">
+          没有匹配的作答语言
+        </p>
+      )}
+      <ul
+        aria-label="各语言生效限制"
+        className={cn(
+          'divide-separator min-w-0 divide-y text-sm tabular-nums',
+          compact && limits.length > 3 && 'max-h-[min(30dvh,14rem)] overflow-y-auto',
+        )}
+      >
+        {matches.map((limit) => {
+          const name = names.get(limit.languageId) ?? limit.languageId;
+          const base = limit.limitSource === 'BASE';
+          return (
+            <li
+              key={limit.languageId}
+              className={cn(
+                'grid min-w-0 items-center gap-x-3 gap-y-1 py-2',
+                !compact && 'sm:grid-cols-[minmax(0,1fr)_auto_auto]',
               )}
-              {editable &&
-                !running &&
-                !referenceSource &&
-                planSource?.trim() &&
-                planSource !== answerSource && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onPress={() => onReferenceSourceChange(planSource)}
-                  >
-                    使用本次计划标程
-                  </Button>
-                )}
-              {editable && !running && !referenceSource && (
-                <LoadReference
-                  key={languageId + ':' + problem.rowVersion}
-                  problem={problem}
-                  languageId={languageId}
-                  onLoad={onReferenceSourceChange}
-                />
-              )}
-            </div>
-            <CodeBlockEditor
-              key={languageId}
-              mode="code"
-              caption={codeMode === 'CORE' ? '函数或类 · 仅本次使用' : '完整程序 · 仅本次使用'}
-              language={editorSyntax(languageId)}
-              size="compact"
-              value={referenceSource}
-              readOnly={!editable || running}
-              aria-label={`${languageName} ${referenceLabel}编辑器`}
-              onChange={onReferenceSourceChange}
-            />
-          </section>
-          <section
-            aria-label="运行限制"
-            className="bg-surface text-surface-foreground shadow-surface @container/limits grid min-w-0 gap-3 rounded-xl p-4 md:p-5"
-          >
-            <h3 className={typographyVariants({ type: 'body-sm', weight: 'semibold' }).base()}>
-              运行限制
-            </h3>
-            <div className="grid min-w-0 justify-items-start gap-1">
-              <p role="status" className="min-w-0 text-sm wrap-anywhere">
-                {limitsContext.current}
-              </p>
-              {limitsContext.retry ? (
-                <Button type="button" variant="ghost" onPress={limitsContext.retry}>
-                  重试读取当前限制
-                </Button>
-              ) : null}
-              {!limitsContext.loading && !resultMessage ? (
-                <Typography type="body-sm" color="muted" className="min-w-0">
-                  {limitsContext.origin}
-                </Typography>
-              ) : null}
-            </div>
-            <div className="grid min-w-0 grid-cols-2 gap-2 @min-[21rem]/limits:grid-cols-3 [&>:last-child]:col-span-full @min-[21rem]/limits:[&>:last-child]:col-span-1">
-              <LimitInput
-                label="CPU 时间"
-                unit="秒"
-                value={limits.cpuSeconds}
-                disabled={!canEditLimits}
-                onChange={(cpuSeconds) => onLimitsChange({ ...limits, cpuSeconds })}
-              />
-              <LimitInput
-                label="内存"
-                unit="MiB"
-                value={limits.memoryMib}
-                disabled={!canEditLimits}
-                onChange={(memoryMib) => onLimitsChange({ ...limits, memoryMib })}
-              />
-              <LimitInput
-                label="墙钟时间"
-                unit="秒"
-                placeholder="可选"
-                value={limits.clockSeconds}
-                disabled={!canEditLimits}
-                onChange={(clockSeconds) => onLimitsChange({ ...limits, clockSeconds })}
-              />
-            </div>
-            {hasTestData && editable && !resultMessage ? (
-              <Typography type="body-sm" color="muted" className="min-w-0">
-                {limitsContext.impact}
-              </Typography>
-            ) : null}
-            <div
-              ref={actions}
-              className="border-separator grid min-w-0 scroll-mt-[var(--studio-top,8rem)] scroll-mb-4 gap-3 border-t pt-3"
             >
-              {blockedReason && !dataNotice ? <BlockedReason>{blockedReason}</BlockedReason> : null}
-              {resultMessage && !dataNotice ? (
-                <p
-                  role="status"
-                  className="bg-success-soft text-success-soft-foreground flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 text-sm"
-                >
-                  <CheckCircle2 aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  {resultMessage}
-                </p>
-              ) : null}
-              {errorMessage ? (
-                <p
-                  role="alert"
-                  className="bg-danger-soft text-danger-soft-foreground flex min-w-0 items-start gap-2 rounded-xl px-3 py-2 text-sm wrap-anywhere"
-                >
-                  <XCircle aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  {errorMessage}
-                </p>
-              ) : null}
-              {!running && resultMessage && !dataNotice ? (
-                <Button fullWidth onPress={onReview} size="lg">
-                  {problem.visibility === 'PUBLIC' ? '公开设置' : '检查与公开'}
-                  <ChevronRight aria-hidden />
-                </Button>
-              ) : (
-                <Button
-                  fullWidth
-                  variant={blockedReason ? 'outline' : 'primary'}
-                  isPending={running}
-                  isDisabled={
-                    blockedReason !== undefined ||
-                    !hasTestData ||
-                    !canEditLimits ||
-                    !referenceSource.trim()
-                  }
-                  onPress={() => {
-                    submittedHere.current = true;
-                    onRun();
-                  }}
-                  size="lg"
-                >
-                  {running ? <Spinner size="sm" color="current" /> : <Play aria-hidden />}
-                  {running ? '正在标定…' : `运行${referenceLabel}标定`}
-                </Button>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium wrap-anywhere">{name}</span>
+                <span className="text-muted">{problemLimitSource(limit)}</span>
+                {(limit.cpuCapped || limit.memoryCapped) && (
+                  <span className="text-warning-soft-foreground">
+                    {[limit.cpuCapped && 'CPU', limit.memoryCapped && '内存']
+                      .filter(Boolean)
+                      .join('、')}
+                    已截断至平台上限
+                  </span>
+                )}
+              </div>
+              <span>
+                {limit.cpuNs !== null && limit.memoryBytes !== null && (
+                  <>
+                    {formatTime(limit.cpuNs)} · {formatBytes(limit.memoryBytes)}
+                    {limit.clockNs !== null && ' · 墙钟 ' + formatTime(limit.clockNs)}
+                  </>
+                )}
+              </span>
+              {onEdit && (
+                <div className={cn('flex items-center justify-end gap-1', hasRevoke && 'sm:w-40')}>
+                  {onRevoke && limit.limitSource === 'OVERRIDE' && limit.calibrationId && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`撤销 ${name} 覆盖`}
+                      onPress={() => onRevoke(limit.languageId)}
+                    >
+                      撤销覆盖
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`${base ? '编辑基准' : '单独设置'} ${name}`}
+                    onPress={() => onEdit(limit.languageId)}
+                  >
+                    {base ? '编辑基准' : '单独设置'}
+                  </Button>
+                </div>
               )}
-            </div>
-          </section>
-        </div>
-      ) : null}
-    </section>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
@@ -405,14 +262,14 @@ const publishCheckActions = new Map<PublishCheckItem['code'], string>([
   ['SAMPLES', '添加样例'],
   ['LANGUAGE', '打开语言配置'],
   ['TEST_DATA', '管理测试数据'],
-  ['CALIBRATION', '打开标定'],
+  ['CALIBRATION', '设置运行限制'],
   ['ONLINE_JUDGE_NODE', '查看判题节点'],
 ]);
 
 const waitingCheckLabels: Partial<Record<PublishCheckItem['code'], string>> = {
   LANGUAGE: '语言',
   ONLINE_JUDGE_NODE: '判题节点',
-  CALIBRATION: '标定',
+  CALIBRATION: '运行限制',
 };
 
 type ResolvePublishCheck = (
@@ -623,6 +480,7 @@ export function PublishPanel({
   blockedReason,
   acting,
   actionError,
+  justPublished,
   onPublish,
   onUnpublish,
   onResolve,
@@ -645,6 +503,7 @@ export function PublishPanel({
   blockedReason: string | undefined;
   acting: boolean;
   actionError: string | undefined;
+  justPublished: boolean;
   onPublish: () => void;
   onUnpublish: () => void;
   onInspectNodes: (id: string) => void;
@@ -653,6 +512,14 @@ export function PublishPanel({
   languageLimits: ProblemLanguageLimits[] | undefined;
   onResolve: ResolvePublishCheck;
 }) {
+  const receipt = useRef<HTMLParagraphElement>(null);
+  const publishingHere = useRef(false);
+  useEffect(() => {
+    if (!publishingHere.current || acting) return;
+    publishingHere.current = false;
+    if (justPublished && document.activeElement === document.body)
+      receipt.current?.focus({ preventScroll: true });
+  }, [acting, justPublished]);
   // 刷新失败时不能用上一次成功的数据提供修复入口。
   if (checkError) check = undefined;
   const waitsForTestData =
@@ -689,7 +556,7 @@ export function PublishPanel({
       failure === 'ONLINE_JUDGE_NODE'
         ? '无在线节点'
         : failure === 'CALIBRATION'
-          ? '待标定'
+          ? '未设置限制'
           : failure === 'LANGUAGE'
             ? '待配置'
             : status;
@@ -720,6 +587,9 @@ export function PublishPanel({
     checkError || checkPending
       ? []
       : languageRows.filter((row) => row.ready).map((row) => row.name);
+  const readyLimits = languageLimits?.filter((limit) =>
+    languageRows.some((row) => row.id === limit.languageId && row.ready),
+  );
   const waitingLanguages = languageRows.filter((row) => row.waits);
   // 只有一种已就绪语言时，摘要已说明结果，保留有差异的逐语言明细。
   const checkedLanguages = languageRows
@@ -768,6 +638,23 @@ export function PublishPanel({
               {null}
             </RequestState>
           ) : null}
+          {codeMode === 'CORE' &&
+            check?.languages?.map((language) => {
+              const note = language.checks.find(
+                (item) => item.code === 'CALIBRATION' && item.passed,
+              )?.message;
+              if (!note || !/建议重新(检查|标定)/.test(note)) return null;
+              return (
+                <p
+                  key={language.languageId}
+                  className="text-warning-soft-foreground text-sm wrap-anywhere"
+                >
+                  {languages.find((item) => item.id === language.languageId)?.displayName ??
+                    language.languageId}{' '}
+                  · {note}
+                </p>
+              );
+            })}
           <PublishCheckGroup
             title="待处理"
             checks={groups.failed}
@@ -820,7 +707,7 @@ export function PublishPanel({
         <div
           data-publication-summary
           tabIndex={-1}
-          className="bg-surface text-surface-foreground shadow-surface focus-visible:outline-focus grid min-w-0 scroll-mt-[var(--studio-top,8rem)] gap-3 rounded-xl p-4 focus-visible:outline-2 lg:sticky lg:top-[var(--studio-top,8rem)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:p-5"
+          className="bg-surface text-surface-foreground shadow-surface focus-visible:outline-focus grid min-w-0 scroll-mt-[calc(var(--studio-top,8rem)+1rem)] gap-3 rounded-xl p-4 focus-visible:outline-2 lg:sticky lg:top-[calc(var(--studio-top,8rem)+1rem)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:p-5"
         >
           <h2 className={typographyVariants({ type: 'h6' }).base()}>
             {isPublic ? '公开设置' : '检查与公开'}
@@ -831,6 +718,19 @@ export function PublishPanel({
             {readyNames.length === 1 && ` · 可作答语言 ${readyNames[0]}`}
             {readyNames.length > 1 && ` · ${readyNames.length} 门语言可作答`}
           </Typography>
+          {justPublished && (
+            <p
+              ref={receipt}
+              tabIndex={-1}
+              role="status"
+              className="text-success-soft-foreground text-sm"
+            >
+              题目已公开，可在题库查看。
+            </p>
+          )}
+          {!!readyLimits?.length && (
+            <EffectiveLimits compact limits={readyLimits} languages={languages} />
+          )}
           {!isPublic && <Typography type="body-sm">公开后，任何人都能立即查看题面。</Typography>}
           {blockedReason && !dataNotice ? <BlockedReason>{blockedReason}</BlockedReason> : null}
           {actionError ? (
@@ -853,15 +753,22 @@ export function PublishPanel({
             {!isPublic && (
               <Button
                 variant={blockedReason || checkError || !check?.ready ? 'outline' : 'primary'}
-                isPending={acting}
+                aria-busy={acting}
                 isDisabled={
-                  blockedReason !== undefined || !!checkError || checkFetching || !check?.ready
+                  acting ||
+                  blockedReason !== undefined ||
+                  !!checkError ||
+                  checkFetching ||
+                  !check?.ready
                 }
-                onPress={onPublish}
+                onPress={() => {
+                  publishingHere.current = true;
+                  onPublish();
+                }}
                 className="grow"
               >
                 {acting && <Spinner size="sm" color="current" />}
-                公开题目
+                <span aria-live="polite">{acting ? '正在公开…' : '公开题目'}</span>
               </Button>
             )}
           </div>
@@ -1032,7 +939,7 @@ export function PublishPanel({
                                 isDisabled={calibrating}
                                 onPress={() => onRepairLanguage(id, 'calibrate')}
                               >
-                                标定 {name}
+                                设置 {name} 限制
                               </Button>
                             ) : null}
                           </Disclosure.Body>
@@ -1045,14 +952,34 @@ export function PublishPanel({
             </section>
           ) : null}
 
-          <PublishCheckGroup
-            title="已通过"
-            checks={groups.passed}
-            languageName={checkedLanguageName}
-            dataPending={!!dataNotice}
-            draftIssues={draftIssues}
-            onResolve={onResolve}
-          />
+          {groups.passed.length > 0 && (
+            <Disclosure>
+              <Disclosure.Heading level={3}>
+                <Button slot="trigger" variant="ghost" size="sm" className="text-muted">
+                  <CheckCircle2 aria-hidden className="text-success-soft-foreground" />
+                  已通过 {groups.passed.length} 项检查
+                  <Disclosure.Indicator />
+                </Button>
+              </Disclosure.Heading>
+              <Disclosure.Content>
+                <Disclosure.Body>
+                  <PublishCheckGroup
+                    title="已通过"
+                    checks={groups.passed}
+                    languageName={checkedLanguageName}
+                    dataPending={!!dataNotice}
+                    draftIssues={draftIssues}
+                    onResolve={onResolve}
+                  />
+                </Disclosure.Body>
+              </Disclosure.Content>
+            </Disclosure>
+          )}
+          {check?.ready && !blockedReason && (
+            <div className="bg-surface text-surface-foreground shadow-surface min-w-0 rounded-xl">
+              <ProblemStatement data={problem} inDialog />
+            </div>
+          )}
         </div>
       </div>
     </section>

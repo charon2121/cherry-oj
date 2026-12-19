@@ -36,9 +36,11 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { modKey } from '@/lib/use-mod-enter';
 
 import { editTestData, TEST_DATA_EDIT_FILE_MAX_BYTES } from '../api/test-data-files-api';
+import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import {
   type AnswerDraft,
   appendAnswerInputs,
+  maxAnswerCases,
   newAnswerDraft,
   readAnswerFiles,
 } from '../lib/answer-plan';
@@ -49,6 +51,7 @@ import {
   fileExtensions,
   isTestDataDraftDirty,
   maxTestcases,
+  moveTestcases,
   nextTestcaseName,
   testcaseNamePattern,
   type TestDataDraft,
@@ -58,8 +61,14 @@ import {
   utf8Size,
 } from '../lib/test-data-draft';
 import { appendTestDataFiles } from '../lib/test-data-import';
+import { readSelection, selectionBlock } from '../lib/test-data-selection';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
-import { TestDataAddMenu } from './test-data-add-menu';
+import {
+  type DataTool,
+  TestDataAddMenu,
+  TestDataFileActions,
+  TestDataTools,
+} from './test-data-add-menu';
 import { TestDataArchivePanel } from './test-data-archive-panel';
 import {
   hasCaseEdits,
@@ -69,6 +78,7 @@ import {
 } from './test-data-case-picker';
 import { type FileListPosition, TestDataFileList } from './test-data-file-list';
 import { TestDataFilePane } from './test-data-file-pane';
+import { TestDataMoveDialog } from './test-data-move-dialog';
 
 export type TestDataActivity = 'reading' | 'saving';
 
@@ -80,20 +90,30 @@ type TestDataPanelProps = {
   blockedReason: string | undefined;
   refresh: () => Promise<void>;
   onDirtyChange: (scope: string | undefined) => void;
+  onPendingInputsChange: (pending: boolean) => void;
   isUploading: boolean;
   uploadMessage: string | undefined;
   onUpload: (file: File, baseDigest: string | null) => void;
   onCancelUpload: () => void;
   uploadedDigest: string | undefined;
   answerDraft: AnswerDraft | undefined;
-  onGenerate: (view: 'answers' | 'build', draft?: AnswerDraft) => void;
+  buildAvailable?: boolean | undefined;
+  onUpdateAnswers: (inputs: AnswerCases, digest: string) => void;
+  onGenerate: (view: DataTool, draft?: AnswerDraft) => void;
   onCalibrate: () => void;
 };
 
 const emptyCases: DraftTestcase[] = [];
+// 每页刚好可以一次全选更新答案。过滤和编辑始终基于整套数据。
+const pageSize = maxAnswerCases;
+
+function fileRows(testcases: DraftTestcase[], filter: string, editsOnly: boolean) {
+  return testcases
+    .map((item, index) => ({ item, number: index + 1 }))
+    .filter(({ item }) => (!editsOnly || hasCaseEdits(item)) && matchesTestcase(item.name, filter));
+}
 type Confirmation = 'discard' | 'reload' | 'public-save';
-const publicTestDataImpact =
-  '变更生效后，判题将使用新测试数据。指纹变化时旧标定将过期，重新标定前无法提交代码。';
+const publicTestDataImpact = '测试数据变化会使现有运行限制失效，重新设置前无法提交代码。';
 
 function focusTestcaseName(node: HTMLInputElement | null) {
   node?.focus({ preventScroll: true });
@@ -123,12 +143,15 @@ export function TestDataPanel({
   blockedReason,
   refresh,
   onDirtyChange,
+  onPendingInputsChange,
   isUploading,
   uploadMessage,
   onUpload,
   onCancelUpload,
   uploadedDigest,
   answerDraft,
+  buildAvailable,
+  onUpdateAnswers,
   onGenerate,
   onCalibrate,
 }: TestDataPanelProps) {
@@ -137,6 +160,7 @@ export function TestDataPanel({
   const [selectedKey, setSelectedKey] = useState<string>();
   const [side, setSide] = useState<TestDataSide>('input');
   const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(0);
   const [editsOnly, setEditsOnly] = useState(false);
   const [nameAction, setNameAction] = useState<'add' | DraftTestcase>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -148,25 +172,42 @@ export function TestDataPanel({
   const [pendingInputs, setPendingInputs] = useState<AnswerCases>([]);
   const listPosition = useRef<FileListPosition>({ offset: 0 });
   const panel = useRef<HTMLElement>(null);
-  const resumeAddMenu = useRef(false);
+  const resumeTool = useRef<'update' | 'add' | undefined>(undefined);
   const nextKey = useRef(0);
   const files = useRef<HTMLInputElement>(null);
   const addTrigger = useRef<HTMLButtonElement>(null);
+  const zipTrigger = useRef<HTMLButtonElement>(null);
   const generateTrigger = useRef<HTMLButtonElement>(null);
+  const updateTrigger = useRef<HTMLButtonElement>(null);
   const chooseZip = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const selectedTab = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<TextEditorHandle>(null);
+  const inputRef = useRef<TextEditorHandle>(null);
+  const outputRef = useRef<TextEditorHandle>(null);
+  const editorRef = side === 'input' ? inputRef : outputRef;
+  const showPair = useWorkbenchMedia('(min-width: 70rem)');
   const [sessions, setSessions] = useState(() => new EditorSessions());
-  const [removed, setRemoved] = useState<{ item: DraftTestcase; position: number }>();
+  const [undo, setUndo] = useState<{ before: TestDataDraft; movedKey?: string }>();
+  const [moving, setMoving] = useState<{ items: DraftTestcase[]; digest: string | null }>();
   const baseline = useMemo(() => createTestDataDraft(problem.testData), [problem.testData]);
   const current = draft ?? baseline;
   const testcases = current?.testcases ?? emptyCases;
   const selected = testcases.find((item) => item.key === selectedKey);
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [selectionDigest, setSelectionDigest] = useState(current?.baseDigest);
+  if (selectionDigest !== current?.baseDigest) {
+    setSelectionDigest(current?.baseDigest);
+    setSelection(new Set());
+  }
+  const chosen = selection.size ? testcases.filter((item) => selection.has(item.key)) : emptyCases;
   const dirty = draft !== undefined;
   const scope = draft && describeTestDataChanges(draft);
 
   useEffect(() => onDirtyChange(scope), [scope, onDirtyChange]);
+  useEffect(
+    () => onPendingInputsChange(pendingInputs.length > 0),
+    [pendingInputs.length, onPendingInputsChange],
+  );
 
   const save = useMutation({
     gcTime: 0,
@@ -178,12 +219,13 @@ export function TestDataPanel({
           updated.digest === request.baseDigest
             ? '已保存。'
             : `已保存 ${updated.testcaseCount} 组测试数据。${
-                request.baseDigest === null ? '' : '旧标定已过期，请重新标定。'
+                request.baseDigest === null ? '' : '请重新设置运行限制。'
               }`,
       });
       await refresh();
       if (selected) setSelectedKey(`saved:${selected.name}`);
-      setRemoved(undefined);
+      setUndo(undefined);
+      setSelection(new Set());
       setDraft(undefined);
       setEditsOnly(false);
       save.reset();
@@ -193,7 +235,40 @@ export function TestDataPanel({
     dirty &&
     (draft.baseDigest !== baseline?.baseDigest ||
       (save.error instanceof ApiError && save.error.code === 'TEST_DATA_CHANGED'));
-  const activity = reading ? 'reading' : save.isPending ? 'saving' : undefined;
+  const selectionController = useRef<AbortController | undefined>(undefined);
+  const readInputs = useMutation({
+    gcTime: 0,
+    mutationFn: ({
+      digest,
+      names,
+      signal,
+    }: {
+      digest: string;
+      names: string[];
+      signal: AbortSignal;
+    }) => readSelection(problem.id, digest, names, signal),
+    onSuccess: (inputs, { digest, signal }) => {
+      if (signal.aborted || !open || selected) return;
+      if (problem.testData?.digest !== digest || generationBlock) {
+        setValidationError('题目或测试数据已变化，请核对后重新选择。');
+        return;
+      }
+      // 当前勾选只更新原测试点的输出，与待上传输入和新增答案草稿隔离。
+      resumeTool.current = 'update';
+      onUpdateAnswers(inputs, digest);
+    },
+    onError: (error, { signal }) => {
+      if (!signal.aborted) setValidationError(apiErrorMessage(error, '读取测试点失败，请重试。'));
+    },
+    onSettled: () => {
+      selectionController.current?.abort();
+      selectionController.current = undefined;
+      readInputs.reset();
+    },
+  });
+  useEffect(() => () => selectionController.current?.abort(), [open, selectedKey]);
+  const activity =
+    reading || readInputs.isPending ? 'reading' : save.isPending ? 'saving' : undefined;
   const busy = isUploading || !!activity;
   useEffect(() => onActivityChange(activity), [activity, onActivityChange]);
   // 本地添加与编辑不会改动线上数据。提交或导入 ZIP 时才依赖题目已保存。
@@ -209,9 +284,15 @@ export function TestDataPanel({
   const allowGeneration = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const generationBlock = !allowGeneration
     ? '仅在用的私有题可生成数据。'
-    : dirty
-      ? archiveBlockedReason
-      : undefined;
+    : buildAvailable === false
+      ? '执行服务未配置，暂不能生成数据。'
+      : dirty
+        ? archiveBlockedReason
+        : undefined;
+  const updateBlock =
+    allowGeneration && dirty && buildAvailable !== false
+      ? '保存修改后可更新答案。'
+      : (generationBlock ?? selectionBlock(chosen));
   const view = zip ? 'zip' : selected ? 'editor' : 'list';
   const editing = open && view === 'editor';
   const height = useSyncExternalStore(
@@ -222,15 +303,14 @@ export function TestDataPanel({
   const compact = editing && height < 576;
   const canAppend = canEdit && testcases.length < maxTestcases;
   const filtered = editsOnly && dirty && testcases.length > 0;
+  const allowMove = testcases.length > 1 && (editing || (!filtered && !filter.trim()));
   const showSearch = !!filter || testcases.length > 7;
-  const rows =
-    view === 'list' && open
-      ? testcases
-          .map((item, index) => ({ item, number: index + 1 }))
-          .filter(
-            ({ item }) => (!filtered || hasCaseEdits(item)) && matchesTestcase(item.name, filter),
-          )
-      : [];
+  const rows = view === 'list' && open ? fileRows(testcases, filter, filtered) : [];
+  const activePage = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
+  function showPage(next: number, index?: number) {
+    listPosition.current = index === undefined ? { offset: 0 } : { index };
+    setPage(next);
+  }
   const showEdits =
     dirty &&
     (filtered || (testcases.some(hasCaseEdits) && testcases.some((item) => !hasCaseEdits(item))));
@@ -245,28 +325,32 @@ export function TestDataPanel({
     if (focused === document.body || focused?.closest('.studio-steps [aria-current]')) {
       editorRef.current?.focus();
     }
-  }, [open, fileId]);
+  }, [open, fileId, showPair, editorRef]);
 
   const fileName = selected && !zip ? `${selected.name}.${fileExtensions[side]}` : null;
   const lastView = useRef({ view, fileName });
   useLayoutEffect(() => {
-    const returning = open && resumeAddMenu.current;
+    const returning = open && resumeTool.current;
     const previous = lastView.current;
     lastView.current = { view, fileName };
     if (previous.view === view && !returning) return;
     if (!open) return;
-    resumeAddMenu.current = false;
+    resumeTool.current = undefined;
     // 等待弹层归还焦点、列表恢复滚动位置和文件页签挂载。新建时优先保留编辑器焦点。
     const frame = window.requestAnimationFrame(() => {
       if (view === 'editor' && panel.current?.querySelector('[data-slot="text-editor"] :focus'))
         return;
-      let target: HTMLElement | null = returning
-        ? (generateTrigger.current ?? addTrigger.current)
-        : addTrigger.current;
+      let target: HTMLElement | null = addTrigger.current;
+      if (returning === 'update') target = updateTrigger.current ?? target;
+      if (returning === 'add') target = generateTrigger.current ?? target;
       if (!returning) {
         if (view === 'zip') target = chooseZip.current;
-        else if (view === 'editor') target = selectedTab.current;
-        else if (previous.fileName) {
+        else if (view === 'editor') {
+          if (showPair && editorRef.current?.focus()) return;
+          target = selectedTab.current;
+        } else if (previous.view === 'zip') {
+          target = zipTrigger.current ?? target;
+        } else if (previous.fileName) {
           target =
             panel.current?.querySelector<HTMLButtonElement>(
               `button[data-file="${CSS.escape(previous.fileName)}"]`,
@@ -277,26 +361,41 @@ export function TestDataPanel({
       destination?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [view, fileName, open]);
+  }, [view, fileName, open, showPair, editorRef]);
 
   async function importFiles(files: File[]) {
     if (!files.length || !canEdit || !current) return;
+    if (files.some((file) => file.name.toLowerCase().endsWith('.zip'))) {
+      const [file] = files;
+      if (!file || files.length !== 1) setValidationError('请一次仅选择一份 ZIP 文件。');
+      else if (!canImport) setValidationError(archiveBlockedReason);
+      else setArchive({ file, baseDigest: savedDigest });
+      return;
+    }
     setReading(true);
     setValidationError(undefined);
     try {
       if (allowGeneration && files.every((file) => file.name.endsWith('.in'))) {
+        if (buildAvailable === false) {
+          setValidationError('当前无法生成答案，请同时选择同名的 .in 和 .out 文件。');
+          return;
+        }
         const added = await readAnswerFiles(files, pendingInputs);
         setPendingInputs([...pendingInputs, ...added]);
         setSelectedKey(undefined);
         return;
       }
       const next = await appendTestDataFiles(current, files, nextKey.current);
-      listPosition.current = { index: current.testcases.length };
+      showPage(
+        Math.floor(current.testcases.length / pageSize),
+        current.testcases.length % pageSize,
+      );
       nextKey.current += next.testcases.length - current.testcases.length;
       setDraft(next);
       setEditsOnly(false);
       setSaved(undefined);
-      setRemoved(undefined);
+      setUndo(undefined);
+      setSelection(new Set());
       setSelectedKey(undefined);
       setFilter('');
     } catch (error) {
@@ -306,8 +405,8 @@ export function TestDataPanel({
     }
   }
 
-  function openGenerator(next: 'answers' | 'build', inputs?: AnswerCases) {
-    if (generationBlock || busy) return;
+  function openDataTool(next: DataTool, inputs?: AnswerCases) {
+    if (busy || (next !== 'jobs' && generationBlock)) return;
     let draft: AnswerDraft | undefined;
     if (inputs) {
       try {
@@ -320,31 +419,39 @@ export function TestDataPanel({
       setPendingInputs([]);
       setValidationError(undefined);
     }
-    resumeAddMenu.current = next === 'answers';
+    resumeTool.current = next === 'answers' ? 'add' : undefined;
     onGenerate(next, draft);
   }
 
-  function updateCases(update: (cases: DraftTestcase[]) => DraftTestcase[]) {
+  function updateCases(
+    update: (cases: DraftTestcase[]) => DraftTestcase[],
+    options?: { keepSelection: boolean },
+  ) {
     setDraft((previous) => {
       const base = previous ?? baseline;
       if (!base) return undefined;
       const next = { ...base, testcases: update(base.testcases) };
       return isTestDataDraftDirty(next) ? next : undefined;
     });
-    setRemoved(undefined);
+    setUndo(undefined);
+    if (selection.size && !options?.keepSelection) setSelection(new Set());
     setSaved(undefined);
     setValidationError(undefined);
   }
 
-  function remove(item: DraftTestcase) {
-    const position = testcases.indexOf(item);
-    updateCases((cases) => cases.filter((c) => c.key !== item.key));
-    setRemoved({ item, position });
-    if (selected) setSelectedKey((testcases[position + 1] ?? testcases[position - 1])?.key);
+  function remove(items: DraftTestcase[]) {
+    const keys = new Set(items.map(({ key }) => key));
+    updateCases((cases) => cases.filter((c) => !keys.has(c.key)));
+    if (current) setUndo({ before: current });
+    if (selected) {
+      const position = testcases.indexOf(selected);
+      setSelectedKey((testcases[position + 1] ?? testcases[position - 1])?.key);
+    }
   }
 
   function startUpload(file: File, baseDigest: string | null) {
-    setRemoved(undefined);
+    setUndo(undefined);
+    setSelection(new Set());
     setSaved(undefined);
     setValidationError(undefined);
     setZip('upload');
@@ -358,14 +465,14 @@ export function TestDataPanel({
     else startUpload(file, savedDigest);
   }
 
-  function updateText(original: TestDataText, value: string) {
+  function updateText(fileSide: TestDataSide, original: TestDataText, value: string) {
     if (!selected) return;
     updateCases((cases) =>
       cases.map((item) => {
         if (item.key !== selected.key) return item;
         const updated = { ...item };
-        if (item.source && value === original.text) delete updated[side];
-        else updated[side] = { original, text: value };
+        if (item.source && value === original.text) delete updated[fileSide];
+        else updated[fileSide] = { original, text: value };
         return updated;
       }),
     );
@@ -404,7 +511,8 @@ export function TestDataPanel({
 
   function resetDraft() {
     setSessions(new EditorSessions());
-    setRemoved(undefined);
+    setUndo(undefined);
+    setSelection(new Set());
     setDraft(undefined);
     setEditsOnly(false);
     setValidationError(undefined);
@@ -413,9 +521,60 @@ export function TestDataPanel({
   }
 
   function leaveEditor() {
-    if (selected && !matchesTestcase(selected.name, filter)) setFilter('');
-    if (selected && !hasCaseEdits(selected)) setEditsOnly(false);
+    if (selected) {
+      const query = matchesTestcase(selected.name, filter) ? filter : '';
+      const edits = filtered && hasCaseEdits(selected);
+      const index = fileRows(testcases, query, edits).findIndex(
+        ({ item }) => item.key === selected.key,
+      );
+      const nextPage = Math.floor(index / pageSize);
+      if (nextPage !== page) showPage(nextPage, index % pageSize);
+      setFilter(query);
+      setEditsOnly(edits);
+    }
     setSelectedKey(undefined);
+  }
+
+  function revealMovedCase(item: DraftTestcase, index: number) {
+    if (selected || !allowMove) return;
+    const nextPage = Math.floor(index / pageSize);
+    if (activePage !== nextPage) showPage(nextPage, index % pageSize);
+    window.requestAnimationFrame(() => {
+      panel.current
+        ?.querySelector<HTMLButtonElement>(`button[data-file="${CSS.escape(item.name + '.in')}"]`)
+        ?.focus();
+    });
+  }
+
+  function move(items: DraftTestcase[], target: number | 'choose') {
+    if (!canEdit || !allowMove || !items.length) return;
+    if (target === 'choose') {
+      setMoving({ items, digest: current.baseDigest });
+      return;
+    }
+    const keys = new Set(items.map(({ key }) => key));
+    const next = moveTestcases(testcases, keys, target);
+    const first = next[target - 1];
+    if (next === testcases || !first) return;
+    updateCases(() => next, { keepSelection: true });
+    setUndo({ before: current, movedKey: first.key });
+    // 编辑器展示全量顺序。移位后返回同一位置，避免沿用列表之前的筛选而隐藏相邻测试点。
+    if (selected) {
+      setFilter('');
+      setEditsOnly(false);
+    }
+    revealMovedCase(first, target - 1);
+  }
+
+  function undoChange() {
+    if (!undo) return;
+    const { before, movedKey } = undo;
+    updateCases(() => before.testcases, { keepSelection: !!movedKey });
+    if (movedKey) {
+      const index = before.testcases.findIndex((item) => item.key === movedKey);
+      const item = before.testcases[index];
+      if (item) revealMovedCase(item, index);
+    }
   }
 
   function renameOrAdd(name: string) {
@@ -428,8 +587,9 @@ export function TestDataPanel({
       const key = `new:${nextKey.current++}`;
       updateCases((cases) => [...cases, { key, name }]);
       setSelectedKey(key);
+      setEditsOnly(false);
       setSide('input');
-      window.requestAnimationFrame(() => editorRef.current?.focus());
+      window.requestAnimationFrame(() => inputRef.current?.focus());
     }
     setFilter('');
     setNameAction(undefined);
@@ -458,7 +618,9 @@ export function TestDataPanel({
         return;
       if (
         event.target instanceof Element &&
-        event.target.closest('[role="menu"], [role="listbox"]')
+        event.target.closest(
+          ':is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([data-closed])',
+        )
       )
         return;
       saveFromKeyboard();
@@ -467,14 +629,45 @@ export function TestDataPanel({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open, zip]);
 
-  const picker = selected && {
+  const picker = {
     testcases,
-    selectedKey: selected.key,
     canEdit,
+    order:
+      selected && allowMove
+        ? {
+            position: testcases.indexOf(selected) + 1,
+            count: testcases.length,
+            move: (target: number | 'choose') => move([selected], target),
+          }
+        : undefined,
     onChoose: setSelectedKey,
     onRename: () => setNameAction(selected),
-    onRemove: () => remove(selected),
+    onRemove: () => {
+      if (selected) remove([selected]);
+    },
   };
+  const emptyList =
+    !!current && problem.status === 'ACTIVE' && !testcases.length && !pendingInputs.length;
+  const actions = {
+    busy,
+    canAppend,
+    onAdd: () => setNameAction('add'),
+    onChooseFiles: chooseFiles,
+    onZip: () => setZip('select'),
+  };
+  const fileProps = selected &&
+    current && {
+      compact,
+      sessions,
+      problemId: problem.id,
+      baseDigest: current.baseDigest,
+      testcase: selected,
+      readOnly: !canEdit,
+      onRefresh: () => {
+        if (dirty) setConfirmation('reload');
+        else void refresh();
+      },
+    };
   return (
     <section
       ref={panel}
@@ -485,15 +678,24 @@ export function TestDataPanel({
       }
       hidden={!open}
       onFocusCapture={({ target }) => {
+        const focusedSide = target.closest<HTMLElement>('[data-file-side]')?.dataset.fileSide;
+        if (showPair && (focusedSide === 'input' || focusedSide === 'output')) {
+          setSide(focusedSide);
+        }
         resumeFile.current =
-          target.matches('[role="textbox"]') && target.closest('[data-slot="text-editor"]')
-            ? fileId
+          selected &&
+          target.matches('[role="textbox"]') &&
+          target.closest('[data-slot="text-editor"]')
+            ? `${selected.key}:${focusedSide ?? side}`
             : null;
       }}
       className={cn(
         'studio-panel @container min-w-0',
-        compact ? 'gap-2' : 'gap-3',
-        editing ? 'flex flex-col pb-2' : 'grid pb-8',
+        editing
+          ? ['flex flex-col pb-2', compact ? 'gap-2' : 'gap-3']
+          : rows.length > 2
+            ? 'studio-file-layout grid pb-2'
+            : 'grid gap-3 pb-8',
       )}
     >
       {open && (
@@ -554,27 +756,38 @@ export function TestDataPanel({
             ) : null}
             {!zip && (
               <>
-                {picker && <TestDataCasePicker {...picker} />}
+                {selected && <TestDataCasePicker {...picker} selectedKey={selected.key} />}
                 <input
                   ref={files}
                   type="file"
                   multiple
-                  accept=".in,.out"
+                  accept=".in,.out,.zip"
                   aria-label="测试点文件"
                   hidden
-                  disabled={!canAppend}
+                  disabled={!canEdit}
                   onChange={(event) => {
                     void importFiles(Array.from(event.currentTarget.files ?? []));
                     event.currentTarget.value = '';
                   }}
                 />
-                {!selected && (showSearch || showEdits) ? (
-                  <div className="ml-auto flex min-w-0 items-center gap-2 @max-2xl:order-last @max-2xl:w-full">
+                <span className={cn('grow', editing && '@max-xl:hidden')} />
+                {!selected && (showSearch || showEdits) && (
+                  <div
+                    className={cn(
+                      'flex min-w-0 items-center gap-2',
+                      showSearch && showEdits
+                        ? '@max-5xl:order-last @max-5xl:w-full'
+                        : '@max-4xl:order-last @max-4xl:w-full',
+                    )}
+                  >
                     {showSearch && (
                       <SearchField
                         aria-label="筛选测试点"
                         value={filter}
-                        onChange={setFilter}
+                        onChange={(query) => {
+                          showPage(0);
+                          setFilter(query);
+                        }}
                         className="min-w-0 grow @2xl:w-52"
                       >
                         <SearchField.Group>
@@ -587,7 +800,10 @@ export function TestDataPanel({
                     {showEdits && (
                       <ToggleButton
                         isSelected={filtered}
-                        onChange={setEditsOnly}
+                        onChange={(edits) => {
+                          showPage(0);
+                          setEditsOnly(edits);
+                        }}
                         className="shrink-0"
                         variant="ghost"
                         size="sm"
@@ -597,41 +813,38 @@ export function TestDataPanel({
                       </ToggleButton>
                     )}
                   </div>
-                ) : (
-                  <span className="grow @max-xl:hidden" />
                 )}
-                {!selected &&
-                  answerDraft &&
-                  !generationBlock &&
-                  (!!testcases.length || !!pendingInputs.length) && (
-                    <Button
-                      variant="secondary"
-                      isDisabled={busy}
-                      onPress={() => openGenerator('answers')}
-                    >
-                      继续编辑标程
-                    </Button>
-                  )}
-                <TestDataAddMenu
-                  trigger={addTrigger}
-                  editing={editing}
-                  hasDirectActions={!!current && !testcases.length && !pendingInputs.length}
-                  variant={dirty || editing || !!pendingInputs.length ? 'secondary' : 'primary'}
-                  busy={busy}
-                  canAppend={canAppend}
-                  canGenerate={!generationBlock && !busy}
-                  reason={generationBlock}
-                  hasData={!!problem.testData}
-                  onAdd={() => setNameAction('add')}
-                  onChooseFiles={chooseFiles}
-                  onZip={() => setZip('select')}
-                  onGenerate={(next) =>
-                    openGenerator(
-                      next,
-                      next === 'answers' && pendingInputs.length ? pendingInputs : undefined,
-                    )
-                  }
-                />
+                {selected ? (
+                  <TestDataAddMenu {...actions} trigger={addTrigger} hasData={!!problem.testData} />
+                ) : (
+                  <>
+                    {!emptyList && (
+                      <TestDataFileActions {...actions} empty={false} zipTrigger={zipTrigger} />
+                    )}
+                    {answerDraft && !generationBlock && (
+                      <Button
+                        ref={generateTrigger}
+                        variant="secondary"
+                        size="sm"
+                        isDisabled={busy}
+                        onPress={() => openDataTool('answers')}
+                      >
+                        继续编辑标程
+                      </Button>
+                    )}
+                    <TestDataTools
+                      trigger={addTrigger}
+                      busy={busy}
+                      reason={generationBlock}
+                      onOpen={(next) =>
+                        openDataTool(
+                          next,
+                          next === 'answers' && pendingInputs.length ? pendingInputs : undefined,
+                        )
+                      }
+                    />
+                  </>
+                )}
               </>
             )}
           </header>
@@ -654,86 +867,120 @@ export function TestDataPanel({
                 >
                   请刷新题目后重试。
                 </RequestState>
-              ) : selected && picker ? (
+              ) : selected && fileProps ? (
                 <div className="bg-surface text-surface-foreground flex min-h-32 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border @xl:grid @xl:grid-cols-[12rem_minmax(0,1fr)] @xl:grid-rows-[minmax(0,1fr)] @2xl:grid-cols-[13rem_minmax(0,1fr)] @4xl:grid-cols-[15rem_minmax(0,1fr)]">
-                  <TestDataCaseList {...picker} filter={filter} onFilterChange={setFilter} />
-                  <Tabs
-                    selectedKey={side}
-                    onSelectionChange={(value: unknown) => {
-                      if (value === 'input' || value === 'output') setSide(value);
-                    }}
-                    className="min-h-0 min-w-0 flex-1"
-                  >
-                    <TestDataFilePane
-                      compact={compact}
-                      sessions={sessions}
-                      editorRef={editorRef}
-                      problemId={problem.id}
-                      baseDigest={current.baseDigest}
-                      testcase={selected}
-                      side={side}
-                      fileTabs={
-                        <Tabs.ListContainer className="max-w-full shrink-0 @xl:max-w-xs">
-                          <Tabs.List aria-label="选择文件" className="w-full">
-                            {(['input', 'output'] as const).map((fileSide) => {
-                              const extension = fileExtensions[fileSide];
-                              const name = `${selected.name}.${extension}`;
-                              return (
-                                <Tabs.Tab
-                                  key={fileSide}
-                                  ref={fileSide === side ? selectedTab : undefined}
-                                  id={fileSide}
-                                  aria-label={name}
-                                  className="min-w-0 shrink gap-1 px-2 focus-visible:outline-offset-[-2px] @xl:px-3"
-                                >
-                                  <span className="@xl:hidden">
-                                    {fileSide === 'input' ? '输入' : '输出'}
-                                  </span>
-                                  <span className="hidden min-w-0 font-mono @xl:flex" title={name}>
-                                    <span className="truncate">{selected.name}</span>
-                                    <span className="shrink-0">.{extension}</span>
-                                  </span>
-                                  {selected.source && selected[fileSide] && (
-                                    <Pencil
-                                      aria-label="已修改"
-                                      className="text-warning-soft-foreground hidden size-3.5 shrink-0 @xl:block"
-                                    />
-                                  )}
-                                  <Tabs.Indicator />
-                                </Tabs.Tab>
-                              );
-                            })}
-                          </Tabs.List>
-                        </Tabs.ListContainer>
-                      }
-                      readOnly={!canEdit}
-                      onChange={updateText}
-                      onRefresh={() => {
-                        if (dirty) setConfirmation('reload');
-                        else void refresh();
+                  <TestDataCaseList
+                    {...picker}
+                    selectedKey={selected.key}
+                    filter={filter}
+                    onFilterChange={setFilter}
+                  />
+                  {showPair ? (
+                    <div className="divide-separator grid min-h-0 min-w-0 grid-cols-2 divide-x">
+                      {(['input', 'output'] as const).map((fileSide) => (
+                        <TestDataFilePane
+                          {...fileProps}
+                          key={fileSide}
+                          editorRef={fileSide === 'input' ? inputRef : outputRef}
+                          headingRef={side === fileSide ? selectedTab : undefined}
+                          side={fileSide}
+                          onChange={(original, text) => updateText(fileSide, original, text)}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <Tabs
+                      selectedKey={side}
+                      onSelectionChange={(value: unknown) => {
+                        if (value === 'input' || value === 'output') setSide(value);
                       }}
-                    />
-                  </Tabs>
+                      className="min-h-0 min-w-0 flex-1"
+                    >
+                      <TestDataFilePane
+                        {...fileProps}
+                        editorRef={editorRef}
+                        side={side}
+                        fileTabs={
+                          <Tabs.ListContainer className="max-w-full shrink-0 @xl:max-w-xs">
+                            <Tabs.List aria-label="选择文件" className="w-full">
+                              {(['input', 'output'] as const).map((fileSide) => {
+                                const extension = fileExtensions[fileSide];
+                                const name = `${selected.name}.${extension}`;
+                                return (
+                                  <Tabs.Tab
+                                    key={fileSide}
+                                    ref={fileSide === side ? selectedTab : undefined}
+                                    id={fileSide}
+                                    aria-label={name}
+                                    className="min-w-0 shrink gap-1 px-2 focus-visible:outline-offset-[-2px] @xl:px-3"
+                                  >
+                                    <span className="@xl:hidden">
+                                      {fileSide === 'input' ? '输入' : '输出'}
+                                    </span>
+                                    <span
+                                      className="hidden min-w-0 font-mono @xl:flex"
+                                      title={name}
+                                    >
+                                      <span className="truncate">{selected.name}</span>
+                                      <span className="shrink-0">.{extension}</span>
+                                    </span>
+                                    {selected.source && selected[fileSide] && (
+                                      <Pencil
+                                        aria-label="已修改"
+                                        className="text-warning-soft-foreground hidden size-3.5 shrink-0 @xl:block"
+                                      />
+                                    )}
+                                    <Tabs.Indicator />
+                                  </Tabs.Tab>
+                                );
+                              })}
+                            </Tabs.List>
+                          </Tabs.ListContainer>
+                        }
+                        onChange={(original, text) => updateText(side, original, text)}
+                      />
+                    </Tabs>
+                  )}
                 </div>
               ) : (
                 <TestDataFileList
                   rows={rows}
+                  page={activePage}
+                  pageSize={pageSize}
+                  onPageChange={showPage}
+                  editable={problem.status === 'ACTIVE'}
+                  selection={selection}
+                  chosen={chosen}
+                  onSelect={setSelection}
+                  onRemoveSelection={() => remove(chosen)}
+                  updateTrigger={updateTrigger}
+                  readingInputs={readInputs.isPending}
+                  onUpdateAnswers={() => {
+                    if (!savedDigest || !chosen.length || updateBlock || busy) return;
+                    setValidationError(undefined);
+                    const controller = new AbortController();
+                    selectionController.current = controller;
+                    readInputs.mutate({
+                      digest: savedDigest,
+                      names: chosen.map(({ name }) => name),
+                      signal: controller.signal,
+                    });
+                  }}
+                  updateBlock={updateBlock}
+                  onMove={allowMove ? move : undefined}
                   hasCases={testcases.length > 0}
-                  onChooseFiles={chooseFiles}
-                  onAdd={() => setNameAction('add')}
+                  emptyActions={<TestDataFileActions {...actions} empty zipTrigger={zipTrigger} />}
                   onClearFilter={() => {
+                    showPage(0);
                     setFilter('');
                     setEditsOnly(false);
                   }}
                   positionRef={listPosition}
                   allowGeneration={allowGeneration}
-                  generateTrigger={generateTrigger}
-                  hasAnswerDraft={!!answerDraft}
+                  canReadInputs={allowGeneration && buildAvailable !== false}
                   inputs={pendingInputs}
                   generationBlock={generationBlock}
-                  onGenerate={() =>
-                    openGenerator('answers', pendingInputs.length ? pendingInputs : undefined)
-                  }
+                  onGenerate={() => openDataTool('answers', pendingInputs)}
                   onCancelInputs={() => {
                     setPendingInputs([]);
                     setValidationError(undefined);
@@ -744,12 +991,12 @@ export function TestDataPanel({
                     setSide(fileSide);
                   }}
                   onRename={setNameAction}
-                  onRemove={remove}
+                  onRemove={(item) => remove([item])}
                   onImport={(files) => void importFiles(files)}
                 />
               )}
-              <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                <div className="min-w-0 grow basis-24">
+              <div className="studio-file-actions flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="flex min-w-0 grow basis-24 flex-wrap items-center gap-x-3">
                   {conflict ? (
                     <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
                       服务器上的测试数据已更新。当前草稿仍保留，可以复制内容，或放弃草稿后加载最新数据。
@@ -777,27 +1024,35 @@ export function TestDataPanel({
                       {emptyOutputs} 组未填输出，留空会保存为空文件。
                     </Typography>
                   )}
+                  {dirty && problem.testData && !conflict && !blockedReason && (
+                    <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
+                      内容变化后需重新设置运行限制。
+                    </Typography>
+                  )}
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                  {removed && canEdit && (
-                    <Button
-                      variant="outline"
-                      onPress={() =>
-                        updateCases((cases) => cases.toSpliced(removed.position, 0, removed.item))
-                      }
-                    >
-                      <RotateCcw aria-hidden />
-                      撤销移除
-                    </Button>
-                  )}
+                  {undo &&
+                    (!undo.movedKey || dirty) &&
+                    undo.before.baseDigest === current?.baseDigest &&
+                    canEdit && (
+                      <Button
+                        variant="outline"
+                        className="@max-sm:min-w-9 @max-sm:px-2"
+                        aria-label={undo.movedKey ? '撤销移动' : '撤销移除'}
+                        onPress={undoChange}
+                      >
+                        <RotateCcw aria-hidden />
+                        <span className="@max-sm:hidden">
+                          {undo.movedKey ? '撤销移动' : '撤销移除'}
+                        </span>
+                      </Button>
+                    )}
                   {!dirty &&
                     problem.status === 'ACTIVE' &&
                     problem.testData &&
                     !busy &&
                     (!uploadedDigest || uploadedDigest === savedDigest || status) && (
-                      <Button variant="outline" onPress={onCalibrate}>
-                        开始标定
-                      </Button>
+                      <Button onPress={onCalibrate}>设置运行限制</Button>
                     )}
                   {dirty ? (
                     <Button
@@ -838,12 +1093,13 @@ export function TestDataPanel({
                     onPress={() => {
                       setZip(undefined);
                       setSelectedKey(undefined);
+                      showPage(0);
                       setFilter('');
                     }}
                   >
                     查看测试点
                   </Button>
-                  {!blockedReason && <Button onPress={onCalibrate}>开始标定</Button>}
+                  {!blockedReason && <Button onPress={onCalibrate}>设置运行限制</Button>}
                 </div>
               )}
               <TestDataArchivePanel
@@ -866,6 +1122,17 @@ export function TestDataPanel({
               />
             </div>
           )}
+          {moving && canEdit && moving.digest === current.baseDigest && (
+            <TestDataMoveDialog
+              cases={testcases}
+              items={moving.items}
+              onClose={() => setMoving(undefined)}
+              onMove={(position) => {
+                move(moving.items, position);
+                setMoving(undefined);
+              }}
+            />
+          )}
           {nameAction ? (
             <TestcaseNameDialog
               initialName={nameAction === 'add' ? nextTestcaseName(testcases) : nameAction.name}
@@ -882,12 +1149,20 @@ export function TestDataPanel({
             onOpenChange={(next) => {
               if (!next) setArchive(undefined);
             }}
-            title={problem.visibility === 'PUBLIC' ? '导入公开题目的测试数据' : '替换测试数据'}
+            title={
+              problem.visibility === 'PUBLIC'
+                ? '导入公开题目的测试数据'
+                : problem.testData
+                  ? '替换测试数据'
+                  : '导入测试数据'
+            }
             description={
               archiveIsStale
                 ? '当前测试数据已更新。请取消并核对数据后重新选择 ZIP。'
                 : (archiveBlockedReason ??
-                  `将用 ${archive?.file.name ?? ''} 整份替换现有 ${problem.testData?.testcaseCount ?? 0} 组数据。${problem.visibility === 'PUBLIC' ? publicTestDataImpact : '内容变化时旧标定将过期。'}`)
+                  (problem.testData
+                    ? `将用 ${archive?.file.name ?? ''} 整份替换现有 ${problem.testData.testcaseCount} 组数据。${problem.visibility === 'PUBLIC' ? publicTestDataImpact : '内容变化后需重新设置运行限制。'}`
+                    : `将导入 ${archive?.file.name ?? ''} 并立即生效。`))
             }
             confirmLabel="确认导入"
             confirmDisabled={!canImport || archiveIsStale}

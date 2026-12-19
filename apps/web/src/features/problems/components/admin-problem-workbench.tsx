@@ -1,8 +1,8 @@
 import {
   Alert,
   Button,
+  ButtonGroup,
   buttonVariants,
-  Chip,
   cn,
   Dropdown,
   Label,
@@ -27,25 +27,27 @@ import {
   FileText,
   FlaskConical,
   Gauge,
+  Globe,
   Keyboard,
-  ListChecks,
   Lock,
   MoreHorizontal,
   RotateCcw,
   Save,
-  Server,
   Trash2,
 } from 'lucide-react';
 import { memo, type ReactNode, useDeferredValue, useId, useRef, useState } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
 import { RequestState } from '@/components/request-state';
-import { SelectField } from '@/components/select-field';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
 import type { AdminProblem, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import type { AuthoringPlan, AuthoringProposal } from '../api/authoring-api';
+import {
+  type AuthoringPlan,
+  type AuthoringProposal,
+  listAuthoringJobs,
+} from '../api/authoring-api';
 import { packageUrl } from '../api/problem-package-api';
 import { archiveProblem, deleteProblem, getAdminProblem, problemKeys } from '../api/problems-api';
 import { useProblemCalibration } from '../hooks/use-problem-calibration';
@@ -58,7 +60,7 @@ import {
   useWorkbenchStage,
   type WorkbenchStage,
 } from '../hooks/use-workbench-stage';
-import type { AnswerDraft } from '../lib/answer-plan';
+import { type AnswerDraft, newAnswerDraft } from '../lib/answer-plan';
 import { readPlan } from '../lib/build-plan';
 import {
   getEffectivePublishCheck,
@@ -69,16 +71,19 @@ import {
 import { type AuthoringView, ProblemAuthoringDialog } from './problem-authoring-dialog';
 import { ProblemBasicFields, ProblemBasicHeader } from './problem-basic-fields';
 import { ProblemLanguagesEditor } from './problem-languages-editor';
+import { ProblemLimitsPanel } from './problem-limits-panel';
 import { ProblemStatement } from './problem-statement';
 import { ProblemStatementPreview } from './problem-statement-preview';
-import { CalibrationPanel, ConfirmationDialog, PublishPanel } from './problem-workbench-dialogs';
+import { ConfirmationDialog, PublishPanel } from './problem-workbench-dialogs';
 import { StatementConflictDialog } from './statement-conflict-dialog';
 import { type TestDataActivity, TestDataPanel } from './test-data-panel';
 import { useProblemWorkbenchSave } from './use-problem-workbench-save';
 import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 
-/** 基础信息是默认分区，自动出题是可从任一分区打开的独立工具。 */
+/** 题面是默认编辑区。公开复核和出题工具均可通过地址直接进入。 */
 export type ProblemWorkbenchPanel = Exclude<WorkbenchStage, 'basics'> | 'authoring';
+
+type SavedReference = { languageId: string; source: string; target: 'answers' | 'calibration' };
 
 const testDataStatus = {
   uploading: { hint: '上传中', reason: '正在上传并检查 ZIP，请稍候。' },
@@ -120,14 +125,14 @@ export function AdminProblemWorkbench({
           <Skeleton className="h-6 w-1/3 rounded-lg" />
           <Skeleton className="h-8 w-24 rounded-lg" />
         </div>
-        <div className="grid grid-cols-5 gap-2">
-          {Array.from({ length: 5 }, (_, index) => (
+        <div className="grid max-w-sm grid-cols-3 gap-2">
+          {Array.from({ length: 3 }, (_, index) => (
             <Skeleton key={index} className="h-9 rounded-lg" />
           ))}
         </div>
         <Skeleton className="h-10 w-3/5 rounded-lg" />
         <Skeleton className="h-44 rounded-xl" />
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4">
           <Skeleton className="h-32 rounded-xl" />
           <Skeleton className="h-32 rounded-xl" />
         </div>
@@ -213,11 +218,40 @@ function WorkbenchEditor({
   const [confirming, setConfirming] = useState<'archive' | 'delete' | 'unpublish'>();
   const [driverStatus, setDriverStatus] = useState<string>();
   const [hasBuildDraft, setHasPlanDraft] = useState(false);
+  const [pendingReference, setPendingReference] = useState<SavedReference>();
   const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
+  const [updateDraft, setUpdateDraft] = useState<AnswerDraft>();
+  const [updatingOutputs, setUpdatingOutputs] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const jobs = useQuery({
+    queryKey: [...problemKeys.adminProblem(problem.id), 'authoring', 'list'],
+    queryFn: ({ signal }) => listAuthoringJobs(problem.id, signal),
+    enabled:
+      panel === 'authoring' ||
+      (problem.status === 'ACTIVE' &&
+        problem.visibility === 'PRIVATE' &&
+        (configuring || stage === 'test-data' || moreOpen)),
+    refetchInterval: ({ state }) =>
+      panel === 'authoring' &&
+      state.data?.items.some(({ status }) => status === 'QUEUED' || status === 'RUNNING')
+        ? 1500
+        : false,
+    staleTime: 0,
+    retry: false,
+  });
+  const capabilities = jobs.data?.capabilities;
   const [editedPlan, setPlan] = useState<AuthoringPlan | string>();
   const [authoringView, setAuthoringView] = useState<AuthoringView>('jobs');
-  const hasPlanDraft = hasBuildDraft || !!answerDraft;
+  const hasPlanDraft =
+    hasBuildDraft ||
+    !!answerDraft ||
+    (!!updateDraft &&
+      (Object.values(updateDraft.sources).some(Boolean) || updateDraft.limitsEdited === true));
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
+  const [hasProgramDraft, setHasProgramDraft] = useState(false);
+  const [hasProposalDraft, setHasProposalDraft] = useState(false);
+  const [hasPendingInputs, setHasPendingInputs] = useState(false);
+  const fromReview = useRef<ProblemWorkbenchPanel | undefined>(undefined);
   const [dataChanges, setDataChanges] = useState<string>();
   const hasTestDataDraft = dataChanges !== undefined;
   const [dataActivity, setDataActivity] = useState<TestDataActivity>();
@@ -255,7 +289,6 @@ function WorkbenchEditor({
   };
 
   const publication = useProblemPublication(problem, refresh);
-  const { nodeUnavailable, calibrationReady } = publication;
   const calibration = useProblemCalibration(problem, publication.check, refresh);
   const {
     form,
@@ -292,12 +325,16 @@ function WorkbenchEditor({
   } = useProblemWorkbenchSave(
     problem,
     calibration.hasReferenceSource,
-    hasTestDataDraft || hasMaterialDraft || hasPlanDraft,
+    hasTestDataDraft ||
+      hasMaterialDraft ||
+      hasPlanDraft ||
+      hasProgramDraft ||
+      hasProposalDraft ||
+      hasPendingInputs ||
+      calibration.hasLimitsDraft,
     basic || configuring,
   );
   const check = getEffectivePublishCheck(publication.check, draftIssues);
-  const passedChecks = check?.checks.filter((item) => item.passed).length ?? 0;
-  const totalChecks = check?.checks.length ?? 0;
 
   const upload = useTestDataUpload(problem.id, refresh);
   const dataState = upload.isUploading
@@ -305,6 +342,9 @@ function WorkbenchEditor({
     : (dataActivity ?? (hasTestDataDraft ? 'dirty' : undefined));
   const dataBlock = dataState && testDataStatus[dataState];
   const dependencyBlock = unsavedReason ?? dataBlock?.reason;
+  const override = calibration.override;
+  const revokeBlocked =
+    !editable || !!dependencyBlock || calibration.isRunning || calibration.hasLimitsDraft;
   const dataNotice = dataBlock && (
     <Alert
       status={dataState === 'dirty' ? 'warning' : 'default'}
@@ -394,6 +434,7 @@ function WorkbenchEditor({
     if (panel === 'publish') checkOrigin.current = code;
     if (code === 'TEST_DATA') openPrerequisite('test-data');
     else if (code === 'CALIBRATION') {
+      calibration.switchMode(false);
       calibration.selectLanguage(calibrationTarget.id);
       openPrerequisite('calibration');
     } else if (code === 'ONLINE_JUDGE_NODE') inspectNodes();
@@ -413,8 +454,15 @@ function WorkbenchEditor({
     }
   };
 
-  const showPublishReceipt = isPublic && basic && publication.justPublished && !hasUnsavedEdits;
-  const readyToPublish = check?.ready && !publication.checkError && !dependencyBlock;
+  const showPublishReceipt = isPublic && publication.justPublished && !hasUnsavedEdits;
+  const publicationBlock =
+    dependencyBlock ??
+    (calibration.isRunning
+      ? '正在更新运行限制…'
+      : calibration.hasLimitsDraft
+        ? '请先保存或放弃运行限制草稿。'
+        : undefined);
+  const readyToPublish = check?.ready && !publication.checkError && !publicationBlock;
   const incompleteContent = draftIssues.missingFields.length;
   const incompleteSamples = !draftIssues.hasSamples || draftIssues.emptySampleOrdinals.length > 0;
   const missingBasics = [
@@ -433,27 +481,7 @@ function WorkbenchEditor({
   const incompleteLanguages = problem.allowedLanguages.every((language) =>
     hasLocalLanguageIssue(problem.codeMode, language),
   );
-  const calibrationCandidates = publication.checkError
-    ? undefined
-    : check?.languages?.filter(({ checks }) =>
-        checks.every((item) => (item.code === 'CALIBRATION' ? !item.passed : item.passed)),
-      );
-  const calibrationTarget =
-    problem.allowedLanguages.find(
-      ({ id }) =>
-        id === calibration.language.id &&
-        calibrationCandidates?.some(({ languageId }) => languageId === id),
-    ) ??
-    problem.allowedLanguages.find(({ id }) => id === calibrationCandidates?.[0]?.languageId) ??
-    calibration.language;
-  const canCalibrate =
-    !publication.checkError &&
-    Boolean(check) &&
-    (Boolean(calibrationCandidates?.length) ||
-      (!check?.languages &&
-        !incompleteLanguages &&
-        !nodeUnavailable &&
-        check?.checks.some((item) => item.code === 'LANGUAGE' && item.passed)));
+  const calibrationTarget = calibration.baseLanguage;
 
   function repairLanguage(id: string, action: 'configure' | 'calibrate' | 'base') {
     checkOrigin.current = action === 'base' ? 'CALIBRATION' : id;
@@ -467,6 +495,7 @@ function WorkbenchEditor({
       });
       openPrerequisite('languages');
     } else {
+      calibration.switchMode(false);
       calibration.selectLanguage(id, action === 'base' ? 'BASE' : undefined);
       focusOnArrival(() => calibrationLanguage.current);
       openPrerequisite('calibration');
@@ -478,7 +507,33 @@ function WorkbenchEditor({
     else goToField(document.getElementById(samplesId));
   }
 
-  function openLanguageCalibration(id: string) {
+  function transferReference({ languageId, source, target }: SavedReference) {
+    if (target === 'calibration') {
+      if (calibration.isRunning) return;
+      calibration.selectLanguage(languageId);
+      calibration.switchMode(true);
+      calibration.setReferenceSource(source, languageId);
+      openPrerequisite('calibration');
+    } else {
+      const draft = answerDraft ?? newAnswerDraft(languageId);
+      setAnswerDraft({ ...draft, languageId, sources: { ...draft.sources, [languageId]: source } });
+      setUpdatingOutputs(false);
+      setAnswerTool(true);
+      setAuthoringView('answers');
+      openPrerequisite('authoring');
+    }
+  }
+
+  function loadSavedProgram(languageId: string, source: string, target: SavedReference['target']) {
+    const current =
+      target === 'answers' ? answerDraft?.sources[languageId] : calibration.sourceFor(languageId);
+    const requested = { languageId, source, target };
+    if (current && current !== source) setPendingReference(requested);
+    else transferReference(requested);
+  }
+
+  function openLanguageCalibration(id: string, benchmark = false) {
+    calibration.switchMode(benchmark);
     calibration.selectLanguage(
       problem.allowedLanguages.some((language) => language.id === id) ? id : calibrationTarget.id,
     );
@@ -487,50 +542,40 @@ function WorkbenchEditor({
       onPanelChange('calibration');
     } else openPanel('calibration');
   }
-  const publishLabel = publication.checkError
-    ? '公开检查失败'
-    : isPublic
-      ? '公开设置'
-      : readyToPublish
-        ? '可以公开'
-        : check?.ready && editable
-          ? '公开前先保存'
-          : '公开检查';
-  const showCheckCount = publishLabel === '公开检查' && Boolean(check);
-  const calibrationLabel = calibration.isRunning
-    ? '查看标定进度'
-    : calibrationReady
-      ? '重新标定'
-      : canCalibrate && problem.testData && problem.allowedLanguages.length > 1
-        ? `标定 ${calibrationTarget.displayName}`
-        : '开始标定';
+  function reviewProblem() {
+    if (panel === 'publish') {
+      openPanel(fromReview.current);
+      return;
+    }
+    fromReview.current = panel === 'authoring' ? previousTool : panel;
+    openPanel('publish');
+  }
+  const publishLabel = isPublic ? '公开设置' : '公开检查';
+  function openAuthoring(view: AuthoringView) {
+    setUpdatingOutputs(false);
+    setAnswerTool(false);
+    setAuthoringView(view);
+    openPrerequisite('authoring');
+  }
   const calibrationStatus =
     dataBlock?.reason ??
     (!problem.testData
-      ? '等待数据'
+      ? '等待测试数据'
       : calibration.isRunning
-        ? '正在标定…'
-        : publication.checkError
-          ? '状态未确认'
-          : !check
-            ? '检查中'
-            : calibrationReady
-              ? '已标定'
-              : nodeUnavailable && !canCalibrate
-                ? '无在线节点'
-                : incompleteLanguages
-                  ? '待配置语言'
-                  : canCalibrate
-                    ? '待标定'
-                    : '待检查');
+        ? '正在更新'
+        : calibration.hasLimitsDraft
+          ? '有未保存的限制'
+          : calibration.readingLimits
+            ? '读取中'
+            : !calibration.languageLimits
+              ? '待确认'
+              : calibration.languageLimits.some((item) => item.limitSource)
+                ? '已设置'
+                : '未设置');
   function goToStep(id: string) {
     if (id === dataId) openPanel('test-data');
-    else if (id === publishId) openPanel('publish');
-    else if (id === calibrationId) {
-      if (!calibrationReady && canCalibrate && problem.testData)
-        openLanguageCalibration(calibrationTarget.id);
-      else openPanel('calibration');
-    } else if (id === languagesId) {
+    else if (id === calibrationId) openPanel('calibration');
+    else if (id === languagesId) {
       openStage('languages', configuring ? document.getElementById(languagesId) : undefined);
     } else if (!basic) {
       openStage('basics');
@@ -540,24 +585,6 @@ function WorkbenchEditor({
       resolveCheck('SAMPLES');
     } else goToField(document.getElementById(titleId));
   }
-  function nextStep() {
-    if (!editable || isPublic) return;
-    if (incompleteContent) return { id: titleId, hint: missingCount };
-    if (incompleteSamples)
-      return { id: titleId, hint: draftIssues.hasSamples ? '补样例' : '缺样例' };
-    if (incompleteLanguages) return { id: languagesId, hint: '待配置' };
-    if (dataBlock) return;
-    if (!problem.testData) return { id: dataId, hint: '待准备' };
-    if (calibration.isRunning) return { id: calibrationId, hint: '标定中' };
-    if (!calibrationReady && canCalibrate)
-      return configuring || stage === 'calibration'
-        ? undefined
-        : { id: calibrationId, hint: '待标定' };
-    if (publication.checkError) return { id: publishId, hint: '待重试' };
-    if (readyToPublish) return { id: publishId, hint: '可公开' };
-    if (showCheckCount) return { id: publishId, hint: `${passedChecks}/${totalChecks}` };
-  }
-  const next = nextStep();
   const currentStep = {
     basics: titleId,
     languages: languagesId,
@@ -568,53 +595,24 @@ function WorkbenchEditor({
   const steps = [
     {
       icon: FileText,
-      label: '基础信息',
-      short: '基础',
+      label: '题面',
       id: titleId,
       status: missingBasics.length
         ? `${missingCount} · ${missingBasics.map((item) => item.name).join('、')}`
         : '已填写',
     },
     {
-      icon: CodeXml,
-      label: '语言配置',
-      short: '语言',
-      id: languagesId,
-      status:
-        driverStatus ??
-        (incompleteLanguages ? '缺语言配置' : `${problem.allowedLanguages.length} 门`),
-    },
-    {
       icon: Database,
       label: '测试数据',
-      short: '数据',
       id: dataId,
-      name: problem.testData ? '管理测试数据' : '准备测试数据',
       status:
         dataBlock?.reason ?? (problem.testData ? `${problem.testData.testcaseCount} 组` : '待准备'),
     },
     {
       icon: Gauge,
-      label: '标定',
+      label: '运行限制',
       id: calibrationId,
-      name: calibrationLabel,
       status: calibrationStatus,
-    },
-    {
-      icon: ListChecks,
-      label: isPublic ? '公开设置' : '公开检查',
-      short: isPublic ? '设置' : '公开',
-      id: publishId,
-      name: showCheckCount ? `${publishLabel} ${passedChecks} / ${totalChecks}` : publishLabel,
-      status: publication.checkError
-        ? '检查失败'
-        : showCheckCount
-          ? `通过 ${passedChecks} / ${totalChecks}`
-          : !check
-            ? '检查中'
-            : isPublic
-              ? '已公开'
-              : publishLabel,
     },
   ];
 
@@ -646,8 +644,6 @@ function WorkbenchEditor({
         data-stage={stage}
       >
         {steps.map((step) => {
-          const hint =
-            step.id === dataId && dataBlock ? dataBlock.hint : step.id === next?.id && next.hint;
           const chooseField = basic && editable && step.id === titleId && missingBasics.length > 1;
           const button = (
             <Button
@@ -656,34 +652,22 @@ function WorkbenchEditor({
               variant="ghost"
               className={cn(
                 'text-muted hover:text-foreground aria-[current]:text-foreground min-w-0 justify-center gap-1.5 px-0 text-sm focus-visible:ring-inset aria-[current]:font-semibold',
-                (dataBlock || next) &&
-                  '@max-[38rem]/steps:flex-col @max-[38rem]/steps:justify-start @max-[38rem]/steps:gap-0 @max-[38rem]/steps:leading-4',
+                step.id === dataId &&
+                  dataBlock &&
+                  'flex-col gap-0 leading-4 @xs/steps:flex-row @xs/steps:gap-1 @xs/steps:[&_svg]:hidden',
               )}
-              aria-label={step.name ?? step.label}
+              aria-label={step.label}
               {...(step.id === currentStep ? { 'aria-current': 'location' as const } : {})}
               aria-describedby={step.id + '-status'}
               render={(props) => <button {...props} title={step.label + ' · ' + step.status} />}
               {...(!chooseField && { onPress: () => goToStep(step.id) })}
             >
-              <step.icon className="hidden size-4 @[48rem]/steps:block" aria-hidden />
-              <span className="hidden @md/steps:inline">{step.label}</span>
-              <span className="@md/steps:hidden">{step.short ?? step.label}</span>
-              {hint && (
-                <Chip
-                  aria-hidden
-                  variant="soft"
-                  size="sm"
-                  color={
-                    step.id === dataId && dataState === 'dirty'
-                      ? 'warning'
-                      : step.id === publishId && readyToPublish
-                        ? 'success'
-                        : 'default'
-                  }
-                  className="shrink-0 tabular-nums @max-[38rem]/steps:px-1"
-                >
-                  {hint}
-                </Chip>
+              <step.icon className="hidden size-4 @xs/steps:block" aria-hidden />
+              <span>{step.label}</span>
+              {step.id === dataId && dataBlock && (
+                <span aria-hidden className="text-warning-soft-foreground text-xs">
+                  {dataBlock.hint}
+                </span>
               )}
               <span id={step.id + '-status'} hidden>
                 {step.status}
@@ -695,7 +679,7 @@ function WorkbenchEditor({
             <Dropdown key={step.id}>
               {button}
               <Dropdown.Popover placement="bottom start">
-                <Dropdown.Menu aria-label="待补齐的基础信息">
+                <Dropdown.Menu aria-label="待补齐的题面">
                   {missingBasics.map((item) => (
                     <Dropdown.Item
                       id={item.name}
@@ -715,6 +699,19 @@ function WorkbenchEditor({
           );
         })}
       </Toolbar>
+      <Button
+        size="sm"
+        variant={configuring ? 'secondary' : 'ghost'}
+        className="ml-auto shrink-0 gap-1 max-sm:px-2"
+        aria-label="程序配置"
+        {...(configuring ? { 'aria-current': 'location' as const } : {})}
+        render={(props) => <button {...props} title={driverStatus ?? '起始代码、驱动与标准程序'} />}
+        onPress={() => goToStep(languagesId)}
+      >
+        <CodeXml aria-hidden className="size-4" />
+        <span className="max-sm:sr-only">程序配置</span>
+        {incompleteLanguages && <span className="text-warning-soft-foreground">待补齐</span>}
+      </Button>
     </nav>
   );
 
@@ -806,63 +803,54 @@ function WorkbenchEditor({
               </Button>
             )}
 
-            <Button
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              className="shrink-0 @3xl:w-auto @3xl:px-3"
-              render={(props) => <button {...props} title="自动出题" />}
-              aria-haspopup="dialog"
-              isDisabled={panel === 'authoring' && answerTool}
-              onPress={() => {
-                setAnswerTool(false);
-                openPrerequisite('authoring');
-              }}
-            >
-              <FlaskConical aria-hidden="true" />
-              <span className="sr-only @3xl:not-sr-only">
-                自动出题{hasPlanDraft || hasMaterialDraft ? ' · 未保存' : ''}
-              </span>
-            </Button>
-            {editable &&
-              stage !== 'publish' &&
-              problem.testData &&
-              !canCalibrate &&
-              !publication.checkError &&
-              (nodeUnavailable ||
-                check?.checks.some(
-                  (item) => item.code === 'LANGUAGE' && !item.passed && !incompleteLanguages,
-                )) && (
+            <ButtonGroup size="sm" variant="outline" aria-label="题面视图">
+              <ProblemStatementPreview problem={problem} draft={previewDraft} />
+              {wide && basic && (
                 <Button
-                  variant="ghost"
-                  size="sm"
                   isIconOnly
-                  className="text-warning-soft-foreground shrink-0"
-                  render={(props) => <button {...props} title="查看判题节点" />}
-                  onPress={() => resolveCheck('ONLINE_JUDGE_NODE')}
+                  className="aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground"
+                  aria-label={livePreview ? '关闭分屏' : '边写边看'}
+                  render={(props) => (
+                    <button {...props} title={livePreview ? '关闭分屏' : '边写边看'} />
+                  )}
+                  aria-pressed={livePreview}
+                  onPress={() => setLivePreview(!livePreview)}
                 >
-                  <Server aria-hidden="true" />
-                  <span className="sr-only">查看判题节点</span>
+                  <Columns2 aria-hidden />
                 </Button>
               )}
-            {wide && basic && (
-              <Button
-                isIconOnly
-                variant="ghost"
-                size="sm"
-                className="aria-pressed:bg-accent-soft aria-pressed:text-accent-soft-foreground"
-                aria-label={livePreview ? '关闭分屏' : '边写边看'}
-                render={(props) => (
-                  <button {...props} title={livePreview ? '关闭分屏' : '边写边看'} />
-                )}
-                aria-pressed={livePreview}
-                onPress={() => setLivePreview(!livePreview)}
-              >
-                <Columns2 aria-hidden />
-              </Button>
-            )}
-            <ProblemStatementPreview problem={problem} draft={previewDraft} />
-            <Dropdown>
+            </ButtonGroup>
+            <Button
+              id={publishId}
+              variant={!isPublic && stage !== 'publish' && !hasUnsavedEdits ? 'primary' : 'outline'}
+              size="sm"
+              isIconOnly
+              className="ml-1 @sm:w-auto @sm:px-3"
+              aria-label={stage === 'publish' ? '返回编辑' : publishLabel}
+              {...(stage === 'publish' ? { 'aria-current': 'location' as const } : {})}
+              aria-describedby={publishId + '-status'}
+              render={(props) => (
+                <button {...props} title={stage === 'publish' ? '返回编辑' : publishLabel} />
+              )}
+              onPress={reviewProblem}
+            >
+              {stage === 'publish' ? <ArrowLeft aria-hidden /> : <Globe aria-hidden />}
+              <span className="@max-sm:sr-only">
+                {stage === 'publish' ? '返回编辑' : publishLabel}
+              </span>
+            </Button>
+            <span id={publishId + '-status'} hidden>
+              {publication.checkError
+                ? '检查失败'
+                : isPublic
+                  ? '已公开'
+                  : readyToPublish
+                    ? '可以公开'
+                    : check
+                      ? `已通过 ${check.checks.filter((item) => item.passed).length} / ${check.checks.length}`
+                      : '检查中'}
+            </span>
+            <Dropdown onOpenChange={setMoreOpen}>
               <Button
                 ref={more}
                 size="sm"
@@ -875,6 +863,26 @@ function WorkbenchEditor({
               </Button>
               <Dropdown.Popover placement="bottom end" className="min-w-44">
                 <Dropdown.Menu>
+                  <Dropdown.Item
+                    id="authoring"
+                    textValue="自动出题"
+                    onAction={() => openAuthoring(authoringView)}
+                  >
+                    <FlaskConical aria-hidden />
+                    <Label>
+                      自动出题
+                      {hasPlanDraft || hasMaterialDraft || hasProposalDraft ? ' · 有草稿' : ''}
+                    </Label>
+                  </Dropdown.Item>
+                  <Dropdown.Item
+                    id="proposal"
+                    textValue="AI 提案"
+                    isDisabled={isPublic || !editable || capabilities?.ai === false}
+                    onAction={() => openAuthoring('proposal')}
+                  >
+                    <FileText aria-hidden />
+                    <Label>AI 提案{capabilities?.ai === false && ' · 未配置'}</Label>
+                  </Dropdown.Item>
                   <Dropdown.Item
                     id="export"
                     textValue={hasUnsavedContent ? '导出已保存题包' : '导出题包'}
@@ -939,6 +947,8 @@ function WorkbenchEditor({
             rememberEditor(event.target);
             followField(event.target);
           }}
+          aria-label={basic ? '题面文档' : '程序配置'}
+          data-writing={basic || undefined}
           className={cn('studio-paper', !basic && !configuring && 'pb-0')}
           onSubmit={(event) => {
             event.preventDefault();
@@ -973,7 +983,7 @@ function WorkbenchEditor({
                 className="text-danger-soft-foreground"
                 onPress={() => goToField(document.getElementById(titleId))}
               >
-                返回基础信息填写标题
+                返回题面填写标题
               </Button>
             )}
             <div data-basic-fields hidden={!basic} className="studio-panel">
@@ -993,11 +1003,6 @@ function WorkbenchEditor({
               <Typography type="body-sm" color="muted" className="mt-2">
                 这道题已归档，当前为只读状态
               </Typography>
-            )}
-            {showPublishReceipt && (
-              <p role="status" className="text-success-soft-foreground mt-2 text-sm">
-                题目已公开，可在题库查看。
-              </p>
             )}
             {saveError !== null ? (
               <div
@@ -1086,6 +1091,18 @@ function WorkbenchEditor({
                 saveRef={languageEditor}
                 onRequestSave={requestSave}
                 onCalibrate={openLanguageCalibration}
+                buildAvailable={capabilities?.build}
+                calibrating={calibration.isRunning}
+                onUseReference={loadSavedProgram}
+                onProgramDirty={setHasProgramDraft}
+                materialsDirty={hasMaterialDraft}
+                refresh={refresh}
+                tools={
+                  <Button size="sm" variant="secondary" onPress={() => openAuthoring('materials')}>
+                    <FlaskConical aria-hidden />
+                    出题材料{hasMaterialDraft ? ' · 未保存' : ''}
+                  </Button>
+                }
                 onDriverStatus={setDriverStatus}
                 onPrepareTestData={() => openPanel('test-data')}
                 validatedCalibrations={calibration.validated}
@@ -1102,15 +1119,25 @@ function WorkbenchEditor({
       </div>
 
       <TestDataPanel
+        buildAvailable={capabilities?.build}
+        onUpdateAnswers={(cases, updateDigest) => {
+          const draft = updateDraft ?? newAnswerDraft(problem.allowedLanguages[0]?.id ?? '');
+          setUpdateDraft({ ...draft, cases, selected: 0, updateDigest });
+          setUpdatingOutputs(true);
+          setAnswerTool(true);
+          setAuthoringView('answers');
+          openPrerequisite('authoring');
+        }}
         open={stage === 'test-data' && !(panel === 'authoring' && answerTool)}
         answerDraft={answerDraft}
+        onPendingInputsChange={setHasPendingInputs}
         onActivityChange={setDataActivity}
         returnAction={
           panel === 'test-data' && previousTool
             ? {
                 label:
                   previousTool === 'calibration'
-                    ? '返回标定'
+                    ? '返回运行限制'
                     : isPublic
                       ? '返回公开设置'
                       : '返回公开检查',
@@ -1128,6 +1155,7 @@ function WorkbenchEditor({
         onCancelUpload={upload.cancelUpload}
         uploadedDigest={upload.uploadedDigest}
         onGenerate={(next, draft) => {
+          setUpdatingOutputs(false);
           setAnswerTool(next === 'answers');
           if (draft) setAnswerDraft(draft);
           setAuthoringView(next);
@@ -1144,8 +1172,9 @@ function WorkbenchEditor({
         open={panel === 'authoring'}
         view={authoringView}
         setView={setAuthoringView}
-        answerDraft={answerDraft}
-        setAnswerDraft={setAnswerDraft}
+        jobs={jobs}
+        answerDraft={updatingOutputs ? updateDraft : answerDraft}
+        setAnswerDraft={updatingOutputs ? setUpdateDraft : setAnswerDraft}
         editedPlan={editedPlan}
         setPlan={setPlan}
         fromTestData={previousTool === 'test-data'}
@@ -1158,72 +1187,54 @@ function WorkbenchEditor({
         check={publication.check}
         blockedReason={dependencyBlock}
         refresh={refresh}
+        programDirty={hasProgramDraft}
+        onProposalDirty={setHasProposalDraft}
         onPlanDirty={setHasPlanDraft}
         onMaterialsDirty={setHasMaterialDraft}
         onAdopt={adoptProposal}
         onCalibrate={(id) => openLanguageCalibration(id ?? calibrationTarget.id)}
       />
       {stage === 'calibration' && (
-        <CalibrationPanel
+        <ProblemLimitsPanel
           problem={problem}
+          calibration={calibration}
+          triggerRef={calibrationLanguage}
           dataNotice={dataNotice}
-          hasTestData={Boolean(problem.testData)}
-          configuration={
-            <div className="grid w-full max-w-sm min-w-0 grid-cols-2 gap-3">
-              <SelectField
-                label="标定语言"
-                triggerRef={calibrationLanguage}
-                searchLabel="搜索语言"
-                searchKeys
-                value={calibration.language.id}
-                disabled={calibration.isRunning}
-                items={problem.allowedLanguages.map((item) => ({
-                  value: item.id,
-                  label: item.displayName,
-                }))}
-                onValueChange={calibration.selectLanguage}
-              />
-              <SelectField
-                label="标定方式"
-                value={calibration.kind}
-                disabled={calibration.isRunning}
-                items={[
-                  { value: 'BASE', label: '基础标定' },
-                  { value: 'OVERRIDE', label: '覆盖标定' },
-                ]}
-                onValueChange={(kind) => {
-                  if (kind === 'BASE' || kind === 'OVERRIDE') calibration.setKind(kind);
-                }}
-              />
-            </div>
+          onAddLanguages={(ids) => languageEditor.current?.add(ids)}
+          onConfigure={() => goToStep(languagesId)}
+          answerSource={
+            (updatingOutputs ? updateDraft : answerDraft)?.sources[calibration.language.id]
           }
-          limits={calibration.limits}
-          limitsContext={calibration.limitsContext}
-          onLimitsChange={calibration.setLimits}
-          codeMode={problem.codeMode}
-          languageId={calibration.language.id}
-          languageName={calibration.language.displayName}
-          referenceSource={calibration.referenceSource}
-          answerSource={answerDraft?.sources[calibration.language.id]}
           planSource={planSource}
-          hasReferenceSource={calibration.hasReferenceSource}
-          onReferenceSourceChange={calibration.setReferenceSource}
           editable={editable}
-          blockedReason={
-            problem.testData ? calibration.blockedReason(dependencyBlock) : dependencyBlock
-          }
+          blockedReason={dependencyBlock}
           onOpenTestData={() => openPrerequisite('test-data')}
           onReturnToCheck={
             panel === 'calibration' && previousTool === 'publish' ? returnToPreviousTool : undefined
           }
           onReview={() => {
             focusOnArrival(() => document.querySelector<HTMLElement>('[data-publication-summary]'));
-            openPanel('publish');
+            reviewProblem();
           }}
-          running={calibration.isRunning}
-          resultMessage={calibration.resultMessage}
-          errorMessage={calibration.errorMessage}
-          onRun={calibration.run}
+          onRevoke={revokeBlocked ? undefined : override.review}
+        />
+      )}
+      {override.target && (
+        <ConfirmationDialog
+          open
+          title={`撤销 ${override.target.displayName} 的覆盖`}
+          description={
+            override.changed
+              ? '数据或限制已变化，请关闭并核对当前限制。'
+              : `撤销后将按基准限制重新推导。无法推导时，该语言将暂不可提交。${isPublic ? '这会立即影响公开题的新提交。' : ''}已提交的记录不受影响。`
+          }
+          confirmLabel="撤销覆盖"
+          confirmDisabled={revokeBlocked || override.changed}
+          loading={override.pending}
+          onOpenChange={(open) => {
+            if (!open) override.close();
+          }}
+          onConfirm={override.confirm}
         />
       )}
       {stage === 'publish' && (
@@ -1239,10 +1250,11 @@ function WorkbenchEditor({
           checkError={publication.checkError}
           onRecheck={publication.refreshCheck}
           isPublic={isPublic}
-          blockedReason={dependencyBlock}
+          blockedReason={publicationBlock}
           acting={publication.isChangingVisibility}
           actionError={publication.actionError}
-          onPublish={() => publication.publish(() => openPanel(undefined))}
+          justPublished={showPublishReceipt}
+          onPublish={() => publication.publish()}
           onUnpublish={() => setConfirming('unpublish')}
           languageLimits={calibration.languageLimits}
           calibrating={calibration.isRunning}
@@ -1251,6 +1263,22 @@ function WorkbenchEditor({
           onResolve={resolveCheck}
         />
       )}
+      <ConfirmationDialog
+        open={!!pendingReference}
+        title={
+          pendingReference?.target === 'answers'
+            ? '替换生成答案的标程草稿？'
+            : '替换当前标定的参考代码？'
+        }
+        description={`将载入已保存的 ${problem.allowedLanguages.find((item) => item.id === pendingReference?.languageId)?.displayName ?? ''} 标准程序。当前编辑的代码将被替换，保留测试输入和运行限制。`}
+        confirmLabel="替换代码"
+        onOpenChange={(open) => {
+          if (!open) setPendingReference(undefined);
+        }}
+        onConfirm={() => {
+          if (pendingReference) transferReference(pendingReference);
+        }}
+      />
       <ConfirmationDialog
         open={confirming === 'unpublish'}
         onOpenChange={(open) => setConfirming(open ? 'unpublish' : undefined)}
@@ -1302,6 +1330,10 @@ function WorkbenchEditor({
                     ? '保存失败，留在工作台可以重试。'
                     : null}
                 {calibration.hasReferenceSource ? '参考程序只在当前页面内存中，离开后会丢失。' : ''}
+                {hasPendingInputs ? '暂存的输入文件仅保留在当前工作台，离开后会丢失。' : ''}
+                {hasProgramDraft ? '标准程序尚未保存。' : ''}
+                {hasProposalDraft ? 'AI 提案的输入尚未提交。' : ''}
+                {calibration.hasLimitsDraft ? '运行限制草稿尚未生效。' : ''}
                 {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
                 {hasBuildDraft ? '本次构建计划仅保留在当前工作台，离开后会丢失。' : ''}
                 {answerDraft ? '生成答案的输入和标程仅保留在当前工作台，离开后会丢失。' : ''}

@@ -154,6 +154,7 @@ export const authoringDetailSchema = z.object({
     ])
     .nullable(),
   reportAvailable: z.boolean(),
+  appliedTestDataDigest: digest.optional(),
 });
 
 export type AuthoringPlan = z.infer<typeof authoringPlanSchema>;
@@ -175,9 +176,14 @@ const jobPath = (problemId: string, jobId: string) =>
 export const authoringReportPath = (problemId: string, jobId: string) =>
   `${jobPath(problemId, jobId)}/report`;
 
+const authoringListSchema = z.object({
+  items: z.array(summary),
+  capabilities: z.object({ build: z.boolean(), ai: z.boolean() }).optional(),
+});
+export type AuthoringJobList = z.infer<typeof authoringListSchema>;
+
 export async function listAuthoringJobs(problemId: string, signal: AbortSignal) {
-  return (await requestJson(jobsPath(problemId), z.object({ items: z.array(summary) }), { signal }))
-    .data.items;
+  return (await requestJson(jobsPath(problemId), authoringListSchema, { signal })).data;
 }
 
 export async function getAuthoringJob(problemId: string, jobId: string, signal: AbortSignal) {

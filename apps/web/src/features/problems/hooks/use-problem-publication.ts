@@ -19,18 +19,15 @@ export function useProblemPublication(
   const publishing = useMutation({
     mutationFn: () => publish(problemId, rowVersion),
     onSuccess: onVisibilityChanged,
+    // 最终提交会重查在线节点和限制，返回失败时立即更新修复入口。
+    onError: async () => {
+      await check.refetch();
+    },
   });
   const unpublishing = useMutation({
     mutationFn: () => unpublish(problemId, rowVersion),
     onSuccess: onVisibilityChanged,
   });
-  const nodeUnavailable = check.data?.checks.find(
-    (item) => item.code === 'ONLINE_JUDGE_NODE' && !item.passed,
-  );
-  const calibrationReady = Boolean(
-    check.data?.checks.some((item) => item.code === 'CALIBRATION' && item.passed),
-  );
-
   return {
     check: check.data,
     isChecking: check.isPending,
@@ -39,8 +36,6 @@ export function useProblemPublication(
       ? apiErrorMessage(check.error, '公开检查失败，请刷新题目状态。')
       : undefined,
     refreshCheck: () => void check.refetch(),
-    nodeUnavailable,
-    calibrationReady,
     justPublished:
       publishing.isSuccess &&
       publishing.data.rowVersion === rowVersion &&
@@ -49,7 +44,7 @@ export function useProblemPublication(
     actionError: publishing.isError
       ? apiErrorMessage(publishing.error, '公开失败，请重新检查题目状态。')
       : undefined,
-    publish: (onSuccess: () => void) => publishing.mutate(undefined, { onSuccess }),
+    publish: () => publishing.mutate(),
     unpublish: () => unpublishing.mutateAsync(),
   };
 }

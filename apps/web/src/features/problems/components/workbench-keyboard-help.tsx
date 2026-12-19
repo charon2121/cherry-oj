@@ -71,8 +71,8 @@ export function WorkbenchKeyboardHelp({
     { label: '进入聚焦的分区', keys: ['Enter'] },
     ...(editable
       ? [
-          { label: '基础信息 · 下一项', keys: [modKey, 'Enter'] },
-          { label: '基础信息 · 上一项', keys: [modKey, 'Shift', 'Enter'] },
+          { label: '题面 · 下一项', keys: [modKey, 'Enter'] },
+          { label: '题面 · 上一项', keys: [modKey, 'Shift', 'Enter'] },
           { label: '保存题面与语言，或保存当前测试数据', keys: [saveShortcut] },
         ]
       : []),

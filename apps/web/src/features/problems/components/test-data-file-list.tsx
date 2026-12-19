@@ -1,6 +1,24 @@
-import { Button, Chip, cn, Typography } from '@heroui/react';
-import { CloudUpload, FileCode2, FileInput, FileOutput, FolderOpen, Pencil } from 'lucide-react';
-import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Button,
+  Checkbox,
+  Chip,
+  cn,
+  Pagination,
+  Spinner,
+  Typography,
+  typographyVariants,
+} from '@heroui/react';
+import {
+  FileCode2,
+  FileInput,
+  FileOutput,
+  FolderOpen,
+  MoveVertical,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AnswerCases } from '@/generated/api';
 
@@ -24,16 +42,27 @@ function fileSize(item: DraftTestcase, side: TestDataSide) {
 }
 
 export function TestDataFileList({
-  rows,
+  rows: allRows,
+  page,
+  pageSize,
+  onPageChange,
+  selection,
+  chosen,
+  onSelect,
+  onRemoveSelection,
+  onUpdateAnswers,
+  updateTrigger,
+  readingInputs,
+  updateBlock,
+  onMove,
   hasCases,
-  onChooseFiles,
-  onAdd,
+  emptyActions,
   onClearFilter,
   canEdit,
+  editable,
   positionRef,
   allowGeneration,
-  generateTrigger,
-  hasAnswerDraft,
+  canReadInputs,
   inputs,
   onCancelInputs,
   onGenerate,
@@ -44,15 +73,26 @@ export function TestDataFileList({
   onImport,
 }: {
   rows: { item: DraftTestcase; number: number }[];
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  selection: Set<string>;
+  chosen: DraftTestcase[];
+  onSelect: (keys: Set<string>) => void;
+  onRemoveSelection: () => void;
+  onUpdateAnswers: () => void;
+  updateTrigger: RefObject<HTMLButtonElement | null>;
+  readingInputs: boolean;
+  updateBlock: string | undefined;
+  onMove: ((items: DraftTestcase[], target: number | 'choose') => void) | undefined;
   hasCases: boolean;
-  onChooseFiles: () => void;
-  onAdd: () => void;
+  emptyActions: ReactNode;
   onClearFilter: () => void;
   canEdit: boolean;
+  editable: boolean;
   positionRef: RefObject<FileListPosition>;
   allowGeneration: boolean;
-  generateTrigger: RefObject<HTMLButtonElement | null>;
-  hasAnswerDraft: boolean;
+  canReadInputs: boolean;
   inputs: AnswerCases;
   onCancelInputs: () => void;
   onGenerate: () => void;
@@ -65,7 +105,21 @@ export function TestDataFileList({
   const [dragging, setDragging] = useState(false);
   const list = useRef<HTMLOListElement>(null);
   const pending = inputs.length > 0;
+  const pages = Math.ceil(allRows.length / pageSize);
+  const rows = allRows.slice(page * pageSize, (page + 1) * pageSize);
+  const firstKey = rows[0]?.item.key;
+  const selectionCount = chosen.length;
+  const markedCount = rows.filter(({ item }) => selection.has(item.key)).length;
+  function toggle(visible: DraftTestcase[], selected: boolean) {
+    const next = new Set(selection);
+    for (const { key } of visible) {
+      if (selected) next.add(key);
+      else next.delete(key);
+    }
+    onSelect(next);
+  }
   const modifiedId = useId();
+  const updateReason = useId();
   useLayoutEffect(() => {
     const target = list.current;
     if (!target) return;
@@ -86,15 +140,14 @@ export function TestDataFileList({
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [positionRef, rows.length]);
+  }, [positionRef, rows.length, page, firstKey]);
 
   return (
     <section
       aria-label="测试文件列表"
       className={cn(
-        'bg-surface text-surface-foreground relative min-w-0 overflow-hidden rounded-xl border',
-        !hasCases && !pending && canEdit && 'border-dashed',
-        dragging && 'border-accent',
+        'studio-file-list bg-surface text-surface-foreground shadow-surface relative min-w-0 overflow-clip rounded-xl',
+        dragging && 'outline-accent outline-2',
       )}
       onDragOver={(event) => {
         event.preventDefault();
@@ -160,23 +213,146 @@ export function TestDataFileList({
         </section>
       )}
       {hasCases && (
-        <div className="bg-surface-secondary/60 text-muted flex h-10 items-center gap-1 border-b px-2 text-sm @xl:gap-2 @xl:px-3">
-          <span className="min-w-0 flex-1 @xl:hidden">测试点</span>
-          <span className="hidden w-16 text-center @xl:block">序号</span>
-          <span className="flex w-16 items-center justify-center gap-2 @xl:flex-1 @xl:justify-start @xl:pl-3">
-            <FileInput aria-hidden className="hidden size-4 @xl:block" />
-            <span>
-              输入<span className="hidden @xl:inline">文件</span>
-            </span>
-          </span>
-          <span className="flex w-16 items-center justify-center gap-2 @xl:flex-1 @xl:justify-start @xl:pl-3">
-            <FileOutput aria-hidden className="hidden size-4 @xl:block" />
-            <span>
-              输出<span className="hidden @xl:inline">文件</span>
-            </span>
-          </span>
-          <span className="w-8" />
+        <div
+          className={cn(
+            'flex min-h-11 items-center gap-1 border-b px-2 py-1 text-sm @xl:gap-2 @xl:px-3',
+            selectionCount
+              ? 'bg-accent-soft text-accent-soft-foreground'
+              : 'bg-surface-secondary/60 text-muted',
+          )}
+        >
+          {editable && (
+            <Checkbox
+              aria-label={
+                pages > 1
+                  ? `选择第 ${page + 1} 页全部 ${rows.length} 组测试点`
+                  : '选择全部可见测试点'
+              }
+              isSelected={!!rows.length && markedCount === rows.length}
+              isIndeterminate={markedCount > 0 && markedCount < rows.length}
+              isDisabled={!canEdit || !rows.length}
+              className="shrink-0"
+              onChange={(selected) =>
+                toggle(
+                  rows.map(({ item }) => item),
+                  selected,
+                )
+              }
+            >
+              <Checkbox.Content className="p-1">
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+              </Checkbox.Content>
+            </Checkbox>
+          )}
+          {selectionCount > 0 ? (
+            <>
+              <span
+                role="status"
+                className="mr-auto flex min-w-0 flex-col gap-x-2 tabular-nums @sm:flex-row"
+              >
+                <span>已选 {selectionCount} 组</span>
+                {selectionCount > markedCount && (
+                  <span className="text-muted">
+                    {pages > 1 ? '本页外' : '筛选外'} {selectionCount - markedCount} 组
+                  </span>
+                )}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="取消勾选"
+                className="@max-xl:min-w-8 @max-xl:px-2"
+                isDisabled={!canEdit}
+                onPress={() => onSelect(new Set())}
+              >
+                <X className="@xl:hidden" aria-hidden />
+                <span className="@max-xl:hidden">取消勾选</span>
+              </Button>
+              {onMove && selectionCount < allRows.length && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="@max-xl:min-w-8 @max-xl:px-2"
+                  aria-label="移动到…"
+                  render={(props) => <button {...props} title="移动到…" />}
+                  isDisabled={!canEdit}
+                  onPress={() => onMove(chosen, 'choose')}
+                >
+                  <MoveVertical aria-hidden />
+                  <span className="@max-xl:hidden">移动到…</span>
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="danger-soft"
+                className="@max-xl:min-w-8 @max-xl:px-2"
+                isDisabled={!canEdit}
+                onPress={onRemoveSelection}
+                aria-label="移除所选"
+                render={(props) => <button {...props} title="移除所选" />}
+              >
+                <Trash2 aria-hidden />
+                <span className="@max-xl:hidden">移除所选</span>
+              </Button>
+              {allowGeneration && (
+                <Button
+                  ref={updateTrigger}
+                  size="sm"
+                  className="@max-xl:px-2 @max-sm:min-w-8"
+                  isDisabled={!canEdit || !!updateBlock}
+                  isPending={readingInputs}
+                  onPress={onUpdateAnswers}
+                  aria-label="更新答案"
+                  aria-describedby={updateReason}
+                  render={(props) => (
+                    <button {...props} title={updateBlock ?? '用标程更新所选测试点的输出'} />
+                  )}
+                >
+                  {readingInputs ? (
+                    <Spinner size="sm" color="current" />
+                  ) : (
+                    <FileCode2 className="@sm:@max-xl:hidden" aria-hidden />
+                  )}
+                  <span className="@max-sm:hidden">更新答案</span>
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1 @xl:hidden">测试点</span>
+              <span className="hidden w-24 pl-1 @xl:block">序号</span>
+              <span className="flex w-14 items-center justify-center gap-2 @sm:w-16 @xl:flex-1 @xl:justify-start @xl:pl-3">
+                <FileInput aria-hidden className="hidden size-4 @xl:block" />
+                <span>
+                  输入<span className="hidden @xl:inline">文件</span>
+                </span>
+              </span>
+              <span className="flex w-14 items-center justify-center gap-2 @sm:w-16 @xl:flex-1 @xl:justify-start @xl:pl-3">
+                <FileOutput aria-hidden className="hidden size-4 @xl:block" />
+                <span>
+                  输出<span className="hidden @xl:inline">文件</span>
+                </span>
+              </span>
+              <span className="w-8" />
+            </>
+          )}
         </div>
+      )}
+      {selectionCount > 0 && allowGeneration && (
+        <p
+          id={updateReason}
+          role="status"
+          className={
+            updateBlock ? 'text-warning-soft-foreground px-3 py-1 text-sm wrap-anywhere' : 'sr-only'
+          }
+        >
+          {updateBlock ??
+            (readingInputs
+              ? '正在读取所选输入…'
+              : '使用标程生成候选答案，确认后只更新所选测试点的输出。')}
+        </p>
       )}
       {rows.length ? (
         <ol
@@ -184,7 +360,8 @@ export function TestDataFileList({
           onScroll={(event) => {
             positionRef.current = { offset: event.currentTarget.scrollTop };
           }}
-          className="relative max-h-[max(11rem,calc(100dvh-var(--studio-top,8rem)-17rem))] divide-y overflow-auto @xl:max-h-[max(9rem,calc(100dvh-var(--studio-top,8rem)-13rem))]"
+          aria-label="判题顺序"
+          className="scrollbar divide-separator relative divide-y overflow-auto"
         >
           {rows.map(({ item, number }) => {
             const renamed = item.source && item.name !== item.source.name;
@@ -195,18 +372,39 @@ export function TestDataFileList({
                 className={cn(
                   'hover:bg-surface-secondary/35 flex min-w-0 items-center gap-1 px-2 py-1 @xl:gap-2 @xl:px-3',
                   !item.source && 'bg-accent-soft/25',
+                  selection.has(item.key) && 'bg-accent-soft/60',
                 )}
               >
-                <span className="text-muted flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm tabular-nums @xl:w-16 @xl:flex-none @xl:justify-center">
-                  <span className="text-foreground truncate font-mono @xl:hidden" title={item.name}>
+                {editable && (
+                  <Checkbox
+                    aria-label={`选择测试点 ${item.name}`}
+                    isDisabled={!canEdit}
+                    isSelected={selection.has(item.key)}
+                    className="shrink-0"
+                    onChange={(selected) => toggle([item], selected)}
+                  >
+                    <Checkbox.Content className="p-1">
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                    </Checkbox.Content>
+                  </Checkbox>
+                )}
+                <span className="text-muted flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm tabular-nums @xl:w-24 @xl:flex-none">
+                  <span className="shrink-0 @max-xl:text-xs @xl:w-9 @xl:text-center">
+                    <span className="@xl:hidden">#</span>
+                    {number}
+                  </span>
+                  <span
+                    className="text-foreground min-w-0 grow basis-8 truncate font-mono @xl:hidden"
+                    title={item.name}
+                  >
                     {item.name}
                   </span>
-                  {badge ? (
+                  {badge && (
                     <Chip variant="soft" color={item.source ? 'warning' : 'accent'} size="sm">
                       {badge}
                     </Chip>
-                  ) : (
-                    <span className="hidden @xl:block">{number}</span>
                   )}
                 </span>
                 {(['input', 'output'] as const).map((side) => {
@@ -219,7 +417,7 @@ export function TestDataFileList({
                       variant="ghost"
                       size="sm"
                       className={cn(
-                        'group/file w-16 min-w-0 gap-1 @max-xl:px-0 @xl:flex-1 @xl:justify-start @xl:gap-3 @xl:px-3',
+                        'group/file w-14 min-w-0 gap-1 @max-xl:px-0 @sm:w-16 @xl:flex-1 @xl:justify-start @xl:gap-3 @xl:px-3',
                         changed
                           ? 'bg-warning-soft text-warning-soft-foreground'
                           : 'focus:bg-default focus:text-default-foreground @max-xl:bg-surface-secondary/70',
@@ -235,9 +433,13 @@ export function TestDataFileList({
                         <span className="shrink-0">{extension}</span>
                       </span>
                       {changed && <Pencil aria-hidden className="size-3.5 shrink-0" />}
+                      {selectionCount > 0 && (
+                        <span className="font-mono text-xs @xl:hidden">{extension}</span>
+                      )}
                       <span
                         className={cn(
                           'min-w-0 text-xs font-normal tabular-nums @xl:shrink-0',
+                          selectionCount && '@max-xl:hidden',
                           changed ? '@max-xl:leading-4 @max-xl:whitespace-normal' : 'text-muted',
                         )}
                       >
@@ -249,6 +451,13 @@ export function TestDataFileList({
                 {canEdit ? (
                   <TestDataCaseActions
                     label={'测试点操作 ' + item.name}
+                    order={
+                      onMove && {
+                        position: number,
+                        count: allRows.length,
+                        move: (target) => onMove([item], target),
+                      }
+                    }
                     onRename={() => onRename(item)}
                     onRemove={() => onRemove(item)}
                   />
@@ -261,7 +470,7 @@ export function TestDataFileList({
         </ol>
       ) : (
         (hasCases || !pending) &&
-        (hasCases || !canEdit ? (
+        (hasCases || !editable ? (
           <div className="text-muted grid justify-items-center gap-2 px-3 py-12 text-center text-sm">
             <FolderOpen className="mb-1 size-7" aria-hidden />
             <strong role="status" className="text-foreground text-base font-medium">
@@ -274,37 +483,56 @@ export function TestDataFileList({
             )}
           </div>
         ) : (
-          <div className="grid justify-items-center gap-4 px-3 py-6 text-center @xl:py-12">
-            <div className="grid justify-items-center gap-1">
-              <h3 className="text-base font-medium">拖入测试文件</h3>
+          <div className="grid justify-items-center gap-5 px-3 py-9 text-center @xl:py-14">
+            <div className="grid justify-items-center gap-1.5">
+              <span className="bg-accent-soft text-accent-soft-foreground mb-2 grid size-12 place-items-center rounded-2xl">
+                <FolderOpen className="size-6" aria-hidden />
+              </span>
+              <h3 className={typographyVariants({ type: 'h5' }).base()}>拖入测试文件</h3>
               <Typography type="body-sm" color="muted">
-                {allowGeneration
-                  ? '同名 .in 和 .out，或仅用 .in 生成答案'
-                  : '同名 .in 和 .out 文件'}
+                同名的 .in 和 .out 文件可批量上传
               </Typography>
             </div>
-            <div className="grid gap-2 @xl:flex @xl:flex-wrap @xl:justify-center">
-              <Button onPress={onChooseFiles}>
-                <CloudUpload aria-hidden />
-                选择文件
-              </Button>
-              <Button variant="outline" onPress={onAdd}>
-                <Pencil aria-hidden />
-                手写测试点
-              </Button>
-              {allowGeneration && !generationBlock && (
-                <Button ref={generateTrigger} variant="outline" onPress={onGenerate}>
-                  <FileCode2 aria-hidden />
-                  {hasAnswerDraft ? '继续编辑标程' : '用标程生成答案'}
-                </Button>
-              )}
-            </div>
+            {emptyActions}
           </div>
         ))
       )}
+      {pages > 1 && (
+        <Pagination
+          size="sm"
+          aria-label="测试点分页"
+          className="border-separator w-full flex-row gap-2 border-t px-3 py-1.5"
+        >
+          <Pagination.Summary aria-live="polite" className="self-center tabular-nums">
+            第 {page + 1} / {pages} 页
+          </Pagination.Summary>
+          <Pagination.Content>
+            <Pagination.Item>
+              <Pagination.Previous
+                aria-label="上一页"
+                isDisabled={page === 0}
+                onPress={() => onPageChange(page - 1)}
+              >
+                <Pagination.PreviousIcon />
+                <span className="@max-sm:hidden">上一页</span>
+              </Pagination.Previous>
+            </Pagination.Item>
+            <Pagination.Item>
+              <Pagination.Next
+                aria-label="下一页"
+                isDisabled={page + 1 >= pages}
+                onPress={() => onPageChange(page + 1)}
+              >
+                <span className="@max-sm:hidden">下一页</span>
+                <Pagination.NextIcon />
+              </Pagination.Next>
+            </Pagination.Item>
+          </Pagination.Content>
+        </Pagination>
+      )}
       {dragging && (
         <div className="bg-default/95 text-default-foreground pointer-events-none absolute inset-0 grid place-items-center text-sm">
-          {allowGeneration ? '松开以识别输入或成对文件' : '松开以添加成对的 .in 和 .out 文件'}
+          {canReadInputs ? '松开以识别输入、成对文件或 ZIP' : '松开以识别成对文件或 ZIP'}
         </div>
       )}
     </section>

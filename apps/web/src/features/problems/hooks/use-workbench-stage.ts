@@ -86,10 +86,14 @@ export function useWorkbenchStage(
     const header = viewport.querySelector('.studio-header');
     const observer =
       title && header && typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(([entry]) => setTitleVisible(Boolean(entry?.isIntersecting)), {
-            root: viewport,
-            rootMargin: '-' + header.clientHeight + 'px 0px 0px',
-          })
+        ? new IntersectionObserver(
+            ([entry]) => setTitleVisible((entry?.intersectionRatio ?? 0) >= 0.75),
+            {
+              root: viewport,
+              threshold: 0.75,
+              rootMargin: '-' + header.clientHeight + 'px 0px 0px',
+            },
+          )
         : null;
     if (title) observer?.observe(title);
     const savePosition = () => {
@@ -123,7 +127,9 @@ export function useWorkbenchStage(
       return;
     }
     viewport.scrollTop = positions.current[stage] ?? 0;
-    const selected = viewport.querySelector<HTMLButtonElement>('.studio-index [aria-current]');
+    const selected = viewport.querySelector<HTMLButtonElement>(
+      '.studio-header button[aria-current]',
+    );
     const previous = editors.current[stage];
     // 用户可能已经滚过上次输入的位置，恢复时不让焦点拉走视口。
     if (previous?.isConnected) {

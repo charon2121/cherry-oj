@@ -9,7 +9,7 @@ import {
   TextField,
   Typography,
 } from '@heroui/react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
@@ -30,6 +30,7 @@ import {
   applyAuthoringBuild,
   type AuthoringJob,
   type AuthoringJobDetail,
+  type AuthoringJobList,
   type AuthoringPlan as BuildPlan,
   type AuthoringProposal,
   authoringReportPath,
@@ -37,7 +38,6 @@ import {
   type CreateAuthoringJob,
   createAuthoringJob,
   getAuthoringJob,
-  listAuthoringJobs,
 } from '../api/authoring-api';
 import { compareBuild } from '../api/problem-package-api';
 import { problemKeys } from '../api/problems-api';
@@ -91,6 +91,7 @@ function isActive(status: AuthoringJob['status']) {
 
 export function ProblemAuthoringDialog({
   open,
+  jobs,
   onOpenChange,
   problem,
   blockedReason,
@@ -99,6 +100,8 @@ export function ProblemAuthoringDialog({
   onAdopt,
   onCalibrate,
   onMaterialsDirty,
+  programDirty,
+  onProposalDirty,
   onPlanDirty,
   view,
   setView,
@@ -109,6 +112,7 @@ export function ProblemAuthoringDialog({
   fromTestData,
   inline,
 }: {
+  jobs: UseQueryResult<AuthoringJobList>;
   inline: boolean;
   view: AuthoringView;
   setView: (view: AuthoringView) => void;
@@ -125,6 +129,8 @@ export function ProblemAuthoringDialog({
   refresh: () => Promise<void>;
   onAdopt: (proposal: AuthoringProposal) => void;
   onCalibrate: (id?: string) => void;
+  programDirty: boolean;
+  onProposalDirty: (value: boolean) => void;
   onPlanDirty: (value: boolean) => void;
   onMaterialsDirty: (value: boolean) => void;
 }) {
@@ -138,11 +144,23 @@ export function ProblemAuthoringDialog({
   const planDirty = editedPlan !== undefined && editedPlan !== savedPlan;
   useEffect(() => onPlanDirty(planDirty), [planDirty, onPlanDirty]);
   const [selected, setSelected] = useState<AuthoringJob>();
+  const [replacementId, setReplacementId] = useState<string>();
   const [formError, setFormError] = useState('');
   const [knowledgePoint, setKnowledgePoint] = useState('');
   const [difficulty, setDifficulty] = useState<ProblemDifficulty>(problem.difficulty);
   const [goal, setGoal] = useState('');
   const [revision, setRevision] = useState<{ id: string; instructions: string }>();
+  const [submittedProposal, setSubmittedProposal] = useState({
+    knowledgePoint: '',
+    goal: '',
+    difficulty: problem.difficulty,
+  });
+  const proposalDirty =
+    knowledgePoint !== submittedProposal.knowledgePoint ||
+    goal !== submittedProposal.goal ||
+    difficulty !== submittedProposal.difficulty ||
+    !!revision?.instructions;
+  useEffect(() => onProposalDirty(proposalDirty), [onProposalDirty, proposalDirty]);
   const [confirmed, setConfirmed] = useState<'apply' | 'adopt' | 'discard'>();
   const [reviewed, setReviewed] = useState<{
     id: string;
@@ -152,18 +170,13 @@ export function ProblemAuthoringDialog({
     mode: ApplyMode;
   }>();
   const key = [...problemKeys.adminProblem(problem.id), 'authoring'] as const;
-  const jobs = useQuery({
-    queryKey: [...key, 'list'],
-    queryFn: ({ signal }) => listAuthoringJobs(problem.id, signal),
-    enabled: open,
-    staleTime: 0,
-    refetchInterval: ({ state }) =>
-      state.data?.some((job) => isActive(job.status)) ? 1_500 : false,
-    retry: false,
-  });
   const visibleJobs = inline
-    ? jobs.data?.filter((item) => item.mode === 'ANSWERS_ONLY')
-    : jobs.data;
+    ? jobs.data?.items.filter((item) => item.mode === 'ANSWERS_ONLY')
+    : jobs.data?.items;
+  const buildDisabled = jobs.data?.capabilities?.build === false;
+  const aiDisabled = jobs.data?.capabilities?.ai === false;
+  const updateDigest = answerDraft?.updateDigest;
+  const inputExpired = !!updateDigest && updateDigest !== problem.testData?.digest;
   const selection = !inline || selected?.mode === 'ANSWERS_ONLY' ? selected : undefined;
   const id = selection?.id ?? visibleJobs?.[0]?.id;
   const detail = useQuery({
@@ -180,6 +193,22 @@ export function ProblemAuthoringDialog({
   const answersOnly = job?.mode === 'ANSWERS_ONLY' || result?.mode === 'ANSWERS_ONLY';
   const isDraft = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const disabledReason = isDraft ? blockedReason : '只有在用的私有题目可以构建或生成提案。';
+  const retryDisabled = job?.kind === 'BUILD' ? buildDisabled : aiDisabled;
+  const retryingJob = view === 'jobs' && (job?.status === 'CANCELLED' || job?.status === 'FAILED');
+  const requiresAi = view === 'proposal' || (retryingJob && job.kind === 'PROPOSAL');
+  const requiresBuild =
+    view === 'answers' ||
+    view === 'build' ||
+    view === 'materials' ||
+    (retryingJob && job.kind === 'BUILD');
+  const executionReason =
+    view === 'answers' && inputExpired
+      ? '测试数据已变化，请返回测试数据重新选择。'
+      : requiresAi && aiDisabled
+        ? 'AI 模型未配置，暂不能生成提案。'
+        : requiresBuild && buildDisabled
+          ? '执行服务未配置，暂不能生成数据。'
+          : undefined;
   const stale = job !== undefined && job.rowVersion !== problem.rowVersion;
   const selectJob = async (updated: AuthoringJobDetail) => {
     setSelected(updated.job);
@@ -195,7 +224,8 @@ export function ProblemAuthoringDialog({
     onMaterialsDirty,
   );
   const materialValue = materials.draft ?? materials.query.data;
-  const materialChangeBlocked = Boolean(blockedReason) || problem.status === 'ARCHIVED';
+  const materialChangeBlocked =
+    programDirty || Boolean(blockedReason) || problem.status === 'ARCHIVED';
   const compare = useQuery({
     queryKey: [...key, id, 'comparison', problem.rowVersion, problem.testData?.digest],
     queryFn: ({ signal }) => compareBuild(problem.id, id ?? '', signal),
@@ -223,6 +253,24 @@ export function ProblemAuthoringDialog({
   const addedCount = verifiedComparison?.changes.filter(
     (item) => item.expectedOrdinal === null,
   ).length;
+  // 整套比对会把未选择的测试点列为仅原数据包含。更新输出时忽略它们和顺序差异。
+  const updatingSelected = inline && !!updateDigest;
+  const compatibleOutputs = !!(
+    answersOnly &&
+    existingCount &&
+    candidateCount &&
+    candidateCount <= existingCount &&
+    verifiedComparison?.expectedDigest &&
+    verifiedComparison.status !== 'STALE' &&
+    verifiedComparison.changes.every(
+      (item) =>
+        item.actualOrdinal === null || (item.expectedOrdinal !== null && !item.inputChanged),
+    )
+  );
+  const outputsOnly = compatibleOutputs && (updatingSelected || replacementId !== job?.id);
+  const changedOutputs =
+    verifiedComparison?.changes.filter((item) => item.actualOrdinal !== null && item.outputChanged)
+      .length ?? 0;
   const appendBlock =
     !canApply || !existingCount
       ? undefined
@@ -232,7 +280,15 @@ export function ProblemAuthoringDialog({
           ? `追加后超过 ${maxTestcases} 组上限。`
           : undefined;
   function reviewApplication(mode: ApplyMode) {
-    if (!canApply || !verifiedComparison || !job || (mode === 'APPEND' && appendBlock)) return;
+    if (
+      !canApply ||
+      !verifiedComparison ||
+      !job ||
+      (updatingSelected && mode !== 'UPDATE_OUTPUTS') ||
+      (mode === 'APPEND' && appendBlock) ||
+      (mode === 'UPDATE_OUTPUTS' && (!outputsOnly || !changedOutputs))
+    )
+      return;
     setReviewed({
       id: job.id,
       digest: verifiedComparison.actualDigest,
@@ -243,15 +299,26 @@ export function ProblemAuthoringDialog({
     setConfirmed('apply');
   }
   const append = reviewed?.mode === 'APPEND';
-  const applyLabel = append ? '追加测试点' : reviewed?.baseline ? '替换全部数据' : '应用到草稿';
-  const applyImpact = append
-    ? `保留现有 ${existingCount} 组，在末尾追加 ${candidateCount} 组，共 ${existingCount + candidateCount} 组。旧标定将过期。`
-    : problem.testData
-      ? `将用候选的 ${candidateCount} 组测试点替换现有 ${existingCount} 组。内容变化时旧标定将过期。`
-      : `将把这 ${candidateCount} 组测试点应用到私有题目。`;
+  const update = reviewed?.mode === 'UPDATE_OUTPUTS';
+  const applyLabel = update
+    ? '更新输出'
+    : append
+      ? '追加测试点'
+      : reviewed?.baseline
+        ? '替换全部数据'
+        : '应用到草稿';
+  const applyImpact = update
+    ? `仅更新 ${changedOutputs} 组输出，保留全部 ${existingCount} 组输入、原顺序和其余输出。原运行限制将失效。`
+    : append
+      ? `保留现有 ${existingCount} 组，在末尾追加 ${candidateCount} 组，共 ${existingCount + candidateCount} 组。原运行限制将失效。`
+      : problem.testData
+        ? `将用候选的 ${candidateCount} 组测试点替换现有 ${existingCount} 组。内容变化时原运行限制将失效。`
+        : `将把这 ${candidateCount} 组测试点应用到私有题目。`;
   const sameReview =
     canApply &&
+    (!updatingSelected || update) &&
     !(append && appendBlock) &&
+    (!update || (outputsOnly && changedOutputs > 0)) &&
     reviewed?.id === job?.id &&
     reviewed?.digest === verifiedComparison?.actualDigest &&
     reviewed?.baseline === verifiedComparison?.expectedDigest &&
@@ -292,7 +359,9 @@ export function ProblemAuthoringDialog({
 
   // 追加后的整套指纹与候选指纹不同。只用当前任务的回执判断这次应用是否仍生效。
   const appliedDigest =
-    apply.variables?.id === job?.id && apply.data ? apply.data.digest : result?.testDataDigest;
+    apply.variables?.id === job?.id && apply.data
+      ? apply.data.digest
+      : (detail.data?.appliedTestDataDigest ?? result?.testDataDigest);
   const appliesToCurrentData = Boolean(
     job?.appliedAt && appliedDigest && appliedDigest === problem.testData?.digest,
   );
@@ -345,22 +414,30 @@ export function ProblemAuthoringDialog({
   }
 
   function queueProposal() {
-    create.mutate({
-      kind: 'PROPOSAL',
-      rowVersion: problem.rowVersion,
-      knowledgePoint: knowledgePoint.trim(),
-      difficulty,
-      goal: goal.trim(),
-      ...(revision
-        ? { basedOnProposalId: revision.id, revisionInstructions: revision.instructions.trim() }
-        : {}),
-    });
+    const snapshot = { knowledgePoint, goal, difficulty };
+    create.mutate(
+      {
+        kind: 'PROPOSAL',
+        rowVersion: problem.rowVersion,
+        knowledgePoint: knowledgePoint.trim(),
+        difficulty,
+        goal: goal.trim(),
+        ...(revision
+          ? { basedOnProposalId: revision.id, revisionInstructions: revision.instructions.trim() }
+          : {}),
+      },
+      { onSuccess: () => setSubmittedProposal(snapshot) },
+    );
   }
 
   const actionError = create.error ?? change.error;
   const expectedMode = proposal?.languages[0]?.judgeTemplate === null ? 'ACM' : 'CORE';
   const canAdopt =
-    Boolean(proposal) && expectedMode === problem.codeMode && !disabledReason && !stale;
+    Boolean(proposal) &&
+    expectedMode === problem.codeMode &&
+    !disabledReason &&
+    !stale &&
+    !programDirty;
 
   useEffect(() => {
     if (!open) return;
@@ -444,7 +521,7 @@ export function ProblemAuthoringDialog({
           <div className="mr-auto flex min-w-0 items-center gap-2">
             <Button size="sm" variant="ghost" onPress={() => changeOpen(false)}>
               <ArrowLeft aria-hidden />
-              返回测试数据
+              {fromTestData ? '返回测试数据' : '返回程序'}
             </Button>
             <span className="text-muted text-sm tabular-nums">现有 {existingCount} 组</span>
           </div>
@@ -459,7 +536,8 @@ export function ProblemAuthoringDialog({
               </Tabs.Tab>
             )}
             <Tabs.Tab ref={answersTab} id="answers" className="w-auto">
-              标程生成答案{answerDraft && !inline ? ' · 临时' : ''}
+              {updateDigest ? '更新答案' : '标程生成答案'}
+              {answerDraft && !inline ? ' · 临时' : ''}
               <Tabs.Indicator />
             </Tabs.Tab>
 
@@ -479,9 +557,9 @@ export function ProblemAuthoringDialog({
           </Tabs.List>
         </Tabs.ListContainer>
       </div>
-      {disabledReason ? (
+      {disabledReason || executionReason ? (
         <Typography type="body-sm" color="muted" className="min-w-0">
-          {disabledReason}
+          {disabledReason ?? executionReason}
         </Typography>
       ) : null}
       {actionError ? (
@@ -494,6 +572,11 @@ export function ProblemAuthoringDialog({
         id="materials"
         className="mt-0 grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto p-0 px-1 text-sm"
       >
+        {programDirty && (
+          <Typography type="body-sm" color="muted">
+            请先在程序区保存或放弃标程草稿，再修改出题材料。
+          </Typography>
+        )}
         {planDirty && (
           <Typography type="body-sm" className="text-default-foreground">
             {loadedPlan !== undefined && loadedPlan === editedPlan
@@ -583,6 +666,7 @@ export function ProblemAuthoringDialog({
                 variant="outline"
                 isDisabled={
                   !!disabledReason ||
+                  buildDisabled ||
                   !!materials.draft ||
                   materialValue.authoring === 'null' ||
                   materials.rebuild.isPending
@@ -631,7 +715,7 @@ export function ProblemAuthoringDialog({
             create.mutate({ kind: 'BUILD', rowVersion: problem.rowVersion, input })
           }
           disabled={!isDraft}
-          generationBlocked={!!disabledReason}
+          generationBlocked={!!disabledReason || buildDisabled || inputExpired}
           loading={create.isPending}
         />
       </Tabs.Panel>
@@ -645,7 +729,7 @@ export function ProblemAuthoringDialog({
           problem={problem}
           value={editedPlan ?? buildTemplate(problem)}
           dirty={planDirty}
-          disabled={Boolean(disabledReason) || materials.save.isPending}
+          disabled={Boolean(disabledReason) || buildDisabled || materials.save.isPending}
           transferBlocked={materialChangeBlocked || materials.save.isPending}
           loading={create.isPending}
           onChange={(next) => {
@@ -665,7 +749,11 @@ export function ProblemAuthoringDialog({
         />
       </Tabs.Panel>
 
-      <Tabs.Panel id="proposal" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+      <Tabs.Panel
+        id="proposal"
+        inert={create.isPending}
+        className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm"
+      >
         <div className="grid min-w-0 gap-3">
           <TextField value={knowledgePoint} maxLength={160} onChange={setKnowledgePoint} fullWidth>
             <Label>知识点</Label>
@@ -711,6 +799,7 @@ export function ProblemAuthoringDialog({
             <Button
               isDisabled={
                 Boolean(disabledReason) ||
+                aiDisabled ||
                 !knowledgePoint.trim() ||
                 !goal.trim() ||
                 Boolean(revision && !revision.instructions.trim())
@@ -940,14 +1029,29 @@ export function ProblemAuthoringDialog({
                           ? '题目数据有更新，请刷新后重新核对。'
                           : problem.testData
                             ? `现有 ${existingCount} 组 · 候选 ${candidateCount} 组`
-                            : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可标定。`}
+                            : `当前题目尚无测试数据。应用这 ${candidateCount} 组后即可设置限制。`}
                     </Typography>
-                    {appendBlock && (
+                    {updatingSelected && canApply && !compatibleOutputs && (
+                      <p role="status" className="text-warning-soft-foreground text-sm">
+                        候选名称或输入与当前测试点不匹配，无法更新输出。
+                      </p>
+                    )}
+                    {!updatingSelected && !compatibleOutputs && appendBlock && (
                       <p role="status" className="text-warning-soft-foreground text-sm">
                         {appendBlock}
                       </p>
                     )}
-                    <ProblemBuildComparison value={verifiedComparison} />
+                    <ProblemBuildComparison value={verifiedComparison} outputsOnly={outputsOnly} />
+                    {canApply && compatibleOutputs && !updatingSelected && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="w-fit"
+                        onPress={() => setReplacementId(outputsOnly ? job.id : undefined)}
+                      >
+                        {outputsOnly ? '改为整套替换并查看差异' : '改为只更新输出'}
+                      </Button>
+                    )}
                   </div>
                 ) : (
                   <Typography type="body-sm" className="min-w-0">
@@ -1002,6 +1106,11 @@ export function ProblemAuthoringDialog({
                     readOnly
                     size="compact"
                   />
+                  {programDirty && (
+                    <Typography type="body-sm" color="muted">
+                      采用提案会更新语言，请先保存或放弃标准程序草稿。
+                    </Typography>
+                  )}
                   {expectedMode !== problem.codeMode ? (
                     <Typography type="body-sm" color="muted" className="min-w-0">
                       此提案的代码模式与当前题目不同。
@@ -1036,7 +1145,7 @@ export function ProblemAuthoringDialog({
                 !stale ? (
                   <Button
                     variant="outline"
-                    isDisabled={Boolean(disabledReason)}
+                    isDisabled={Boolean(disabledReason) || retryDisabled}
                     isPending={change.isPending}
                     onPress={() => change.mutate({ id: job.id, action: 'retry' })}
                     size="lg"
@@ -1047,23 +1156,36 @@ export function ProblemAuthoringDialog({
                 ) : null}
                 {result?.testDataDigest && job.status === 'SUCCEEDED' && !job.appliedAt ? (
                   <>
-                    {existingCount > 0 && (
+                    {existingCount > 0 &&
+                      !updatingSelected &&
+                      !outputsOnly &&
+                      !!verifiedComparison && (
+                        <Button
+                          variant="outline"
+                          isDisabled={!canApply || apply.isPending}
+                          onPress={() => reviewApplication('REPLACE')}
+                          size="lg"
+                        >
+                          替换全部数据
+                        </Button>
+                      )}
+                    {(outputsOnly || (!compatibleOutputs && !updatingSelected)) && (
                       <Button
-                        variant="outline"
-                        isDisabled={!canApply || apply.isPending}
-                        onPress={() => reviewApplication('REPLACE')}
+                        isDisabled={
+                          !canApply ||
+                          (outputsOnly ? !changedOutputs : !!appendBlock) ||
+                          apply.isPending
+                        }
+                        onPress={() =>
+                          reviewApplication(
+                            outputsOnly ? 'UPDATE_OUTPUTS' : existingCount ? 'APPEND' : 'REPLACE',
+                          )
+                        }
                         size="lg"
                       >
-                        替换全部数据
+                        {outputsOnly ? '更新输出' : existingCount ? '追加测试点' : '应用到草稿'}
                       </Button>
                     )}
-                    <Button
-                      isDisabled={!canApply || !!appendBlock || apply.isPending}
-                      onPress={() => reviewApplication(existingCount ? 'APPEND' : 'REPLACE')}
-                      size="lg"
-                    >
-                      {existingCount ? '追加测试点' : '应用到草稿'}
-                    </Button>
                   </>
                 ) : null}
                 {appliesToCurrentData ? (
@@ -1074,14 +1196,14 @@ export function ProblemAuthoringDialog({
                     }
                     size="lg"
                   >
-                    进入标定
+                    设置运行限制
                   </Button>
                 ) : null}
                 {proposal ? (
                   <>
                     <Button
                       variant="outline"
-                      isDisabled={Boolean(disabledReason)}
+                      isDisabled={Boolean(disabledReason) || aiDisabled}
                       onPress={() => {
                         setRevision({ id: job.id, instructions: '' });
                         setView('proposal');
@@ -1161,7 +1283,9 @@ export function ProblemAuthoringDialog({
           confirmed === 'discard' ? '放弃修改' : confirmed === 'apply' ? applyLabel : '采用提案'
         }
         loading={apply.isPending}
-        confirmDisabled={confirmed === 'apply' && !sameReview}
+        confirmDisabled={
+          (confirmed === 'apply' && !sameReview) || (confirmed === 'adopt' && !canAdopt)
+        }
         onConfirm={async () => {
           if (confirmed === 'discard') {
             setLoadedPlan(undefined);

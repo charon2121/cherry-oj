@@ -14,6 +14,8 @@ import type {
   ProblemVisibility,
   PublishCheck,
   ReplaceProblemLanguagesRequest,
+  RevokeProblemCalibrationOverrideData,
+  SetProblemLimitsRequest,
   TestData,
   UpdateProblemRequest,
 } from '@/generated/api';
@@ -339,6 +341,29 @@ export async function replaceTestData(problemId: string, file: File, signal?: Ab
       ).data,
   );
 }
+export function setProblemLimits(problemId: string, request: SetProblemLimitsRequest) {
+  return withCsrf((csrfToken) =>
+    requestVoid(`/api/admin/problems/${encodeURIComponent(problemId)}/limits`, {
+      method: 'PUT',
+      csrfToken,
+      body: request,
+    }),
+  );
+}
+
+export function revokeCalibrationOverride(
+  { problemId, languageId }: RevokeProblemCalibrationOverrideData['path'],
+  precondition: RevokeProblemCalibrationOverrideData['query'],
+) {
+  const query = new URLSearchParams(precondition);
+  return withCsrf((csrfToken) =>
+    requestVoid(
+      `/api/admin/problems/${encodeURIComponent(problemId)}/calibration/overrides/${encodeURIComponent(languageId)}?${query}`,
+      { method: 'DELETE', csrfToken },
+    ),
+  );
+}
+
 export async function calibrate(problemId: string, request: CalibrateProblemRequestWritable) {
   return problemRequest(problemId, '/calibration', calibrationSchema, 'POST', request);
 }
@@ -406,6 +431,7 @@ export function replaceProblemLanguages(
 const languageLimitsSchema = z
   .object({
     languageId: languageIdSchema,
+    method: z.enum(['MANUAL', 'BENCHMARK']).nullable().default(null),
     limitSource: z.enum(['BASE', 'OVERRIDE', 'DERIVED']).nullable(),
     cpuNs: z.number().int().positive().nullable(),
     memoryBytes: z.number().int().positive().nullable(),
@@ -419,14 +445,14 @@ const languageLimitsSchema = z
   })
   .strip();
 
-export function languageLimitsQuery(problemId: string, enabled: boolean) {
+export function languageLimitsQuery(problem: Pick<AdminProblem, 'id' | 'testData'>, active = true) {
   return queryOptions({
-    queryKey: problemKeys.limits(problemId),
-    enabled,
+    queryKey: [...problemKeys.limits(problem.id), problem.testData?.digest],
+    enabled: active && problem.testData !== null,
     queryFn: async ({ signal }) =>
       (
         await requestJson(
-          `/api/admin/problems/${problemId}/limits`,
+          `/api/admin/problems/${problem.id}/limits`,
           z.object({ languages: z.array(languageLimitsSchema).min(1).max(32) }).strip(),
           { signal },
         )

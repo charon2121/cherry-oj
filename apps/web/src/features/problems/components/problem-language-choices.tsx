@@ -1,6 +1,6 @@
 import { Button, cn, Dropdown, Label, ListBox, Popover } from '@heroui/react';
-import { Check, ChevronDown, MoreHorizontal, Plus, Undo2 } from 'lucide-react';
-import { type ReactElement, useState } from 'react';
+import { Check, ChevronDown, MoreHorizontal, Plus } from 'lucide-react';
+import { type ReactElement, type ReactNode, useState } from 'react';
 
 import { OptionFilter } from '@/components/option-filter';
 import type { PublishLanguageCheck } from '@/generated/api';
@@ -8,31 +8,52 @@ import type { PublishLanguageCheck } from '@/generated/api';
 import { languageReadiness, type problemLanguageOptions } from '../lib/problem-language-options';
 
 export const inlineLanguageLimit = 4;
-
+const maxLanguages = 32;
 type Option = ReturnType<typeof problemLanguageOptions>[number];
 type Choice = Pick<Option, 'id' | 'displayName'> & {
   label: string;
   tone: string;
   disabled: boolean;
-  select: () => void;
 };
 
-function LanguageList({
+export function LanguageList({
   choices,
   label,
   current,
+  capacity,
+  onChoose,
   children,
 }: {
   choices: Choice[];
   label: string;
   current?: Choice;
+  capacity?: number;
+  onChoose: (ids: string[]) => void;
   children: ReactElement;
 }) {
   const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const multiple = capacity !== undefined;
+  const selected = picked.filter((id) =>
+    choices.some((choice) => choice.id === id && !choice.disabled),
+  );
+  const full = multiple && selected.length >= capacity;
+  function choose(ids: string[]) {
+    setOpen(false);
+    onChoose(ids);
+  }
   const list = (
     <ListBox
       aria-label={label}
-      selectionMode="none"
+      selectionMode={multiple ? 'multiple' : 'none'}
+      {...(multiple
+        ? {
+            selectedKeys: selected,
+            onSelectionChange: (keys) => {
+              if (keys !== 'all') setPicked(Array.from(keys, String));
+            },
+          }
+        : { onAction: (id) => choose([String(id)]) })}
       className="min-h-0 overflow-y-auto overscroll-contain"
       renderEmptyState={() => (
         <p role="status" className="text-muted px-3 py-2 text-sm">
@@ -45,23 +66,29 @@ function LanguageList({
           key={choice.id}
           id={choice.id}
           textValue={[choice.displayName, choice.label].join(' ')}
-          isDisabled={choice.disabled}
-          onAction={() => {
-            setOpen(false);
-            choice.select();
-          }}
+          isDisabled={choice.disabled || (full && !selected.includes(choice.id))}
         >
           <Label className="min-w-0 flex-1 wrap-anywhere">{choice.displayName}</Label>
           {choice.label && (
             <span className={cn('max-w-1/2 text-right text-sm', choice.tone)}>{choice.label}</span>
           )}
-          {choice === current && <Check aria-label="当前语言" className="size-4 shrink-0" />}
+          {multiple ? (
+            <ListBox.ItemIndicator />
+          ) : (
+            choice === current && <Check aria-label="当前语言" className="size-4 shrink-0" />
+          )}
         </ListBox.Item>
       ))}
     </ListBox>
   );
   return (
-    <Popover isOpen={open} onOpenChange={setOpen}>
+    <Popover
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (next) setPicked([]);
+        setOpen(next);
+      }}
+    >
       {children}
       <Popover.Content
         placement={current ? 'bottom start' : 'bottom end'}
@@ -81,6 +108,25 @@ function LanguageList({
           ) : (
             list
           )}
+          {multiple && (
+            <div className="border-separator flex shrink-0 items-center justify-end gap-2 border-t p-2">
+              {full && (
+                <span className="text-muted mr-auto text-sm" role="status">
+                  上限 32 门
+                </span>
+              )}
+              <Button size="sm" variant="ghost" onPress={() => setOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                isDisabled={!selected.length || selected.length > capacity}
+                onPress={() => choose(selected)}
+              >
+                {selected.length ? `添加 ${selected.length} 门` : '添加'}
+              </Button>
+            </div>
+          )}
         </Popover.Dialog>
       </Popover.Content>
     </Popover>
@@ -96,8 +142,11 @@ export function ProblemLanguageChoices({
   editable,
   saving,
   catalogError,
-  onChoose,
+  onSelect,
+  onAdd,
   onRemove,
+  tools,
+  pendingReferences,
 }: {
   sectionId: string;
   options: Option[];
@@ -107,8 +156,11 @@ export function ProblemLanguageChoices({
   editable: boolean;
   saving: boolean;
   catalogError: boolean;
-  onChoose: (option: Option) => void;
+  onSelect: (id: string) => void;
+  onAdd: (ids: string[]) => void;
   onRemove: (id: string) => void;
+  tools?: ReactNode;
+  pendingReferences: ReadonlyMap<string, unknown>;
 }) {
   const attention: Choice[] = [];
   const configured: Choice[] = [];
@@ -116,10 +168,12 @@ export function ProblemLanguageChoices({
   for (const option of options) {
     const { id, displayName, draft, original, issue, change } = option;
     const check = change ? undefined : checked?.find((item) => item.languageId === id);
+    const status =
+      [issue, change].filter(Boolean).join(' · ') || languageReadiness(check, sharedCalibration);
     const label = draft
-      ? [issue, change].filter(Boolean).join(' · ') || languageReadiness(check, sharedCalibration)
+      ? [status, pendingReferences.has(id) && '标程未保存'].filter(Boolean).join(' · ')
       : original
-        ? '待移除 · 撤销'
+        ? '待移除 · 恢复'
         : '';
     const choice = {
       id,
@@ -127,73 +181,55 @@ export function ProblemLanguageChoices({
       label,
       tone: cn(
         'text-muted',
-        (issue || label === '无在线节点') && 'text-warning-soft-foreground',
+        (issue || status === '无在线节点') && 'text-warning-soft-foreground',
         label === '可作答' && 'text-success-soft-foreground',
       ),
       disabled: !draft && (saving || (!original && catalogError)),
-      select: () => onChoose(option),
     };
     if (draft) {
       configured.push(choice);
-      if (issue || (label && check && !check.ready)) attention.push(choice);
+      if (issue || (status && check && !check.ready)) attention.push(choice);
     } else if (editable) available.push(choice);
   }
   const current = configured.find(({ id }) => id === currentId);
-  const actions = current && editable && configured.length > 1 && (
-    <Dropdown>
-      <Button
-        isDisabled={saving}
-        aria-label="当前语言操作"
-        render={(props) => <button {...props} title={`${current.displayName} 操作`} />}
-        variant="ghost"
-        isIconOnly
-        size="sm"
-      >
-        <MoreHorizontal aria-hidden />
-      </Button>
-      <Dropdown.Popover placement="bottom end" className="max-w-[calc(100vw-1.5rem)] min-w-44">
-        <Dropdown.Menu>
-          <Dropdown.Item
-            id="remove"
-            textValue={'移除 ' + current.displayName}
-            variant="danger"
-            onAction={() => onRemove(current.id)}
-          >
-            <Label className="wrap-anywhere">移除 {current.displayName}</Label>
-          </Dropdown.Item>
-        </Dropdown.Menu>
-      </Dropdown.Popover>
-    </Dropdown>
-  );
   const pendingRemoval = available.some(({ label }) => label);
-  // 目录规模决定如何添加，本题语言的数量独立决定如何切换。
-  const configuredPicker = current && configured.length > inlineLanguageLimit;
+  function switchLanguage(ids: string[]) {
+    if (ids[0]) onSelect(ids[0]);
+  }
+
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {configuredPicker ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+      {current && configured.length > inlineLanguageLimit ? (
         <>
-          <div className="flex w-full min-w-0 items-center gap-1 @md:max-w-96 @md:flex-1">
-            <LanguageList choices={configured} current={current} label="本题语言">
-              <Button
-                variant="outline"
-                aria-label={`本题语言 ${current.displayName}${current.label ? '，' + current.label : ''}`}
-                className="min-w-0 flex-1 justify-between gap-2"
-              >
-                <span className="min-w-0 truncate" title={current.displayName}>
-                  {current.displayName}
+          <LanguageList
+            choices={configured}
+            current={current}
+            label="本题语言"
+            onChoose={switchLanguage}
+          >
+            <Button
+              variant="outline"
+              aria-label={`本题语言 ${current.displayName}${current.label ? '，' + current.label : ''}`}
+              className="min-w-0 basis-full justify-between gap-2 @md:max-w-80 @md:grow @md:basis-72"
+            >
+              <span className="min-w-0 truncate" title={current.displayName}>
+                {current.displayName}
+              </span>
+              {current.label && (
+                <span className={cn('ml-auto max-w-3/5 truncate font-normal', current.tone)}>
+                  {current.label}
                 </span>
-                {current.label && (
-                  <span className={cn('ml-auto max-w-3/5 truncate font-normal', current.tone)}>
-                    {current.label}
-                  </span>
-                )}
-                <ChevronDown aria-hidden className="text-muted size-4 shrink-0" />
-              </Button>
-            </LanguageList>
-            {actions}
-          </div>
+              )}
+              <ChevronDown aria-hidden className="text-muted size-4 shrink-0" />
+            </Button>
+          </LanguageList>
           {attention.length > 0 && (
-            <LanguageList choices={attention} current={current} label="待处理语言">
+            <LanguageList
+              choices={attention}
+              current={current}
+              label="待处理语言"
+              onChoose={switchLanguage}
+            >
               <Button
                 variant="ghost"
                 className="text-warning-soft-foreground shrink-0 gap-1.5"
@@ -206,32 +242,23 @@ export function ProblemLanguageChoices({
           )}
         </>
       ) : (
-        <ul aria-label="本题语言" className="contents min-w-0 flex-wrap gap-1.5 @md:flex">
-          {configured.map(({ id, displayName, label, tone, select }) => {
+        <ul aria-label="本题语言" className="contents min-w-0 flex-wrap gap-1 @md:flex">
+          {configured.map(({ id, displayName, label, tone }) => {
             const selected = id === currentId;
             const statusId = `${sectionId}-status-${id}`;
             return (
-              <li
-                key={id}
-                className={cn(
-                  'flex min-w-0 items-center rounded-xl border transition-colors motion-reduce:transition-none',
-                  selected
-                    ? 'border-accent/60 bg-accent-soft/50 text-foreground forced-colors:outline'
-                    : 'bg-surface text-surface-foreground',
-                  selected && actions && 'pr-1',
-                )}
-              >
+              <li key={id} className="max-w-full min-w-0">
                 <Button
                   aria-label={`${editable ? '编辑' : '查看'} ${displayName}`}
                   {...(label && { 'aria-describedby': statusId })}
                   aria-pressed={selected}
-                  variant="ghost"
-                  className="aria-pressed:hover:text-foreground h-auto min-w-0 flex-wrap justify-start gap-x-2 gap-y-0.5 px-3 py-2 text-left whitespace-normal aria-pressed:hover:bg-transparent"
-                  onPress={select}
+                  variant={selected ? 'secondary' : 'ghost'}
+                  className="max-w-full min-w-0 justify-start gap-1.5 forced-colors:aria-pressed:outline"
+                  onPress={() => onSelect(id)}
                 >
                   <span
                     title={displayName}
-                    className={cn('max-w-full min-w-0 truncate', selected && 'font-semibold')}
+                    className={cn('min-w-0 truncate', selected && 'font-semibold')}
                   >
                     {displayName}
                   </span>
@@ -239,62 +266,70 @@ export function ProblemLanguageChoices({
                     <span
                       id={statusId}
                       className={cn(
-                        'inline-flex min-w-0 items-center gap-1 text-sm font-normal wrap-anywhere',
+                        'inline-flex max-w-[65cqw] shrink-0 items-center gap-1 text-sm font-normal',
                         tone,
                       )}
                     >
                       {label === '可作答' && <Check aria-hidden className="size-4" />}
-                      {label}
+                      <span className="truncate" title={label}>
+                        {label}
+                      </span>
                     </span>
                   )}
                 </Button>
-                {selected && actions}
               </li>
             );
           })}
         </ul>
       )}
-      {available.length === 0 ? null : configured.length >= 32 ? (
-        <span className="text-muted ml-auto text-sm" role="status">
+      {current && editable && configured.length > 1 && (
+        <Dropdown>
+          <Button
+            isDisabled={saving}
+            aria-label="当前语言操作"
+            render={(props) => <button {...props} title={`${current.displayName} 操作`} />}
+            variant="ghost"
+            isIconOnly
+            size="sm"
+          >
+            <MoreHorizontal aria-hidden />
+          </Button>
+          <Dropdown.Popover placement="bottom end" className="max-w-[calc(100vw-1.5rem)] min-w-44">
+            <Dropdown.Menu>
+              <Dropdown.Item
+                id="remove"
+                textValue={'移除 ' + current.displayName}
+                variant="danger"
+                onAction={() => onRemove(current.id)}
+              >
+                <Label className="wrap-anywhere">移除 {current.displayName}</Label>
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+      )}
+      {available.length === 0 ? null : configured.length >= maxLanguages ? (
+        <span className="text-muted text-sm" role="status">
           已达 32 门上限
         </span>
-      ) : options.length > inlineLanguageLimit ? (
-        <LanguageList choices={available} label="可添加语言">
+      ) : (
+        <LanguageList
+          choices={available}
+          label="可添加语言"
+          onChoose={onAdd}
+          capacity={maxLanguages - configured.length}
+        >
           <Button
             variant="outline"
-            className="ml-auto shrink-0"
+            size="sm"
             isDisabled={available.every(({ disabled }) => disabled)}
           >
             <Plus aria-hidden className="size-4" />
             {pendingRemoval ? '添加或恢复语言' : '添加语言'}
           </Button>
         </LanguageList>
-      ) : (
-        <ul aria-label="可添加语言" className="flex min-w-0 flex-wrap gap-1 @md:ml-auto">
-          {available.map(({ id, displayName, label, disabled, select }) => (
-            <li key={id} className="min-w-0">
-              <Button
-                aria-label={`${label ? '撤销移除' : '添加'} ${displayName}`}
-                className="max-w-full min-w-0 gap-1"
-                variant={label ? 'secondary' : 'ghost'}
-                size="sm"
-                isDisabled={disabled}
-                onPress={select}
-              >
-                {label ? (
-                  <Undo2 aria-hidden className="size-4" />
-                ) : (
-                  <Plus aria-hidden className="size-4" />
-                )}
-                <span title={displayName} className="truncate">
-                  {displayName}
-                </span>
-                {label && <span>{label}</span>}
-              </Button>
-            </li>
-          ))}
-        </ul>
       )}
+      <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{tools}</div>
     </div>
   );
 }

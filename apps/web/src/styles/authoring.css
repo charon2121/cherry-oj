@@ -42,30 +42,35 @@
     @apply text-accent-soft-foreground;
   }
   .studio-steps {
-    @apply relative grid h-full min-w-0 flex-1 grid-cols-5 items-center;
+    @apply relative grid h-full w-full max-w-sm min-w-0 grid-cols-3 items-center max-sm:max-w-none;
   }
-  /* 进度和选中态只在固定的五列内变化，避免下一个点击目标随输入移动。 */
+  /* 选中态只在固定的三列内变化，避免下一个点击目标随输入移动。 */
   .studio-steps::after {
     content: '';
     @apply border-accent pointer-events-none absolute -bottom-px left-1 border-b-2;
-    width: calc(20% - 0.5rem);
+    width: calc(100% / 3 - 0.5rem);
     transition: transform 150ms ease-out;
   }
-  .studio-steps[data-stage='languages']::after {
+  .studio-steps[data-stage='test-data']::after {
     transform: translateX(calc(100% + 0.5rem));
   }
-  .studio-steps[data-stage='test-data']::after {
+  .studio-steps[data-stage='calibration']::after {
     transform: translateX(calc(200% + 1rem));
   }
-  .studio-steps[data-stage='calibration']::after {
-    transform: translateX(calc(300% + 1.5rem));
-  }
+  .studio-steps[data-stage='languages']::after,
   .studio-steps[data-stage='publish']::after {
-    transform: translateX(calc(400% + 2rem));
+    opacity: 0;
   }
-  .studio-panel,
-  .studio-steps [data-slot='chip'] {
+  .studio-panel {
     animation: studio-enter 150ms ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .studio-panel {
+      animation: none;
+    }
+    .studio-steps::after {
+      transition: none;
+    }
   }
   @keyframes studio-enter {
     from {
@@ -86,6 +91,26 @@
     top: calc(var(--studio-header-height) + 1rem);
     height: calc(100dvh - var(--studio-top) - 1rem);
   }
+  /* 工具栏、读取状态、文件操作和页脚按内容占位。只有测试点列表滚动，短屏仍能显示两组。 */
+  .studio-file-layout {
+    max-height: calc(100dvh - var(--studio-top) - 1rem);
+    grid-template-rows:
+      auto auto [files] auto auto auto [pairs] minmax(6rem, 1fr)
+      [paging] auto [actions] auto;
+  }
+  .studio-file-layout > .studio-file-list {
+    @apply my-2 grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-subgrid;
+    grid-row: files / actions;
+  }
+  .studio-file-layout > .studio-file-list > ol {
+    grid-row: pairs;
+  }
+  .studio-file-layout > .studio-file-list > nav {
+    grid-row: paging;
+  }
+  .studio-file-layout > .studio-file-actions {
+    grid-row: actions;
+  }
   .studio-panel [data-slot='select-trigger'],
   .studio-panel [data-publication-summary] {
     scroll-margin-top: calc(var(--studio-header-height) + 2.5rem);
@@ -93,8 +118,11 @@
   .studio-paper {
     @apply min-w-0 pb-8;
   }
+  .studio-paper[data-writing] {
+    @apply bg-surface text-surface-foreground shadow-surface rounded-xl px-4 py-4 sm:px-7 sm:py-6;
+  }
   .studio[data-preview] .studio-paper {
-    @apply pr-5 xl:pr-6;
+    @apply mr-4 px-5;
   }
   .studio-paper
     :is(section, textarea, [data-slot='rich-markdown-editor'], [data-slot='code-block-editor']) {
