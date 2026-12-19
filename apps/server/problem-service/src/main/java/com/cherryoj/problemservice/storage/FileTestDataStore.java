@@ -2,6 +2,7 @@ package com.cherryoj.problemservice.storage;
 
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.storage.TestDataArchiveReader.ValidatedArchive;
+import com.cherryoj.problemservice.storage.TestDataMetadata.TestcaseEntry;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.io.InputStream;
@@ -178,14 +179,60 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public Prepared prepareAppend(String location, Info original, Prepared candidate) throws AssetException {
-        String problemId = candidate.problemId();
-        if (!belongsTo(problemId, candidate.generation(), PUBLISHED_GENERATION)) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
-        }
-        Path current = editableDirectory(problemId, location);
-        Path staged = stagingDirectory(candidate.generation());
+        Path current = editableDirectory(candidate.problemId(), location);
+        Path staged = candidateDirectory(candidate);
         var entries = new ArrayList<>(original.testcases());
         entries.addAll(candidate.info().testcases());
+        validateMergedCases(entries);
+        return prepareInline(candidate.problemId(), building -> {
+            for (var item : original.testcases()) copyCase(current, current, building, item);
+            for (var item : candidate.info().testcases()) copyCase(staged, staged, building, item);
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    @Override
+    public Prepared prepareOutputUpdate(String location, Info original, Prepared candidate) throws AssetException {
+        if (original == null) {
+            throw invalidEdit(
+                    "TEST_DATA_SOURCE_CASE_NOT_FOUND",
+                    candidate.info().testcases().getFirst().name());
+        }
+        Path current = editableDirectory(candidate.problemId(), location);
+        Path staged = candidateDirectory(candidate);
+        var entries = new ArrayList<>(original.testcases());
+        var ordinals = new HashMap<String, Integer>();
+        for (int i = 0; i < entries.size(); i++) {
+            ordinals.put(entries.get(i).name(), i);
+        }
+        var updated = new HashSet<String>();
+        for (var candidateCase : candidate.info().testcases()) {
+            String name = candidateCase.name();
+            Integer index = ordinals.get(name);
+            if (index == null) throw invalidEdit("TEST_DATA_SOURCE_CASE_NOT_FOUND", name);
+            if (!updated.add(name)) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", name);
+            var input = entries.get(index).input();
+            if (!input.equals(candidateCase.input())) throw invalidEdit("TEST_DATA_INPUT_MISMATCH", name);
+            entries.set(index, new TestcaseEntry(name, input, candidateCase.output()));
+        }
+        validateMergedCases(entries);
+        return prepareInline(candidate.problemId(), building -> {
+            for (var item : entries) {
+                // 输入始终来自原目录，复制时再次核对实际字节数和 SHA-256，保留原始换行和空白。
+                copyCase(current, updated.contains(item.name()) ? staged : current, building, item);
+            }
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    private Path candidateDirectory(Prepared candidate) throws AssetException {
+        if (!belongsTo(candidate.problemId(), candidate.generation(), PUBLISHED_GENERATION)) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
+        }
+        return stagingDirectory(candidate.generation());
+    }
+
+    private void validateMergedCases(List<TestcaseEntry> entries) throws AssetException {
         if (entries.size() > TestDataMetadata.MAX_CASES || entries.size() * 2 > properties.maxFiles()) {
             throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
         }
@@ -202,20 +249,13 @@ public final class FileTestDataStore implements TestDataStore {
             checkEditSize(item.name() + ".out", item.output().sizeBytes(), maxFileBytes, remaining);
             remaining -= item.output().sizeBytes();
         }
-        return prepareInline(problemId, building -> {
-            copyCases(current, building, original);
-            copyCases(staged, building, candidate.info());
-            return TestDataMetadata.Document.of(entries);
-        });
     }
 
-    private static void copyCases(Path source, Path target, Info info) throws IOException {
-        for (var item : info.testcases()) {
-            String input = item.name() + ".in";
-            String output = item.name() + ".out";
-            copyVerified(source.resolve(input), target.resolve(input), item.input());
-            copyVerified(source.resolve(output), target.resolve(output), item.output());
-        }
+    private static void copyCase(Path inputs, Path outputs, Path target, TestcaseEntry item) throws IOException {
+        String input = item.name() + ".in";
+        String output = item.name() + ".out";
+        copyVerified(inputs.resolve(input), target.resolve(input), item.input());
+        copyVerified(outputs.resolve(output), target.resolve(output), item.output());
     }
 
     @Override

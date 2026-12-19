@@ -20,6 +20,9 @@ public interface TestDataStore {
     /** 生成新的独立暂存目录，保留原有顺序，再依次追加已核对的候选测试点。 */
     Prepared prepareAppend(String location, Info original, Prepared candidate) throws AssetException;
 
+    /** 逐个匹配同名、输入相同的测试点，仅替换输出。没有原数据或有任何不匹配的候选都拒绝整套更新。 */
+    Prepared prepareOutputUpdate(String location, Info original, Prepared candidate) throws AssetException;
+
     Info describeEditable(String problemId, String location) throws AssetException;
 
     Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> testcases)

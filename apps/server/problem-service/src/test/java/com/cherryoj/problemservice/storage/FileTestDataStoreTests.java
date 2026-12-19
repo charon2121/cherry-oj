@@ -131,6 +131,43 @@ class FileTestDataStoreTests {
     }
 
     @Test
+    void outputUpdateChecksNamesAndTheResultingSizeBeforeChangingAnyFile() throws Exception {
+        var limits = new TestDataStorageProperties(
+                temporary.resolve("answer-limits"),
+                DataSize.ofMegabytes(1),
+                DataSize.ofBytes(20),
+                DataSize.ofBytes(10),
+                4,
+                100,
+                Duration.ofHours(1));
+        var store = new FileTestDataStore(limits, CLOCK, JsonMapper.builder().build());
+        store.initialize();
+        var original = store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries())));
+        String location = store.seal(original);
+        var unknown = store.prepareEdits(
+                PROBLEM,
+                null,
+                null,
+                List.of(new EditedCase("1", null, "1 2\n", "ok"), new EditedCase("01", null, "1 2\n", "unknown")));
+        assertThatThrownBy(() -> store.prepareOutputUpdate(location, original.info(), unknown))
+                .isInstanceOfSatisfying(AssetException.class, error -> {
+                    assertThat(error.getMessage()).isEqualTo("TEST_DATA_SOURCE_CASE_NOT_FOUND");
+                    assertThat(error.entry()).isEqualTo("01");
+                });
+        var tooLarge = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("1", null, "1 2\n", "1234567")));
+        assertThatThrownBy(() -> store.prepareOutputUpdate(location, original.info(), tooLarge))
+                .isInstanceOfSatisfying(
+                        AssetException.class,
+                        error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.PAYLOAD_TOO_LARGE));
+        var fits = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("1", null, "1 2\n", "123456")));
+        var updated = store.prepareOutputUpdate(location, original.info(), fits);
+        assertThat(updated.info().totalBytes()).isEqualTo(20);
+        assertThat(store.describe(location)).isEqualTo(original.info());
+        assertThat(store.describe(store.seal(updated)).testcases().getLast())
+                .isEqualTo(original.info().testcases().getLast());
+    }
+
+    @Test
     void onlineEditCannotCrossProblemFoldersOrReadFileSymlinks() throws Exception {
         var store = store(temporary.resolve("editor-paths"), 100);
         String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));

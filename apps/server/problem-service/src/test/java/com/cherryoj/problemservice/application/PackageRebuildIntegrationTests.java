@@ -25,6 +25,8 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -85,6 +87,7 @@ class PackageRebuildIntegrationTests {
         registry.add("cherry.problem.authoring.judge-url", () -> "http://127.0.0.1:15051");
         registry.add("cherry.problem.authoring.toolchain-root", root::toString);
         registry.add("cherry.problem.authoring.work-root", root::toString);
+        registry.add("cherry.problem.authoring.openai-api-key", () -> "");
     }
 
     private static void writeCandidate(Path root, String negative) throws Exception {
@@ -127,6 +130,9 @@ class PackageRebuildIntegrationTests {
     @Autowired
     ObjectMapper json;
 
+    @Autowired
+    JdbcTemplate jdbc;
+
     private ObjectNode answerPlan(long version) {
         var body = (ObjectNode) json.readTree("""
                 {"kind":"BUILD","input":{"mode":"ANSWERS_ONLY","languageId":"cpp","referenceSource":"reference",
@@ -142,6 +148,7 @@ class PackageRebuildIntegrationTests {
         var problem = admin.create(
                 new CreateProblemRequest("answer-source", "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
         String id = problem.id();
+        assertThat(jobs.list(id).capabilities()).isEqualTo(new AuthoringService.Capabilities(true, false));
         var body = answerPlan(problem.rowVersion());
         var plan = (ObjectNode) body.get("input");
         var point = (ObjectNode) plan.at("/cases/1");
@@ -169,12 +176,20 @@ class PackageRebuildIntegrationTests {
         assertThat(jobs.list(id).items()).containsExactly(task.job());
         complete(id, task.job().id());
         var detail = jobs.get(id, task.job().id());
+        assertThat(json.valueToTree(detail).has("appliedTestDataDigest")).isFalse();
         assertThat(detail.buildResult().path("mode").asText()).isEqualTo("ANSWERS_ONLY");
         assertThat(admin.getProblem(id).testData()).isNull();
         assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo("NO_BASELINE");
         var apply =
                 json.createObjectNode().put("rowVersion", problem.rowVersion()).put("testDataDigest", DIGEST);
+        assertThatThrownBy(
+                        () -> jobs.apply(id, task.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
+        assertThat(admin.getProblem(id).testData()).isNull();
         var dataSet = jobs.apply(id, task.job().id(), apply, ACTOR);
+        assertThat(jobs.get(id, task.job().id()).appliedTestDataDigest()).isEqualTo(DIGEST);
         assertThat(dataSet.manifest().files())
                 .extracting(ManifestFile::name)
                 .containsExactly("sample.in", "sample.out", "negative.in", "negative.out");
@@ -237,6 +252,7 @@ class PackageRebuildIntegrationTests {
                             .map(file -> file.sha256() + "  " + file.name() + "\n")
                             .collect(java.util.stream.Collectors.joining())));
             assertThat(receipt.digest()).isNotEqualTo(DIGEST);
+            assertThat(jobs.get(id, job).appliedTestDataDigest()).isEqualTo(receipt.digest());
             var location = Path.of(data.forJudging(id).location());
             assertThat(location).isNotEqualTo(oldLocation);
             assertThat(Files.readString(location.resolve("manual.in"))).isEqualTo("1 2\r\n");
@@ -246,6 +262,106 @@ class PackageRebuildIntegrationTests {
                     .isEqualTo(receipt);
             assertThat(data.forJudging(id).location()).isEqualTo(location.toString());
         }
+    }
+
+    @Test
+    void answerUpdatePreservesEveryInputAndUnselectedFileAndReplaysTheActualReceipt() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("refresh-answers", "Refresh", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var original = data.edit(
+                id,
+                new EditTestDataRequest(
+                        null,
+                        List.of(
+                                new EditedCase("negative", null, "-3 -2\n", ""),
+                                new EditedCase("manual", null, "1 2\r\n", " 3\r\n"),
+                                new EditedCase("sample", null, "2 3\n", "4\n"))),
+                ACTOR);
+        var old = Path.of(data.forJudging(id).location());
+        var job = jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        complete(id, job);
+        var update = json.createObjectNode()
+                .put("rowVersion", problem.rowVersion())
+                .put("testDataDigest", DIGEST)
+                .put("mode", "UPDATE_OUTPUTS");
+        var receipt = jobs.apply(id, job, update, ACTOR);
+        var location = Path.of(data.forJudging(id).location());
+        assertThat(receipt.digest()).isNotIn(DIGEST, original.digest());
+        assertThat(receipt).isEqualTo(data.get(id));
+        assertThat(receipt.manifest().files())
+                .extracting(ManifestFile::name)
+                .containsExactly("negative.in", "negative.out", "manual.in", "manual.out", "sample.in", "sample.out");
+        for (var name : List.of("negative.in", "manual.in", "manual.out", "sample.in")) {
+            assertThat(Files.mismatch(old.resolve(name), location.resolve(name)))
+                    .isEqualTo(-1);
+        }
+        assertThat(Files.readString(location.resolve("negative.out"))).isEqualTo("-5\n");
+        assertThat(Files.readString(location.resolve("sample.out"))).isEqualTo("5\n");
+        assertThat(Files.readString(old.resolve("sample.out"))).isEqualTo("4\n");
+        assertThat(jobs.apply(id, job, update.deepCopy().put("mode", "REPLACE"), ACTOR))
+                .isEqualTo(receipt);
+        assertThat(data.forJudging(id).location()).isEqualTo(location.toString());
+        var audit = jdbc.queryForObject("""
+                SELECT CAST(detail_json AS CHAR) FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?)
+                AND action = 'AUTHORING_ARTIFACT_APPLIED'
+                """, String.class, id);
+        assertThat(json.readTree(audit))
+                .isEqualTo(json.createObjectNode()
+                        .put("jobId", job)
+                        .put("mode", "UPDATE_OUTPUTS")
+                        .put("digest", DIGEST)
+                        .put("appliedDigest", receipt.digest()));
+        data.edit(id, new EditTestDataRequest(receipt.digest(), List.of(new EditedCase("later", null, "", ""))), ACTOR);
+        assertThat(jobs.get(id, job).appliedTestDataDigest()).isEqualTo(receipt.digest());
+        assertThat(jobs.apply(id, job, update, ACTOR)).isEqualTo(receipt);
+        assertThat(data.get(id).digest()).isNotEqualTo(receipt.digest());
+    }
+
+    @Test
+    void answerUpdateRejectsOneMismatchedInputOrStaleBaselineWithoutPublishingAnyOutput() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("changed-answer", "Changed", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var original = data.edit(
+                id,
+                new EditTestDataRequest(
+                        null,
+                        List.of(
+                                new EditedCase("sample", null, "2 3\n", "old"),
+                                new EditedCase("negative", null, "-3 -2 ", "old"))),
+                ACTOR);
+        var job = jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        complete(id, job);
+        var update = json.createObjectNode()
+                .put("rowVersion", problem.rowVersion())
+                .put("testDataDigest", DIGEST)
+                .put("mode", "UPDATE_OUTPUTS");
+        assertThatThrownBy(() -> jobs.apply(id, job, update, ACTOR))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(error.code()).isEqualTo("VALIDATION_FAILED");
+                    assertThat(error.getMessage()).contains("negative").doesNotContain("-3 -2");
+                });
+        assertThat(data.get(id)).isEqualTo(original);
+        var changed = data.edit(
+                id,
+                new EditTestDataRequest(
+                        original.digest(),
+                        List.of(
+                                new EditedCase("sample", "sample", null, null),
+                                new EditedCase("negative", "negative", "-3 -2\n", null))),
+                ACTOR);
+        assertThatThrownBy(() -> jobs.apply(id, job, update, ACTOR))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(error.code()).isEqualTo("AUTHORING_INPUT_CHANGED");
+                });
+        assertThat(data.get(id)).isEqualTo(changed);
+        assertThat(jobs.get(id, job).appliedTestDataDigest()).isNull();
+        assertThat(jobs.get(id, job).job().appliedAt()).isNull();
     }
 
     @Test
@@ -341,6 +457,11 @@ class PackageRebuildIntegrationTests {
         assertThat(second.job().id()).isNotEqualTo(first.job().id());
         complete(id, second.job().id());
         assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("MATCH");
+        assertThatThrownBy(
+                        () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
         assertCorruptedBaselineIsRejected(id, version, second.job().id(), envelope, apply);
 
         data.edit(

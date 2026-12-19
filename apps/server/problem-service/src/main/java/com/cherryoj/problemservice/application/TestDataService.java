@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.application;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos;
+import com.cherryoj.problemservice.application.AuthoringService.ApplyMode;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.UuidV7;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
@@ -155,20 +156,24 @@ public class TestDataService {
             String actorUserId,
             String expectedDigest,
             List<String> order,
-            boolean append,
+            ApplyMode mode,
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
-        var problem = append ? requireProblem(problemId, false) : null;
-        var original = append ? describeEditable(problem) : null;
+        var problem = mode == ApplyMode.REPLACE ? null : requireProblem(problemId, false);
+        var original = problem == null ? null : describeEditable(problem);
         Prepared candidate = prepareArtifact(problemId, archive, order, expectedDigest);
-        if (original == null) return publishPrepared(problemId, candidate, actorUserId, verify, record);
+        if (mode == ApplyMode.REPLACE || (mode == ApplyMode.APPEND && original == null)) {
+            return publishPrepared(problemId, candidate, actorUserId, verify, record);
+        }
 
         // 合并可能需要复制大文件，在事务外完成。发布时再锁题目、核对任务快照和本次复制的基线。
         Prepared combined;
         try {
-            combined = store.prepareAppend(problem.testDataLocation(), original, candidate);
+            combined = mode == ApplyMode.UPDATE_OUTPUTS
+                    ? store.prepareOutputUpdate(problem.testDataLocation(), original, candidate)
+                    : store.prepareAppend(problem.testDataLocation(), original, candidate);
         } catch (AssetException error) {
-            // 并发请求可能已经应用了这份候选。先查回执和快照，不能把重放误报为同名冲突。
+            // 并发请求可能已经应用了这份候选。先查回执和快照，不能把重放误报为合并冲突。
             var replay = transactions.execute(tx -> verify.apply(requireProblem(problemId, true)));
             if (replay != null) return replay;
             throw assetProblem(error);
@@ -388,6 +393,7 @@ public class TestDataService {
             case "TEST_DATA_DUPLICATE_CASES" -> "测试点名称「" + error.entry() + "」重复，请更换名称。";
             case "TEST_DATA_DUPLICATE_SOURCES" -> "同一旧测试点只能引用一次。";
             case "TEST_DATA_SOURCE_CASE_NOT_FOUND" -> "原测试点「" + error.entry() + "」不存在。";
+            case "TEST_DATA_INPUT_MISMATCH" -> "测试点「" + error.entry() + "」的输入不一致，无法仅更新输出。";
             case "TEST_DATA_EDIT_PAIR_REQUIRED" -> "新测试点「" + error.entry() + "」需要同时提供输入和输出。";
             case "TEST_DATA_EDIT_NOT_UTF8" -> "「" + error.entry() + "」不能编码为 UTF-8 文本。";
             case "TEST_DATA_TOO_MANY_FILES" -> "测试数据的文件数量超过上限。";

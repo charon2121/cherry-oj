@@ -63,10 +63,32 @@ public class AuthoringService {
         }
     }
 
-    public record JobList(List<JobSummary> items) {}
+    public record Capabilities(boolean build, boolean ai) {}
+
+    public record JobList(List<JobSummary> items, Capabilities capabilities) {}
 
     public record JobDetail(
-            JobSummary job, JsonNode buildResult, JsonNode proposal, String errorCode, boolean reportAvailable) {}
+            JobSummary job,
+            JsonNode buildResult,
+            JsonNode proposal,
+            String errorCode,
+            boolean reportAvailable,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String appliedTestDataDigest) {}
+
+    public enum ApplyMode {
+        APPEND,
+        REPLACE,
+        UPDATE_OUTPUTS;
+
+        static ApplyMode from(JsonNode body) {
+            if (!body.has("mode")) return REPLACE;
+            try {
+                return valueOf(requiredText(body, "mode", 32));
+            } catch (IllegalArgumentException error) {
+                throw invalid("应用方式只能是 APPEND、REPLACE 或 UPDATE_OUTPUTS。");
+            }
+        }
+    }
 
     record Outcome(String status, String stage, String data, String error, String report, byte[] archive) {
         static Outcome failure(String code) {
@@ -113,7 +135,9 @@ public class AuthoringService {
 
     public JobList list(String problemId) {
         problem(problemId, false);
-        return new JobList(jobs.list(problemId).stream().map(JobSummary::from).toList());
+        return new JobList(
+                jobs.list(problemId).stream().map(JobSummary::from).toList(),
+                new Capabilities(settings.buildEnabled(), settings.modelEnabled()));
     }
 
     public JobDetail get(String problemId, String id) {
@@ -275,14 +299,16 @@ public class AuthoringService {
 
     public TestData apply(String problemId, String id, JsonNode body, String actor) {
         fields(body, "rowVersion", "testDataDigest", "mode");
-        String mode = body.has("mode") ? requiredText(body, "mode", 7) : "REPLACE";
-        if (!mode.equals("APPEND") && !mode.equals("REPLACE")) throw invalid("应用方式只能是 APPEND 或 REPLACE。");
+        ApplyMode mode = ApplyMode.from(body);
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
         String digest = requiredText(body, "testDataDigest", 64);
         if (!digest.matches("[a-f0-9]{64}")) throw invalid("产物指纹格式无效。");
         var job = require(jobs.get(problemId, id));
         checkArtifact(job, digest, rowVersion);
         if (job.appliedJson() != null) return json.readValue(job.appliedJson(), TestData.class);
+        if (mode == ApplyMode.UPDATE_OUTPUTS && !ANSWERS_ONLY.equals(job.jobMode())) {
+            throw invalid("只有用标程生成答案的任务可以仅更新输出。");
+        }
         var artifact = jobs.archive(problemId, id);
         byte[] archive = artifact == null ? null : artifact.archive();
         if (archive == null) {
@@ -296,7 +322,7 @@ public class AuthoringService {
                 actor,
                 digest,
                 order(json.readTree(job.inputJson())),
-                mode.equals("APPEND"),
+                mode,
                 draft -> {
                     var current = require(jobs.lock(problemId, id));
                     checkArtifact(current, digest, rowVersion);
@@ -322,7 +348,15 @@ public class AuthoringService {
                             problemId,
                             actor,
                             "AUTHORING_ARTIFACT_APPLIED",
-                            Map.of("jobId", id, "mode", mode, "digest", digest, "appliedDigest", result.digest()));
+                            Map.of(
+                                    "jobId",
+                                    id,
+                                    "mode",
+                                    mode.name(),
+                                    "digest",
+                                    digest,
+                                    "appliedDigest",
+                                    result.digest()));
                 });
     }
 
@@ -452,7 +486,10 @@ public class AuthoringService {
                 build ? result : null,
                 build ? null : result,
                 job.errorCode(),
-                job.reportAvailable());
+                job.reportAvailable(),
+                job.appliedJson() == null
+                        ? null
+                        : json.readValue(job.appliedJson(), TestData.class).digest());
     }
 
     private LocalDateTime now() {
