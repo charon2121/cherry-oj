@@ -1,6 +1,6 @@
 # cherry-oj MVP MySQL 物理数据模型
 
-> 状态：MVP 目标设计；2026-10-07 起题目没有版本、测试数据只存地址（见[测试数据协议](./protocols/testdata.md)）
+> 状态：MVP 目标设计；2026-10-07 起题目没有版本，当前数据保存地址和限制组，旧数据按指纹保留索引（见[测试数据协议](./protocols/testdata.md)）
 > 产品需求真源：[`product.md`](./product.md)
 > 服务与数据所有权：[architecture.md](./architecture.md)
 > 领域模型：[data-model.md](./data-model.md)
@@ -40,7 +40,7 @@ judging-service     → cherry_oj_judging
 - 不跨 database 建外键、JOIN、视图或共享 Mapper。
 - 不使用 XA/2PC、数据库触发器、存储过程或事件调度器承载业务流程。
 - 不用 JPA `ddl-auto` 或应用启动时自动改表；所有 DDL 只通过 Flyway。
-- 不把测试数据正文、标准答案、完整编译产物、JWT、Cookie 或密钥写入业务表；测试数据的指纹、测试点数和清单不在库里抄一份，以地址下的 `testdata.json` 为准。
+- 不把测试数据正文、标准答案、完整编译产物、JWT、Cookie 或密钥写入业务表；测试数据内容以地址下的 `testdata.json` 和文件为准。限制、执行快照与历史目录通过指纹关联。
 - 不为 `testcaseResults` 提前建立子表；MVP 保持受限 JSON 快照。
 
 ---
@@ -220,9 +220,9 @@ problem
   └─ problem_audit_event
 ```
 
-题目没有版本：题面、样例、语言、模板都直接属于 `problem`。测试数据只是 `problem.test_data_location` 这一个地址列，
+题目没有版本：题面、样例、语言、模板都直接属于 `problem`。`problem.test_data_location` 和 `limit_set_id` 一起标识当前数据和限制组，
 地址指向[测试数据协议](./protocols/testdata.md)规定的目录；指纹、测试点数和文件清单从目录里的 `testdata.json` 读取，
-数据库不再抄一份。`ProblemJudgeSnapshot` 不建表，由 `problem` 与目标语言在一个只读查询中组装。
+曾公开题目的旧目录在 `problem_retired_test_data` 中按题号和指纹索引。`ProblemJudgeSnapshot` 不建表，由 `problem` 与目标语言在一个只读查询中组装。
 
 ### 4.2 字段字典
 
@@ -244,11 +244,24 @@ problem
 | `tags_json` | `JSON` | 否 | 标签字符串数组。 |
 | `checker_type` | `VARCHAR(16)` | 否 | MVP 固定 `DEFAULT`。 |
 | `test_data_location` | `VARCHAR(1024)` | 是 | 测试数据目录的地址（本地绝对路径或 http(s)）；公开前必填。 |
+| `limit_set_id` | `BINARY(16)` | 是 | 生效限制组，NULL 为初始组。 |
+| `limit_write_id` | `BINARY(16)` | 是 | 同题限制写入或数据切换的临时持有者编号。 |
+| `limit_write_until` | `DATETIME(6)` | 是 | 按数据库 UTC 时钟计算的写入权到期时间。 |
 | `test_data_updated_at` | `DATETIME(6)` | 是 | 最近一次替换测试数据的时间；与地址同有同无。 |
 | `created_by` | `BINARY(16)` | 否 | 创建者的 user-service 用户 UUID，仅作跨服务引用。 |
 | `created_at` / `updated_at` | `DATETIME(6)` | 否 | 创建与最近修改时间，UTC。 |
 | `published_at` | `DATETIME(6)` | 是 | **第一次**公开的时间；为空表示从未公开过，只有这样的题目可以物理删除。 |
 | `row_version` | `BIGINT` | 否 | 乐观锁计数，与题目版本无关；上传测试数据不递增它。 |
+
+#### `problem_retired_test_data`
+
+| 字段 | MySQL 类型 | 可空 | 功能 |
+|---|---|---:|---|
+| `problem_id` | `BINARY(16)` | 否 | 曾公开题目的外键，与指纹构成主键。 |
+| `digest` | `CHAR(64)` | 否 | 已退出当前地址的测试数据指纹。 |
+| `location` | `VARCHAR(1024)` | 否 | 对应的完整目录，读取时再校验清单。 |
+| `limit_set_id` | `BINARY(16)` | 是 | 原限制组，初始组为空。 |
+| `retired_at` | `DATETIME(6)` | 否 | 退出当前地址的 UTC 时间。至少 24 小时后核对未完成提交引用。 |
 
 #### `problem_sample`
 
@@ -300,8 +313,7 @@ problem
 
 ```sql
 -- 题目没有版本：题面、样例、语言和测试数据地址都直接属于 problem。
--- 测试数据只存地址（协议见 docs/protocols/testdata.md），数据本身与它的指纹、测试点数都在地址下的 testdata.json 里，
--- 数据库不再抄一份，避免两处不一致。
+-- 测试数据以协议目录为准，当前地址与生效限制组在题目行一起切换。
 CREATE TABLE problem (
     id                              BINARY(16) NOT NULL,
     slug                            VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -319,6 +331,9 @@ CREATE TABLE problem (
     checker_type                    VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     test_data_location              VARCHAR(1024) COLLATE utf8mb4_bin NULL,
     test_data_updated_at            DATETIME(6) NULL,
+    limit_set_id                    BINARY(16) NULL,
+    limit_write_id                  BINARY(16) NULL,
+    limit_write_until               DATETIME(6) NULL,
     created_by                      BINARY(16) NOT NULL,
     created_at                      DATETIME(6) NOT NULL,
     updated_at                      DATETIME(6) NOT NULL,
@@ -348,6 +363,18 @@ CREATE TABLE problem (
         AND (published_at IS NULL OR published_at >= created_at)
     )
 ) ENGINE = InnoDB;
+
+CREATE TABLE problem_retired_test_data (
+    problem_id BINARY(16) NOT NULL,
+    digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    location VARCHAR(1024) COLLATE utf8mb4_bin NOT NULL,
+    limit_set_id BINARY(16) NULL,
+    retired_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (problem_id, digest),
+    KEY idx_retired_test_data_age (retired_at),
+    KEY idx_retired_test_data_location (location(255)),
+    CONSTRAINT fk_retired_test_data_problem FOREIGN KEY (problem_id) REFERENCES problem (id)
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 
 CREATE TABLE problem_sample (
     id                          BINARY(16) NOT NULL,
@@ -421,7 +448,7 @@ CREATE TABLE problem_audit_event (
 2. 公开题目的修改立即生效，但不能被改成空题面或没有样例（数据库只约束「PUBLIC 必有地址和首次公开时间」）。
 3. 公开时要求题面、样例、测试数据完整，且至少一门语言同时通过配置、在线节点和当前数据下的运行限制检查。
    检查之后测试数据被替换则拒绝公开。
-4. 上传测试数据：慢的部分（读 ZIP、写目录）在数据库事务之外，事务里只有「切换地址 + 更新 `test_data_updated_at` + 审计」。
+4. 上传测试数据：在事务外读 ZIP、写目录及预备限制，事务内复核并切换地址和限制组、登记曾公开的旧数据、更新时间及审计。
 5. 只有 `published_at` 为空的题目可以删除；删除时样例、语言、审计事件一并删除，测试数据目录在提交后清理。
 6. 手动设置限制时，用题目主键和 `problem_language` 联合主键检查题目在用、语言已配置，并核对当前测试数据指纹。
    调用判题服务期间不持有本地事务。远端成功后，在题目审计事务内用 `FOR SHARE` 复核上述条件，再写 `PROBLEM_LIMITS_SET`。
@@ -577,6 +604,7 @@ CREATE TABLE submission (
     KEY idx_submission_user_created (user_id, created_at, id),
     KEY idx_submission_problem_created (problem_id, created_at, id),
     KEY idx_submission_status_created (status, created_at, id),
+    KEY submission_problem_status (problem_id, status),
     KEY idx_submission_user_problem_created (user_id, problem_id, created_at, id),
     CONSTRAINT ck_submission_language CHECK (
         REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')
@@ -781,8 +809,8 @@ judging_audit_event
 `ExecutionProfile` 按需解析，不建表。判题节点只带身份，按请求里的地址读取数据。
 `language_calibration` 同时存手动设置与标程标定的显式限制。推导值不单独存表。
 [现行 V1 迁移](../apps/server/judging-service/src/main/resources/db/migration/V1__create_judging_tables.sql)
-已有 `kind`、`source_type` 和两个生成列，无需新增表或迁移历史数据。MySQL 唯一索引允许多个 NULL，
-因此 `uq_calibration_one_valid` 约束每题每门语言最多一条 VALID，`uq_calibration_one_valid_base` 约束每题最多一条 VALID 基准。
+定义 `kind`、`source_type` 和生成列。`V4__scope_language_calibrations.sql` 将组号纳入唯一约束。
+同题同组每门语言最多一条 VALID，整组最多一条 VALID 基准。
 
 ### 6.2 字段字典
 
@@ -815,11 +843,12 @@ judging_audit_event
 | `id` | `BINARY(16)` | 否 | 该记录的 UUIDv7 主键。 |
 | `problem_id` | `BINARY(16)` | 否 | problem-service 的题目 UUID；跨服务表中仅保存值。 |
 | `language_id` | `VARCHAR(32)` | 否 | 稳定语言 token，例如 cpp。 |
+| `limit_set_id` | `VARBINARY(16)` | 否 | 16 字节组号，初始组为空字节串，避免 NULL 绕过唯一约束。 |
 | `test_data_digest` | `CHAR(64)` | 否 | 设置限制时的数据指纹。指纹不匹配时忽略该行，可重新设置或标定。 |
 | `status` | `VARCHAR(16)` | 否 | 标定状态：DRAFT、RUNNING、VALID、FAILED 或 SUPERSEDED。 |
 | `kind` | `VARCHAR(16)` | 否 | 基准 `BASE` 或单语言覆盖 `OVERRIDE`。 |
-| `valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 时取 1，其余取 NULL。与 `problem_id`、`language_id` 组成唯一索引。 |
-| `base_valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 且为 BASE 时取 1，其余取 NULL。与 `problem_id` 组成唯一索引。 |
+| `valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 时取 1，其余取 NULL。与 `problem_id`、`limit_set_id`、`language_id` 组成唯一索引。 |
+| `base_valid_slot` | `TINYINT` | 生成列 | 记录为 VALID 且为 BASE 时取 1，其余取 NULL。与 `problem_id`、`limit_set_id` 组成唯一索引。 |
 | `source_type` | `VARCHAR(16)` | 否 | 手动设置 `MANUAL` 或标程标定 `BENCHMARK`。管理接口通过 `method` 返回设置方式。 |
 | `cpu_ns` | `BIGINT` | 是 | 批准的每测试点 CPU 时间上限，单位 ns。 |
 | `memory_bytes` | `BIGINT` | 是 | 批准的每测试点内存上限，单位 bytes。 |
@@ -961,6 +990,9 @@ CREATE TABLE judge_node_session (
 
 CREATE TABLE language_calibration (
     id BINARY(16) NOT NULL,
+    limit_set_id VARBINARY(16) NOT NULL DEFAULT X'',
+    kind VARCHAR(16) NOT NULL,
+    base_valid_slot TINYINT GENERATED ALWAYS AS (CASE WHEN status = 'VALID' AND kind = 'BASE' THEN 1 ELSE NULL END) STORED,
     problem_id BINARY(16) NOT NULL,
     language_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     test_data_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -979,7 +1011,9 @@ CREATE TABLE language_calibration (
     updated_at DATETIME(6) NOT NULL,
     row_version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
-    CONSTRAINT uq_calibration_one_valid UNIQUE (problem_id, language_id, valid_slot),
+    CONSTRAINT ck_calibration_set_id CHECK (OCTET_LENGTH(limit_set_id) IN (0, 16)),
+    CONSTRAINT uq_calibration_one_valid UNIQUE (problem_id, limit_set_id, language_id, valid_slot),
+    CONSTRAINT uq_calibration_one_valid_base UNIQUE (problem_id, limit_set_id, base_valid_slot),
     KEY idx_calibration_resolve (problem_id, language_id, status),
     KEY idx_calibration_supersedes (supersedes_id),
     CONSTRAINT fk_calibration_supersedes FOREIGN KEY (supersedes_id) REFERENCES language_calibration (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -1227,6 +1261,7 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
   当前实现使用 [V3 迁移](../apps/server/submission-service/src/main/resources/db/migration/V3__index_submission_owner_problem.sql)
   的 `submission_owner_problem(user_id, problem_id)` 查询题库个人进度，按题聚合正式提交，只有已完成的 AC 计为通过。
 - 题目结果分布：`idx_submission_problem_created(problem_id, created_at, id)`。
+- 旧数据回收核查使用 `submission_problem_status(problem_id, status)` 缩小到该题未完成的提交，再核对 `judge_input.payload` 中的指纹。
 - 状态巡检：`idx_submission_status_created(status, created_at, id)`。
 - Outbox Relay：`idx_outbox_delivery(status, next_attempt_at, created_at, event_id)`；过期 Relay 租约使用
   `idx_outbox_lease`。
@@ -1234,8 +1269,8 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 ### 7.3 judging-service
 
 - 在线节点：`idx_node_online(lease_expires_at, node_id)`；语言用 `JSON_CONTAINS` 在在线节点上过滤。
-- 解析 ExecutionProfile 时，`uq_calibration_one_valid(problem_id, language_id, valid_slot)` 支持目标语言查询，
-  `uq_calibration_one_valid_base(problem_id, base_valid_slot)` 支持基准查询。
+- 解析 ExecutionProfile 时，`uq_calibration_one_valid(problem_id, limit_set_id, language_id, valid_slot)` 支持目标语言查询，
+  `uq_calibration_one_valid_base(problem_id, limit_set_id, base_valid_slot)` 支持基准查询。
 - 可领取任务：`idx_judge_task_available(status, next_attempt_at, id)`。
 - 过期租约：`idx_judge_task_expired_lease(status, lease_until, id)`。
 - 节点任务/Attempt 排障：`idx_judge_attempt_node_started`。
@@ -1274,7 +1309,7 @@ HTTP、Kafka 发布、对象存储传输和 Go judge 调用都不允许发生在
 
 - 本服务内引用存在性、唯一用户名/slug/幂等键/Submission Task。
 - 状态和基础字段取值、正数资源限制、终态字段组合。
-- 每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。
+- 同题同组最多一条 VALID 基准，每门语言最多一条 VALID 显式限制。
 - EventId Inbox 去重、Kafka position 唯一、任务和 Attempt 次数唯一。
 
 应用事务约束：
@@ -1337,7 +1372,7 @@ apps/server/judging-service/src/main/resources/db/migration/
 4. problem 公开并发只有一个结果；上传测试数据并发收敛到一致状态；公开题目不能被改成空题面；只有从未公开过的题目可删除。
 5. Submission 创建事务在任一步故障时不留下半条数据；幂等键并发只产生一个 Submission。
 6. Inbox 重投不重复推进状态；DONE 不回退。
-7. 并发设置或标定时，每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。旧指纹限制不能用于新数据。
+7. 并发设置或标定时，同题同组最多一条 VALID 基准，每门语言最多一条 VALID 显式限制。旧指纹限制不能用于新数据。
 8. 两个 Worker 竞争只会有一个租约成功；旧 token 的迟到结果不能改变 Task 或发布完成事件。
 9. Outbox `SKIP LOCKED` 多 Relay 领取不重复占用同一行，过期租约可以恢复。
 10. 关键查询使用预期索引；准备代表性数据后保存 `EXPLAIN ANALYZE` 断言或基线报告。
@@ -1405,11 +1440,11 @@ submission-service 将 `effectiveLimits`、`languageCalibrationId`、`limitSourc
 
 ### 11.3 JudgeInput 与 JudgeRequest
 
-`judge_input.payload` 保存内部 contracts v2 所需的完整源码和限制。judging-service 拉取后构造 Go JudgeRequest。
+`judge_input.payload` 保存内部 contracts v2 所需的完整源码、限制与 `testDataDigest`，存量缺少指纹的记录不回填。judging-service 拉取后构造 Go JudgeRequest。
 
 - `completeSource` → `source`
 - `effectiveLimits` → `limits`
-- 测试数据地址不在 `judge_input` 里：判题时由 judging-service 向 problem-service 取，放进 `testDataLocation`
+- 测试数据地址不在 `judge_input` 里：判题时由 judging-service 按题号和冻结指纹向 problem-service 取，放进 `testDataLocation`
 
 ---
 
@@ -1419,10 +1454,10 @@ submission-service 将 `effectiveLimits`、`languageCalibrationId`、`limitSourc
 - [x] 服务内关系有 FK，跨服务 UUID 无 FK、无 JOIN。
 - [x] UUIDv7 使用 `BINARY(16)`；hash 使用 `BINARY(32)`；UTC 时间使用 `DATETIME(6)`。
 - [x] 题目没有版本；ACM/CORE 模板按 Problem × Language 保存。
-- [x] 大测试数据不进 MySQL，只保存目录地址，指纹与清单以 `testdata.json` 为准。
+- [x] 测试数据文件不进 MySQL，数据库记录目录地址和关联指纹，读取时核对 `testdata.json`。
 - [x] 判题节点和显式限制属于 judging-service，每条基准或覆盖都带测试数据指纹。
-- [x] 数据库约束每题最多一条 VALID 基准，每题每门语言最多一条 VALID 显式限制。
-- [x] Submission 保存题目标题和语言，JudgeInput 冻结限制与依据，不冻结测试数据地址。
+- [x] 数据库约束同题同组最多一条 VALID 基准，每门语言最多一条 VALID 显式限制。
+- [x] Submission 保存题目标题和语言，JudgeInput 冻结限制、依据与测试数据指纹，执行时再取地址。
 - [x] 用户源码与完整送判源码分开；JudgeInput 与 Submission 一对一且同事务创建。
 - [x] 创建幂等键、Inbox eventId、Task submissionId 和 Attempt 次数都有唯一约束。
 - [x] Outbox/Inbox、任务租约、fencing token 和迟到结果边界可由物理列支持。

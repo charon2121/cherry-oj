@@ -84,6 +84,7 @@ Go 竞态测试与 vet、Web 183 项测试和构建、多语言浏览器 7 项�
 | judge：`api`、`cmd/judge` | ✅ `POST /judge`，执行层在进程内；可带 CORE 的用户文件（`solutionSource`），文件名按 `contracts/languages.json` 的 `files`；benchmark 的 `core-add` 在本机 judge 镜像（devhost）上 7 项全过（2026-10-17） |
 | Docker 开发环境 | ✅ 根 Compose 启动单个 judge 容器，通过 devhost 执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
 | `apps/server`（五个 Java 服务） | ✅ 已实现认证、题库、异步判题和管理业务。题目无版本，测试数据写成协议目录，CORE 支持核心代码文件组织和用户行号换算。2026-11-16 的 `verify` 共 343 项，342 项通过，1 项需要连接原生节点的客户端测试默认跳过。 |
+| 公开题更新测试数据 | ✅ 在线保存与 ZIP 替换都需确认直接限制，数据与新限制同步生效。隔离五服务和 Compose Judge 已验证更换前后排队提交仍按各自指纹执行。[协议实测](./protocols/testdata.md#8-实测记录) |
 | 五服务 + judge 全链路 | ✅ `scripts/e2e.py` 在隔离栈（MySQL/Redis/Kafka + 真实 judge 容器）通过：上传→校准→公开→AC/WA/CE/TLE、Kafka 与节点故障恢复、测试数据替换后旧校准过期并重新校准、公开题原地修改与取消公开（2026-10-07）；C++ 核心代码 A+B：公开检查拦住没有驱动代码的题、标定、公开、AC/WA、用户文件编译错误报在编辑器行号 `solution.cpp:4`、签名错误报在 `Main.cpp:6`、自测运行错误的 stderr 同样换算、冻结输入含驱动文件与前缀 + 用户代码、驱动代码不出现在公开接口/Kafka/服务日志、改驱动代码后提示重新标定（2026-10-18，提交 `5c8562c`）；测试服务器上的原生节点已按新发布重装并实测（真实 systemd 单元与 setuid 执行器下按地址判题、篡改得 SE、崩溃恢复，2026-10-07）；**Linux 业务闭环**（一次性 GitHub VM 上正式安装原生节点 + Kafka + 五服务 + 真实页面 `e2e-live`）通过 15 项验证（已退役的 Business 工作流，2026-10-19，run 39196126198，提交 `946ba8f`）；原生节点上的 CORE 由 Benchmark 工作流验证（`core-add` 7 项，2026-10-17） |
 | `apps/web` | ✅ 已接通题库、答题、提交、自测与管理工作台。Web 统一使用 [HeroUI v3](./design-system.md)，主题和组件测试纳入 `npm run check`。Playwright 提供模拟后端的主题与业务用例，`judge-node` 可按需连接隔离的真实业务栈。 |
 | 提交历史 | 已接通账号菜单的个人记录和题内记录，支持组合筛选、分页、历史源码查看与同语言草稿对比。题目下线后可从个人记录查看自己的提交。服务端查询由 MySQL 集成测试覆盖，浏览器使用模拟接口验证。[PRD §3.3](./product.md#33-mvp-必备能力) |

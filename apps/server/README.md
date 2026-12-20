@@ -10,7 +10,7 @@ Cherry OJ 的 Java 后端由五个 Spring Boot 服务组成，承载会话与鉴
 - `gateway-service`，端口 8080，负责浏览器 API、会话、CSRF 和统一错误响应。
 - `user-service`，端口 8081：用户、认证与角色。
 - `problem-service`，端口 8082：题目（题面、样例、语言模板，没有版本）和测试数据：按[测试数据协议](../../docs/protocols/testdata.md)
-  把上传的 ZIP 写成目录，数据库只存目录地址。
+  把上传的 ZIP 写成目录，数据库保存当前地址与限制组，曾公开题目的旧目录按指纹索引。
 - `submission-service`，端口 8083：提交记录、不可变 JudgeInput 和判题状态。
 - `judging-service`，端口 8084：判题节点注册与租约、限制标定、任务编排，以及与 Go judge 的通信。
 
@@ -156,16 +156,17 @@ Compose 的 `judge-testdata` 卷用于节点的临时测试数据副本。
 Judge 注册前核对进程内执行层的类型并逐门语言试运行。原生 Linux 部署还会核对部署清单及发布文件摘要。
 自检失败会拒绝节点上线。
 
-判题与标定不再绑定节点：任何在线、声明了该语言的节点都行。判题时 judging-service 向 problem-service 取题目此刻的
+判题与标定不再绑定节点：任何在线、声明了该语言的节点都行。judging-service 向 problem-service 按冻结指纹取正式判题数据，标定时取当前
 测试数据地址与指纹（使用[服务身份调用令牌](../../docs/protocols/service-identity.md)），
 把地址交给节点，节点按[测试数据协议](../../docs/protocols/testdata.md)读取；节点要能读到该地址
 （本地路径需挂载同一路径，见 Compose 的 `CHERRY_TEST_DATA_ROOT`）。
-标定按「题目 × 语言」记录并带标定时的数据指纹：题目的测试数据换了，旧标定过期，需在工作台重新标定。
+限制按「题目 × 限制组 × 语言」记录并绑定数据指纹。私有题换数据后需重新设置或标定。
+公开题换数据时管理员核对限制，一次切换到新组，历史标定只沿用数值。升级顺序见[运行限制协议](../../docs/protocols/limits.md)。
 
 隔离端到端验证需要预先构建五个 JAR 和 judge 镜像，并准备 `compose.e2e-test.yaml` 指定的依赖镜像。
 运行 `python3 scripts/e2e.py` 会建立隔离的 MySQL、Redis、Kafka、五个 Java 服务和 devhost judge。
 脚本通过上传 ZIP、标定和公开题目验证 AC/WA/CE/TLE、
-Kafka 与节点故障恢复、测试数据替换后旧标定过期并重新标定、公开题目原地修改与取消公开。
+Kafka 与节点故障恢复、公开题连续 ZIP 和在线切换、按原指纹处理排队提交、覆盖撤销和再次标定、公开题原地修改与取消公开。
 结束时清理本次创建的资源，证据保存在打印的临时目录。准备好 Web 构建产物后可用 `--keep` 保留栈供浏览器验证。
 
 

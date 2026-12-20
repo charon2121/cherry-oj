@@ -105,7 +105,7 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 
 - Problem（题面、模式、难度、标签、公开状态都在题目本身，**没有版本**）、ProblemSample、ProblemLanguage，包括 `starterCode` 与 CORE 的驱动代码 `judgeTemplate`。
 - Language：每门语言一份 CORE 前缀代码（常用库的 include/import），所有题目复用；在管理端"语言"页（`/admin/languages`，接口 `GET /api/admin/languages`、`PUT /api/admin/languages/{languageId}`）修改。
-- 测试数据：只存目录**地址**（`test_data_location`）；指纹、测试点数和文件清单都从地址下的 `testdata.json` 读，不在库里抄一份。
+- 测试数据：当前目录地址与限制组保存在题目行。以目录下的 `testdata.json` 为准。曾公开题目的旧目录按题号、指纹保留索引，供已受理的提交读取。
 - 出题任务、冻结的草稿输入、验题报告和待应用产物。审核后应用测试数据时，同一事务记录任务回执和题目当前数据地址。
 - 题目审计。
 
@@ -113,7 +113,7 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 
 - 面向用户和管理员的题库、详情、编辑和公开 API。测试数据支持在线编辑和 ZIP 整套替换，出题任务提供报告查询和产物追加、替换接口。
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
-- 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`，返回当前测试数据的地址、指纹、测试点数和单点最大输入输出总字节数（只接受 judging-service 的调用）。
+- 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`，返回地址、指纹、用量和可选 `limitSetId`。不带参数读取当前数据，指定 `testDataDigest` 必须精确匹配。
 - 代理管理员读取和设置运行限制、撤销覆盖、发起标定。手动设置时，在调用 judging-service 前后核对题目在用、语言已配置及测试数据指纹一致，跨服务请求期间不持有本地事务。
 
 problem-service 不保存 Submission，不选择判题节点，不维护生效的绝对限制，不执行判题。
@@ -152,9 +152,9 @@ JudgeInput 只能通过受服务身份保护的内部接口提供给 judging-ser
 它提供：
 
 - `ResolveExecutionProfile`：输入 `problemId + languageId`，向 problem-service 取当前测试数据的指纹和测试点数，
-  确认有在线节点声明了该语言、当前指纹下有可用限制，解析出绝对限制和执行预算。
+  在同一限制组内确认当前指纹有可用限制、存在在线节点，正式提交返回指纹、绝对限制和执行预算。
 - 管理端运行限制接口接受 problem-service 的管理员委托。读取、手动设置和撤销覆盖均不执行程序，也不要求节点在线。
-- 正式判题 Worker：消费 JudgeRequested、拉取 JudgeInput，**判题时**再向 problem-service 取最新的测试数据地址，
+- 正式判题 Worker：消费 JudgeRequested、拉取 JudgeInput，按题号和冻结指纹向 problem-service 取测试数据地址，
   任选一个在线节点调用 Go judge，并保存判题实际读取的数据指纹。
 - 自定义测试内部接口：接收已经准备好的源码（CORE 为驱动文件与用户文件）和文本 testcases，同步调用 Go judge 的 trial 模式。
 - 报错改写：正式判题、自测与标定返回的编译诊断和运行错误片段，按冻结的前缀行数把用户文件的行号换算成编辑器行号，
@@ -257,7 +257,8 @@ ResolveExecutionProfile(problemId, languageId, purpose?)
   → languageCalibrationId（直接记录或推导所依赖的基准记录）
   → limitSource + limitDerivation
   → effectiveLimits { cpuNs, memoryBytes, clockNs? }
-  → executionBudgetNs   （按题目此刻的测试点数算出的传输预算）
+  → executionBudgetNs   （按该份数据的测试点数算出的传输预算）
+  → testDataDigest      （正式提交必填）
 ```
 
 只有同时满足以下条件才成功：
@@ -293,7 +294,7 @@ GetJudgeInput(submissionId)
    运维工具和排障时的消息导出都能看到，做不到同样的控制；比赛期间的源码属于敏感数据。
 3. **唯一真源、只冻结一次（推断）。** JudgeInput 只在 submission-service 的本地事务里冻结一次。
    消息只带 `submissionId`，消费和重试都读取同一份 JudgeInput，其中保存实际送判的源码和限制。
-   测试数据在每次判题尝试开始时取题目当前值。源码只需在 submission-service 管理。
+   每次尝试按冻结指纹读取测试数据。源码只需在 submission-service 管理。
 4. **数据归属（推断）。** 源码归 submission-service 所有，与「每个服务只写自己的数据库」一致：
    其他服务只通过它的接口读取，不在消息流里保留副本。
 
@@ -362,7 +363,7 @@ EventEnvelope {
 8. 首次创建返回 201 Created。同键同内容返回已有提交和 200 OK，Gateway 在两种响应中返回 Location
 9. judging-service Inbox 去重，创建 JudgeTask(READY)
 10. Worker 领取租约，发布 JudgeStarted
-11. Worker HTTP 拉取 JudgeInput，向 problem-service 取题目此刻的测试数据地址，选一个可用节点调用 Go judge
+11. Worker HTTP 拉取 JudgeInput，向 problem-service 取冻结指纹对应的地址，选一个可用节点调用 Go judge
 12. Go judge 按 testDataLocation 读取数据，用冻结的限制判题，结果带回读取的数据指纹
 13. 保存 attempt（含数据指纹），发布 JudgeCompleted 或 JudgeFailed
 14. submission-service Inbox 去重并条件更新 Submission
@@ -372,8 +373,8 @@ EventEnvelope {
 同键同内容的重放在步骤 3 返回已有提交。步骤 4、5 失败时不创建提交。步骤 7 成功后，即使 Kafka、Worker 或 judge
 暂时不可用，也由 Outbox、租约和重试继续推进，不让 HTTP 请求持有长事务。
 
-同一任务重试时重新领取题目当前的测试数据，使用原 JudgeInput 的源码和限制，并按当前测试点数重算预算。
-执行结果的测试数据指纹取自 Go judge 的实际读取结果。
+首次执行和重试均按同一 JudgeInput 的指纹领取数据，按匹配的测试点数重算预算，并核对 Go judge 实际读取的指纹。
+仅旧 JudgeInput 缺字段时读取当前数据。找不到指定指纹或结果不匹配时不得采用其他数据的判定。
 
 ---
 
@@ -439,8 +440,10 @@ int main() {
   2.in  2.out
 ```
 
-完整目录先落盘，再在一个事务里更新题目当前地址和上传审计。指纹、测试点数、文件清单都从该地址下的
-`testdata.json` 读。已发出的旧地址继续可读，回收任务在题目行锁内检查地址引用，从确认无引用起至少保留 24 小时。
+完整目录先落盘。公开题指纹变化时，judging-service 先在独立组准备管理员确认的限制，problem-service 复核写入权及基线，
+在本地事务里切换地址与限制组、登记旧地址并记录审计。未切换的组不参与解析。具体见[运行限制协议](./protocols/limits.md)。
+旧目录至少保留 24 小时。problem-service 通过 judging-service 向 submission-service 查询未完成提交的引用。
+仅明确无引用才释放对应索引，文件回收还会核对数据库引用。
 
 ### 8.2 节点读取
 
@@ -451,10 +454,10 @@ int main() {
 
 ### 8.3 LanguageCalibration
 
-judging-service 保留历史记录。每题最多一条有效基准记录，每题每语言最多一条有效直接记录。
+judging-service 保留历史记录。同一题目同一限制组最多一条有效基准记录，每门语言最多一条有效直接记录。
 
 ```text
-problemId + languageId + testDataDigest
+problemId + limitSetId + languageId + testDataDigest
   → kind（BASE 或 OVERRIDE）
   → source_type（MANUAL 或 BENCHMARK）
   → cpuNs + memoryBytes + clockNs?
@@ -467,7 +470,7 @@ problem-service 用当前数据补齐参数，委托 `PUT /internal/admin/limits
 手动设置核对所选语言当前生效的记录编号，推导时核对基准编号。跨指纹替换前，judging-service 向
 problem-service 回查当前指纹。手动设置和标定生效时都在本地事务内锁定并复核基准与目标记录，
 把被替换的记录标记为 `SUPERSEDED`，同时写入有效记录和审计。首次并发写入由唯一索引裁决。
-若测试数据指纹变化，需要对新数据重新手动设置或标定。已冻结进 JudgeInput 的限制不受影响。
+若测试数据指纹变化，私有题需重新设置或标定，公开题须核对沿用值并转为新数据的手动限制。已冻结进 JudgeInput 的限制不受影响。
 管理员可核对同一语言尚未撤销或替换的旧限制。它仅出现在管理端的 `previous`，不进入执行配置。
 推导、撤销和冲突处理见[运行限制推导协议](./protocols/limits.md)。
 

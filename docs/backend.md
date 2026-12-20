@@ -85,9 +85,9 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 
 职责：
 
-- 题目（没有版本，改了就是改了）、样例、checker 配置和测试数据：上传 ZIP 写成协议目录，库里只存目录地址。
+- 题目（没有版本，改了就是改了）、样例、checker 配置和测试数据：上传 ZIP 写成协议目录，库里记录地址、限制组和已退出当前使用的目录索引。
 - 保存题目允许的语言、起始代码，以及 CORE 的驱动代码（judgeTemplate）；保存每门语言的 CORE 前缀代码（所有题目复用）。
-- 公开/取消公开题目；向 submission-service 提供 `ProblemJudgeSnapshot`，向 judging-service 提供当前测试数据的地址与指纹。
+- 公开/取消公开题目；向 submission-service 提供 `ProblemJudgeSnapshot`，向 judging-service 提供当前或指定指纹的测试数据地址。
 - 保存自动出题任务、冻结输入和产物，并按管理员审核结果应用测试数据。详见[自动出题协议](./protocols/problem-authoring.md)。
 - 代表管理员核对在用题目、已配置语言与当前测试数据，向 judging-service 转发手动设置、撤销覆盖或标程标定请求。
   手动设置无需完整题面、参考程序或在线节点。公开时仍要求题面、样例及数据完整，且至少一门语言通过全部检查。
@@ -116,7 +116,7 @@ Go 侧继续保持标准库优先。目前外部运行时依赖只有 `gopkg.in/
 - 消费判题请求，创建和调度 JudgeTask / JudgeAttempt。
 - 持有判题节点（身份、租约、语言）和绑定测试数据指纹的运行限制记录（`LanguageCalibration`）。
   手动设置与标程标定都可建立每题的基准限制或单语言覆盖。推导值按需计算，详见[运行限制协议](./protocols/limits.md)。
-- 根据题目和语言解析当前可用 ExecutionProfile；判题时向 problem-service 取最新的测试数据地址。
+- 根据题目和语言解析当前可用 ExecutionProfile；正式判题按提交时冻结的指纹向 problem-service 取地址。
 - 通过租约领取任务，调用 Go judge，并处理超时、退避重试和死任务。
 - Worker 根据 submissionId 从 submission-service 内部 API 拉取不可变 JudgeInput。
 - CORE：按 JudgeInput 冻结的前缀行数，把编译诊断与运行错误片段中的用户文件行号换算成编辑器行号，路径只留文件名；
@@ -264,7 +264,7 @@ Kafka 只传递推进流程所需的标识符和有大小上限的小型结果�
 4. 本地事务同时保存 Submission、冻结的 JudgeInput、幂等记录与 JudgeRequested Outbox。首次创建返回
    `201 Created`，同键同内容重放返回已有提交和 `200 OK`。Gateway 返回 `Location`。
 5. judging-service 消费事件并创建 `READY` 状态的 JudgeTask。Worker 独立执行判题。
-6. Worker 通过 `leaseToken`、`leaseUntil` 和 `attemptNo` 领取任务，再拉取不可变 JudgeInput 和题目当前
+6. Worker 通过 `leaseToken`、`leaseUntil` 和 `attemptNo` 领取任务，再拉取不可变 JudgeInput 和冻结指纹对应的
    测试数据地址。派发时选择在线且支持该语言的节点，由节点按地址读取数据。
 7. Go judge 按 JudgeInput 冻结的限制判题；没有可用节点时本次 Attempt 按系统故障处理。
 8. 暂时不可执行的任务默认最多尝试 3 次，前两次失败后分别等待 1 秒和 5 秒。重试还受任务总期限约束。

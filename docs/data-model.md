@@ -25,7 +25,7 @@
 - 正式提交通过 Kafka 异步判题；web 轮询 Submission。
 - Kafka 至少一次投递；Outbox、Inbox、条件更新和租约负责幂等。
 - 每个服务独立 MySQL schema；不跨库 JOIN，不共享 Mapper，不建立跨服务数据库外键。
-- 大测试数据不进数据库或 Kafka（数据库只存目录地址）；源码不进 Kafka。
+- 测试数据文件不进数据库或 Kafka，数据库记录地址和关联指纹；源码不进 Kafka。
 - Agent 不属于 MVP。
 
 命名约定：
@@ -88,9 +88,9 @@ Problem p-a-plus-b  （PUBLIC / ACTIVE）
   └─ test_data_location → <root>/.store/published/<problemId>-<uploadId>/
 ```
 
-管理员改了题目，改动立即生效。公开题目须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空。在线编辑、ZIP 导入和生成产物应用成功后，题目的测试数据地址指向新的完整目录。追加时先保留原顺序，再放入新增测试点。判题按领取时的地址
+管理员改了题目，改动立即生效。公开题目须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空。在线编辑、ZIP 导入和生成产物应用成功后，题目的测试数据地址指向新的完整目录。追加时先保留原顺序，再放入新增测试点。判题按提交冻结的指纹
 读对应的完整目录，结果记录实际读取的数据指纹（`testDataDigest`）。
-当前指纹变更后，旧指纹下的基准、推导和覆盖都不适用于新数据。可手动设置或通过标程标定恢复可用限制。
+当前指纹变更后，旧指纹下的基准、推导和覆盖都不适用于新数据。公开题同步切换到新限制组，私有题可手动设置或通过标程标定恢复可用限制。
 
 ### 2.2 Submission 与 JudgeInput
 
@@ -105,7 +105,7 @@ Submission
 JudgeInput
   ├─ completeSource（ACM 为用户程序；CORE 为驱动文件）
   ├─ CORE：solutionSource（前缀 + 用户代码）与 solutionPrefixLineCount
-  ├─ problemId / languageId（不含测试数据地址：判题时才向 problem-service 取）
+  ├─ problemId / languageId / testDataDigest（判题时按题号和指纹取地址）
   ├─ languageCalibrationId / effectiveLimits / limitSource / limitDerivation
   └─ 创建后永久不可修改
 ```
@@ -178,6 +178,7 @@ user_audit_event
 | `tags` | 是 | JSON 字符串数组 |
 | `checkerType` | 是 | MVP 固定 DEFAULT |
 | `testDataLocation` | 否 | 测试数据目录的地址（本地路径或 http(s)）；公开前必填。指纹、测试点数、清单都在地址下的 `testdata.json` |
+| `limitSetId` | 否 | 当前限制组，缺省为初始组。公开题更换数据时与地址一起切换 |
 | `testDataUpdatedAt` | 否 | 最近一次替换测试数据的时间，与地址同有同无 |
 | `createdBy` | 是 | user-service 的 userId，仅作外部引用 |
 | `publishedAt` | 否 | **首次**公开的时间；为空表示从未公开过（只有这样的题目允许删除） |
@@ -259,7 +260,7 @@ ProblemJudgeSnapshot {
 ```
 
 解析条件：Problem ACTIVE/PUBLIC、语言已允许、测试数据此刻可读。响应不含测试数据地址（地址由 judging-service
-判题时向 problem-service 取最新的值）。
+判题时按冻结指纹向 problem-service 取）。
 
 ### 4.7 公开流程与跨服务检查
 
@@ -313,6 +314,7 @@ problem_package_import
 | `id` | 是 | UUIDv7 |
 | `problemId` | 是 | problem-service 外部引用 |
 | `languageId` | 是 | 如 cpp |
+| `limitSetId` | 否 | 限制组编号，未切换时为初始组 |
 | `testDataDigest` | 是 | 设置限制所用数据的指纹，与当前指纹不符时不可用 |
 | `status` | 是 | `DRAFT | RUNNING | VALID | FAILED | SUPERSEDED` |
 | `kind` | 是 | `BASE` 为基准，`OVERRIDE` 为单语言覆盖 |
@@ -326,7 +328,7 @@ problem_package_import
 | `createdAt` | 是 | 创建时间 |
 | `supersedesId` | 否 | 被替代的本库记录 |
 
-每题最多一条 `VALID` 基准，每题每门语言最多一条 `VALID` 显式限制。换基准时替代旧基准及新基准语言的旧覆盖，
+同一题目同一限制组内最多一条 `VALID` 基准，每门语言最多一条 `VALID` 显式限制。换基准时替代旧基准及新基准语言的旧覆盖，
 其他语言的覆盖保留。撤销覆盖后，有可用基准和语言模型时恢复推导。推导值不单独插入本表。
 
 手动设置时，管理员提交当前数据指纹和所选语言生效记录的 `expectedCalibrationId`，推导时传基准 ID，
@@ -351,11 +353,12 @@ ExecutionProfile {
   effectiveLimits { cpuNs, memoryBytes, clockNs? },
   limitSource,            // BASE、OVERRIDE 或 DERIVED
   limitDerivation,        // 仅 DERIVED 有推导记录，其他情况为 null
-  executionBudgetNs?      // 正式提交按当前测试点数计，自测按一个测试点计
+  executionBudgetNs,      // 正式提交按同一份数据的测试点数计，自测按一个测试点计
+  testDataDigest?         // 正式提交必填，自测省略
 }
 ```
 
-解析需要支持该语言的在线节点和可读的测试数据。仅采用匹配当前指纹的 `VALID` 记录，优先取语言自身的覆盖或基准。
+解析需要支持该语言的在线节点和可读的测试数据。仅采用同组中匹配当前指纹的 `VALID` 记录，优先取语言自身的覆盖或基准。
 其他语言按基准、语言参数和 `maxTestcaseIoBytes` 推导。推导时 `languageCalibrationId` 指向基准记录，
 `method` 也继承基准的设置方式，仅用于管理端展示。无法解析时拒绝提交，不生成默认值。
 
@@ -405,7 +408,7 @@ Worker 记录 STALE 或直接丢弃，不能发布完成事件。
 ### 5.7 judging-service 表
 
 节点与运行限制互相独立。`judge_node` 以稳定 nodeId 记录节点身份、语言与租约，已接受会话由 `judge_node_session` 留存，
-拒绝旧进程抢回身份。`language_calibration` 按题目 × 语言保存显式限制与数据指纹。
+拒绝旧进程抢回身份。`language_calibration` 按题目 × 限制组 × 语言保存显式限制与数据指纹。
 
 
 ```text
@@ -455,7 +458,8 @@ JudgeInput 与 Submission 一对一，只能由 submission-service 内部读取�
 |---|---:|---|
 | `submissionId` | 是 | 主键、本库外键 |
 | `contractVersion` | 是 | JudgeRequest 契约版本 |
-| `problemId` | 是 | 日志与对账；判题时凭它向 problem-service 取测试数据地址 |
+| `problemId` | 是 | 日志与对账，和指纹一起定位测试数据 |
+| `testDataDigest` | 条件 | 新正式提交必填，取自同一执行配置。存量 v2 可缺省 |
 | `languageId` | 是 | language registry token |
 | `completeSource` | 是 | ACM 为用户程序；CORE 为驱动文件（驱动代码） |
 | `sourceSha256` | 是 | completeSource 完整性摘要 |
@@ -626,15 +630,14 @@ CreateSubmissionRequest { problemId, languageId, source }
 2. Worker 通过条件更新领取 leaseToken，提交事务后执行外部调用。
 3. 发布 JudgeStarted。
 4. 使用服务身份从 submission-service 拉取 JudgeInput；校验 sha256（CORE 两份都校验）。
-5. 向 problem-service 取题目此刻的测试数据地址与指纹（取不到按可重试故障处理），按当前测试点数重算执行预算；
+5. 按题号与冻结指纹向 problem-service 取地址（取不到按可重试故障处理），按对应测试点数重算执行预算；
    选一个可用节点（在线、支持该语言），构造带 `testDataLocation` 的 JudgeRequest；没有可用节点按可重试故障处理。
 6. Go judge 按地址读取数据并按冻结的限制返回 JudgeResult（含实际读取的数据指纹）。CORE 时 judging-service
    按冻结的前缀行数改写编译诊断与运行错误片段中的用户文件行号，再保存。
 7. 当前 leaseToken 匹配时保存 Attempt（含数据指纹），任务置为 DONE 并发布 JudgeCompleted。
 8. 可重试故障进入 RETRY_WAITING。重试耗尽或不可重试错误时，任务置为 DONE 并发布 JudgeFailed。
 
-RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。新尝试重新读取题目当前的测试数据地址与
-测试点数。两次尝试之间的数据替换可能改变新尝试使用的测试数据及其指纹。
+RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹。仅存量缺少指纹的记录取当前数据。
 
 ### 8.3 自定义测试
 
@@ -657,8 +660,8 @@ judging-service trial API（CORE 带上驱动文件、用户文件与前缀行�
 ### 8.5 更换测试数据
 
 管理员可上传 ZIP 或在工作台按当前指纹明确保存文件修改。problem-service 校验后写成新的协议目录并原子切换地址，立即生效。
-在线编辑未改动的文件保留原始字节。指纹变化后，只有对新数据重新设置或标定并可解析限制的语言才能继续提交。
-已冻结的 JudgeInput 不变，进行中的判题读取完整的旧数据或新数据。
+在线编辑未改动的文件保留原始字节。私有题换数据后需重新设置或标定。公开题由管理员核对直接限制后，先准备独立的新限制组，再一次切换地址与组号。
+已冻结的 JudgeInput 不变，排队及重试的判题仍使用原指纹对应的完整数据。
 
 ### 8.6 更换或升级判题节点
 

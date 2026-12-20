@@ -327,7 +327,7 @@ SHA-256 → 只有 `.in` 作为标准输入进入沙箱，`.out` 永远不进沙
 `problemId` 用于日志、追踪与对账。判题按请求中的地址读取那一份完整目录，题目后续发布的新数据会通过新地址下发。
 
 时空限制由 judging-service 根据题目和语言的标定解析成绝对值，冻结进 JudgeInput 后随 `JudgeRequest` 下发；
-地址不冻结，由 judging-service 判题时向 problem-service 取最新的值。
+正式提交同时冻结数据指纹。judging-service 在每次尝试时按题号和指纹向 problem-service 取地址。
 
 ### 5.3 语言配置
 
