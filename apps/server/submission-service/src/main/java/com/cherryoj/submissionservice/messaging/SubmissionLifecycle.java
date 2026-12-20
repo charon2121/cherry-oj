@@ -26,7 +26,10 @@ public class SubmissionLifecycle {
 
     public void apply(String key, String raw) {
         if (raw == null || raw.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 1048576) throw invalid();
-        JsonNode event = json.readTree(raw);
+        JsonNode event = json.reader()
+                .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readTree(raw);
         fields(
                 event,
                 Set.of("eventId", "eventType", "eventVersion", "occurredAt", "traceId", "aggregateId", "payload"));
@@ -35,6 +38,7 @@ public class SubmissionLifecycle {
         UUID.fromString(eventId);
         if (!id.equals(key)
                 || (!event.path("eventVersion").isIntegralNumber()
+                        || !event.path("eventVersion").canConvertToInt()
                         || event.path("eventVersion").asInt() != 1)
                 || !text(event, "traceId").matches("[0-9a-f]{32}")) throw invalid();
         Instant.parse(text(event, "occurredAt"));
@@ -55,6 +59,10 @@ public class SubmissionLifecycle {
         if (attempt < 1) throw invalid();
         var result = payload.path("result");
         if (type.equals("JudgeCompleted")) validateResult(result);
+        if (type.equals("JudgeFailed")) {
+            if (!text(payload, "errorCode").matches("[A-Z][A-Z0-9_]{0,63}")) throw invalid();
+            validateMessage(payload.path("message"));
+        }
         Instant finished = type.equals("JudgeStarted") ? null : Instant.parse(text(payload, "finishedAt"));
         if (type.equals("JudgeStarted")) Instant.parse(text(payload, "startedAt"));
         transaction.executeWithoutResult(status -> {

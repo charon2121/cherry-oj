@@ -419,6 +419,42 @@ class SubmissionPersistenceTests {
     }
 
     @Test
+    void onlyAValidFailureCanFinishTheSubmissionAndConsumesItsEventId() {
+        String id = service.create(user, UUID.randomUUID().toString(), request("source"))
+                .view()
+                .id();
+        String task = UUID.randomUUID().toString();
+        lifecycle.apply(id, event(id, task, "JudgeStarted", 1, null));
+        var failed = json.readTree(event(id, task, "JudgeFailed", 1, null));
+        var payload = (tools.jackson.databind.node.ObjectNode) failed.get("payload");
+        payload.put("errorCode", "NODE_UNREACHABLE").put("message", "internal summary");
+        for (String field : List.of("errorCode", "message")) {
+            var value = payload.remove(field);
+            assertThrows(IllegalArgumentException.class, () -> lifecycle.apply(id, failed.toString()));
+            payload.put(field, 42);
+            assertThrows(IllegalArgumentException.class, () -> lifecycle.apply(id, failed.toString()));
+            payload.putNull(field);
+            assertThrows(IllegalArgumentException.class, () -> lifecycle.apply(id, failed.toString()));
+            payload.put(field, "X".repeat(field.equals("message") ? 8193 : 65));
+            assertThrows(IllegalArgumentException.class, () -> lifecycle.apply(id, failed.toString()));
+            payload.set(field, value);
+        }
+        for (String code : List.of("", "5XX", "node failed", "BAD-CODE")) {
+            payload.put("errorCode", code);
+            assertThrows(IllegalArgumentException.class, () -> lifecycle.apply(id, failed.toString()));
+        }
+        assertEquals("JUDGING", service.get(user, id).status());
+        payload.put("errorCode", "NODE_UNREACHABLE");
+        lifecycle.apply(id, failed.toString());
+        lifecycle.apply(id, failed.toString());
+        lifecycle.apply(id, event(id, task, "JudgeCompleted", 1, Map.of("verdict", "AC")));
+        var view = service.get(user, id);
+        assertEquals("DONE", view.status());
+        assertEquals("SE", view.verdict());
+        assertFalse(view.message().contains("internal summary"));
+    }
+
+    @Test
     void completedCanArriveBeforeStartedButHiddenFieldsAndStateRegressionCannot() {
         String id = service.create(user, UUID.randomUUID().toString(), request("source"))
                 .view()
