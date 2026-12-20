@@ -4,6 +4,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckCode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
@@ -87,6 +88,11 @@ class ProblemReadinessChecks {
         if (problem.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("归档题目不能标定或公开。");
     }
 
+    static ProblemReadinessRequest readinessRequest(String problemId, TestDataStore.Info info, List<String> ids) {
+        return new ProblemReadinessRequest(
+                problemId, info.digest(), info.testcaseCount(), info.maxTestcaseIoBytes(), ids);
+    }
+
     /** 公开作答和管理端检查都按配置顺序配对。缺行、乱序或重复不能当作该语言暂未就绪。 */
     static <T> List<T> orderedLanguageRows(List<String> ids, List<T> rows, Function<T, String> languageId) {
         if (rows == null || rows.size() != ids.size()) throw invalidResponse();
@@ -112,24 +118,22 @@ class ProblemReadinessChecks {
         String languageProblem = languageProblem(local);
         boolean language = languageProblem == null;
         boolean data = local.info() != null;
-        ArrayList<PublishCheckItem> checks = new ArrayList<>(6);
-        checks.add(item(
-                PublishCheckCode.CONTENT,
-                missingContent.isEmpty(),
-                missingContent.isEmpty() ? "题面必填章节完整。" : "请填写" + String.join("、", missingContent) + "。"));
-        checks.add(
-                item(PublishCheckCode.SAMPLES, sampleProblem == null, sampleProblem == null ? "样例完整。" : sampleProblem));
-        checks.add(item(
-                PublishCheckCode.LANGUAGE,
-                language,
-                language
-                        ? (problem.codeMode() == AdminProblemDtos.CodeMode.CORE ? "核心代码语言配置有效。" : "ACM 语言配置有效。")
-                        : languageProblem));
-        checks.add(item(
-                PublishCheckCode.TEST_DATA,
-                data,
-                data ? "测试数据就绪：" + local.info().testcaseCount() + " 个测试点。" : local.dataProblem()));
-        return checks;
+        return List.of(
+                item(
+                        PublishCheckCode.CONTENT,
+                        missingContent.isEmpty(),
+                        missingContent.isEmpty() ? "题面必填章节完整。" : "请填写" + String.join("、", missingContent) + "。"),
+                item(PublishCheckCode.SAMPLES, sampleProblem == null, sampleProblem == null ? "样例完整。" : sampleProblem),
+                item(
+                        PublishCheckCode.LANGUAGE,
+                        language,
+                        language
+                                ? (problem.codeMode() == AdminProblemDtos.CodeMode.CORE ? "核心代码语言配置有效。" : "ACM 语言配置有效。")
+                                : languageProblem),
+                item(
+                        PublishCheckCode.TEST_DATA,
+                        data,
+                        data ? "测试数据就绪：" + local.info().testcaseCount() + " 个测试点。" : local.dataProblem()));
     }
 
     /** 语言配置不能公开的原因；可以公开时返回 null。 */
@@ -164,7 +168,7 @@ class ProblemReadinessChecks {
         return value != null && !value.isBlank();
     }
 
-    private static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {
+    static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {
         return new PublishCheckItem(code, passed, message);
     }
 

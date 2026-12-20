@@ -1191,13 +1191,17 @@ class ProblemPublicationIntegrationTests {
         var expected = new JudgingDtos.ProblemReadinessRequest(id, current.digest(), 2, 7, List.of("cpp"));
         var checks = new ArrayList<>(readiness(true, true, true).checks());
         var reason = "整题执行预算超限，请减少测试点或调低单点时间。";
-        checks.set(4, new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, reason));
+        checks.removeIf(check -> check.code() == ReadinessCode.EXECUTION_BUDGET);
+        checks.addFirst(new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, reason));
         var overBudget = new JudgingDtos.Readiness(false, checks, null);
         judging.perLanguage.put("cpp", overBudget);
         var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
         assertThat(judging.readinessRequest).isEqualTo(expected);
         assertThat(check.ready()).isFalse();
-        assertThat(check.checks()).hasSize(6);
+        assertThat(check.checks())
+                .hasSize(6)
+                .contains(new AdminProblemDtos.PublishCheckItem(
+                        AdminProblemDtos.PublishCheckCode.CALIBRATION, false, reason));
         assertThat(check.languages().getFirst().checks())
                 .hasSize(3)
                 .contains(new AdminProblemDtos.PublishCheckItem(
@@ -1223,7 +1227,9 @@ class ProblemPublicationIntegrationTests {
         var published =
                 publication.publish(fixture.problemId(), fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
         var valid = readiness(true, true, true);
-        var missing = valid.checks().subList(0, 4);
+        var missing = valid.checks().stream()
+                .filter(check -> check.code() != ReadinessCode.EXECUTION_BUDGET)
+                .toList();
         var duplicate = new ArrayList<>(missing);
         duplicate.add(missing.getFirst());
         var contradictory = new ArrayList<>(missing);

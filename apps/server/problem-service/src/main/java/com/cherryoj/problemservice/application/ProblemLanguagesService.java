@@ -40,8 +40,7 @@ public class ProblemLanguagesService {
         }
         var ids = languages.stream().map(AnswerLanguage::languageId).toList();
         var response = judging.problemReadiness(
-                new JudgingDtos.ProblemReadinessRequest(
-                        problem.problemId(), info.digest(), info.testcaseCount(), info.maxTestcaseIoBytes(), ids),
+                ProblemReadinessChecks.readinessRequest(problem.problemId(), info, ids),
                 problem.limitSetId(),
                 traceparent);
         var rows = ProblemReadinessChecks.orderedLanguageRows(

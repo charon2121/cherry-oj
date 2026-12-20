@@ -8,6 +8,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Problem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheck;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckCode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;
+import com.cherryoj.problemservice.api.AdminProblemDtos.PublishLanguageCheck;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
@@ -19,6 +20,7 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
@@ -62,54 +64,64 @@ public class ProblemPublicationService {
     }
 
     private PublishCheck publishCheck(PublicationSnapshot local, CallUser admin, String traceparent) {
-        List<PublishCheckItem> checks = localChecks(local);
-        var languages = new ArrayList<AdminProblemDtos.PublishLanguageCheck>();
         var batch = readinessBatch(local, admin, traceparent);
+        var languages = new ArrayList<PublishLanguageCheck>();
         for (int i = 0; i < local.languages().size(); i++) {
             var language = local.languages().get(i);
-            String problem = languageProblem(local, language);
-            var languageChecks = new ArrayList<PublishCheckItem>();
             var remote = batch.isEmpty() ? null : batch.get(i).readiness();
-            var support = remote == null
-                    ? item(PublishCheckCode.LANGUAGE, false, "测试数据就绪后才能检查语言。")
-                    : remoteCheck(remote, ReadinessCode.LANGUAGE);
-            languageChecks.add(problem == null ? support : item(PublishCheckCode.LANGUAGE, false, problem));
-            languageChecks.add(
-                    remote == null
-                            ? item(PublishCheckCode.ONLINE_JUDGE_NODE, false, "测试数据就绪后才能检查节点。")
-                            : remoteCheck(remote, ReadinessCode.ONLINE_JUDGE_NODE));
-            var calibration = remote == null
-                    ? item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查运行限制。")
-                    : remoteCheck(remote, ReadinessCode.CALIBRATION);
-            if (remote != null && calibration.passed()) {
-                var model = remoteCheck(remote, ReadinessCode.LIMIT_MODEL);
-                var budget = remoteCheck(remote, ReadinessCode.EXECUTION_BUDGET);
-                if (!model.passed()) calibration = model;
-                else if (!budget.passed()) calibration = budget;
-                String hint =
-                        calibration.passed() ? recalibrationHint(local, language, remote.executionProfile()) : null;
-                if (hint != null) calibration = item(PublishCheckCode.CALIBRATION, true, calibration.message() + hint);
-            }
-            languageChecks.add(calibration);
-            languages.add(new AdminProblemDtos.PublishLanguageCheck(
-                    language.languageId(),
-                    languageChecks.stream().allMatch(PublishCheckItem::passed),
-                    List.copyOf(languageChecks)));
+            var checks = languageChecks(local, language, remote);
+            languages.add(new PublishLanguageCheck(
+                    language.languageId(), checks.stream().allMatch(PublishCheckItem::passed), checks));
         }
+        return summarize(localChecks(local), languages);
+    }
+
+    private static List<PublishCheckItem> languageChecks(
+            PublicationSnapshot local, LanguageRow language, JudgingDtos.Readiness remote) {
+        String problem = languageProblem(local, language);
+        if (remote == null) {
+            return List.of(
+                    item(PublishCheckCode.LANGUAGE, false, problem == null ? "测试数据就绪后才能检查语言。" : problem),
+                    item(PublishCheckCode.ONLINE_JUDGE_NODE, false, "测试数据就绪后才能检查节点。"),
+                    item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查运行限制。"));
+        }
+        var support = problem == null
+                ? remoteCheck(remote, ReadinessCode.LANGUAGE)
+                : item(PublishCheckCode.LANGUAGE, false, problem);
+        var calibration = remoteCheck(remote, ReadinessCode.CALIBRATION);
+        for (var code : List.of(ReadinessCode.LIMIT_MODEL, ReadinessCode.EXECUTION_BUDGET)) {
+            if (!calibration.passed()) break;
+            var check = remoteCheck(remote, code);
+            if (!check.passed()) calibration = check;
+        }
+        String hint = calibration.passed() ? recalibrationHint(local, language, remote.executionProfile()) : null;
+        if (hint != null) calibration = item(PublishCheckCode.CALIBRATION, true, calibration.message() + hint);
+        return List.of(support, remoteCheck(remote, ReadinessCode.ONLINE_JUDGE_NODE), calibration);
+    }
+
+    /** 按代码合并同一门语言的结果。检查项的展示顺序与来源列表的顺序相互独立。 */
+    static PublishCheck summarize(List<PublishCheckItem> local, List<PublishLanguageCheck> languages) {
+        var byCode = new EnumMap<PublishCheckCode, PublishCheckItem>(PublishCheckCode.class);
+        local.forEach(check -> byCode.put(check.code(), check));
         if (languages.isEmpty()) {
-            checks.add(item(PublishCheckCode.ONLINE_JUDGE_NODE, false, "请先配置语言。"));
-            checks.add(item(PublishCheckCode.CALIBRATION, false, "请先配置语言。"));
+            for (var code : List.of(PublishCheckCode.ONLINE_JUDGE_NODE, PublishCheckCode.CALIBRATION)) {
+                byCode.put(code, item(code, false, "请先配置语言。"));
+            }
         } else {
             var candidate = languages.stream()
-                    .filter(AdminProblemDtos.PublishLanguageCheck::ready)
+                    .filter(PublishLanguageCheck::ready)
                     .findFirst()
                     .orElse(languages.getFirst());
-            checks.set(2, candidate.checks().get(0));
-            checks.add(candidate.checks().get(1));
-            checks.add(candidate.checks().get(2));
+            candidate.checks().forEach(check -> byCode.put(check.code(), check));
         }
-        return new PublishCheck(
-                checks.stream().allMatch(PublishCheckItem::passed), List.copyOf(checks), List.copyOf(languages));
+        var checks = List.of(
+                byCode.get(PublishCheckCode.CONTENT),
+                byCode.get(PublishCheckCode.SAMPLES),
+                byCode.get(PublishCheckCode.LANGUAGE),
+                byCode.get(PublishCheckCode.TEST_DATA),
+                byCode.get(PublishCheckCode.ONLINE_JUDGE_NODE),
+                byCode.get(PublishCheckCode.CALIBRATION));
+        return new PublishCheck(checks.stream().allMatch(PublishCheckItem::passed), checks, List.copyOf(languages));
     }
 
     private List<JudgingDtos.AdminLanguageReadiness> readinessBatch(
@@ -120,12 +132,7 @@ public class ProblemPublicationService {
             return List.of();
         }
         var ids = local.languages().stream().map(LanguageRow::languageId).toList();
-        var request = new JudgingDtos.ProblemReadinessRequest(
-                local.problem().id(),
-                local.info().digest(),
-                local.info().testcaseCount(),
-                local.info().maxTestcaseIoBytes(),
-                ids);
+        var request = readinessRequest(local.problem().id(), local.info(), ids);
         var response = judging.adminReadinessBatch(request, local.problem().limitSetId(), admin, traceparent);
         var rows = orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.AdminLanguageReadiness::languageId);
@@ -249,10 +256,6 @@ public class ProblemPublicationService {
             }
         }
         throw invalidResponse();
-    }
-
-    private static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {
-        return new PublishCheckItem(code, passed, message);
     }
 
     private static ProblemApiException conflict() {
