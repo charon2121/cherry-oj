@@ -1,13 +1,16 @@
 package com.cherryoj.userservice;
 
+import com.cherryoj.persistence.PersistenceConfiguration;
 import java.util.Arrays;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Import;
 
 @SpringBootApplication
+@Import(PersistenceConfiguration.class)
 @ConfigurationPropertiesScan
 public class UserServiceApplication {
 

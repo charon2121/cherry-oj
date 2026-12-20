@@ -28,12 +28,12 @@ public class IdentityExceptionHandler {
 
     @ExceptionHandler(IdentityValidationException.class)
     ResponseEntity<IdentityApiError> validation(IdentityValidationException error) {
-        return ResponseEntity.unprocessableEntity().body(new IdentityApiError(error.code(), error.getMessage()));
+        return ResponseEntity.unprocessableContent().body(new IdentityApiError(error.code(), error.getMessage()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<IdentityApiError> beanValidation() {
-        return ResponseEntity.unprocessableEntity().body(new IdentityApiError("VALIDATION_FAILED", "请求字段不符合要求"));
+        return ResponseEntity.unprocessableContent().body(new IdentityApiError("VALIDATION_FAILED", "请求字段不符合要求"));
     }
 
     @ExceptionHandler(IdentityConflictException.class)

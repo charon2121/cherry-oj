@@ -1,6 +1,6 @@
 package com.cherryoj.userservice.application;
 
-import com.cherryoj.userservice.domain.UuidV7;
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.userservice.persistence.AuditEventMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

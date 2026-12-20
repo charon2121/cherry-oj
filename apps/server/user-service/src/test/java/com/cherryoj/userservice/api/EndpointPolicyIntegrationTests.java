@@ -62,7 +62,7 @@ class EndpointPolicyIntegrationTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("CALLER_FORBIDDEN"));
         perform(json("/internal/auth/validate", "{\"sessionId\":\"short\"}"), GATEWAY, null)
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 

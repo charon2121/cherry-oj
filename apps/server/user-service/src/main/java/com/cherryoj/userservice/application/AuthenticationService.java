@@ -1,5 +1,6 @@
 package com.cherryoj.userservice.application;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.userservice.config.AuthProperties;
 import com.cherryoj.userservice.domain.AuthenticationFailedException;
 import com.cherryoj.userservice.domain.IdentityConflictException;
@@ -9,7 +10,6 @@ import com.cherryoj.userservice.domain.SessionInvalidException;
 import com.cherryoj.userservice.domain.UserAccount;
 import com.cherryoj.userservice.domain.UserStatus;
 import com.cherryoj.userservice.domain.UsernamePolicy;
-import com.cherryoj.userservice.domain.UuidV7;
 import com.cherryoj.userservice.persistence.LoginSessionMapper;
 import com.cherryoj.userservice.persistence.UserAccountMapper;
 import com.cherryoj.userservice.security.PasswordService;

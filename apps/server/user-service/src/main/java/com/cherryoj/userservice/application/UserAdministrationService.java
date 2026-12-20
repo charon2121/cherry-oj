@@ -1,12 +1,12 @@
 package com.cherryoj.userservice.application;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.userservice.domain.IdentityConflictException;
 import com.cherryoj.userservice.domain.IdentityNotFoundException;
 import com.cherryoj.userservice.domain.UserAccount;
 import com.cherryoj.userservice.domain.UserRole;
 import com.cherryoj.userservice.domain.UserStatus;
 import com.cherryoj.userservice.domain.UsernamePolicy;
-import com.cherryoj.userservice.domain.UuidV7;
 import com.cherryoj.userservice.persistence.LoginSessionMapper;
 import com.cherryoj.userservice.persistence.UserAccountMapper;
 import com.cherryoj.userservice.security.PasswordService;

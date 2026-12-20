@@ -3,6 +3,7 @@ package com.cherryoj.userservice.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.userservice.application.AuditService;
 import com.cherryoj.userservice.application.AuthenticationService;
 import com.cherryoj.userservice.application.UserAdministrationService;
@@ -12,7 +13,6 @@ import com.cherryoj.userservice.domain.IdentityConflictException;
 import com.cherryoj.userservice.domain.SessionInvalidException;
 import com.cherryoj.userservice.domain.UserStatus;
 import com.cherryoj.userservice.domain.UsernamePolicy;
-import com.cherryoj.userservice.domain.UuidV7;
 import com.cherryoj.userservice.security.PasswordService;
 import com.cherryoj.userservice.security.SessionIdCodec;
 import com.github.dockerjava.api.model.LogConfig;
@@ -32,9 +32,9 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 
 @org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest(
@@ -48,7 +48,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class UserPersistenceIntegrationTests {
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withDatabaseName("cherry_oj_user")
             .withUsername("cherry")
             .withPassword("test-password")
