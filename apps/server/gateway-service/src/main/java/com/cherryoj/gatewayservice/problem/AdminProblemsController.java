@@ -4,7 +4,6 @@ import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.PagePagination;
-import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
@@ -17,7 +16,6 @@ import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.CacheControl;
@@ -54,11 +52,11 @@ public class AdminProblemsController {
     private static final String TEST_DATA_DIGEST = "^[a-f0-9]{64}$";
     private static final MediaType APPLICATION_ZIP = MediaType.parseMediaType("application/zip");
 
-    private final AdminGatewayAccess adminAccess;
+    private final AdminProblemCalls admin;
     private final ProblemServiceClient problemService;
 
     AdminProblemsController(AdminGatewayAccess adminAccess, ProblemServiceClient problemService) {
-        this.adminAccess = adminAccess;
+        this.admin = new AdminProblemCalls(adminAccess);
         this.problemService = problemService;
     }
 
@@ -70,11 +68,8 @@ public class AdminProblemsController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(
-                        exchange,
-                        requestId,
-                        identity -> problemService.listAdmin(identity, q, status, visibility, page, size))
+        String requestId = ApiRequestContext.requestId(exchange);
+        return admin.call(exchange, identity -> problemService.listAdmin(identity, q, status, visibility, page, size))
                 .map(result -> ResponseEntity.ok()
                         .cacheControl(CacheControl.noStore())
                         .body(ApiSuccess.of(
@@ -87,8 +82,8 @@ public class AdminProblemsController {
     @PostMapping
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.AdminProblem>>> create(
             @Valid @RequestBody CreateProblemRequest request, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.createProblem(identity, request))
+        String requestId = ApiRequestContext.requestId(exchange);
+        return admin.call(exchange, identity -> problemService.createProblem(identity, request))
                 .map(problem -> ResponseEntity.created(URI.create("/api/admin/problems/" + problem.id()))
                         .cacheControl(CacheControl.noStore())
                         .body(ApiSuccess.of(problem, requestId)));
@@ -97,9 +92,7 @@ public class AdminProblemsController {
     @GetMapping("/{problemId}")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.AdminProblem>>> get(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.getProblem(identity, problemId))
-                .map(problem -> ok(problem, requestId));
+        return admin.ok(exchange, identity -> problemService.getProblem(identity, problemId));
     }
 
     @PatchMapping("/{problemId}")
@@ -107,9 +100,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody UpdateProblemRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.updateProblem(identity, problemId, request))
-                .map(problem -> ok(problem, requestId));
+        return admin.ok(exchange, identity -> problemService.updateProblem(identity, problemId, request));
     }
 
     @PostMapping("/{problemId}/archive")
@@ -117,9 +108,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody RowVersionRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.archiveProblem(identity, problemId, request))
-                .map(problem -> ok(problem, requestId));
+        return admin.ok(exchange, identity -> problemService.archiveProblem(identity, problemId, request));
     }
 
     @DeleteMapping("/{problemId}")
@@ -127,27 +116,19 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @RequestParam @Min(0) long rowVersion,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.deleteProblem(identity, problemId, rowVersion))
-                .thenReturn(ResponseEntity.noContent()
-                        .cacheControl(CacheControl.noStore())
-                        .build());
+        return admin.noContent(exchange, identity -> problemService.deleteProblem(identity, problemId, rowVersion));
     }
 
     @GetMapping("/{problemId}/preview")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemDetail>>> preview(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.preview(identity, problemId))
-                .map(detail -> ok(detail, requestId));
+        return admin.ok(exchange, identity -> problemService.preview(identity, problemId));
     }
 
     @GetMapping("/{problemId}/test-data")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.TestData>>> getTestData(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.getTestData(identity, problemId))
-                .map(testData -> ok(testData, requestId));
+        return admin.ok(exchange, identity -> problemService.getTestData(identity, problemId));
     }
 
     @GetMapping(path = "/{problemId}/test-data/files/{fileName}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
@@ -156,11 +137,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = TEST_DATA_FILE) String fileName,
             @RequestParam @Pattern(regexp = TEST_DATA_DIGEST) String digest,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(
-                        exchange,
-                        requestId,
-                        identity -> problemService.getTestDataFile(identity, problemId, fileName, digest))
+        return admin.call(exchange, identity -> problemService.getTestDataFile(identity, problemId, fileName, digest))
                 .map(file -> ResponseEntity.ok()
                         .contentType(MediaType.APPLICATION_OCTET_STREAM)
                         .contentLength(file.sizeBytes())
@@ -177,13 +154,11 @@ public class AdminProblemsController {
     @PatchMapping(path = "/{problemId}/test-data", consumes = MediaType.APPLICATION_JSON_VALUE)
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.TestData>>> editTestData(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> {
-                    var confirmation = testDataHeaders(exchange);
-                    return TestDataEditBody.read(exchange.getRequest().getBody())
-                            .flatMap(body -> problemService.editTestData(identity, problemId, body, confirmation));
-                })
-                .map(testData -> ok(testData, requestId));
+        return admin.ok(exchange, identity -> {
+            var confirmation = testDataHeaders(exchange);
+            return TestDataEditBody.read(exchange.getRequest().getBody())
+                    .flatMap(body -> problemService.editTestData(identity, problemId, body, confirmation));
+        });
     }
 
     @PutMapping(path = "/{problemId}/test-data", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -191,13 +166,10 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @RequestBody Flux<PartEvent> parts,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(
-                        exchange,
-                        requestId,
-                        identity -> problemService.replaceTestData(
-                                identity, problemId, zipContent(parts), testDataHeaders(exchange)))
-                .map(testData -> ok(testData, requestId));
+        return admin.ok(
+                exchange,
+                identity -> problemService.replaceTestData(
+                        identity, problemId, zipContent(parts), testDataHeaders(exchange)));
     }
 
     @PostMapping("/{problemId}/calibration")
@@ -205,9 +177,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody CalibrateProblemRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.calibrate(identity, problemId, request))
-                .map(calibration -> ok(calibration, requestId));
+        return admin.ok(exchange, identity -> problemService.calibrate(identity, problemId, request));
     }
 
     @DeleteMapping("/{problemId}/calibration/overrides/{languageId}")
@@ -217,22 +187,16 @@ public class AdminProblemsController {
             @RequestParam @Pattern(regexp = UUID) String calibrationId,
             @RequestParam @Pattern(regexp = TEST_DATA_DIGEST) String testDataDigest,
             ServerWebExchange exchange) {
-        return admin(
-                        exchange,
-                        requestId(exchange),
-                        identity -> problemService.revokeOverride(
-                                identity, problemId, languageId, calibrationId, testDataDigest))
-                .thenReturn(ResponseEntity.noContent()
-                        .cacheControl(CacheControl.noStore())
-                        .build());
+        return admin.noContent(
+                exchange,
+                identity ->
+                        problemService.revokeOverride(identity, problemId, languageId, calibrationId, testDataDigest));
     }
 
     @GetMapping("/{problemId}/publish-check")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.PublishCheck>>> publishCheck(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.publishCheck(identity, problemId))
-                .map(check -> ok(check, requestId));
+        return admin.ok(exchange, identity -> problemService.publishCheck(identity, problemId));
     }
 
     @PutMapping("/{problemId}/languages")
@@ -240,9 +204,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody ReplaceProblemLanguagesRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.replaceLanguages(identity, problemId, request))
-                .map(value -> ok(value, requestId));
+        return admin.ok(exchange, identity -> problemService.replaceLanguages(identity, problemId, request));
     }
 
     @PutMapping("/{problemId}/limits")
@@ -250,18 +212,13 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody SetProblemLimitsRequest request,
             ServerWebExchange exchange) {
-        return admin(exchange, requestId(exchange), identity -> problemService.setLimits(identity, problemId, request))
-                .thenReturn(ResponseEntity.noContent()
-                        .cacheControl(CacheControl.noStore())
-                        .build());
+        return admin.noContent(exchange, identity -> problemService.setLimits(identity, problemId, request));
     }
 
     @GetMapping("/{problemId}/limits")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemLanguageLimitsList>>> limits(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.limits(identity, problemId))
-                .map(value -> ok(value, requestId));
+        return admin.ok(exchange, identity -> problemService.limits(identity, problemId));
     }
 
     @PostMapping("/{problemId}/publish")
@@ -269,9 +226,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody RowVersionRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.publish(identity, problemId, request))
-                .map(problem -> ok(problem, requestId));
+        return admin.ok(exchange, identity -> problemService.publish(identity, problemId, request));
     }
 
     @PostMapping("/{problemId}/unpublish")
@@ -279,20 +234,7 @@ public class AdminProblemsController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @Valid @RequestBody RowVersionRequest request,
             ServerWebExchange exchange) {
-        String requestId = requestId(exchange);
-        return admin(exchange, requestId, identity -> problemService.unpublish(identity, problemId, request))
-                .map(problem -> ok(problem, requestId));
-    }
-
-    private <T> Mono<T> admin(ServerWebExchange exchange, String requestId, Function<ActingUser, Mono<T>> action) {
-        return adminAccess
-                .actingUser(exchange, requestId)
-                .flatMap(action)
-                .onErrorMap(error -> ProblemApiErrors.map(error, false, requestId));
-    }
-
-    private static String requestId(ServerWebExchange exchange) {
-        return ApiRequestContext.requestId(exchange);
+        return admin.ok(exchange, identity -> problemService.unpublish(identity, problemId, request));
     }
 
     private static HttpHeaders testDataHeaders(ServerWebExchange exchange) {
@@ -354,10 +296,6 @@ public class AdminProblemsController {
     private static ApiProblemException invalidMultipart() {
         return new ApiProblemException(
                 HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "请求格式错误", "multipart 必须且只能包含一个 file 文件部分。");
-    }
-
-    private static <T> ResponseEntity<ApiSuccess<T>> ok(T body, String requestId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiSuccess.of(body, requestId));
     }
 
     record CreateProblemRequest(

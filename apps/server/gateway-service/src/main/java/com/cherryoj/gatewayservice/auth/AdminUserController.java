@@ -10,7 +10,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import java.net.URI;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Autowired;
+import java.util.function.Function;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -33,14 +33,9 @@ public class AdminUserController {
     private final AdminGatewayAccess adminAccess;
     private final UserServiceClient userService;
 
-    @Autowired
     AdminUserController(AdminGatewayAccess adminAccess, UserServiceClient userService) {
         this.adminAccess = adminAccess;
         this.userService = userService;
-    }
-
-    AdminUserController(GatewayAuthenticationService authentication, UserServiceClient userService) {
-        this(new AdminGatewayAccess(authentication), userService);
     }
 
     @GetMapping
@@ -68,17 +63,13 @@ public class AdminUserController {
     Mono<ResponseEntity<ApiSuccess<CreateUserData>>> create(
             @Valid @RequestBody CreateUserRequest request, ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);
-        return adminAccess
-                .actingUser(exchange, requestId)
-                .flatMap(identity -> userService
-                        .createUser(identity, request.username())
-                        .onErrorMap(error -> GatewayAuthenticationService.mapUserCallUpstream(error, requestId))
-                        .map(created -> ResponseEntity.created(URI.create(
-                                        "/api/admin/users/" + created.user().id()))
-                                .cacheControl(CacheControl.noStore())
-                                .body(ApiSuccess.of(
-                                        new CreateUserData(created.user().publicView(), created.temporaryPassword()),
-                                        requestId))));
+        return write(exchange, requestId, identity -> userService.createUser(identity, request.username()))
+                .map(created -> ResponseEntity.created(
+                                URI.create("/api/admin/users/" + created.user().id()))
+                        .cacheControl(CacheControl.noStore())
+                        .body(ApiSuccess.of(
+                                new CreateUserData(created.user().publicView(), created.temporaryPassword()),
+                                requestId)));
     }
 
     @PatchMapping("/{userId}/status")
@@ -87,14 +78,13 @@ public class AdminUserController {
             @Valid @RequestBody UpdateUserStatusRequest request,
             ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);
-        return adminAccess
-                .actingUser(exchange, requestId)
-                .flatMap(identity -> userService
-                        .updateStatus(identity, userId, request.status(), request.rowVersion())
-                        .onErrorMap(error -> GatewayAuthenticationService.mapUserCallUpstream(error, requestId))
-                        .map(user -> ResponseEntity.ok()
-                                .cacheControl(CacheControl.noStore())
-                                .body(ApiSuccess.of(user.publicView(), requestId))));
+        return write(
+                        exchange,
+                        requestId,
+                        identity -> userService.updateStatus(identity, userId, request.status(), request.rowVersion()))
+                .map(user -> ResponseEntity.ok()
+                        .cacheControl(CacheControl.noStore())
+                        .body(ApiSuccess.of(user.publicView(), requestId)));
     }
 
     @PostMapping("/{userId}/password-reset")
@@ -103,15 +93,17 @@ public class AdminUserController {
             @Valid @RequestBody ResetUserPasswordRequest request,
             ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);
+        return write(exchange, requestId, identity -> userService.resetPassword(identity, userId, request.rowVersion()))
+                .map(created -> ResponseEntity.ok()
+                        .cacheControl(CacheControl.noStore())
+                        .body(ApiSuccess.of(new ResetUserPasswordData(created.temporaryPassword()), requestId)));
+    }
+
+    private <T> Mono<T> write(ServerWebExchange exchange, String requestId, Function<ActingUser, Mono<T>> action) {
         return adminAccess
                 .actingUser(exchange, requestId)
-                .flatMap(identity -> userService
-                        .resetPassword(identity, userId, request.rowVersion())
-                        .onErrorMap(error -> GatewayAuthenticationService.mapUserCallUpstream(error, requestId))
-                        .map(created -> ResponseEntity.ok()
-                                .cacheControl(CacheControl.noStore())
-                                .body(ApiSuccess.of(
-                                        new ResetUserPasswordData(created.temporaryPassword()), requestId))));
+                .flatMap(identity -> action.apply(identity)
+                        .onErrorMap(error -> GatewayAuthenticationService.mapUserCallUpstream(error, requestId)));
     }
 
     record UserListData(List<UserAccountData> items) {}

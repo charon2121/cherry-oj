@@ -13,7 +13,8 @@ class ProblemApiErrorsTests {
             var failure = ProblemApiErrors.map(
                     new ProblemServiceClientException(
                             HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "private-token"),
-                    publicApi);
+                    publicApi,
+                    "req_test");
             assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
             assertThat(failure.code()).isEqualTo("SERVICE_UNAVAILABLE");
             assertThat(failure.getMessage()).doesNotContain("private-token", "INTERNAL_ERROR");
@@ -23,11 +24,11 @@ class ProblemApiErrorsTests {
     @Test
     void distinguishesIdentityInvariantFromAuthorizationAndBusinessErrors() {
         var identity = ProblemApiErrors.map(
-                new ProblemServiceClientException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN"), false);
-        var forbidden =
-                ProblemApiErrors.map(new ProblemServiceClientException(HttpStatus.FORBIDDEN, "FORBIDDEN"), false);
+                new ProblemServiceClientException(HttpStatus.UNAUTHORIZED, "INVALID_TOKEN"), false, "req_test");
+        var forbidden = ProblemApiErrors.map(
+                new ProblemServiceClientException(HttpStatus.FORBIDDEN, "FORBIDDEN"), false, "req_test");
         var conflict = ProblemApiErrors.map(
-                new ProblemServiceClientException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT"), false);
+                new ProblemServiceClientException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT"), false, "req_test");
 
         assertThat(identity.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(identity.code()).isEqualTo("SERVICE_UNAVAILABLE");
@@ -41,12 +42,16 @@ class ProblemApiErrorsTests {
     void preservesVettedBusinessDetailButNeverLeaksUnknownUpstreamErrors() {
         var archive = ProblemApiErrors.map(
                 new ProblemServiceClientException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_TEST_DATA_ARCHIVE", "每个测试点都必须同时包含同名的 .in 和 .out 文件。"),
-                false);
+                        HttpStatus.UNPROCESSABLE_CONTENT,
+                        "INVALID_TEST_DATA_ARCHIVE",
+                        "每个测试点都必须同时包含同名的 .in 和 .out 文件。"),
+                false,
+                "req_test");
         var unknown = ProblemApiErrors.map(
                 new ProblemServiceClientException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "INTERNAL_STORAGE_FAILURE", "secret storage path"),
-                false);
+                        HttpStatus.UNPROCESSABLE_CONTENT, "INTERNAL_STORAGE_FAILURE", "secret storage path"),
+                false,
+                "req_test");
 
         assertThat(archive.status().value()).isEqualTo(422);
         assertThat(archive.code()).isEqualTo("INVALID_TEST_DATA_ARCHIVE");
@@ -64,10 +69,10 @@ class ProblemApiErrorsTests {
                 "JUDGE_NODE_RECEIPT_MISMATCH")) {
             var upstream =
                     new ProblemServiceClientException(HttpStatus.SERVICE_UNAVAILABLE, code, "private token path");
-            var admin = ProblemApiErrors.map(upstream, false);
+            var admin = ProblemApiErrors.map(upstream, false, "req_test");
             assertThat(admin.code()).isEqualTo(code);
             assertThat(admin.getMessage()).doesNotContain("private", "token", "path");
-            assertThat(ProblemApiErrors.map(upstream, true).code()).isEqualTo("SERVICE_UNAVAILABLE");
+            assertThat(ProblemApiErrors.map(upstream, true, "req_test").code()).isEqualTo("SERVICE_UNAVAILABLE");
         }
     }
 }

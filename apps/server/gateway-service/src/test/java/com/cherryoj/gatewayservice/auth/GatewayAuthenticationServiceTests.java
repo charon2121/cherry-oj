@@ -8,7 +8,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
+import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,6 +21,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.server.MockWebSession;
 import reactor.core.publisher.Mono;
@@ -26,6 +33,41 @@ class GatewayAuthenticationServiceTests {
     private static final Instant NOW = Instant.parse("2026-08-26T12:00:00Z");
     private static final Instant EXPIRES = NOW.plus(Duration.ofDays(30));
     private static final String SESSION_ID = "s".repeat(43);
+
+    @ParameterizedTest
+    @CsvSource({
+        "409, USERNAME_CONFLICT, 409",
+        "422, VALIDATION_FAILED, 422",
+        "403, FORBIDDEN, 403",
+        "401, CALL_UNAUTHENTICATED, 503",
+        "403, CALLER_FORBIDDEN, 503",
+        "401, USER_REQUIRED, 503"
+    })
+    void onlyCallTokenRejectionsTriggerATrustAlert(int status, String code, int expected) {
+        var logger = (Logger) LoggerFactory.getLogger(DownstreamCallRejection.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            var error = new UserServiceClientException(HttpStatus.valueOf(status), code);
+            var response = GatewayAuthenticationService.mapUserCallUpstream(error, "req_test");
+            assertThat(response.status().value()).isEqualTo(expected);
+            if (expected == 503) {
+                assertThat(response.code()).isEqualTo("SERVICE_UNAVAILABLE");
+                assertThat(events.list)
+                        .singleElement()
+                        .satisfies(event -> assertThat(event.getKeyValuePairs())
+                                .extracting(pair -> pair.value)
+                                .contains("identity_trust_violation", "user-service", "req_test", code));
+            } else {
+                assertThat(response.code()).isEqualTo(code);
+                assertThat(events.list).isEmpty();
+            }
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
 
     @Test
     void withinThirtySecondsOfTheLastCheckTheSessionIsUsedAsIs() {

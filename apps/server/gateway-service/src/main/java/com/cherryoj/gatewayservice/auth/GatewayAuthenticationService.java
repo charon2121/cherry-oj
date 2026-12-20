@@ -37,7 +37,7 @@ final class GatewayAuthenticationService {
     Mono<AuthSessionState> login(WebSession session, String username, String password, String requestId) {
         return userService
                 .authenticate(username, password, requestId)
-                .onErrorMap(error -> mapUpstream(error, true))
+                .onErrorMap(error -> mapUpstream(error, true, requestId))
                 .flatMap(result -> {
                     AuthSessionState state = new AuthSessionState(
                             result.user().publicView(), result.sessionId(), result.sessionExpiresAt(), clock.instant());
@@ -94,7 +94,7 @@ final class GatewayAuthenticationService {
                 .revoke(state.sessionId(), requestId)
                 // 会话在 user-service 那边已经失效，退出的目的已经达到。
                 .onErrorResume(GatewayAuthenticationService::isSessionInvalid, error -> Mono.empty())
-                .onErrorMap(error -> mapUpstream(error, false))
+                .onErrorMap(error -> mapUserCallUpstream(error, requestId))
                 .then(session.invalidate())
                 .onErrorResume(error -> session.invalidate().then(Mono.error(error)));
     }
@@ -109,7 +109,7 @@ final class GatewayAuthenticationService {
                 .map(result -> new AuthSessionState(
                         result.user().publicView(), previous.sessionId(), result.sessionExpiresAt(), clock.instant()))
                 .onErrorMap(GatewayAuthenticationService::isSessionInvalid, error -> unauthenticated())
-                .onErrorMap(error -> !isUnauthenticated(error), error -> mapUpstream(error, false))
+                .onErrorMap(error -> !isUnauthenticated(error), error -> mapUserCallUpstream(error, requestId))
                 .doFinally(signal -> validations.remove(previous.sessionId()))
                 .cache();
     }
@@ -149,7 +149,7 @@ final class GatewayAuthenticationService {
         return session.invalidate().then(Mono.error(unauthenticated()));
     }
 
-    static ApiProblemException mapUpstream(Throwable error, boolean authentication) {
+    private static ApiProblemException mapUpstream(Throwable error, boolean authentication, String requestId) {
         if (error instanceof ApiProblemException apiProblem) {
             return apiProblem;
         }
@@ -163,7 +163,7 @@ final class GatewayAuthenticationService {
             }
             if (!authentication
                     && DownstreamCallRejection.isTrustFailure(upstream.status().value(), upstream.code())) {
-                return DownstreamCallRejection.unavailable();
+                return DownstreamCallRejection.unavailable("user-service", requestId, upstream.code());
             }
             if (upstream.status().is4xxClientError()) {
                 HttpStatus status = HttpStatus.resolve(upstream.status().value());
@@ -180,11 +180,7 @@ final class GatewayAuthenticationService {
 
     /** 代表用户调用 user-service 失败：调用令牌被拒说明信任配置不一致，记日志后对浏览器统一为暂不可用。 */
     static ApiProblemException mapUserCallUpstream(Throwable error, String requestId) {
-        if (error instanceof UserServiceClientException upstream) {
-            DownstreamCallRejection.record(
-                    "user-service", requestId, upstream.status().value(), upstream.code());
-        }
-        return mapUpstream(error, false);
+        return mapUpstream(error, false, requestId);
     }
 
     private static String clientTitle(int status) {

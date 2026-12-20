@@ -85,7 +85,7 @@ public class AdminProblemPackageController {
                     if (status != HttpStatus.OK) {
                         String id = (status == HttpStatus.CREATED ? data : data.path("job"))
                                 .path("id")
-                                .asText();
+                                .asString();
                         if (!id.matches(ID)) throw new DecodingException("Invalid object id");
                         String suffix = status == HttpStatus.CREATED
                                 ? "/" + id

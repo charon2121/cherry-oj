@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
@@ -202,6 +204,59 @@ class ProblemGatewayHttpTests {
                 .expectBody()
                 .jsonPath("$.code")
                 .isEqualTo("JUDGING_STATE_CONFLICT");
+    }
+
+    @Test
+    void adminSearchTreatsTheTitleAsOneLiteralQueryValue() {
+        body.set("""
+                {"items":[], "page":1, "size":20, "totalElements":0, "totalPages":0}
+                """);
+        browser.get()
+                .uri("/api/admin/problems?q={q}&visibility=PRIVATE", "A+B {1}&q=value")
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store");
+        assertThat(upstreamRequest.get().url().getRawQuery())
+                .isEqualTo("q=A%2BB%20%7B1%7D%26q%3Dvalue&visibility=PRIVATE&page=1&size=20");
+    }
+
+    @Test
+    void publicSearchPreservesRepeatedTagsAndOpaqueCursor() {
+        browser.get()
+                .uri("/api/problems?q={q}&tag={a}&tag={b}&cursor={cur}", "A+B", "C++", "a{1}", "x+{y}%&")
+                .exchange()
+                .expectStatus()
+                .isOk();
+        assertThat(upstreamRequest.get().url().getRawQuery())
+                .contains("tag=C%2B%2B&tag=a%7B1%7D", "cursor=x%2B%7By%7D%25%26", "q=A%2BB");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PE", "OLE"})
+    void calibrationReturnsTheBenchmarkVerdictUnchanged(String verdict) {
+        body.set("""
+                {"id":"019c8e42-7f70-7000-8000-000000000102","problemId":"019c8e42-7f70-7000-8000-000000000101",
+                 "languageId":"cpp","kind":"BASE","status":"FAILED","cpuNs":null,"memoryBytes":null,"clockNs":null,
+                 "testDataDigest":"%s","benchmarkSummary":{"sourceSha256":"%s","verdict":"%s",
+                 "maxCpuNs":null,"maxMemoryBytes":null,"maxClockNs":null},"errorMessage":"reference failed",
+                 "createdAt":"2026-09-01T00:00:00Z","updatedAt":"2026-09-01T00:00:01Z","rowVersion":1}
+                """.formatted("a".repeat(64), "b".repeat(64), verdict));
+        browser.post()
+                .uri("/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"languageId":"cpp","cpuNs":1000000,"memoryBytes":64000000,"referenceSource":"int main(){}"}
+                        """)
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectHeader()
+                .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+                .expectBody()
+                .jsonPath("$.data.benchmarkSummary.verdict")
+                .isEqualTo(verdict);
     }
 
     @Test

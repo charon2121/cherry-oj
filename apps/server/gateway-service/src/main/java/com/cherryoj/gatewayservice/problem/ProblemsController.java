@@ -37,7 +37,7 @@ public class ProblemsController {
         return problemService
                 .languageDirectory(requestId)
                 .map(ProblemsController::validateDirectory)
-                .onErrorMap(error -> ProblemApiErrors.map(error, true))
+                .onErrorMap(error -> ProblemApiErrors.map(error, true, requestId))
                 .map(directory -> ResponseEntity.ok().body(ApiSuccess.of(directory, requestId)));
     }
 
@@ -85,7 +85,7 @@ public class ProblemsController {
         return problemService
                 .listPublic(problemId, q, difficulty, tag, codeMode, language, sort, cursor, size, requestId)
                 .map(result -> validateList(result, problemId))
-                .onErrorMap(error -> ProblemApiErrors.map(error, true))
+                .onErrorMap(error -> ProblemApiErrors.map(error, true, requestId))
                 .map(result -> ResponseEntity.ok()
                         .body(ApiSuccess.of(
                                 new ProblemDtos.ProblemListData(result.items()),
@@ -101,7 +101,7 @@ public class ProblemsController {
         return problemService
                 .getPublic(slug, requestId)
                 .map(ProblemsController::validateDetail)
-                .onErrorMap(error -> ProblemApiErrors.map(error, true))
+                .onErrorMap(error -> ProblemApiErrors.map(error, true, requestId))
                 .map(detail -> ResponseEntity.ok().body(ApiSuccess.of(detail, requestId)));
     }
 
@@ -142,7 +142,7 @@ public class ProblemsController {
                         throw new IllegalStateException("invalid ready language contract");
                     return value;
                 })
-                .onErrorMap(error -> ProblemApiErrors.map(error, true))
+                .onErrorMap(error -> ProblemApiErrors.map(error, true, requestId))
                 .map(value -> ResponseEntity.ok()
                         .cacheControl(org.springframework.http.CacheControl.noStore())
                         .body(ApiSuccess.of(value, requestId)));

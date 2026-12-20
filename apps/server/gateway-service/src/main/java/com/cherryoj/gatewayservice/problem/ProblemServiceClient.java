@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.gatewayservice.api.QueryParameters;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.identity.token.CallTokenSigner;
@@ -7,7 +8,7 @@ import com.cherryoj.identity.token.ServiceNames;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
-import org.springframework.core.ParameterizedTypeReference;
+import java.util.function.Supplier;
 import org.springframework.core.codec.DecodingException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -20,7 +21,6 @@ import org.springframework.http.codec.multipart.FilePartEvent;
 import org.springframework.http.codec.multipart.PartEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.BodyInserters;
-import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriBuilder;
 import reactor.core.publisher.Flux;
@@ -29,6 +29,8 @@ import tools.jackson.databind.JsonNode;
 
 @Component
 final class ProblemServiceClient {
+    private static final String PROBLEMS = "/internal/admin/problems";
+    private static final String PROBLEM = PROBLEMS + "/{problemId}";
 
     private static final MediaType APPLICATION_ZIP = MediaType.parseMediaType("application/zip");
 
@@ -53,11 +55,11 @@ final class ProblemServiceClient {
     private WebClient.RequestHeadersSpec<?> packageRequest(
             ActingUser identity, HttpMethod method, String path, String slug, String key, Flux<DataBuffer> body) {
         var request = requests.authenticated(
-                client.method(method).uri(builder -> {
-                    builder.path("/internal/admin/problems").path(path);
-                    query(builder, "slug", slug);
-                    return builder.build();
-                }),
+                client.method(method)
+                        .uri(builder -> new QueryParameters(
+                                        builder.path(PROBLEMS).path(path))
+                                .add("slug", slug)
+                                .build()),
                 identity);
         if (key != null) request.header("Idempotency-Key", key);
         return body == null
@@ -71,11 +73,16 @@ final class ProblemServiceClient {
 
     Mono<ResponseEntity<Flux<DataBuffer>>> packageStream(
             ActingUser identity, HttpMethod method, String path, Flux<DataBuffer> body) {
+        return stream(
+                () -> packageRequest(identity, method, path, null, null, body).accept(MediaType.APPLICATION_JSON));
+    }
+
+    /** 每次订阅现签调用令牌。响应头和完整内容共用同一份超时预算，取消时释放缓冲。 */
+    private Mono<ResponseEntity<Flux<DataBuffer>>> stream(Supplier<WebClient.RequestHeadersSpec<?>> request) {
         return Mono.defer(() -> {
             long start = System.nanoTime();
             var timeout = properties.streamingTimeout();
-            return packageRequest(identity, method, path, null, null, body)
-                    .accept(MediaType.APPLICATION_JSON)
+            return request.get()
                     .retrieve()
                     .onStatus(
                             status -> status.value() != 200,
@@ -153,20 +160,17 @@ final class ProblemServiceClient {
         return json(
                 requests.request(
                         client.get().uri(builder -> {
-                            builder.path("/internal/public/problems");
-                            query(builder, "problemId", problemId);
-                            query(builder, "difficulty", difficulty);
-                            if (tags != null) {
-                                tags.forEach(tag -> builder.queryParam("tag", tag));
-                            }
-                            query(builder, "codeMode", codeMode);
-                            query(builder, "language", language);
-                            query(builder, "sort", sort);
-                            query(builder, "cursor", cursor);
-                            builder.queryParam("size", size);
-                            return q == null
-                                    ? builder.build()
-                                    : builder.queryParam("q", "{q}").build(q);
+                            var query = new QueryParameters(builder.path("/internal/public/problems"))
+                                    .add("problemId", problemId)
+                                    .add("difficulty", difficulty);
+                            if (tags != null) tags.forEach(tag -> query.add("tag", tag));
+                            return query.add("codeMode", codeMode)
+                                    .add("language", language)
+                                    .add("sort", sort)
+                                    .add("cursor", cursor)
+                                    .add("size", size)
+                                    .add("q", q)
+                                    .build();
                         }),
                         requestId),
                 ProblemDtos.ProblemList.class);
@@ -191,56 +195,39 @@ final class ProblemServiceClient {
     }
 
     Mono<ProblemDtos.AdminProblem> replaceLanguages(ActingUser identity, String problemId, Object body) {
-        return json(
-                requests.authenticated(
-                                client.put().uri("/internal/admin/problems/{problemId}/languages", problemId), identity)
-                        .bodyValue(body),
-                ProblemDtos.AdminProblem.class);
+        return writeProblem(identity, client.put().uri(PROBLEM + "/languages", problemId), body);
     }
 
     Mono<Void> setLimits(
             ActingUser identity, String problemId, AdminProblemsController.SetProblemLimitsRequest request) {
-        return noContent(requests.authenticated(
-                        client.put().uri("/internal/admin/problems/{problemId}/limits", problemId), identity)
+        return noContent(requests.authenticated(client.put().uri(PROBLEM + "/limits", problemId), identity)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(request));
     }
 
     Mono<ProblemDtos.ProblemLanguageLimitsList> limits(ActingUser identity, String problemId) {
-        return json(
-                requests.authenticated(
-                        client.get().uri("/internal/admin/problems/{problemId}/limits", problemId), identity),
-                ProblemDtos.ProblemLanguageLimitsList.class);
+        return adminGet(identity, PROBLEM + "/limits", ProblemDtos.ProblemLanguageLimitsList.class, problemId);
     }
 
     Mono<ProblemDtos.AdminProblemPage> listAdmin(
             ActingUser identity, String q, String status, String visibility, int page, int size) {
-        return json(
-                requests.authenticated(
-                        client.get().uri(builder -> {
-                            builder.path("/internal/admin/problems");
-                            query(builder, "q", q);
-                            query(builder, "status", status);
-                            query(builder, "visibility", visibility);
-                            return builder.queryParam("page", page)
-                                    .queryParam("size", size)
-                                    .build();
-                        }),
-                        identity),
-                ProblemDtos.AdminProblemPage.class);
+        var request = client.get()
+                .uri(builder -> new QueryParameters(builder.path(PROBLEMS))
+                        .add("q", q)
+                        .add("status", status)
+                        .add("visibility", visibility)
+                        .add("page", page)
+                        .add("size", size)
+                        .build());
+        return json(requests.authenticated(request, identity), ProblemDtos.AdminProblemPage.class);
     }
 
     Mono<ProblemDtos.AdminProblem> createProblem(ActingUser identity, Object body) {
-        return json(
-                requests.authenticated(client.post().uri("/internal/admin/problems"), identity)
-                        .bodyValue(body),
-                ProblemDtos.AdminProblem.class);
+        return writeProblem(identity, client.post().uri(PROBLEMS), body);
     }
 
     Mono<ProblemDtos.AdminLanguageSettingListData> listLanguageSettings(ActingUser identity) {
-        return json(
-                requests.authenticated(client.get().uri("/internal/admin/languages"), identity),
-                ProblemDtos.AdminLanguageSettingListData.class);
+        return adminGet(identity, "/internal/admin/languages", ProblemDtos.AdminLanguageSettingListData.class);
     }
 
     Mono<ProblemDtos.AdminLanguageSetting> updateLanguageSetting(ActingUser identity, String languageId, Object body) {
@@ -251,30 +238,21 @@ final class ProblemServiceClient {
     }
 
     Mono<ProblemDtos.AdminProblem> getProblem(ActingUser identity, String problemId) {
-        return json(
-                requests.authenticated(client.get().uri("/internal/admin/problems/{problemId}", problemId), identity),
-                ProblemDtos.AdminProblem.class);
+        return adminGet(identity, PROBLEM, ProblemDtos.AdminProblem.class, problemId);
     }
 
     Mono<ProblemDtos.AdminProblem> updateProblem(ActingUser identity, String problemId, Object body) {
-        return json(
-                requests.authenticated(client.patch().uri("/internal/admin/problems/{problemId}", problemId), identity)
-                        .bodyValue(body),
-                ProblemDtos.AdminProblem.class);
+        return writeProblem(identity, client.patch().uri(PROBLEM, problemId), body);
     }
 
     Mono<ProblemDtos.AdminProblem> archiveProblem(ActingUser identity, String problemId, Object body) {
-        return json(
-                requests.authenticated(
-                                client.post().uri("/internal/admin/problems/{problemId}/archive", problemId), identity)
-                        .bodyValue(body),
-                ProblemDtos.AdminProblem.class);
+        return writeProblem(identity, client.post().uri(PROBLEM + "/archive", problemId), body);
     }
 
     Mono<Void> deleteProblem(ActingUser identity, String problemId, long rowVersion) {
         return noContent(requests.authenticated(
                 client.delete()
-                        .uri(builder -> builder.path("/internal/admin/problems/{problemId}")
+                        .uri(builder -> builder.path(PROBLEM)
                                 .queryParam("rowVersion", rowVersion)
                                 .build(problemId)),
                 identity));
@@ -284,8 +262,7 @@ final class ProblemServiceClient {
             ActingUser identity, String problemId, String languageId, String calibrationId, String testDataDigest) {
         return noContent(requests.authenticated(
                 client.delete()
-                        .uri(builder -> builder.path(
-                                        "/internal/admin/problems/{problemId}/calibration/overrides/{languageId}")
+                        .uri(builder -> builder.path(PROBLEM + "/calibration/overrides/{languageId}")
                                 .queryParam("calibrationId", calibrationId)
                                 .queryParam("testDataDigest", testDataDigest)
                                 .build(problemId, languageId)),
@@ -293,64 +270,40 @@ final class ProblemServiceClient {
     }
 
     Mono<ProblemDtos.ProblemDetail> preview(ActingUser identity, String problemId) {
-        return json(
-                requests.authenticated(
-                        client.get().uri("/internal/admin/problems/{problemId}/preview", problemId), identity),
-                ProblemDtos.ProblemDetail.class);
+        return adminGet(identity, PROBLEM + "/preview", ProblemDtos.ProblemDetail.class, problemId);
     }
 
     Mono<ProblemDtos.TestData> getTestData(ActingUser identity, String problemId) {
-        return json(
-                requests.authenticated(
-                        client.get().uri("/internal/admin/problems/{problemId}/test-data", problemId), identity),
-                ProblemDtos.TestData.class);
+        return adminGet(identity, PROBLEM + "/test-data", ProblemDtos.TestData.class, problemId);
     }
 
     Mono<DownloadedTestDataFile> getTestDataFile(
             ActingUser identity, String problemId, String fileName, String digest) {
-        return Mono.defer(() -> {
-            long startedAt = System.nanoTime();
-            Duration timeout = properties.streamingTimeout();
-            return requests.authenticated(
-                            client.get()
-                                    .uri(builder -> builder.path(
-                                                    "/internal/admin/problems/{problemId}/test-data/files/{fileName}")
-                                            .queryParam("digest", digest)
-                                            .build(problemId, fileName)),
-                            identity)
-                    .accept(MediaType.APPLICATION_OCTET_STREAM)
-                    .retrieve()
-                    .onStatus(
-                            status -> status.value() != 200,
-                            response -> error(response.statusCode(), response.bodyToMono(InternalError.class)))
-                    .toEntityFlux(DataBuffer.class)
-                    .timeout(timeout)
-                    .flatMap(response -> {
-                        long sizeBytes = response.getHeaders().getContentLength();
-                        Flux<DataBuffer> content = response.getBody();
-                        var remaining =
-                                Duration.ofNanos(Math.max(0, timeout.toNanos() - (System.nanoTime() - startedAt)));
-                        var deadline = Mono.delay(remaining).then(Mono.error(TimeoutException::new));
-                        content = content.takeUntilOther(deadline)
-                                .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
-                        if (sizeBytes < 0
-                                || !MediaType.APPLICATION_OCTET_STREAM.equals(
-                                        response.getHeaders().getContentType())) {
-                            return content.take(1)
-                                    .doOnNext(DataBufferUtils::release)
-                                    .then(Mono.error(new DecodingException("invalid test data file headers")));
-                        }
-                        return Mono.just(new DownloadedTestDataFile(sizeBytes, content));
-                    });
-        });
+        return stream(() -> requests.authenticated(
+                                client.get()
+                                        .uri(builder -> builder.path(PROBLEM + "/test-data/files/{fileName}")
+                                                .queryParam("digest", digest)
+                                                .build(problemId, fileName)),
+                                identity)
+                        .accept(MediaType.APPLICATION_OCTET_STREAM))
+                .flatMap(response -> {
+                    long sizeBytes = response.getHeaders().getContentLength();
+                    Flux<DataBuffer> content = response.getBody();
+                    if (sizeBytes < 0
+                            || !MediaType.APPLICATION_OCTET_STREAM.equals(
+                                    response.getHeaders().getContentType())) {
+                        return content.take(1)
+                                .doOnNext(DataBufferUtils::release)
+                                .then(Mono.error(new DecodingException("invalid test data file headers")));
+                    }
+                    return Mono.just(new DownloadedTestDataFile(sizeBytes, content));
+                });
     }
 
     Mono<ProblemDtos.TestData> editTestData(
             ActingUser identity, String problemId, byte[] body, HttpHeaders confirmation) {
         return streamingJson(
-                requests.authenticated(
-                                client.patch().uri("/internal/admin/problems/{problemId}/test-data", problemId),
-                                identity)
+                requests.authenticated(client.patch().uri(PROBLEM + "/test-data", problemId), identity)
                         .headers(headers -> headers.addAll(confirmation))
                         .contentType(MediaType.APPLICATION_JSON)
                         .bodyValue(body),
@@ -362,8 +315,7 @@ final class ProblemServiceClient {
         Flux<PartEvent> parts = FilePartEvent.create("file", "test-data.zip", APPLICATION_ZIP, content)
                 .cast(PartEvent.class);
         return streamingJson(
-                requests.authenticated(
-                                client.put().uri("/internal/admin/problems/{problemId}/test-data", problemId), identity)
+                requests.authenticated(client.put().uri(PROBLEM + "/test-data", problemId), identity)
                         .headers(headers -> headers.addAll(confirmation))
                         .contentType(MediaType.MULTIPART_FORM_DATA)
                         .body(parts, PartEvent.class),
@@ -372,55 +324,47 @@ final class ProblemServiceClient {
 
     Mono<ProblemDtos.LanguageCalibration> calibrate(ActingUser identity, String problemId, Object body) {
         return streamingJson(
-                requests.authenticated(
-                                client.post().uri("/internal/admin/problems/{problemId}/calibration", problemId),
-                                identity)
+                requests.authenticated(client.post().uri(PROBLEM + "/calibration", problemId), identity)
                         .bodyValue(body),
                 ProblemDtos.LanguageCalibration.class);
     }
 
     Mono<ProblemDtos.PublishCheck> publishCheck(ActingUser identity, String problemId) {
-        return json(
-                requests.authenticated(
-                        client.get().uri("/internal/admin/problems/{problemId}/publish-check", problemId), identity),
-                ProblemDtos.PublishCheck.class);
+        return adminGet(identity, PROBLEM + "/publish-check", ProblemDtos.PublishCheck.class, problemId);
     }
 
     Mono<ProblemDtos.AdminProblem> publish(ActingUser identity, String problemId, Object body) {
         return streamingJson(
-                requests.authenticated(
-                                client.post().uri("/internal/admin/problems/{problemId}/publish", problemId), identity)
+                requests.authenticated(client.post().uri(PROBLEM + "/publish", problemId), identity)
                         .bodyValue(body),
                 ProblemDtos.AdminProblem.class);
     }
 
     Mono<ProblemDtos.AdminProblem> unpublish(ActingUser identity, String problemId, Object body) {
-        return json(
-                requests.authenticated(
-                                client.post().uri("/internal/admin/problems/{problemId}/unpublish", problemId),
-                                identity)
-                        .bodyValue(body),
-                ProblemDtos.AdminProblem.class);
+        return writeProblem(identity, client.post().uri(PROBLEM + "/unpublish", problemId), body);
+    }
+
+    private Mono<ProblemDtos.AdminProblem> writeProblem(
+            ActingUser identity, WebClient.RequestBodySpec request, Object body) {
+        return json(requests.authenticated(request, identity).bodyValue(body), ProblemDtos.AdminProblem.class);
+    }
+
+    private <T> Mono<T> adminGet(ActingUser identity, String path, Class<T> type, Object... ids) {
+        return json(requests.authenticated(client.get().uri(path, ids), identity), type);
     }
 
     private <T> Mono<T> json(WebClient.RequestHeadersSpec<?> request, Class<T> type) {
-        return response(request, response -> response.bodyToMono(type), properties.metadataTimeout());
-    }
-
-    private <T> Mono<T> json(WebClient.RequestHeadersSpec<?> request, ParameterizedTypeReference<T> type) {
-        return response(request, response -> response.bodyToMono(type), properties.metadataTimeout());
+        return response(request, type, properties.metadataTimeout());
     }
 
     private <T> Mono<T> streamingJson(WebClient.RequestHeadersSpec<?> request, Class<T> type) {
-        return response(request, response -> response.bodyToMono(type), properties.streamingTimeout());
+        return response(request, type, properties.streamingTimeout());
     }
 
-    private <T> Mono<T> response(
-            WebClient.RequestHeadersSpec<?> request,
-            java.util.function.Function<ClientResponse, Mono<T>> decoder,
-            java.time.Duration timeout) {
+    private <T> Mono<T> response(WebClient.RequestHeadersSpec<?> request, Class<T> type, Duration timeout) {
         return request.exchangeToMono(response -> response.statusCode().is2xxSuccessful()
-                        ? decoder.apply(response).switchIfEmpty(Mono.error(new IllegalStateException("empty response")))
+                        ? response.bodyToMono(type)
+                                .switchIfEmpty(Mono.error(new IllegalStateException("empty response")))
                         : error(response.statusCode(), response.bodyToMono(InternalError.class)))
                 .timeout(timeout);
     }
@@ -437,12 +381,6 @@ final class ProblemServiceClient {
                 .defaultIfEmpty(new InternalError("UPSTREAM_ERROR"))
                 .flatMap(error -> Mono.error(
                         new ProblemServiceClientException(status, safeCode(error.code()), safeDetail(error.detail()))));
-    }
-
-    private static void query(UriBuilder builder, String name, String value) {
-        if (value != null) {
-            builder.queryParam(name, value);
-        }
     }
 
     private static String safeCode(String code) {

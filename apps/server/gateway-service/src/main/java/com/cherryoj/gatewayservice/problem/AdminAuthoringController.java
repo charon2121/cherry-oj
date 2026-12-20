@@ -31,11 +31,11 @@ import tools.jackson.databind.JsonNode;
 public class AdminAuthoringController {
     private static final String UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
     private static final int MAX_BYTES = 8 << 20;
-    private final AdminGatewayAccess access;
+    private final AdminProblemCalls admin;
     private final ProblemServiceClient problems;
 
     AdminAuthoringController(AdminGatewayAccess access, ProblemServiceClient problems) {
-        this.access = access;
+        this.admin = new AdminProblemCalls(access);
         this.problems = problems;
     }
 
@@ -66,17 +66,11 @@ public class AdminAuthoringController {
             @RequestParam String testDataDigest,
             @RequestParam(defaultValue = "1") int ordinal,
             ServerWebExchange exchange) {
-        String requestId = ApiRequestContext.requestId(exchange);
-        return access.actingUser(exchange, requestId)
-                .flatMap(identity -> {
-                    if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
-                        throw new ApiProblemException(
-                                HttpStatus.BAD_REQUEST, "INVALID_QUERY", "查询参数无效", "候选指纹或测试点序号无效。");
-                    return problems.authoringCandidate(identity, problemId, jobId, testDataDigest, ordinal);
-                })
-                .onErrorMap(error -> ProblemApiErrors.map(error, false, requestId))
-                .map(value ->
-                        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiSuccess.of(value, requestId)));
+        return admin.ok(exchange, identity -> {
+            if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
+                throw new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "查询参数无效", "候选指纹或测试点序号无效。");
+            return problems.authoringCandidate(identity, problemId, jobId, testDataDigest, ordinal);
+        });
     }
 
     @GetMapping("/{jobId}/comparison")
@@ -92,10 +86,7 @@ public class AdminAuthoringController {
             @PathVariable @Pattern(regexp = UUID) String problemId,
             @PathVariable @Pattern(regexp = UUID) String jobId,
             ServerWebExchange exchange) {
-        String requestId = ApiRequestContext.requestId(exchange);
-        return access.actingUser(exchange, requestId)
-                .flatMap(identity -> problems.authoringReport(identity, problemId, jobId))
-                .onErrorMap(error -> ProblemApiErrors.map(error, false, requestId))
+        return admin.call(exchange, identity -> problems.authoringReport(identity, problemId, jobId))
                 .map(report -> ResponseEntity.ok()
                         .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
                         .cacheControl(CacheControl.noStore())
@@ -135,14 +126,15 @@ public class AdminAuthoringController {
             HttpStatus success,
             boolean body) {
         String requestId = ApiRequestContext.requestId(exchange);
-        return access.actingUser(exchange, requestId)
-                .flatMap(identity -> (body ? read(exchange) : Mono.just(new byte[0]))
-                        .flatMap(bytes -> problems.authoring(identity, method, problemId, jobId, action, bytes)))
-                .onErrorMap(error -> ProblemApiErrors.map(error, false, requestId))
+        return admin.call(
+                        exchange,
+                        identity -> (body ? read(exchange) : Mono.just(new byte[0]))
+                                .flatMap(
+                                        bytes -> problems.authoring(identity, method, problemId, jobId, action, bytes)))
                 .map(value -> {
                     var response = ResponseEntity.status(success).cacheControl(CacheControl.noStore());
                     if (success == HttpStatus.ACCEPTED) {
-                        String id = value.path("job").path("id").asText();
+                        String id = value.path("job").path("id").asString();
                         if (!id.matches(UUID))
                             throw new ApiProblemException(HttpStatus.BAD_GATEWAY, "BAD_GATEWAY", "上游响应无效", "出题任务标识无效。");
                         response.location(URI.create("/api/admin/problems/" + problemId + "/authoring/jobs/" + id));
@@ -167,6 +159,6 @@ public class AdminAuthoringController {
                 .onErrorMap(
                         DataBufferLimitException.class,
                         error -> new ApiProblemException(
-                                HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "请求体过大", "出题输入超过 8 MiB。"));
+                                HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "请求体过大", "出题输入超过 8 MiB。"));
     }
 }

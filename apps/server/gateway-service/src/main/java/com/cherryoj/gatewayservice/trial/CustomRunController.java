@@ -115,7 +115,7 @@ public class CustomRunController {
         if (!enabled) return Mono.error(error(HttpStatus.SERVICE_UNAVAILABLE, "CUSTOM_RUN_DISABLED", "自定义运行暂未开放。"));
         if (body.source().getBytes(StandardCharsets.UTF_8).length > 262144
                 || body.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
-            return Mono.error(error(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入超过大小限制。"));
+            return Mono.error(error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入超过大小限制。"));
         String id = ApiRequestContext.requestId(exchange),
                 owner = UUID.randomUUID().toString();
         List<String> keys = List.of("cherry:custom-run:{" + expected + "}:active");
@@ -141,10 +141,10 @@ public class CustomRunController {
                                     ApiProblemException failure = switch (status) {
                                         case 404 -> error(HttpStatus.NOT_FOUND, "PROBLEM_NOT_AVAILABLE", "题目不存在或不再公开。");
                                         case 413 ->
-                                            error(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入过大。");
+                                            error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入过大。");
                                         case 422 ->
                                             error(
-                                                    HttpStatus.UNPROCESSABLE_ENTITY,
+                                                    HttpStatus.UNPROCESSABLE_CONTENT,
                                                     "RUN_LIMIT_UNSUPPORTED",
                                                     "此题目的执行配置暂不支持自测。");
                                         case 429 -> error(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "运行服务繁忙，请稍后重试。");

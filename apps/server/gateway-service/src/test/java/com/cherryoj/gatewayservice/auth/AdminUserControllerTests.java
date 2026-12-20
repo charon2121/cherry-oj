@@ -34,7 +34,7 @@ class AdminUserControllerTests {
         when(userService.listUsers(org.mockito.ArgumentMatchers.any(ActingUser.class), eq(1), eq(20)))
                 .thenReturn(Mono.just(userPage()));
 
-        var response = new AdminUserController(authentication, userService)
+        var response = new AdminUserController(new AdminGatewayAccess(authentication), userService)
                 .list(1, 20, exchange)
                 .block();
 
@@ -59,7 +59,7 @@ class AdminUserControllerTests {
                 .thenReturn(
                         Mono.error(new UserServiceClientException(HttpStatus.UNAUTHORIZED, "CALL_UNAUTHENTICATED")));
 
-        assertThatThrownBy(() -> new AdminUserController(authentication, userService)
+        assertThatThrownBy(() -> new AdminUserController(new AdminGatewayAccess(authentication), userService)
                         .list(1, 20, exchange)
                         .block())
                 .isInstanceOfSatisfying(ApiProblemException.class, error -> {

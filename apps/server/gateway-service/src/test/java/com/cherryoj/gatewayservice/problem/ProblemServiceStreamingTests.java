@@ -172,7 +172,7 @@ class ProblemServiceStreamingTests {
     @Test
     void upstreamClientErrorKeepsOnlyBoundedControlFreeDetail() {
         WebClient.Builder safeUpstream = WebClient.builder()
-                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_ENTITY)
+                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_CONTENT)
                         .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
                         .body("{\"code\":\"INVALID_TEST_DATA_ARCHIVE\","
                                 + "\"detail\":\"每个测试点都必须同时包含同名的 .in 和 .out 文件。\"}")
@@ -186,7 +186,7 @@ class ProblemServiceStreamingTests {
                         error -> assertThat(error.detail()).isEqualTo("每个测试点都必须同时包含同名的 .in 和 .out 文件。"));
 
         WebClient.Builder unsafeUpstream = WebClient.builder()
-                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_ENTITY)
+                .exchangeFunction(request -> Mono.just(ClientResponse.create(HttpStatus.UNPROCESSABLE_CONTENT)
                         .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
                         .body("{\"code\":\"INVALID_TEST_DATA_ARCHIVE\",\"detail\":\"line one\\nline two\"}")
                         .build()));

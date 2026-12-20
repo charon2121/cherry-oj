@@ -2,6 +2,7 @@ package com.cherryoj.gatewayservice.submission;
 
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
+import com.cherryoj.gatewayservice.api.QueryParameters;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.identity.token.CallTokenSigner;
@@ -10,6 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -43,7 +45,7 @@ final class SubmissionServiceClient {
                 .bodyValue(body)
                 .exchangeToMono(response -> {
                     if (response.statusCode().value() != 200
-                            && response.statusCode().value() != 201) return failure(response);
+                            && response.statusCode().value() != 201) return failure(response, identity.requestId());
                     return response.bodyToMono(SubmissionController.View.class)
                             .map(SubmissionServiceClient::validate)
                             .map(view ->
@@ -55,58 +57,40 @@ final class SubmissionServiceClient {
     }
 
     Mono<SubmissionController.View> read(ActingUser identity, String path) {
-        return requests.authenticated(client.get().uri(path), identity)
-                .exchangeToMono(response -> {
-                    if (response.statusCode().value() != 200) return failure(response);
-                    return response.bodyToMono(SubmissionController.View.class).map(SubmissionServiceClient::validate);
-                })
-                .switchIfEmpty(Mono.error(unavailable()))
-                .timeout(Duration.ofSeconds(10))
-                .onErrorMap(SubmissionServiceClient::map);
+        return get(
+                identity, client.get().uri(path), SubmissionController.View.class, SubmissionServiceClient::validate);
     }
 
     Mono<SubmissionController.HistoryPage> history(ActingUser identity, SubmissionController.HistoryQuery query) {
-        var request = client.get().uri(builder -> {
-            builder.path("/api/submissions").queryParam("page", query.page()).queryParam("size", query.size());
-            if (query.problemId() != null) builder.queryParam("problemId", query.problemId());
-            if (query.scope() != null) builder.queryParam("scope", query.scope());
-            if (query.verdict() != null) builder.queryParam("verdict", query.verdict());
-            if (query.languageId() != null) builder.queryParam("languageId", query.languageId());
-            if (query.createdFrom() != null) builder.queryParam("createdFrom", query.createdFrom());
-            if (query.createdBefore() != null) builder.queryParam("createdBefore", query.createdBefore());
-            // 作为模板变量编码题名，避免 A+B、花括号等被解释为表单空格或占位符。
-            return query.q() == null
-                    ? builder.build()
-                    : builder.queryParam("q", "{q}").build(query.q());
+        var request = client.get()
+                .uri(builder -> new QueryParameters(builder.path("/api/submissions"))
+                        .add("page", query.page())
+                        .add("size", query.size())
+                        .add("problemId", query.problemId())
+                        .add("scope", query.scope())
+                        .add("verdict", query.verdict())
+                        .add("languageId", query.languageId())
+                        .add("createdFrom", query.createdFrom())
+                        .add("createdBefore", query.createdBefore())
+                        .add("q", query.q())
+                        .build());
+        return get(identity, request, SubmissionController.HistoryPage.class, result -> {
+            if (result.items() == null
+                    || result.items().size() > query.size()
+                    || result.page() != query.page()
+                    || result.size() != query.size()
+                    || result.totalElements() < 0
+                    || result.totalPages() < 0) throw unavailable();
+            result.items().forEach(view -> {
+                validate(view);
+                if ((query.problemId() != null
+                                && !query.problemId()
+                                        .equalsIgnoreCase(view.problemId().toString()))
+                        || (query.languageId() != null && !query.languageId().equals(view.languageId()))
+                        || (query.verdict() != null && !query.verdict().equals(view.verdict()))) throw unavailable();
+            });
+            return result;
         });
-        return requests.authenticated(request, identity)
-                .exchangeToMono(response -> {
-                    if (response.statusCode().value() != 200) return failure(response);
-                    return response.bodyToMono(SubmissionController.HistoryPage.class)
-                            .map(result -> {
-                                if (result.items() == null
-                                        || result.items().size() > query.size()
-                                        || result.page() != query.page()
-                                        || result.size() != query.size()
-                                        || result.totalElements() < 0
-                                        || result.totalPages() < 0) throw unavailable();
-                                result.items().forEach(view -> {
-                                    validate(view);
-                                    if ((query.problemId() != null
-                                                    && !query.problemId()
-                                                            .equalsIgnoreCase(view.problemId()
-                                                                    .toString()))
-                                            || (query.languageId() != null
-                                                    && !query.languageId().equals(view.languageId()))
-                                            || (query.verdict() != null
-                                                    && !query.verdict().equals(view.verdict()))) throw unavailable();
-                                });
-                                return result;
-                            });
-                })
-                .switchIfEmpty(Mono.error(unavailable()))
-                .timeout(Duration.ofSeconds(10))
-                .onErrorMap(SubmissionServiceClient::map);
     }
 
     Mono<SubmissionController.Progress> progress(ActingUser identity, List<UUID> ids) {
@@ -114,15 +98,7 @@ final class SubmissionServiceClient {
                 .uri(builder -> builder.path("/api/submissions/progress")
                         .queryParam("problemId", ids)
                         .build());
-        return requests.authenticated(request, identity)
-                .exchangeToMono(response -> {
-                    if (response.statusCode().value() != 200) return failure(response);
-                    return response.bodyToMono(SubmissionController.Progress.class)
-                            .map(result -> validateProgress(result, ids));
-                })
-                .switchIfEmpty(Mono.error(unavailable()))
-                .timeout(Duration.ofSeconds(10))
-                .onErrorMap(SubmissionServiceClient::map);
+        return get(identity, request, SubmissionController.Progress.class, result -> validateProgress(result, ids));
     }
 
     private static SubmissionController.Progress validateProgress(
@@ -142,20 +118,24 @@ final class SubmissionServiceClient {
     }
 
     Mono<SubmissionController.Source> source(ActingUser identity, UUID id) {
-        return requests.authenticated(client.get().uri("/api/submissions/{id}/source", id), identity)
-                .exchangeToMono(response -> {
-                    if (response.statusCode().value() != 200) return failure(response);
-                    return response.bodyToMono(SubmissionController.Source.class)
-                            .map(source -> {
-                                if (!id.equals(source.submissionId())
-                                        || source.problemId() == null
-                                        || !validLanguage(source.languageId())
-                                        || source.source() == null
-                                        || source.source().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
-                                                > 262144) throw unavailable();
-                                return source;
-                            });
-                })
+        var request = client.get().uri("/api/submissions/{id}/source", id);
+        return get(identity, request, SubmissionController.Source.class, source -> {
+            if (!id.equals(source.submissionId())
+                    || source.problemId() == null
+                    || !validLanguage(source.languageId())
+                    || source.source() == null
+                    || source.source().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 262144)
+                throw unavailable();
+            return source;
+        });
+    }
+
+    private <T> Mono<T> get(
+            ActingUser identity, WebClient.RequestHeadersSpec<?> request, Class<T> type, UnaryOperator<T> validate) {
+        return requests.authenticated(request, identity)
+                .exchangeToMono(response -> response.statusCode().value() == 200
+                        ? response.bodyToMono(type).map(validate)
+                        : failure(response, identity.requestId()))
                 .switchIfEmpty(Mono.error(unavailable()))
                 .timeout(Duration.ofSeconds(10))
                 .onErrorMap(SubmissionServiceClient::map);
@@ -181,15 +161,14 @@ final class SubmissionServiceClient {
         return view;
     }
 
-    private static <T> Mono<T> failure(ClientResponse response) {
+    private static <T> Mono<T> failure(ClientResponse response, String requestId) {
         int status = response.statusCode().value();
         return response.bodyToMono(ErrorBody.class)
                 .defaultIfEmpty(new ErrorBody("SUBMISSION_UNAVAILABLE"))
                 .flatMap(error -> {
                     String code = error.code();
                     if (DownstreamCallRejection.isTrustFailure(status, code)) {
-                        DownstreamCallRejection.record("submission-service", null, status, code);
-                        return Mono.error(DownstreamCallRejection.unavailable());
+                        return Mono.error(DownstreamCallRejection.unavailable("submission-service", requestId, code));
                     }
                     String detail = switch (code == null ? "" : code) {
                         case "INVALID_HISTORY_QUERY" -> "请检查提交记录查询条件。";

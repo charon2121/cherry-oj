@@ -30,6 +30,6 @@ public class RunBodyLimit implements WebFilter {
                 })
                 .onErrorMap(
                         DataBufferLimitException.class,
-                        e -> CustomRunController.error(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "请求正文过大。"));
+                        e -> CustomRunController.error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "请求正文过大。"));
     }
 }

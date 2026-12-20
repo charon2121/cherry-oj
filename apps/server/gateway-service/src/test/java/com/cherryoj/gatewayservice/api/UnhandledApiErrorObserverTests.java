@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -140,8 +141,7 @@ class UnhandledApiErrorObserverTests {
         exchange.getResponse().setStatusCode(HttpStatus.ACCEPTED);
         exchange.getResponse().getHeaders().set("X-Test-State", "retained");
         if (committed) exchange.getResponse().setComplete().block();
-        Map<String, List<String>> headers = exchange.getResponse().getHeaders().headerSet().stream()
-                .collect(Collectors.toMap(Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
+        var headers = HttpHeaders.copyOf(exchange.getResponse().getHeaders());
         Map<String, Object> attributes = Map.copyOf(exchange.getAttributes());
         var failure = new IllegalStateException("private-token", new IllegalArgumentException("private-body"));
         try (var logs = new CapturedLogs()) {
@@ -151,7 +151,7 @@ class UnhandledApiErrorObserverTests {
                     .isSameAs(failure);
 
             assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
-            assertThat(exchange.getResponse().getHeaders().asMultiValueMap()).isEqualTo(headers);
+            assertThat(exchange.getResponse().getHeaders()).isEqualTo(headers);
             assertThat(exchange.getAttributes()).isEqualTo(attributes);
             assertThat(exchange.getResponse().isCommitted()).isEqualTo(committed);
             assertThat(logs.observerEvents.list).hasSize(1);

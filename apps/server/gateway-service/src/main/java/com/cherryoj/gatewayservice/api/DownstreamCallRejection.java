@@ -18,19 +18,16 @@ public final class DownstreamCallRejection {
     private DownstreamCallRejection() {}
 
     public static boolean isTrustFailure(int status, String code) {
-        return (status == 401 || status == 403) && TRUST_FAILURES.contains(code);
+        return (status == 401 || status == 403) && code != null && TRUST_FAILURES.contains(code);
     }
 
-    public static void record(String service, String requestId, int status, String code) {
+    public static ApiProblemException unavailable(String service, String requestId, String code) {
         LOGGER.atWarn()
                 .addKeyValue("event", "identity_trust_violation")
                 .addKeyValue("upstream_service", service)
                 .addKeyValue("request_id", requestId == null ? "unavailable" : requestId)
                 .addKeyValue("upstream_code", code)
                 .log("Downstream service rejected a gateway call token");
-    }
-
-    public static ApiProblemException unavailable() {
         return new ApiProblemException(
                 HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", "服务暂不可用", "身份信任状态暂时不一致，请稍后重试。");
     }

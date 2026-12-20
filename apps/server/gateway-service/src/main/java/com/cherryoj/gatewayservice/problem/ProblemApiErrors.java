@@ -41,10 +41,6 @@ final class ProblemApiErrors {
 
     private ProblemApiErrors() {}
 
-    static ApiProblemException map(Throwable error, boolean publicApi) {
-        return map(error, publicApi, null);
-    }
-
     static ApiProblemException map(Throwable error, boolean publicApi, String requestId) {
         if (error instanceof ApiProblemException problem) {
             return problem;
@@ -79,8 +75,7 @@ final class ProblemApiErrors {
             }
             // problem-service 的 401 只可能是调用令牌被拒：gateway 不转发任何需要它自己认证的东西。
             if (status == 401 || DownstreamCallRejection.isTrustFailure(status, upstream.code())) {
-                DownstreamCallRejection.record("problem-service", requestId, status, upstream.code());
-                return DownstreamCallRejection.unavailable();
+                return DownstreamCallRejection.unavailable("problem-service", requestId, upstream.code());
             }
             if (status == 403) {
                 return client(HttpStatus.FORBIDDEN, "FORBIDDEN");
