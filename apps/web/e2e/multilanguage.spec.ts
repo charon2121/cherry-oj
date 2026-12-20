@@ -1650,7 +1650,7 @@ test('personal palette updates the live editor without losing the draft or its u
   await expect(code).toContainText(cpp.starterCode);
 });
 
-test('language switching restores separate drafts and sends the selected language to run and submit', async ({
+test('@core language switching restores separate drafts and sends the selected language to run and submit', async ({
   page,
 }) => {
   const state = await backend(page, 'USER');
@@ -2065,7 +2065,7 @@ test('revoking an override confirms the current digest and calibration, then rel
   expect(sent).toEqual([calibrationId, replacement]);
 });
 
-test('ACM A+B saves a manual base offline, adds a language, overrides and publishes without code', async ({
+test('@core ACM A+B saves a manual base offline, adds a language, overrides and publishes without code', async ({
   page,
 }, testInfo) => {
   const state = await backend(page, 'ADMIN');
@@ -2294,7 +2294,7 @@ test('an expired base and override remain proposals across reloads and require s
   });
 });
 
-test('private limits and reference survive a failed write and read until permission expires', async ({
+test('@core private limits and reference survive a failed write and read until permission expires', async ({
   page,
 }) => {
   await backend(page, 'ADMIN');
@@ -2351,7 +2351,7 @@ test('private limits and reference survive a failed write and read until permiss
   expect(writes).toBe(2);
 });
 
-test('a stale manual edit cannot overwrite newer limits and public changes require confirmation', async ({
+test('@core a stale manual edit cannot overwrite newer limits and public changes require confirmation', async ({
   page,
 }) => {
   const state = await backend(page, 'ADMIN');
@@ -2451,7 +2451,7 @@ test('replacing a removed base rechecks the derived record before accepting conf
   expect(writes).toEqual([]);
 });
 
-test('admin autosave keeps the original account through CSRF refresh and discards its draft on account switch', async ({
+test('@core admin autosave keeps the original account through CSRF refresh and discards its draft on account switch', async ({
   page,
 }) => {
   const state = await backend(page, 'ADMIN');

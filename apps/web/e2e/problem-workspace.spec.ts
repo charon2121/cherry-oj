@@ -266,7 +266,9 @@ test('a password-change-required account receives the password flow before editi
   await expect(page.getByRole('link', { name: /登录后.*(答题|编写)/ })).toHaveCount(0);
 });
 
-test('theme, search, undo and narrow-pane switching preserve the same code', async ({ page }) => {
+test('@core theme, search, undo and narrow-pane switching preserve the same code', async ({
+  page,
+}) => {
   await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.goto('/problems/workspace-sum');
@@ -543,7 +545,7 @@ test('an administrator edit to the problem never replaces an open buffer', async
   expect(await draftSources(page)).toContain(source);
 });
 
-test('session expiry hides the previous account draft and a different account starts independently', async ({
+test('@core session expiry hides the previous account draft and a different account starts independently', async ({
   page,
 }) => {
   let currentSession: object = session();
@@ -863,7 +865,7 @@ test('a short workspace reveals the selected panel without replacing the saved s
   await expectCode(page, 'int working = 42;');
 });
 
-test('a keyboard submission on a very short screen lets you return to the same code', async ({
+test('@core a keyboard submission on a very short screen lets you return to the same code', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1152, height: 370 });
@@ -1151,7 +1153,7 @@ test('a request the server never accepted does not lock the submit button', asyn
   expect(posts[2]?.body).toMatchObject({ source: 'int edited = 2;' });
 });
 
-test('CSRF refresh keeps the editor owner precondition after another tab switches account', async ({
+test('@core CSRF refresh keeps the editor owner precondition after another tab switches account', async ({
   page,
 }) => {
   await submissionSetup(page);

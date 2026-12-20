@@ -90,7 +90,7 @@ const summary = {
   storageRef: canary,
 };
 
-test('the catalog batches private progress, retries it independently and switches accounts', async ({
+test('@core the catalog batches private progress, retries it independently and switches accounts', async ({
   page,
 }) => {
   const firstUser = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
@@ -114,7 +114,12 @@ test('the catalog batches private progress, retries it independently and switche
   const items = [
     summary,
     { ...summary, problemId: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65773', slug: 'sum', title: '求和' },
-    { ...summary, problemId: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65774', slug: 'max', title: '最大值' },
+    {
+      ...summary,
+      problemId: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65774',
+      slug: 'max',
+      title: '最大值',
+    },
   ];
   const ids = items.map((item) => item.problemId);
   await page.route('**/api/problems?**', (route) =>
@@ -849,7 +854,7 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
   await expect(lastLink).toBeFocused();
 });
 
-test('an admin creates a problem and restores the complete workbench', async ({ page }) => {
+test('@core an admin creates a problem and restores the complete workbench', async ({ page }) => {
   await noCalibration(page);
   let adminListRequestUrl: string | undefined;
   const initialReads: string[] = [];
@@ -1483,7 +1488,7 @@ async function checkMissingSections(page: Page, width: number) {
     .toBeLessThanOrEqual(1);
 }
 
-test('an admin creates a core problem, writes its driver and moves to test data', async ({
+test('@core an admin creates a core problem, writes its driver and moves to test data', async ({
   page,
 }) => {
   const timestamp = '2026-10-18T01:00:00Z';

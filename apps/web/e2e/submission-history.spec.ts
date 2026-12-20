@@ -222,7 +222,7 @@ test('a mobile submission link lands on its result and loads code only on reques
   expect(state.creates).toBe(0);
 });
 
-test('tabs and history preserve the editor; load requires confirmation and retains URL state', async ({
+test('@core tabs and history preserve the editor; load requires confirmation and retains URL state', async ({
   page,
 }) => {
   const state = await setup(page);
@@ -485,7 +485,7 @@ async function failDraftWrites(page: Page) {
   });
 }
 
-test('automatic readiness updates restore the focused editor even if local saves fail', async ({
+test('@core automatic readiness updates restore the focused editor even if local saves fail', async ({
   page,
 }) => {
   const state = await setup(page);
@@ -627,7 +627,7 @@ test('a denied source is hidden and can be retried without overwriting code', as
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('another tab changing the draft invalidates an open load confirmation', async ({
+test('@core another tab changing the draft invalidates an open load confirmation', async ({
   page,
   context,
 }) => {
@@ -781,7 +781,7 @@ test.describe('history calendar boundaries', () => {
   });
 });
 
-test('personal history uses the authenticated API and preserves search and ownership', async ({
+test('@core personal history uses the authenticated API and preserves search and ownership', async ({
   page,
 }) => {
   const { state, attempts } = await manyAttempts(page);
@@ -958,7 +958,7 @@ test('comparing the history does not replace the draft or submit it', async ({ p
   expect(state.creates).toBe(0);
 });
 
-test('one language going offline keeps the unsaved draft until an explicit switch', async ({
+test('@core one language going offline keeps the unsaved draft until an explicit switch', async ({
   page,
 }) => {
   const state = await setup(page);

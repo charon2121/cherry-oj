@@ -104,6 +104,8 @@ jobs:
         run: npx playwright install --with-deps --only-shell chromium
       - name: 开发入口、双主题、键盘、窄屏、截图与可访问性
         run: npm run test:e2e -- e2e/development-origin.spec.ts e2e/design-system.spec.ts --workers=2
+      - name: 出题、作答、草稿归属与提交历史
+        run: npm run test:e2e -- --grep '@core' --workers=2 --timeout=60000
 
   java:
     name: server (Java)

@@ -1079,7 +1079,7 @@ test('an author retries a failed check, calibrates an eligible language and revi
 });
 
 for (const visibility of ['PRIVATE', 'PUBLIC'] as const) {
-  test(`${visibility} reopening a cached problem preserves another admin's statement and samples`, async ({
+  test(`@core ${visibility} reopening a cached problem preserves another admin's statement and samples`, async ({
     page,
     browser,
   }) => {
@@ -1154,7 +1154,7 @@ for (const visibility of ['PRIVATE', 'PUBLIC'] as const) {
   });
 }
 
-test('an autosave conflict keeps local edits and asks before leaving until the latest version is loaded', async ({
+test('@core an autosave conflict keeps local edits and asks before leaving until the latest version is loaded', async ({
   page,
 }) => {
   const pageErrors: string[] = [];
@@ -1208,7 +1208,7 @@ test('an autosave conflict keeps local edits and asks before leaving until the l
   expect(pageErrors).toEqual([]);
 });
 
-test('comparing a private draft preserves independent edits and uses the new version', async ({
+test('@core comparing a private draft preserves independent edits and uses the new version', async ({
   page,
 }) => {
   const state = {
@@ -1749,7 +1749,7 @@ test('diagnoses an offline judge node and returns to the same problem check', as
   await expect(page.getByRole('region', { name: '检查与公开' })).toBeVisible();
 });
 
-test('edits paired files atomically and preserves the draft when the server has newer test data', async ({
+test('@core edits paired files atomically and preserves the draft when the server has newer test data', async ({
   page,
 }) => {
   const path = `/api/admin/problems/${problemId}/test-data`;
@@ -2626,7 +2626,7 @@ test('an unconfigured build service disables answer actions but leaves pairs and
   expect(state.requests).toHaveLength(0);
 });
 
-test('dropping a ZIP from the file list requires confirmation and preserves pending input on cancel', async ({
+test('@core dropping a ZIP from the file list requires confirmation and preserves pending input on cancel', async ({
   page,
 }) => {
   const state = { problem: privateProblem(['01'], digest), requests: [] };
@@ -2874,7 +2874,7 @@ test('public data saved from limits needs confirmation on every attempt and surv
   expect(writes[1]).toEqual(writes[0]);
 });
 
-test('handwritten and uploaded pairs stay together until the author saves the complete collection', async ({
+test('@core handwritten and uploaded pairs stay together until the author saves the complete collection', async ({
   page,
 }) => {
   const state = { problem: privateProblem(['saved'], digest), requests: [] };
@@ -3270,7 +3270,7 @@ test('applied inputs with a saved reference no longer block leaving the workbenc
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
+test('@core an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
   page,
 }) => {
   const cases = [
@@ -3762,7 +3762,7 @@ test('private edits flush on a single return, preserving input typed during the 
   expect(pending.reads()).toBe(1);
 });
 
-test('a failed save on immediate return keeps the draft, allows retry and never auto-discards', async ({
+test('@core a failed save on immediate return keeps the draft, allows retry and never auto-discards', async ({
   page,
 }) => {
   const state = privateEditingSession();
