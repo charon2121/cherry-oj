@@ -5,11 +5,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -21,32 +23,52 @@ public class FormalWorker {
     private final FormalTaskStore store;
     private final FormalAttemptRunner attempts;
     private final FormalProperties properties;
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService executor;
     private final ConcurrentMap<String, ActiveAttempt> active = new ConcurrentHashMap<>();
     private final Semaphore slots;
 
-    private static final class ActiveAttempt {
+    private final class ActiveAttempt {
         final FormalTaskStore.Task task;
-        private volatile Future<?> future;
-        private volatile boolean cancelled;
+        final FutureTask<Void> future = new FutureTask<>(this::execute, null);
+        // 只有先进入执行或先取消排队的一方负责归还槽位。Future 已取消不代表执行线程已退出。
+        private final AtomicBoolean slotOwner = new AtomicBoolean();
 
         ActiveAttempt(FormalTaskStore.Task task) {
             this.task = task;
         }
 
-        void attach(Future<?> future) {
-            this.future = future;
-            if (cancelled) future.cancel(true);
+        private void execute() {
+            if (!slotOwner.compareAndSet(false, true)) return;
+            try {
+                attempts.execute(task);
+            } finally {
+                release();
+            }
         }
 
         void cancel() {
-            cancelled = true;
-            Future<?> running = future;
-            if (running != null) running.cancel(true);
+            boolean queued = slotOwner.compareAndSet(false, true);
+            future.cancel(true);
+            if (queued) release();
+        }
+
+        private void release() {
+            active.remove(task.id(), this);
+            slots.release();
         }
     }
 
+    @Autowired
     FormalWorker(FormalTaskStore store, FormalAttemptRunner attempts, FormalProperties properties) {
+        this(store, attempts, properties, Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    FormalWorker(
+            FormalTaskStore store,
+            FormalAttemptRunner attempts,
+            FormalProperties properties,
+            ExecutorService executor) {
+        this.executor = executor;
         this.store = store;
         this.attempts = attempts;
         this.properties = properties;
@@ -94,17 +116,9 @@ public class FormalWorker {
             var running = new ActiveAttempt(task);
             active.put(task.id(), running);
             try {
-                running.attach(executor.submit(() -> {
-                    try {
-                        attempts.execute(task);
-                    } finally {
-                        active.remove(task.id(), running);
-                        slots.release();
-                    }
-                }));
+                executor.execute(running.future);
             } catch (RejectedExecutionException stopping) {
-                active.remove(task.id(), running);
-                slots.release();
+                running.cancel();
                 return;
             }
         }
@@ -113,5 +127,6 @@ public class FormalWorker {
     @PreDestroy
     public void stop() {
         executor.shutdownNow();
+        active.values().forEach(ActiveAttempt::cancel);
     }
 }

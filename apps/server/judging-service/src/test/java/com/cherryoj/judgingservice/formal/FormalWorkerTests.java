@@ -8,16 +8,15 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class FormalWorkerTests {
-    @Test
-    void leaseLossCancelsInFlightAttemptAndReleasesSlot() throws Exception {
-        var store = mock(FormalTaskStore.class);
-        var runner = mock(FormalAttemptRunner.class);
-        var properties = new FormalProperties(
+    private static FormalProperties properties() {
+        return new FormalProperties(
                 true,
                 "requests",
                 "lifecycle",
@@ -29,27 +28,57 @@ class FormalWorkerTests {
                 Duration.ofSeconds(30),
                 10,
                 Duration.ofSeconds(1));
-        var task1 = new FormalTaskStore.Task(
+    }
+
+    private static FormalTaskStore.Task task(String trace) {
+        return new FormalTaskStore.Task(
                 UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),
                 1,
                 UUID.randomUUID().toString(),
                 LocalDateTime.now(),
-                "a".repeat(32),
+                trace.repeat(32),
                 null);
-        var task2 = new FormalTaskStore.Task(
-                UUID.randomUUID().toString(),
-                UUID.randomUUID().toString(),
-                1,
-                UUID.randomUUID().toString(),
-                LocalDateTime.now(),
-                "b".repeat(32),
-                null);
+    }
+
+    @Test
+    void losingLeaseBeforeExecutionReusesExactlyOneSlotAndSkipsCancelledAttempt() {
+        var store = mock(FormalTaskStore.class);
+        var runner = mock(FormalAttemptRunner.class);
+        var executor = mock(ExecutorService.class);
+        var worker = new FormalWorker(store, runner, properties(), executor);
+        var first = task("a");
+        var second = task("b");
+        when(store.claim(any())).thenReturn(first, second, null);
+        when(store.renew(eq(first), any())).thenReturn(false);
+        when(store.renew(eq(second), any())).thenReturn(true);
+
+        worker.poll();
+        worker.poll();
+        var queued = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor, times(2)).execute(queued.capture());
+        queued.getAllValues().getFirst().run();
+        verifyNoInteractions(runner);
+        worker.poll();
+        verify(store, times(2)).claim(any());
+
+        queued.getAllValues().getLast().run();
+        verify(runner).execute(second);
+        worker.poll();
+        verify(store, times(3)).claim(any());
+    }
+
+    @Test
+    void leaseLossCancelsInFlightAttemptAndReleasesSlot() throws Exception {
+        var store = mock(FormalTaskStore.class);
+        var runner = mock(FormalAttemptRunner.class);
+        var task1 = task("a");
+        var task2 = task("b");
 
         var started = new CountDownLatch(1);
         var interrupted = new CountDownLatch(1);
         var secondStarted = new CountDownLatch(1);
-        var wasInterrupted = new AtomicBoolean(false);
+        var allowExit = new CountDownLatch(1);
 
         when(store.claim(any())).thenReturn(task1, task2, null);
         when(store.renew(eq(task1), any())).thenReturn(false);
@@ -60,8 +89,8 @@ class FormalWorkerTests {
                         try {
                             Thread.sleep(Duration.ofSeconds(30));
                         } catch (InterruptedException e) {
-                            wasInterrupted.set(true);
                             interrupted.countDown();
+                            allowExit.await(10, TimeUnit.SECONDS);
                             Thread.currentThread().interrupt();
                         }
                     } else {
@@ -72,7 +101,7 @@ class FormalWorkerTests {
                 .when(runner)
                 .execute(any());
 
-        var worker = new FormalWorker(store, runner, properties);
+        var worker = new FormalWorker(store, runner, properties());
         try {
             worker.poll();
             assertTrue(started.await(5, TimeUnit.SECONDS), "first task should start");
@@ -80,7 +109,9 @@ class FormalWorkerTests {
             // 租约续期返回 false 后应立即中断在途执行线程。
             worker.poll();
             assertTrue(interrupted.await(5, TimeUnit.SECONDS), "in-flight task should be interrupted on lease loss");
-            assertTrue(wasInterrupted.get());
+            worker.poll();
+            verify(store, times(1)).claim(any());
+            allowExit.countDown();
 
             // 槽位释放后，下一次 poll 可以继续认领新任务。
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -89,6 +120,7 @@ class FormalWorkerTests {
             }
             assertEquals(0, secondStarted.getCount(), "slot should be reusable after cancellation");
         } finally {
+            allowExit.countDown();
             worker.stop();
         }
     }
@@ -97,26 +129,7 @@ class FormalWorkerTests {
     void transientRenewExceptionDoesNotCancelInFlightAttempt() throws Exception {
         var store = mock(FormalTaskStore.class);
         var runner = mock(FormalAttemptRunner.class);
-        var properties = new FormalProperties(
-                true,
-                "requests",
-                "lifecycle",
-                "http://localhost",
-                1,
-                3,
-                Duration.ofSeconds(30),
-                Duration.ofMinutes(10),
-                Duration.ofSeconds(30),
-                10,
-                Duration.ofSeconds(1));
-        var task = new FormalTaskStore.Task(
-                UUID.randomUUID().toString(),
-                UUID.randomUUID().toString(),
-                1,
-                UUID.randomUUID().toString(),
-                LocalDateTime.now(),
-                "a".repeat(32),
-                null);
+        var task = task("a");
 
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -137,7 +150,7 @@ class FormalWorkerTests {
                 .when(runner)
                 .execute(any());
 
-        var worker = new FormalWorker(store, runner, properties);
+        var worker = new FormalWorker(store, runner, properties());
         try {
             worker.poll();
             assertTrue(started.await(5, TimeUnit.SECONDS));
