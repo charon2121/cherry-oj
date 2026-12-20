@@ -73,8 +73,8 @@ judge:
   # 让 sandbox 最多替程序收多少输出。judge 把它填进 RunSpec.Limits 发过去——
   # 所以在 judge 段而不是 sandbox 段。这是判题机策略，不是出题人能定的。
   output:
-    stdoutMaxBytes: 67108864 # 64 MiB
-    stderrMaxBytes: 16777216 # 16 MiB
+    stdoutMaxBytes: 1048576 # 1 MiB，须容纳公开题的答案
+    stderrMaxBytes: 1048576 # 1 MiB，单路输出硬上限
 
   # 编译那一步的资源上限。和题目的时空限制无关——
   # 出题人管的是「跑得多快算超时」，编译该给多少资源是判题机的事。
@@ -96,14 +96,10 @@ judge:
     heartbeatInterval: 10s
     requestTimeout: 5s
 
-# Linux 执行器的 stdout/stderr 每路硬界为 1MiB；启用 linux 后端时同时把
-# judge.output.stdoutMaxBytes、stderrMaxBytes 设为 1048576，并使用新节点身份重新标定。其他Linux节点部署材料见 deploy/sandbox-linux/install/README.md。
-
-
 # judge 在本进程内装配的执行层。环境变量前缀 CHERRY_OJ_EXECUTION_：
 #   execution.parallelism → CHERRY_OJ_EXECUTION_PARALLELISM
 execution:
-  # 同时执行的命令数。linux 后端每次执行占一个 box，执行器最多支持 4 个。
+  # 同时执行的命令数。linux 后端每次执行占一个 box，执行器最多支持 256 个。
   parallelism: 1
   queueSize: 8
   # linux：每次执行调用一次 setuid-root 的 C 执行器（apps/sandbox），生产使用。

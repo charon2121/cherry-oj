@@ -154,13 +154,18 @@ func TestEnvBadValue(t *testing.T) {
 	}
 }
 
-func TestValidateCatchesZeroValues(t *testing.T) {
+func TestValidateRejectsInvalidConfiguration(t *testing.T) {
 	tests := []struct {
 		name  string
 		mutIn func(*Config)
 	}{
 		{"clockRatio 为 0", func(c *Config) { c.Judge.ClockRatio = 0 }},
 		{"编译墙钟超过执行硬界", func(c *Config) { c.Judge.Compile.ClockNs = MaxClockNs + 1 }},
+		{"编译 CPU 超过执行硬界", func(c *Config) { c.Judge.Compile.CPUNs = int64(60*time.Second) + 1 }},
+		{"编译内存超过执行硬界", func(c *Config) { c.Judge.Compile.MemoryBytes = (1 << 30) + 1 }},
+		{"stdout 不足以容纳公开题答案", func(c *Config) { c.Judge.Output.StdoutMaxBytes = (1 << 20) - 1 }},
+		{"stdout 超过执行硬界", func(c *Config) { c.Judge.Output.StdoutMaxBytes = (1 << 20) + 1 }},
+		{"stderr 超过执行硬界", func(c *Config) { c.Judge.Output.StderrMaxBytes = (1 << 20) + 1 }},
 		{"执行层并发为 0", func(c *Config) { c.Execution.Parallelism = 0 }},
 		{"stdoutMaxBytes 为 0", func(c *Config) { c.Judge.Output.StdoutMaxBytes = 0 }},
 		{"testdata.workRoot 为空", func(c *Config) { c.Judge.Testdata.WorkRoot = "" }},
@@ -247,6 +252,7 @@ func TestCompileWallMustFitExecutionHardLimit(t *testing.T) {
 		}
 	}
 	cfg.Judge.Compile.ClockNs = MaxClockNs
+	cfg.Judge.Compile.CPUNs = int64(60 * time.Second)
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("等于硬界仍被拒绝: %v", err)
 	}

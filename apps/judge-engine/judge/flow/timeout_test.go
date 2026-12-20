@@ -16,13 +16,13 @@ func TestJudgeChecksExecutionWallAgainstHardLimitBeforeUpload(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		for _, delta := range []int64{-1, 0, 1} {
 			cfg := judgeConfig()
-			cfg.ClockRatio = 1
+			cfg.ClockRatio = 2
 			req := oneTestcaseRequest("cpp")
 			wall := config.MaxClockNs + delta
 			if explicit {
 				req.Limits.ClockNs = wall
 			} else {
-				req.Limits.CPUNs = wall
+				req.Limits.CPUNs = config.MaxClockNs/2 + delta
 			}
 			fake := &fakeExecution{runs: []runReply{compileOK(), runOK("answer\n")}}
 			result, err := flow.Judge(context.Background(), fake, cfg, req, nil)
@@ -41,6 +41,21 @@ func TestJudgeChecksExecutionWallAgainstHardLimitBeforeUpload(t *testing.T) {
 			if len(fake.uploaded) != 0 || len(fake.calls) != 0 {
 				t.Fatal("conflicting request reached sandbox")
 			}
+		}
+	}
+}
+
+func TestJudgeRejectsExcessiveResourcesBeforeUpload(t *testing.T) {
+	for _, limits := range []contract.JudgeLimits{
+		{CPUNs: 60_000_000_001, ClockNs: 1, MemoryBytes: 1},
+		{CPUNs: 1, ClockNs: 1, MemoryBytes: (1 << 30) + 1},
+	} {
+		req := oneTestcaseRequest("cpp")
+		req.Limits = limits
+		fake := &fakeExecution{}
+		result := mustJudge(t, context.Background(), fake, judgeConfig(), req, nil)
+		if result.Verdict != contract.VerdictSE || len(fake.uploaded) != 0 || len(fake.calls) != 0 {
+			t.Fatalf("execution accepted %+v", limits)
 		}
 	}
 }

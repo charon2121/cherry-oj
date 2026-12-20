@@ -171,10 +171,8 @@ func (j *judgment) prepare(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("calculate clock limit: %v", err)
 	}
-	// 请求可以显式指定墙钟，也可以经倍率得到更长的期限；超过执行层硬界的执行必然被拒绝，
-	// 上传源码前就说清楚原因。
-	if j.clockNs > config.MaxClockNs {
-		return fmt.Errorf("execution clockNs (%d) exceeds the wall-clock hard limit (%d)", j.clockNs, config.MaxClockNs)
+	if err := config.CheckExecutionBounds(j.request.Limits.CPUNs, j.clockNs, j.request.Limits.MemoryBytes); err != nil {
+		return fmt.Errorf("execution %w", err)
 	}
 	ref, err := j.execution.Upload(ctx, strings.NewReader(j.request.Source))
 	if err != nil {

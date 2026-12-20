@@ -29,6 +29,27 @@ class PlatformLimitsTests {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void refusesSignedOverflowEvenWhenTheHighWordIsZero() {
+        long ratio = Long.MAX_VALUE / 10 + 1;
+        assertThatThrownBy(() -> new PlatformLimits(new LimitsProperties(10L, 1L), formal(ratio)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("wall-ratio");
+    }
+
+    @Test
+    void enforcesCpuAndMemoryEvenWhenTheWallBudgetFits() {
+        var limits = new PlatformLimits(new LimitsProperties(60 * S, 1L << 30), formal(2));
+        assertThat(limits.maxCpuNs()).isEqualTo(60 * S);
+        assertThat(limits.maxMemoryBytes()).isEqualTo(1L << 30);
+        assertThatThrownBy(() -> new PlatformLimits(new LimitsProperties(60 * S + 1, 1L), formal(1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max-cpu-ns");
+        assertThatThrownBy(() -> new PlatformLimits(new LimitsProperties(1L, (1L << 30) + 1), formal(1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("max-memory-bytes");
+    }
+
     private static FormalProperties formal(long wallRatio) {
         return new FormalProperties(
                 false,

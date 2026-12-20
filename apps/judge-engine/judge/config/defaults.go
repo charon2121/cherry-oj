@@ -39,12 +39,12 @@ func Default() Config {
 			OutputExcerptBytes:   4 << 10,
 			MessageExcerptBytes:  8 << 10,
 			Output: Output{
-				StdoutMaxBytes: 1 << 20,
-				StderrMaxBytes: 1 << 20,
+				StdoutMaxBytes: backend.MaxStreamBytes,
+				StderrMaxBytes: backend.MaxStreamBytes,
 			},
 			Compile: Compile{
 				CPUNs:       int64(10 * time.Second),
-				MemoryBytes: 1 << 30, // 1 GiB
+				MemoryBytes: backend.MaxMemoryBytes,
 				ClockNs:     int64(20 * time.Second),
 			},
 		},

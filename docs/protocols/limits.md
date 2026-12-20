@@ -89,7 +89,7 @@ M_L = ceilMiB( k_L × M_ref + m_L )
 - 计算用整数和有理数完成，最后一步向上取整：时间取到 10ms，内存取到 1MiB。实现必须和本文的黄金用例（见第 8 节）逐位一致。
 - 墙钟上限：推导值不带 `clockNs`，由 judge 现有的运行策略按 `cpuNs` 推算；BASE 和 OVERRIDE 仍然可以显式给出。
 - **推导值超出单点平台上限就截断。** 推导的 `cpuNs` 或 `memoryBytes` 超过平台上限时取上限，保留 `cpuCapped`、`memoryCapped`，管理端标出被截断的语言。截断本身不阻止作答，仍需用截断后的值核对整题预算。需要更多资源的程序会得到 TLE 或 MLE。
-- **平台上限的配置：** `cherry.judging.limits.max-cpu-ns` 与 `cherry.judging.limits.max-memory-bytes`，**必填、没有默认值**，缺失或不大于 0 时 judging-service 拒绝启动。`max-cpu-ns` 还要保证 judge 按它推算的墙钟不超过 judge 的墙钟硬界（120s），否则同样拒绝启动。本文示例按 20s / 1GiB 计，不是默认值；按 judging-service 现在的 `wall-ratio` 10，`max-cpu-ns` 最多只能到 12s。
+- **平台上限的配置：** `cherry.judging.limits.max-cpu-ns` 与 `cherry.judging.limits.max-memory-bytes`，**必填、没有默认值**，缺失或不大于 0 时 judging-service 拒绝启动。CPU 不得超过 60 s，内存不得超过 1 GiB，CPU 乘墙钟倍率不得超过 120 s。超过任一[执行器硬界](./sandbox-executor.md#5-请求-spec)均拒绝启动。编译和运行均受上述硬界约束。判题节点 stdout 配置必须满足 1 MiB 的公开题答案容量，且每路输出不得超过 1 MiB。本文示例按 20s / 1GiB 计，不是默认值；按 judging-service 现在的 `wall-ratio` 10，`max-cpu-ns` 最多只能到 12s。
 
 ### 4.1 正式判题预算与任务期限
 

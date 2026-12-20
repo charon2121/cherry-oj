@@ -13,6 +13,10 @@ const (
 	MaxInputBytes int64 = 64 << 20
 	// MaxArtifactBytes 是一次执行交付的产物合计上限。
 	MaxArtifactBytes int64 = 64 << 20
+	// MaxCPUNs、MaxMemoryBytes 和 MaxStreamBytes 分别限制 CPU、内存和单路输出。
+	MaxCPUNs             = int64(60 * time.Second)
+	MaxMemoryBytes int64 = 1 << 30
+	MaxStreamBytes int64 = 1 << 20
 	// MaxClockNs 是单次执行的墙钟硬界，也是跨层期限预算的下界。
 	MaxClockNs = int64(120 * time.Second)
 
