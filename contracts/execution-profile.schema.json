@@ -50,6 +50,11 @@
       "type": "integer",
       "minimum": 1,
       "description": "完整 judge 调用预算 ns，公式见 docs/protocols/custom-run.md：按语言是否编译计入编译预算，再加每个测试点的墙钟与开销；trial 只计一个测试点。只控制传输等待，不改变题目限制；超过自测预算上限返回 422 RUN_LIMIT_UNSUPPORTED，正式提交不受此上限影响。"
+    },
+    "testDataDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "与本次限制和预算来自同一数据快照，新正式提交必须提供，缺失不得受理。"
     }
   },
   "definitions": {
@@ -217,12 +222,14 @@
       "problemId": "0198cafe-0000-7000-8000-000000000002",
       "languageId": "cpp",
       "languageCalibrationId": "0198cafe-0000-7000-8000-000000000006",
+      "executionBudgetNs": 40000000000,
       "effectiveLimits": {
         "cpuNs": 1000000000,
         "memoryBytes": 268435456
       },
       "limitSource": "BASE",
-      "limitDerivation": null
+      "limitDerivation": null,
+      "testDataDigest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4"
     }
   ],
   "allOf": [

@@ -131,6 +131,71 @@
           }
         ]
       }
+    },
+    "/internal/judging/test-data-in-use": {
+      "get": {
+        "operationId": "isTestDataInUse",
+        "x-caller": "judging-service",
+        "description": "题目服务以纯服务身份调用判题服务同路径，后者以自身身份请求提交服务。仅查询该题该指纹是否仍有非终态提交。超时、非 200 或无法验证响应都必须保留数据。",
+        "security": [
+          {
+            "callToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "problemId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "testDataDigest",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "inUse"
+                  ],
+                  "properties": {
+                    "inUse": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数缺失或非法"
+          },
+          "401": {
+            "description": "缺少或错误服务凭据"
+          },
+          "403": {
+            "description": "调用者不匹配"
+          },
+          "503": {
+            "description": "无法确认引用"
+          }
+        }
+      }
     }
   },
   "components": {

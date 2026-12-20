@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/calibration.schema.json",
   "title": "Calibration internal v1",
-  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=：响应 Readiness；maxTestcaseIoBytes 由 problem-service 从当前测试数据读出，推导限制时用。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用限制不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。 DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=&calibrationId=&testDataDigest=：参数见 OverrideRemoval，无请求体，沿用 problem-service 代表 ADMIN 的身份要求。仅当指定题目、语言、测试数据指纹与标定 ID 匹配同一条 VALID OVERRIDE 时，原子标记为 SUPERSEDED 并记审计，返回 204。缺失或非法参数返回 400，不匹配返回 409 CALIBRATION_STATE_CONFLICT。 PUT /internal/admin/limits 接收 SetProblemLimitsRequest，仅允许 problem-service 代表 ADMIN 设置。成功返回 204。字段或数值非法返回 400，所选语言生效编号变化或覆盖当前基准语言返回 409。",
+  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=：响应 Readiness；maxTestcaseIoBytes 由 problem-service 从当前测试数据读出，推导限制时用。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用限制不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。 DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=&calibrationId=&testDataDigest=：参数见 OverrideRemoval，无请求体，沿用 problem-service 代表 ADMIN 的身份要求。仅当指定题目、语言、测试数据指纹与标定 ID 匹配同一条 VALID OVERRIDE 时，原子标记为 SUPERSEDED 并记审计，返回 204。缺失或非法参数返回 400，不匹配返回 409 CALIBRATION_STATE_CONFLICT。 PUT /internal/admin/limits 接收 SetProblemLimitsRequest，仅允许 problem-service 代表 ADMIN 设置。成功返回 204。字段或数值非法返回 400，所选语言生效编号变化或覆盖当前基准语言返回 409。 原有读写、标定、撤销及两种就绪查询支持可选 query 参数 limitSetId（UUID），缺省限定在旧组。POST /internal/admin/limits/prepare 接收 PrepareLimitsRequest，仅允许 problem-service 代表 ADMIN 调用。完成整组预备返回 204，记录或基线冲突返回 409，非法输入返回 400 或 422。预备不改变当前组。",
   "x-contract-version": 1,
   "definitions": {
     "CalibrationRequest": {
@@ -103,7 +103,7 @@
         "BASE",
         "OVERRIDE"
       ],
-      "description": "BASE=基准限制：每题每个测试数据指纹最多一条 VALID，语言必须可作基础（contracts/languages.json 的 baseEligible）；OVERRIDE=覆盖限制：取代该语言的推导值，不能用于当前基础语言。见 docs/protocols/limits.md"
+      "description": "BASE=基准限制：每题同一限制组最多一条 VALID，语言必须可作基础（contracts/languages.json 的 baseEligible）；OVERRIDE=覆盖限制：取代该语言的推导值，不能用于当前基础语言。见 docs/protocols/limits.md"
     },
     "CalibrationStatus": {
       "type": "string",
@@ -695,6 +695,88 @@
           "description": "该语言当前限制行的 calibrationId，推导时取基准记录编号，当前无有效限制时显式传 null。"
         }
       }
+    },
+    "PrepareLimitsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "problemId",
+        "limitSetId",
+        "baseDigest",
+        "testDataDigest",
+        "testcaseCount",
+        "maxTestcaseIoBytes",
+        "languageIds",
+        "calibrationIds"
+      ],
+      "properties": {
+        "problemId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "limitSetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "previousLimitSetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "baseDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "testDataDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "testcaseCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "maxTestcaseIoBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "languageIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          }
+        },
+        "calibrationIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "examples": [
+        {
+          "problemId": "0198cafe-0000-7000-8000-000000000002",
+          "limitSetId": "0198cafe-0000-7000-8000-000000000010",
+          "baseDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "testDataDigest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4",
+          "testcaseCount": 2,
+          "maxTestcaseIoBytes": 9,
+          "languageIds": [
+            "cpp",
+            "c"
+          ],
+          "calibrationIds": [
+            "0198cafe-0000-7000-8000-000000000006"
+          ]
+        }
+      ]
     }
   }
 }

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/problem-test-data.schema.json",
   "title": "ProblemTestData v1",
-  "description": "problem-service → judging-service 的内部读取模型：GET /internal/judging/problems/{problemId}/test-data，服务身份鉴权。返回题目当前测试数据的地址和摘要要素，judging-service 在判题时取最新值，不冻结。题目尚无测试数据时返回 404。地址与 testdata.json 的结构见 docs/protocols/testdata.md。",
+  "description": "problem-service → judging-service，GET /internal/judging/problems/{problemId}/test-data。仅服务身份。无查询参数取当前数据，可选 testDataDigest 按题号和指纹精确读取，缺失返回 404，禁止回退。返回地址、指纹、用量及可选限制组编号。",
   "x-contract-version": 1,
   "type": "object",
   "additionalProperties": false,
@@ -18,7 +18,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 2048,
-      "description": "当前测试数据目录的地址：以 / 开头的本地绝对路径，或 http(s) 地址。替换成功后可返回新地址，已返回的地址在保留期内指向同一份测试数据"
+      "description": "指定测试数据目录的地址：以 / 开头的本地绝对路径，或 http(s) 地址。替换成功后可返回新地址，已返回的地址在保留期内指向同一份测试数据"
     },
     "digest": {
       "type": "string",
@@ -38,6 +38,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "各测试点 .in 与 .out 字节数之和的最大值；运行限制推导的 IO 项（docs/protocols/limits.md）"
+    },
+    "limitSetId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "与当前数据地址在同一事务内切换的限制组，旧组省略。"
     }
   },
   "examples": [
@@ -46,7 +51,8 @@
       "digest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4",
       "testcaseCount": 2,
       "totalBytes": 16,
-      "maxTestcaseIoBytes": 9
+      "maxTestcaseIoBytes": 9,
+      "limitSetId": "0198cafe-0000-7000-8000-000000000010"
     }
   ]
 }

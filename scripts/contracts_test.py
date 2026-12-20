@@ -171,6 +171,33 @@ class ContractsTest(unittest.TestCase):
             self.assertNotIn("method", limit["required"])
             self.assertEqual(set(limit["properties"]["method"]["enum"]), {"MANUAL", "BENCHMARK", None})
 
+    def test_published_data_switch_and_frozen_inputs_agree(self) -> None:
+        web = load("web-api.openapi.json")["paths"]["/api/admin/problems/{problemId}/test-data"]
+        prepare = load("calibration.schema.json")["definitions"]["PrepareLimitsRequest"]
+        digest = load("problem-test-data.schema.json")["properties"]["digest"]["pattern"]
+        self.assertIn("limitSetId", prepare["required"])
+        self.assertNotIn("previousLimitSetId", prepare["required"])
+        for name in ("baseDigest", "testDataDigest"):
+            self.assertEqual(prepare["properties"][name]["pattern"], digest)
+        ids = prepare["properties"]["calibrationIds"]
+        self.assertEqual((ids["minItems"], ids["maxItems"], ids["uniqueItems"]), (1, 32, True))
+        for method in ("patch", "put"):
+            headers = {p["name"]: p for p in web[method]["parameters"] if p.get("in") == "header"}
+            self.assertEqual(headers["X-Test-Data-Base"]["schema"]["pattern"], digest)
+            self.assertEqual(headers["X-Reuse-Limits"]["schema"]["maxLength"], 37 * ids["maxItems"] - 1)
+            self.assertFalse(any(h.get("required") for h in headers.values()))
+            self.assertTrue({"200", "400", "409"}.issubset(web[method]["responses"]))
+        for name in ("execution-profile", "judge-input"):
+            fields = load(f"{name}.schema.json")["properties"]
+            self.assertEqual(fields["testDataDigest"]["pattern"], digest)
+            self.assertNotIn("testDataLocation", fields)
+        usage = load("submission-internal.openapi.json")["paths"]["/internal/judging/test-data-in-use"]["get"]
+        self.assertEqual(usage["x-caller"], "judging-service")
+        self.assertEqual({p["name"] for p in usage["parameters"] if p["required"]}, {"problemId", "testDataDigest"})
+        result = usage["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(result["properties"], {"inUse": {"type": "boolean"}})
+        self.assertFalse(result["additionalProperties"])
+
     def test_language_files_and_core_dependencies(self) -> None:
         for lang, entry in load("languages.json")["languages"].items():
             names = entry["files"]

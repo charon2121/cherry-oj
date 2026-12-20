@@ -1962,6 +1962,14 @@ export type EditTestDataData = {
     body: EditTestDataRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 公开题改动内容时必须提供当前数据指纹，在线编辑还须与请求体 baseDigest 一致。
+         */
+        'X-Test-Data-Base'?: string;
+        /**
+         * 公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
+         */
+        'X-Reuse-Limits'?: string;
     };
     path: {
         problemId: string;
@@ -1971,6 +1979,10 @@ export type EditTestDataData = {
 };
 
 export type EditTestDataErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2000,6 +2012,14 @@ export type ReplaceTestDataData = {
     body: UploadTestDataRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 公开题改动内容时必须提供当前数据指纹，在线编辑还须与请求体 baseDigest 一致。
+         */
+        'X-Test-Data-Base'?: string;
+        /**
+         * 公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
+         */
+        'X-Reuse-Limits'?: string;
     };
     path: {
         problemId: string;
@@ -2009,6 +2029,14 @@ export type ReplaceTestDataData = {
 };
 
 export type ReplaceTestDataErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
