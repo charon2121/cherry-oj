@@ -144,6 +144,75 @@ class PackageRebuildIntegrationTests {
     }
 
     @Test
+    void malformedOrSubstitutedOutputsNeverBecomeSuccessfulCandidates() throws Exception {
+        var root = runnerSettings.workRoot();
+        var result = root.resolve("answers.json");
+        String valid = Files.readString(result);
+        writeCandidate(root, "-5\n");
+        try {
+            int index = 0;
+            for (var defect : List.of("version", "countType", "count", "digest", "name", "order", "input")) {
+                var problem = admin.create(
+                        new CreateProblemRequest(
+                                "bad-runner-" + index++, "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"),
+                        ACTOR);
+                var body = answerPlan(problem.rowVersion());
+                var first = (ObjectNode) body.at("/input/cases/0");
+                var second = (ObjectNode) body.at("/input/cases/1");
+                String invalid = switch (defect) {
+                    case "version" -> valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1.5");
+                    case "countType" -> valid.replace("\"testcaseCount\":2", "\"testcaseCount\":\"2\"");
+                    case "count" -> valid.replace("\"testcaseCount\":2", "\"testcaseCount\":1");
+                    case "digest" -> valid.replace(DIGEST, "1".repeat(64));
+                    case "name" -> {
+                        second.put("name", "other");
+                        yield valid;
+                    }
+                    case "order" -> {
+                        first.put("name", "negative").put("input", "-3 -2\n");
+                        second.put("name", "sample").put("input", "2 3\n");
+                        yield valid;
+                    }
+                    default -> {
+                        second.put("input", "-3 -4\n");
+                        yield valid;
+                    }
+                };
+                Files.writeString(result, invalid);
+                String id = problem.id();
+                var job = jobs.create(id, body, ACTOR).job().id();
+                new AuthoringWorker(jobs, runnerSettings, null, json).work();
+                assertThat(jobs.get(id, job).job().status()).as(defect).isEqualTo("FAILED");
+                assertThatThrownBy(() -> jobs.candidate(id, job, DIGEST, 1)).isInstanceOf(ProblemApiException.class);
+            }
+        } finally {
+            Files.writeString(result, valid);
+        }
+    }
+
+    @Test
+    void persistedInputMismatchRejectsTheEntireCandidateEvenWhenPreviewingAnotherCase() throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest("swapped-candidate", "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var job = jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        complete(id, job);
+        jdbc.update(
+                "UPDATE problem_authoring_job SET input_json=JSON_SET(input_json, '$.cases[1].input', ?) WHERE id=UUID_TO_BIN(?)",
+                "-3 -4\n",
+                job);
+        var apply =
+                json.createObjectNode().put("rowVersion", problem.rowVersion()).put("testDataDigest", DIGEST);
+        assertThatThrownBy(() -> jobs.candidate(id, job, DIGEST, 1))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+        assertThatThrownBy(() -> jobs.apply(id, job, apply, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+    }
+
+    @Test
     void generatesOrderedAnswersWithoutVerificationAndWaitsForExplicitApply() throws Exception {
         writeCandidate(runnerSettings.workRoot(), "-5\n");
         var problem = admin.create(
@@ -498,13 +567,14 @@ class PackageRebuildIntegrationTests {
 
         var damaged = jobs.rebuild(id, version, key(), ACTOR);
         writeCandidate(runnerSettings.workRoot(), "-7\n");
-        complete(id, damaged.job().id());
+        new AuthoringWorker(jobs, runnerSettings, null, json).work();
+        assertThat(jobs.get(id, damaged.job().id()).job().status()).isEqualTo("FAILED");
         assertThatThrownBy(() -> jobs.comparison(id, damaged.job().id()))
                 .isInstanceOfSatisfying(
-                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
         assertThatThrownBy(() -> jobs.apply(id, damaged.job().id(), apply, ACTOR))
                 .isInstanceOfSatisfying(
-                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_ARTIFACT_CHANGED"));
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
     }
 
     private void assertCorruptedBaselineIsRejected(

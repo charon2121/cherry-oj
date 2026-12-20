@@ -233,14 +233,13 @@ public class TestDataService {
             String problemId,
             InputStream archive,
             String actorUserId,
-            String expectedDigest,
-            List<String> order,
+            AuthoringArtifact artifact,
             ApplyMode mode,
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
         var problem = mode == ApplyMode.REPLACE ? null : requireProblem(problemId, false);
         var original = problem == null ? null : describeIfPresent(problem);
-        Prepared candidate = prepareArtifact(problemId, archive, order, expectedDigest);
+        Prepared candidate = prepareArtifact(problemId, archive, artifact);
         if (mode == ApplyMode.REPLACE || (mode == ApplyMode.APPEND && original == null)) {
             return publishPrepared(problemId, candidate, actorUserId, verify, record);
         }
@@ -273,12 +272,8 @@ public class TestDataService {
     }
 
     <T> T inspectArtifact(
-            String problemId,
-            InputStream archive,
-            List<String> order,
-            String expectedDigest,
-            Function<Prepared, T> inspect) {
-        Prepared prepared = prepareArtifact(problemId, archive, order, expectedDigest);
+            String problemId, InputStream archive, AuthoringArtifact artifact, Function<Prepared, T> inspect) {
+        Prepared prepared = prepareArtifact(problemId, archive, artifact);
         try {
             return inspect.apply(prepared);
         } finally {
@@ -290,13 +285,20 @@ public class TestDataService {
         return access(() -> store.readCandidateFile(prepared, fileName, 64 << 10));
     }
 
-    private Prepared prepareArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
-        var prepared = access(() -> store.prepareArchive(problemId, archive, order));
-        if (!prepared.info().digest().equals(expectedDigest)) {
-            store.discard(prepared);
-            throw new ProblemApiException(HttpStatus.CONFLICT, "AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
+    private Prepared prepareArtifact(String problemId, InputStream archive, AuthoringArtifact artifact) {
+        Prepared prepared = null;
+        try {
+            prepared = store.prepareArchive(problemId, archive, artifact.order());
+            artifact.verify(store, prepared);
+            return prepared;
+        } catch (AssetException error) {
+            if (prepared != null) store.discard(prepared);
+            if (error.kind() == TestDataStore.Kind.STORAGE_UNAVAILABLE) throw assetProblem(error);
+            throw AuthoringArtifact.changed();
+        } catch (RuntimeException error) {
+            if (prepared != null) store.discard(prepared);
+            throw error;
         }
-        return prepared;
     }
 
     /** 文件恢复、人工改动或损坏均不能只凭清单上的指纹判为已复现。 */

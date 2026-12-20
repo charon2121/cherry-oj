@@ -1,0 +1,85 @@
+package com.cherryoj.problemservice.application;
+
+import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.storage.TestDataStore;
+import java.util.HashSet;
+import java.util.List;
+import java.util.stream.StreamSupport;
+import org.springframework.http.HttpStatus;
+import tools.jackson.databind.JsonNode;
+
+/** 执行结束、预览及应用共用同一份冻结任务约束，不接受仅与执行器自报指纹一致的产物。 */
+record AuthoringArtifact(JsonNode runner, String digest) {
+    static AuthoringArtifact from(JsonNode frozen, JsonNode result) {
+        var runner = frozen.has("runner") ? frozen.path("runner") : frozen;
+        var cases = runner.path("cases");
+        var digest = result.path("testDataDigest").stringValue("");
+        if (!integerEquals(result.path("schemaVersion"), 1)
+                || !runner.path("mode").equals(result.path("mode"))
+                || !"SUCCEEDED".equals(result.path("status").stringValue(null))
+                || !"EXPORT".equals(result.path("stage").stringValue(null))
+                || !digest.matches("[a-f0-9]{64}")
+                || !cases.isArray()
+                || cases.isEmpty()
+                || cases.size() > 64
+                || !integerEquals(result.path("testcaseCount"), cases.size())
+                || !languageResultsMatch(runner, result.path("languages"))) {
+            throw changed();
+        }
+        return new AuthoringArtifact(runner, digest);
+    }
+
+    static boolean integerEquals(JsonNode number, int expected) {
+        return number.isIntegralNumber() && number.canConvertToInt() && number.intValue() == expected;
+    }
+
+    private static boolean languageResultsMatch(JsonNode frozen, JsonNode results) {
+        if (!results.isArray() || results.isEmpty() || results.size() > 4) return false;
+        if (frozen.has("mode")) {
+            if (!AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null)) || results.size() != 1)
+                return false;
+            var language = results.get(0);
+            return frozen.path("languageId").equals(language.path("languageId"))
+                    && "RAN".equals(language.path("verdict").stringValue(null))
+                    && "NOT_RUN".equals(language.path("status").stringValue(null));
+        }
+        var expected = new HashSet<String>();
+        frozen.path("languages")
+                .forEach(item -> expected.add(item.path("languageId").stringValue(null)));
+        for (var language : results) {
+            if (!expected.remove(language.path("languageId").stringValue(null))
+                    || !"AC".equals(language.path("verdict").stringValue(null))
+                    || !"PASSED".equals(language.path("status").stringValue(null))) return false;
+        }
+        return expected.isEmpty();
+    }
+
+    List<String> order() {
+        return StreamSupport.stream(runner.path("cases").spliterator(), false)
+                .map(item -> item.path("name").stringValue(null))
+                .toList();
+    }
+
+    void verify(TestDataStore store, TestDataStore.Prepared prepared) throws TestDataStore.AssetException {
+        if (!prepared.info().digest().equals(digest)) throw changed();
+        boolean answersOnly = runner.has("mode");
+        for (var item : runner.path("cases")) {
+            String name = item.path("name").stringValue(null);
+            String input = store.readCandidateFile(prepared, name + ".in", 64 << 10);
+            String output = store.readCandidateFile(prepared, name + ".out", 64 << 10);
+            if (answersOnly) {
+                if (!input.equals(item.path("input").stringValue(null))) throw changed();
+            } else if (output.isEmpty()
+                    || (item.has("sampleInput")
+                            && !input.equals(item.path("sampleInput").stringValue(null)))
+                    || (item.has("expectedOutput")
+                            && !output.equals(item.path("expectedOutput").stringValue(null)))) {
+                throw changed();
+            }
+        }
+    }
+
+    static ProblemApiException changed() {
+        return new ProblemApiException(HttpStatus.CONFLICT, "AUTHORING_ARTIFACT_CHANGED", "产物与冻结任务或审核指纹不一致。");
+    }
+}

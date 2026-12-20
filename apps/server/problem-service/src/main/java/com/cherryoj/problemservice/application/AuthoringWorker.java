@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -104,7 +103,7 @@ final class AuthoringWorker {
                 readProgress(output, stage -> jobs.progress(job, stage));
             }
             if (frozen.has("runner") && !environmentMatches(frozen)) return environmentChanged();
-            return result(runner, output, process.exitValue());
+            return result(job.problemId(), runner, output, process.exitValue());
         } finally {
             try {
                 if (process != null && process.isAlive()) {
@@ -123,7 +122,8 @@ final class AuthoringWorker {
         if (data == null) return;
         var progress = json.readTree(data);
         String stage = progress.path("stage").asString();
-        if (progress.path("schemaVersion").asInt() == 1 && BUILD_STAGES.contains(stage)) report.accept(stage);
+        if (AuthoringArtifact.integerEquals(progress.path("schemaVersion"), 1) && BUILD_STAGES.contains(stage))
+            report.accept(stage);
     }
 
     private static Outcome environmentChanged() {
@@ -136,13 +136,13 @@ final class AuthoringWorker {
                 .equals(PackageBuildEnvironment.fingerprint(settings, frozen.get("runner")));
     }
 
-    private Outcome result(JsonNode frozen, Path output, int exit) throws IOException {
+    private Outcome result(String problemId, JsonNode frozen, Path output, int exit) throws IOException {
         byte[] metadata = read(output.resolve("result.json"), RESULT_BYTES);
         if (metadata == null) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         var result = json.readTree(metadata);
         var report = read(output.resolve("report.txt"), REPORT_BYTES);
         if (!frozen.path("mode").equals(result.path("mode"))
-                || result.path("schemaVersion").asInt() != 1
+                || !AuthoringArtifact.integerEquals(result.path("schemaVersion"), 1)
                 || !BUILD_STAGES.contains(result.path("stage").asString())
                 || !result.path("languages").isArray()
                 || result.path("languages").size() > 4
@@ -155,38 +155,12 @@ final class AuthoringWorker {
             return new Outcome(
                     "FAILED", result.path("stage").asString(), data, "AUTHORING_BUILD_FAILED", details, null);
         }
-        var digest = result.path("testDataDigest").asString();
-        if (exit != 0
-                || !"SUCCEEDED".equals(result.path("status").asString())
-                || !"EXPORT".equals(result.path("stage").asString())
-                || !digest.matches("[a-f0-9]{64}")
-                || result.path("testcaseCount").asInt() != frozen.path("cases").size()
-                || !languageResultsMatch(frozen, result.path("languages"))) {
-            return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
-        }
+        if (exit != 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+        var artifact = AuthoringArtifact.from(frozen, result);
         byte[] archive = read(output.resolve("testdata.zip"), ARCHIVE_BYTES);
         if (archive == null || archive.length == 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+        jobs.verifyBuild(problemId, artifact, archive);
         return new Outcome("SUCCEEDED", "COMPLETE", data, null, details, archive);
-    }
-
-    private static boolean languageResultsMatch(JsonNode frozen, JsonNode results) {
-        if (frozen.has("mode")) {
-            if (!AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null)) || results.size() != 1)
-                return false;
-            var language = results.get(0);
-            return frozen.path("languageId").equals(language.path("languageId"))
-                    && "RAN".equals(language.path("verdict").asString())
-                    && "NOT_RUN".equals(language.path("status").asString());
-        }
-        var expected = new HashSet<String>();
-        frozen.path("languages")
-                .forEach(item -> expected.add(item.path("languageId").asString()));
-        for (var language : results) {
-            if (!expected.remove(language.path("languageId").asString())
-                    || !"AC".equals(language.path("verdict").asString())
-                    || !"PASSED".equals(language.path("status").asString())) return false;
-        }
-        return expected.isEmpty();
     }
 
     private static byte[] read(Path path, int limit) throws IOException {

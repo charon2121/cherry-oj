@@ -23,7 +23,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.StreamSupport;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -244,7 +243,7 @@ public class AuthoringService {
         return candidate;
     }
 
-    // 比对与逐组查看共享快照和产物校验。未请求单组预览时无需读取文件原文。
+    // 成功入库、比对、逐组查看和应用共用同一组冻结任务与归档检查。
     private Review review(String problemId, String id, String requestedDigest, int ordinal) {
         return transactions.execute(tx -> {
             var draft = problem(problemId, true);
@@ -252,11 +251,11 @@ public class AuthoringService {
             if (!"BUILD".equals(job.kind()) || !"SUCCEEDED".equals(job.status()) || job.resultJson() == null) {
                 throw conflict("RESOURCE_STATE_CONFLICT", "成功完成的构建才能比对测试数据。");
             }
-            String actual =
-                    json.readTree(job.resultJson()).path("testDataDigest").asString();
+            var frozen = json.readTree(job.inputJson());
+            var expectedArtifact = AuthoringArtifact.from(frozen, json.readTree(job.resultJson()));
+            String actual = expectedArtifact.digest();
             if (requestedDigest != null && !actual.equals(requestedDigest))
                 throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
-            var frozen = json.readTree(job.inputJson());
             String expected = frozen.path("baselineDigest").stringValue(null);
             var stale = new Review(new PackageComparison("STALE", expected, actual, List.of()), null);
             if (draft.visibility() != Visibility.PRIVATE
@@ -274,7 +273,7 @@ public class AuthoringService {
                 throw conflict("AUTHORING_COMPARISON_UNAVAILABLE", "当前任务的产物已不可读取，请重新构建。");
             }
             return testData.inspectArtifact(
-                    problemId, new ByteArrayInputStream(artifact.archive()), order(frozen), actual, prepared -> {
+                    problemId, new ByteArrayInputStream(artifact.archive()), expectedArtifact, prepared -> {
                         if (!environmentMatches(frozen)) return stale;
                         var info = prepared.info();
                         var comparison = PackageComparison.between(baseline, info);
@@ -301,13 +300,8 @@ public class AuthoringService {
         return Sha256.hex(row.rowVersion() + "\n" + row.testDataLocation() + "\n" + digestJson(json, materials));
     }
 
-    private static List<String> order(JsonNode frozen) {
-        if (!frozen.has("runner")
-                && !AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null))) return null;
-        var runner = frozen.has("runner") ? frozen.path("runner") : frozen;
-        return StreamSupport.stream(runner.path("cases").spliterator(), false)
-                .map(item -> item.path("name").asString())
-                .toList();
+    void verifyBuild(String problemId, AuthoringArtifact artifact, byte[] archive) {
+        testData.inspectArtifact(problemId, new ByteArrayInputStream(archive), artifact, ignored -> null);
     }
 
     public JobDetail retry(String problemId, String id, String actor) {
@@ -350,7 +344,7 @@ public class AuthoringService {
         String digest = requiredText(body, "testDataDigest", 64);
         if (!digest.matches("[a-f0-9]{64}")) throw invalid("产物指纹格式无效。");
         var job = require(jobs.get(problemId, id));
-        checkArtifact(job, digest, rowVersion);
+        var expectedArtifact = checkArtifact(job, digest, rowVersion);
         if (job.appliedJson() != null) return json.readValue(job.appliedJson(), TestData.class);
         if (mode == ApplyMode.UPDATE_OUTPUTS && !ANSWERS_ONLY.equals(job.jobMode())) {
             throw invalid("只有用标程生成答案的任务可以仅更新输出。");
@@ -366,12 +360,12 @@ public class AuthoringService {
                 problemId,
                 new ByteArrayInputStream(archive),
                 actor,
-                digest,
-                order(json.readTree(job.inputJson())),
+                expectedArtifact,
                 mode,
                 draft -> {
                     var current = require(jobs.lock(problemId, id));
-                    checkArtifact(current, digest, rowVersion);
+                    if (!expectedArtifact.equals(checkArtifact(current, digest, rowVersion)))
+                        throw AuthoringArtifact.changed();
                     if (current.appliedJson() != null) return json.readValue(current.appliedJson(), TestData.class);
                     requireDraft(draft, current.rowVersion());
                     var frozen = json.readTree(current.inputJson());
@@ -451,15 +445,14 @@ public class AuthoringService {
         });
     }
 
-    private void checkArtifact(Job job, String expectedDigest, long rowVersion) {
+    private AuthoringArtifact checkArtifact(Job job, String expectedDigest, long rowVersion) {
         if (!job.kind().equals("BUILD") || !job.status().equals("SUCCEEDED") || job.resultJson() == null) {
             throw conflict("RESOURCE_STATE_CONFLICT", "只有成功完成的构建可以应用。");
         }
         if (job.rowVersion() != rowVersion) throw conflict("ROW_VERSION_CONFLICT", "题目已更新，请重新验题。");
-        if (!expectedDigest.equals(
-                json.readTree(job.resultJson()).path("testDataDigest").asString())) {
-            throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
-        }
+        var artifact = AuthoringArtifact.from(json.readTree(job.inputJson()), json.readTree(job.resultJson()));
+        if (!expectedDigest.equals(artifact.digest())) throw AuthoringArtifact.changed();
+        return artifact;
     }
 
     private void requireSnapshot(ProblemRow draft, Job job) {
