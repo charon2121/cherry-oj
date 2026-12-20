@@ -249,11 +249,6 @@ class CustomRunServiceTests {
     }
 
     @Test
-    void utf8ClippingNeverSplitsCharacters() {
-        assertEquals("中", TrialResultMapper.clip("中文", 4));
-    }
-
-    @Test
     void trialMarksFailedNodeAndFailsOverToHealthyNodeOnNextRequest() throws Exception {
         var badServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         badServer.createContext("/judge", exchange -> {

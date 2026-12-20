@@ -6,18 +6,34 @@ public final class Utf8 {
     /** 无需额外分配编码缓冲区。含无效 Unicode 标量时返回 -1，空串的长度为 0。 */
     public static long length(String text) {
         long bytes = 0;
-        for (int i = 0; i < text.length(); i++) {
+        for (int i = 0; i < text.length(); ) {
             int cp = text.codePointAt(i);
-            if (cp <= 0x7f) bytes++;
-            else if (cp <= 0x7ff) bytes += 2;
-            else if (cp > 0xffff) {
-                i++;
-                bytes += 4;
-            } else if (Character.isSurrogate((char) cp)) {
-                return -1;
-            } else bytes += 3;
+            int size = width(cp);
+            if (size < 0) return -1;
+            bytes += size;
+            i += Character.charCount(cp);
         }
         return bytes;
+    }
+
+    /** 取不超过指定字节数的最长有效前缀，不切断码点。 */
+    public static String prefix(String text, int maxBytes) {
+        int end = 0;
+        while (end < text.length()) {
+            int cp = text.codePointAt(end);
+            int size = width(cp);
+            if (size < 0 || size > maxBytes) break;
+            maxBytes -= size;
+            end += Character.charCount(cp);
+        }
+        return text.substring(0, end);
+    }
+
+    private static int width(int cp) {
+        if (cp <= 0x7f) return 1;
+        if (cp <= 0x7ff) return 2;
+        if (cp > 0xffff) return 4;
+        return Character.isSurrogate((char) cp) ? -1 : 3;
     }
 
     public static boolean fits(String text, long maxBytes) {

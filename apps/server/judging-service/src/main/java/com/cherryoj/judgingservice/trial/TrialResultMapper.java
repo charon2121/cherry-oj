@@ -2,14 +2,16 @@ package com.cherryoj.judgingservice.trial;
 
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.unavailable;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeDiagnostics;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Output;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
-import java.nio.charset.StandardCharsets;
 import tools.jackson.databind.JsonNode;
 
 final class TrialResultMapper {
+    private static final int OUTPUT_MAX_BYTES = 16 * 1024;
+
     private TrialResultMapper() {}
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
@@ -67,27 +69,17 @@ final class TrialResultMapper {
         if (n.has("truncated") && !n.get("truncated").isBoolean()) throw unavailable();
         String text = n.path("excerpt").asString();
         long bytes = nonnegative(n, "bytes");
-        if (bytes < text.getBytes(StandardCharsets.UTF_8).length) throw unavailable();
+        long excerptBytes = Utf8.length(text);
+        if (excerptBytes < 0 || excerptBytes > bytes) throw unavailable();
+        boolean clip = excerptBytes > OUTPUT_MAX_BYTES;
         return new Output(
-                clip(text, 16384),
+                clip ? Utf8.prefix(text, OUTPUT_MAX_BYTES) : text,
                 bytes,
-                n.path("truncated").asBoolean(false) || text.getBytes(StandardCharsets.UTF_8).length > 16384);
-    }
-
-    static String clip(String text, int max) {
-        int end = 0, count = 0;
-        while (end < text.length()) {
-            int cp = text.codePointAt(end);
-            int size = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
-            if (count + size > max) break;
-            count += size;
-            end += Character.charCount(cp);
-        }
-        return text.substring(0, end);
+                clip || n.path("truncated").asBoolean(false));
     }
 
     private static String diagnostic(String text, String solutionFile, Integer prefixLines) {
-        return clip(JudgeDiagnostics.compiler(text, solutionFile, prefixLines), 8192);
+        return Utf8.prefix(JudgeDiagnostics.compiler(text, solutionFile, prefixLines), 8192);
     }
 
     private static Output stderr(Output raw, String solutionFile, Integer prefixLines) {
