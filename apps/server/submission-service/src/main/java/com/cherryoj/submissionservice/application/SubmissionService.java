@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.application;
 
+import com.cherryoj.http.ContractDefinition;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
@@ -31,6 +32,9 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SubmissionService {
+    private static final ContractDefinition DERIVATION =
+            new ContractDefinition("/contracts/execution-profile.schema.json", "LimitDerivation");
+
     private static final Pattern TEST_DATA_DIGEST = Pattern.compile("[a-f0-9]{64}");
     private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final UuidV7 ids;
@@ -319,9 +323,16 @@ public class SubmissionService {
     /** 推导依据只在 DERIVED 时出现（docs/protocols/limits.md 第 6 节）；对不上就不冻结，免得记下无法追溯的限制。 */
     private static boolean validLimitSource(ExecutionProfile executionProfile) {
         if (executionProfile.limitSource() == null) return false;
+        var evidence = executionProfile.limitDerivation();
         return switch (executionProfile.limitSource()) {
-            case "BASE", "OVERRIDE" -> executionProfile.limitDerivation() == null;
-            case "DERIVED" -> executionProfile.limitDerivation() != null;
+            case "BASE", "OVERRIDE" -> evidence == null || evidence.isNull();
+            case "DERIVED" ->
+                DERIVATION.matches(evidence)
+                        && !evidence.get("baseLanguageId").asString().equals(executionProfile.languageId())
+                        && evidence.get("baseCalibrationId").asString().equals(executionProfile.languageCalibrationId())
+                        && UUID_FORMAT
+                                .matcher(executionProfile.languageCalibrationId())
+                                .matches();
             default -> false;
         };
     }

@@ -1,9 +1,9 @@
 package com.cherryoj.submissionservice.judging;
 
 import com.cherryoj.submissionservice.judging.ExecutionProfile.JudgeLimits;
-import com.cherryoj.submissionservice.judging.ExecutionProfile.LimitDerivation;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
@@ -25,7 +25,7 @@ public record JudgeInput(
         JudgeLimits effectiveLimits,
         String limitSource,
         // 契约要求 limitDerivation 始终出现：非 DERIVED 时写 null，不能像 CORE 字段那样省略
-        @JsonInclude(JsonInclude.Include.ALWAYS) LimitDerivation limitDerivation,
+        @JsonInclude(JsonInclude.Include.ALWAYS) JsonNode limitDerivation,
         Instant createdAt,
 
         @JsonDeserialize(converter = TestDataDigestReader.class)

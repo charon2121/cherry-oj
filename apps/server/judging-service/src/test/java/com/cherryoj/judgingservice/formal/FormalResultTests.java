@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -31,6 +33,69 @@ class FormalResultTests {
             null,
             java.time.Instant.EPOCH,
             DIGEST);
+
+    @Test
+    void derivedLimitsRequireTheCompleteOriginalEvidence() {
+        var json = JsonMapper.shared();
+        String id = UUID.randomUUID().toString();
+        var model =
+                new com.cherryoj.judgingservice.limits.ResolvedLanguageLimits.ModelSnapshot(1000, null, 0, 0, 1000, 0);
+        var schema = new com.cherryoj.judgingservice.limits.ResolvedLanguageLimits.Derivation(
+                "java",
+                id,
+                1000000000L,
+                268435456L,
+                0,
+                1000000000L,
+                268435456L,
+                10000000000L,
+                1073741824L,
+                false,
+                false,
+                model,
+                model);
+        tools.jackson.databind.node.ObjectNode derivation = json.valueToTree(schema);
+        List<tools.jackson.databind.JsonNode> malformed = new ArrayList<>();
+        for (String field : derivation.propertyNames()) {
+            var copy = derivation.deepCopy();
+            copy.remove(field);
+            malformed.add(copy);
+        }
+        for (String name : List.of("baseLimitModel", "languageLimitModel")) {
+            for (String field : derivation.get(name).propertyNames()) {
+                var copy = derivation.deepCopy();
+                ((tools.jackson.databind.node.ObjectNode) copy.get(name)).remove(field);
+                malformed.add(copy);
+            }
+        }
+        malformed.add(
+                derivation.deepCopy().put("baseCalibrationId", UUID.randomUUID().toString()));
+        malformed.add(derivation.deepCopy().put("baseLanguageId", "cpp"));
+        malformed.add(derivation.deepCopy().put("baseCpuNs", "1"));
+        malformed.add(derivation.deepCopy().put("cpuCapped", 0));
+
+        assertTrue(JudgeInputValidator.validLimitSource(withDerivation(id, derivation)));
+        for (var bad : malformed) assertFalse(JudgeInputValidator.validLimitSource(withDerivation(id, bad)));
+    }
+
+    private static JudgeInput withDerivation(String calibrationId, tools.jackson.databind.JsonNode evidence) {
+        return new JudgeInput(
+                "s",
+                "2",
+                "p",
+                "cpp",
+                "int main(){}",
+                "x",
+                null,
+                null,
+                null,
+                calibrationId,
+                new JudgeGateway.JudgeLimits(1, 1, null),
+                "DERIVED",
+                evidence,
+                java.time.Instant.EPOCH,
+                DIGEST);
+    }
 
     @Test
     void coreCompileErrorsShowEditorLineNumbers() {

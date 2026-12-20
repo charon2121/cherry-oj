@@ -16,6 +16,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.networknt</groupId>
+            <artifactId>json-schema-validator</artifactId>
+            <version>3.0.6</version>
+        </dependency>
+        <dependency>
             <groupId>com.cherryoj</groupId>
             <artifactId>messaging-support</artifactId>
             <version>${project.version}</version>
@@ -119,6 +124,16 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${project.basedir}/../../../contracts</directory>
+                <targetPath>contracts</targetPath>
+                <includes><include>execution-profile.schema.json</include></includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

@@ -1,8 +1,8 @@
 package com.cherryoj.judgingservice.formal;
 
 import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeLimits;
-import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits.Derivation;
 import java.time.Instant;
+import tools.jackson.databind.JsonNode;
 
 /**
  * 契约见 contracts/judge-input.schema.json。冻结测试数据指纹，执行时按题号和指纹解析地址。
@@ -22,7 +22,7 @@ public record JudgeInput(
         String languageCalibrationId,
         JudgeLimits effectiveLimits,
         String limitSource,
-        Derivation limitDerivation,
+        JsonNode limitDerivation,
         Instant createdAt,
         String testDataDigest) {
     @Override

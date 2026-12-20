@@ -19,8 +19,6 @@ import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
 import com.cherryoj.submissionservice.judging.ExecutionProfile;
 import com.cherryoj.submissionservice.judging.ExecutionProfile.JudgeLimits;
-import com.cherryoj.submissionservice.judging.ExecutionProfile.LimitDerivation;
-import com.cherryoj.submissionservice.judging.ExecutionProfile.LimitModel;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
 import com.cherryoj.submissionservice.messaging.SubmissionLifecycle;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
@@ -315,31 +313,59 @@ class SubmissionPersistenceTests {
         var snapshot = new ProblemJudgeSnapshot(problem.toString(), "A+B", "cpp", "ACM", null, null);
         when(prerequisites.resolveProblemJudgeSnapshot(problem.toString(), "cpp"))
                 .thenReturn(snapshot);
-        var model = new LimitModel(1000, null, 0, 0, 1000, 0);
-        var derivation = new LimitDerivation(
-                "cpp",
-                UUID.randomUUID().toString(),
-                1000000000L,
-                268435456L,
-                0,
-                1000000000L,
-                268435456L,
-                10000000000L,
-                1073741824L,
-                false,
-                false,
-                model,
-                model);
+        String id = UUID.randomUUID().toString();
+        var model = json.createObjectNode()
+                .put("cpuFactorPermille", 1000)
+                .putNull("cpuFactorCapPermille")
+                .put("cpuOverheadNs", 0)
+                .put("ioPicosPerByte", 0)
+                .put("memoryFactorPermille", 1000)
+                .put("memoryOverheadBytes", 0);
+        var derivation = json.createObjectNode()
+                .put("baseLanguageId", "java")
+                .put("baseCalibrationId", id)
+                .put("baseCpuNs", 1000000000L)
+                .put("baseMemoryBytes", 268435456L)
+                .put("maxTestcaseIoBytes", 0)
+                .put("refCpuNs", 1000000000L)
+                .put("refMemoryBytes", 268435456L)
+                .put("platformMaxCpuNs", 10000000000L)
+                .put("platformMaxMemoryBytes", 1073741824L)
+                .put("cpuCapped", false)
+                .put("memoryCapped", false);
+        derivation.set("baseLimitModel", model);
+        derivation.set("languageLimitModel", model);
+        List<tools.jackson.databind.JsonNode> malformed = new ArrayList<>();
+        for (String field : derivation.propertyNames()) {
+            var copy = derivation.deepCopy();
+            copy.remove(field);
+            malformed.add(copy);
+        }
+        for (String name : List.of("baseLimitModel", "languageLimitModel")) {
+            for (String field : model.propertyNames()) {
+                var copy = derivation.deepCopy();
+                ((tools.jackson.databind.node.ObjectNode) copy.get(name)).remove(field);
+                malformed.add(copy);
+            }
+        }
+        malformed.add(
+                derivation.deepCopy().put("baseCalibrationId", UUID.randomUUID().toString()));
+        malformed.add(derivation.deepCopy().put("baseLanguageId", "cpp"));
+        malformed.add(derivation.deepCopy().put("baseCpuNs", "1"));
+        malformed.add(derivation.deepCopy().put("cpuCapped", 0));
         long before = jdbc.queryForObject("SELECT COUNT(*) FROM submission", Long.class);
-        for (var source : new Object[][] {{"DERIVED", null}, {"BASE", derivation}, {"UNKNOWN", null}, {null, null}}) {
+        var sources = new ArrayList<Object[]>(
+                List.of(new Object[][] {{"DERIVED", null}, {"BASE", derivation}, {"UNKNOWN", null}, {null, null}}));
+        for (var bad : malformed) sources.add(new Object[] {"DERIVED", bad});
+        for (var source : sources) {
             when(prerequisites.resolveExecutionProfile(snapshot))
                     .thenReturn(new ExecutionProfile(
                             problem.toString(),
                             "cpp",
-                            UUID.randomUUID().toString(),
+                            id,
                             new JudgeLimits(1000000000L, 268435456L, null),
                             (String) source[0],
-                            (LimitDerivation) source[1],
+                            (tools.jackson.databind.JsonNode) source[1],
                             40000000000L,
                             dataDigest));
             var error = assertThrows(
@@ -348,7 +374,24 @@ class SubmissionPersistenceTests {
             assertEquals("INVALID_JUDGE_SNAPSHOT", error.code());
         }
         assertEquals(before, jdbc.queryForObject("SELECT COUNT(*) FROM submission", Long.class));
+        when(prerequisites.resolveExecutionProfile(snapshot))
+                .thenReturn(new ExecutionProfile(
+                        problem.toString(),
+                        "cpp",
+                        id,
+                        new JudgeLimits(1000000000L, 268435456L, null),
+                        "DERIVED",
+                        derivation,
+                        40000000000L,
+                        dataDigest));
+        String submissionId = service.create(user, UUID.randomUUID().toString(), request("x"))
+                .view()
+                .id();
+        String frozen = jdbc.queryForObject(
+                "SELECT CAST(payload AS CHAR) FROM judge_input WHERE submission_id=?", String.class, submissionId);
+        assertEquals(json.readTree(derivation.toString()), json.readTree(frozen).get("limitDerivation"));
     }
+
     /** 快照的代码模式与它带的 CORE 字段对不上：不建提交，按"暂时无法判题"处理。 */
     @Test
     void inconsistentCoreSnapshotsNeverCreateSubmissions() {

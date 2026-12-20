@@ -14,7 +14,8 @@ public record ExecutionProfile(
         String languageCalibrationId,
         JudgeLimits effectiveLimits,
         String limitSource,
-        LimitDerivation limitDerivation,
+        // 只透传契约校验后的原文，避免映射到基本类型时把遗漏字段补成 0 或 false。
+        JsonNode limitDerivation,
 
         @JsonProperty(required = true) @JsonDeserialize(converter = BudgetReader.class)
         long executionBudgetNs,
@@ -35,29 +36,4 @@ public record ExecutionProfile(
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record JudgeLimits(long cpuNs, long memoryBytes, Long clockNs) {}
-
-    /** 推导时所用的语言限制参数原值，契约见 contracts/execution-profile.schema.json 的 LimitModel。 */
-    public record LimitModel(
-            long cpuFactorPermille,
-            Long cpuFactorCapPermille,
-            long cpuOverheadNs,
-            long ioPicosPerByte,
-            long memoryFactorPermille,
-            long memoryOverheadBytes) {}
-
-    /** DERIVED 的推导依据（docs/protocols/limits.md 第 6 节），原样冻结进 JudgeInput，供追溯与复算。 */
-    public record LimitDerivation(
-            String baseLanguageId,
-            String baseCalibrationId,
-            long baseCpuNs,
-            long baseMemoryBytes,
-            long maxTestcaseIoBytes,
-            long refCpuNs,
-            long refMemoryBytes,
-            long platformMaxCpuNs,
-            long platformMaxMemoryBytes,
-            boolean cpuCapped,
-            boolean memoryCapped,
-            LimitModel baseLimitModel,
-            LimitModel languageLimitModel) {}
 }

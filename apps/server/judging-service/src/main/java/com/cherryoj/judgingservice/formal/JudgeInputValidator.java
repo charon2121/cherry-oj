@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.http.ContractDefinition;
 import com.cherryoj.judgingservice.api.JudgingDtos;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +10,9 @@ import java.util.List;
 import java.util.UUID;
 
 final class JudgeInputValidator {
+    private static final ContractDefinition DERIVATION =
+            new ContractDefinition("/contracts/execution-profile.schema.json", "LimitDerivation");
+
     private JudgeInputValidator() {}
 
     static void validate(JudgeInput judgeInput, String expectedSubmissionId, LanguageCatalog languages) {
@@ -46,9 +50,14 @@ final class JudgeInputValidator {
     /** 推导依据只在 DERIVED 时出现（docs/protocols/limits.md 第 6 节）。 */
     static boolean validLimitSource(JudgeInput judgeInput) {
         if (judgeInput.limitSource() == null) return false;
+        var evidence = judgeInput.limitDerivation();
         return switch (judgeInput.limitSource()) {
-            case "BASE", "OVERRIDE" -> judgeInput.limitDerivation() == null;
-            case "DERIVED" -> judgeInput.limitDerivation() != null;
+            case "BASE", "OVERRIDE" -> evidence == null || evidence.isNull();
+            case "DERIVED" ->
+                DERIVATION.matches(evidence)
+                        && !evidence.get("baseLanguageId").asString().equals(judgeInput.languageId())
+                        && evidence.get("baseCalibrationId").asString().equals(judgeInput.languageCalibrationId())
+                        && judgeInput.languageCalibrationId().matches(JudgingDtos.UUID_PATTERN);
             default -> false;
         };
     }
