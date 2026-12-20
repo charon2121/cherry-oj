@@ -48,7 +48,7 @@ function describeField(values: WorkbenchValues, field: StatementField) {
 type Comparison = ReturnType<typeof useProblemWorkbenchSave>['comparison'];
 
 export function StatementConflictDialog(props: Comparison) {
-  // 只在用户主动比较时读取快照。此时刷新工作台的 Query 会导致旧表单拿到新版本号。
+  // 比较和取消都不改变编辑基线。对比期间若有更新，需要重新读取再选择。
   const read = useMutation({
     gcTime: 0,
     networkMode: 'always',
@@ -69,12 +69,14 @@ export function StatementConflictDialog(props: Comparison) {
                 {props.languagesDirty ? '核对最新版本' : '对比题面修改'}
               </Modal.Heading>
             </Modal.Header>
-            {read.data ? (
+            {read.data && read.data.rowVersion >= props.latestKnownVersion ? (
               <ComparisonFields {...props} latest={read.data} />
-            ) : read.isError ? (
+            ) : read.isError || read.data ? (
               <Modal.Body className="grid justify-items-start gap-3">
                 <p role="alert">
-                  {apiErrorMessage(read.error, '无法读取最新题面，本地内容仍保留。')}
+                  {read.isError
+                    ? apiErrorMessage(read.error, '无法读取最新题面，本地内容仍保留。')
+                    : '题目又有更新，请重新读取后核对。本地内容仍保留。'}
                 </p>
                 <Button variant="outline" onPress={() => read.mutate()}>
                   <RotateCcw aria-hidden />

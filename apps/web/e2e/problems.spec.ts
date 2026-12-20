@@ -50,6 +50,9 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/admin/languages', (route) =>
     success(route, { items: platformLanguages }),
   );
+  await page.route(`**/api/admin/problems/${problemId}/authoring/jobs`, (route) =>
+    route.request().method() === 'GET' ? success(route, { items: [] }) : route.fallback(),
+  );
 });
 
 async function anonymous(page: Page) {

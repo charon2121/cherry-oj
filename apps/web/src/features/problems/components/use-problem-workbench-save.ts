@@ -9,6 +9,7 @@ import { ApiError } from '@/lib/api/api-client';
 import { problemKeys, updateProblem } from '../api/problems-api';
 import { getDraftPublishIssues, getSampleIssueMessage } from '../lib/publish-check-status';
 import { mergeStatement, type StatementField } from '../lib/statement-merge';
+import { maxProblemSamples } from '../lib/statement-sections';
 import type { ProblemLanguagesHandle } from './problem-languages-editor';
 import type { EditableProblemSample } from './problem-sample-list';
 
@@ -148,38 +149,40 @@ export function useProblemWorkbenchSave(
   const queryClient = useQueryClient();
   const [composing, setComposing] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
-  const [saveError, setSaveError] = useState<unknown>(null);
+  const [writeError, setWriteError] = useState<unknown>(null);
   const [languagesDirty, setLanguageDraftDirty] = useState(false);
   const [languageSaveFailure, setLanguageSaveFailure] = useState<LanguageSaveFailure | null>(null);
   const languageConflict = isSaveConflict(languageSaveFailure?.error);
-  const conflict = isSaveConflict(saveError) || languageConflict;
   const setLanguagesDirty = useCallback((dirty: boolean) => {
     setLanguageDraftDirty(dirty);
     // 继续输入不能消除行版本冲突。只有撤回草稿或明确同步最新版本后才能再写入。
     setLanguageSaveFailure((failure) => (dirty && isSaveConflict(failure?.error) ? failure : null));
   }, []);
-  // Query 通知组件重渲染之前，连续保存也必须沿用本次写入返回的行版本。
-  const lastWrite = useRef(problem);
   const languageEditor = useRef<ProblemLanguagesHandle>(null);
   // 题目没有草稿：除归档外都可直接编辑，公开题目的修改保存后立即生效。
   const editable = problem.status === 'ACTIVE';
   const isPublic = problem.visibility === 'PUBLIC';
   const autosave = editable && !isPublic;
 
-  // 表单初值只来自打开页面或主动加载最新版本。普通响应会规范化部分字段，写回会打断输入。
-  const [defaultValues, setDefaultValues] = useState(() => toFormValues(problem));
-  // 一个样例的输入历史跟着它移动。重新从服务端导入时，每个样例获得新的编辑身份。
-  const nextSampleEditorId = useRef(defaultValues.samples.length + 1);
+  // 服务器可能会规范化字段。保存成功时记下发出的原文，避免写回编辑器打断输入。
+  const [initial, setInitial] = useState(() => ({
+    formId: problem.id + '-' + problem.rowVersion,
+    defaultValues: toFormValues(problem),
+  }));
+  // 每次载入整份题面时，原有样例使用序号。新建和复制的样例在序号范围之外分配身份。
+  const nextSampleEditorId = useRef(maxProblemSamples + 1);
   const allocateSampleEditorId = useCallback(() => nextSampleEditorId.current++, []);
-  // 最近一次成功保存的内容；"有没有未保存修改"就是当前内容是否与它不同。
-  const [savedValues, setSavedValues] = useState(defaultValues);
+  // 题面、样例和语言共用一个版本。后台读取到的版本不能直接用来提交当前编辑区。
+  const [{ base, values: savedValues }, setSnapshot] = useState<SaveSubmission>({
+    base: problem,
+    values: initial.defaultValues,
+  });
   const form = useForm({
-    defaultValues,
+    ...initial,
     onSubmit: async ({ value }) => {
       // 标题为空时不保存；提示就在标题下方，不打断输入。
-      if (!editable || composing || !value.title.trim() || conflict) return;
+      if (!editable || composing || !value.title.trim() || conflict || newer) return;
       if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
-      const base = lastWrite.current.rowVersion > problem.rowVersion ? lastWrite.current : problem;
       // 合并时最新版本可能已公开。先等工作台切换到新的保存方式，避免沿用旧的自动保存。
       if (base.status !== 'ACTIVE' || base.visibility !== problem.visibility) return;
       let rowVersion = base.rowVersion;
@@ -188,21 +191,20 @@ export function useProblemWorkbenchSave(
       let statementSaved = languageSaveFailure?.statementSaved ?? false;
       if (isDirty) {
         try {
-          setSaveError(null);
+          setWriteError(null);
           const saved = await save.mutateAsync({ values: cloneWorkbenchValues(value), base });
           rowVersion = saved.rowVersion;
           statementSaved = true;
         } catch (error) {
           // 在提交结束前记录失败，避免离开保护在 Mutation 通知到达前再次提交。
-          setSaveError(error);
+          setWriteError(error);
           return;
         }
       }
       if (languageSave) {
         try {
           const saved = await languageSave(rowVersion);
-          lastWrite.current = saved;
-          setLastSavedAt(new Date());
+          await recordWrite(saved);
           setLanguageSaveFailure(null);
         } catch (error) {
           setLanguageSaveFailure({ error, statementSaved });
@@ -210,6 +212,35 @@ export function useProblemWorkbenchSave(
       }
     },
   });
+
+  function cacheProblem(incoming: AdminProblem) {
+    queryClient.setQueryData<AdminProblem>(problemKeys.adminProblem(incoming.id), (cached) => {
+      if (!cached || cached.rowVersion < incoming.rowVersion) return incoming;
+      if (cached.rowVersion > incoming.rowVersion) return cached;
+      // 测试数据独立更新，不递增题面的行版本。
+      return Date.parse(cached.updatedAt) > Date.parse(incoming.updatedAt) ? cached : incoming;
+    });
+  }
+
+  async function recordWrite(saved: AdminProblem, submitted?: WorkbenchValues) {
+    await queryClient.cancelQueries({ queryKey: problemKeys.adminProblem(saved.id), exact: true });
+    // 语言写入接在题面写入之后。保存期间新输入的内容仍是草稿。
+    setSnapshot((previous) => ({ base: saved, values: submitted ?? previous.values }));
+    cacheProblem(saved);
+    setLastSavedAt(new Date());
+    void queryClient.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
+    void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(saved.id) });
+    if (!submitted) {
+      void queryClient.invalidateQueries({ queryKey: problemKeys.limits(saved.id) });
+    }
+    if (saved.visibility === 'PUBLIC') {
+      if (!submitted) {
+        void queryClient.invalidateQueries({ queryKey: problemKeys.readyLanguages(saved.slug) });
+      }
+      void queryClient.invalidateQueries({ queryKey: problemKeys.detail(saved.slug) });
+      void queryClient.invalidateQueries({ queryKey: [...problemKeys.all, 'public-list'] });
+    }
+  }
 
   const save = useMutation({
     gcTime: 0,
@@ -223,39 +254,42 @@ export function useProblemWorkbenchSave(
         // 驱动代码省略表示不改；ACM 题目不能带它。
         rowVersion: base.rowVersion,
       }),
-    onSuccess: async (saved, submitted) => {
-      const queryKey = problemKeys.adminProblem(problem.id);
-      await queryClient.cancelQueries({ queryKey, exact: true });
-      lastWrite.current = saved;
-      queryClient.setQueryData(queryKey, saved);
-      // 记下发出去的内容，不改编辑区；保存期间又改过的部分自然仍算未保存，会接着保存。
-      setSavedValues(submitted.values);
-      setLastSavedAt(new Date());
-      // PATCH 已返回完整题目。列表和公开检查在后台更新，不重复下载题目或测试文件。
-      void queryClient.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
-      void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
-      if (isPublic) {
-        void queryClient.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) });
-        void queryClient.invalidateQueries({ queryKey: [...problemKeys.all, 'public-list'] });
-      }
-    },
+    onSuccess: (saved, submitted) => recordWrite(saved, submitted.values),
   });
 
   const formValues = useStore(form.store, (state) => state.values);
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
   const isDirty = !sameWorkbenchValues(formValues, savedValues);
+  const hasUnsavedEdits = isDirty || languagesDirty;
+  const newer = problem.rowVersion > base.rowVersion;
+  const needsComparison = newer && hasUnsavedEdits && !isSubmitting;
+  const saveError = needsComparison && !languageConflict ? '服务端已有更新' : writeError;
+  const conflict = needsComparison || isSaveConflict(writeError) || languageConflict;
+
+  // 数据、限制或公开操作也会重读题目。只在没有本地修改时同步外部版本。
+  // 编辑区只随整份题面的载入重建，保存回执和单纯的版本变化都保留光标与撤销历史。
+  if (newer && !hasUnsavedEdits && !isSubmitting && !composing && !conflict) {
+    const values = toFormValues(problem);
+    if (sameWorkbenchValues(toFormValues(base), values)) {
+      setSnapshot({ base: problem, values: savedValues });
+    } else {
+      setSnapshot({ base: problem, values });
+      setInitial({ formId: problem.id + '-' + problem.rowVersion, defaultValues: values });
+      setLastSavedAt(undefined);
+    }
+  }
+
   const titleMissing = !formValues.title.trim();
   const draftIssues = getDraftPublishIssues(formValues);
   const sampleBlockReason = isPublic && isDirty ? getSampleIssueMessage(draftIssues) : undefined;
 
   const markChanged = useCallback(() => {
-    setSaveError((previous: unknown) => (isSaveConflict(previous) ? previous : null));
+    setWriteError((previous: unknown) => (isSaveConflict(previous) ? previous : null));
   }, []);
   const requestSave = useCallback(() => {
     if (!form.state.isSubmitting && !conflict) void form.handleSubmit();
   }, [form, conflict]);
 
-  const hasUnsavedEdits = isDirty || languagesDirty;
   const otherDraft = hasReferenceSource || hasToolDraft;
   const hasUnsavedContent = hasUnsavedEdits || isSubmitting || otherDraft;
   const blocker = useBlocker({
@@ -267,7 +301,8 @@ export function useProblemWorkbenchSave(
   // 路由器保留原目的地（含浏览器后退）。保存过程中继续输入时，再提交最新快照。
   // 只自动处理可安全落库的私有草稿，其他未提交内容仍由用户决定。
   const leaving = blocker.status === 'blocked';
-  const canAutosave = autosave && !composing && !titleMissing && !saveError && !languageSaveFailure;
+  const canAutosave =
+    autosave && !composing && !titleMissing && !conflict && !saveError && !languageSaveFailure;
   const flushOnLeave = leaving && !otherDraft && canAutosave;
   const confirmLeave =
     leaving && hasUnsavedContent && !flushOnLeave && (!isSubmitting || otherDraft);
@@ -330,18 +365,21 @@ export function useProblemWorkbenchSave(
     else unsavedReason = autosave ? '等待自动保存' : '先保存题目修改。';
   }
 
+  const latestKnownVersion = Math.max(base.rowVersion, problem.rowVersion);
   const applyComparison = (latest: AdminProblem, keepLocal: ReadonlySet<StatementField>) => {
-    const latestValues = toFormValues(latest, allocateSampleEditorId);
+    // 对比期间题目可能再次更新。过期的选择不能改动当前草稿或回退缓存。
+    const cached = queryClient.getQueryData<AdminProblem>(problemKeys.adminProblem(problem.id));
+    if (latest.rowVersion < Math.max(latestKnownVersion, cached?.rowVersion ?? 0)) return;
+    const latestValues = toFormValues(latest);
     const merged = mergeStatement(form.state.values, latestValues, keepLocal);
     // 只在明确选定内容后才推进版本。取消比较时，打开工作台的行版本和表单均不动。
-    lastWrite.current = latest;
-    queryClient.setQueryData(problemKeys.adminProblem(problem.id), latest);
-    setDefaultValues(merged);
-    form.reset(merged);
+    cacheProblem(latest);
+    setInitial({ formId: latest.id + '-' + latest.rowVersion, defaultValues: merged });
+    if (latest.rowVersion === base.rowVersion) form.reset(merged);
     // 只把服务端已有的内容标为已保存。保留的本地修改仍需按题目当前可见性保存。
-    setSavedValues(latestValues);
+    setSnapshot({ base: latest, values: latestValues });
     setLastSavedAt(undefined);
-    setSaveError(null);
+    setWriteError(null);
     setLanguageSaveFailure(null);
     void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
     void queryClient.invalidateQueries({ queryKey: problemKeys.limits(problem.id) });
@@ -395,6 +433,7 @@ export function useProblemWorkbenchSave(
     },
     lastSavedAt,
     languageEditor,
+    languageProblem: problem.rowVersion === base.rowVersion ? problem : base,
     setComposing,
     composing,
     blockLanguageSave: isDirty || isSubmitting || leaving || !!saveError,
@@ -406,7 +445,8 @@ export function useProblemWorkbenchSave(
       base: savedValues,
       local: formValues,
       languagesDirty,
-      problem,
+      problem: base,
+      latestKnownVersion,
       onApply: applyComparison,
     },
     localDraft: saveError ? JSON.stringify(workbenchContent(formValues), null, 2) : '',

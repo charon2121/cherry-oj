@@ -1,13 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
-import { getAdminProblem } from '../api/problems-api';
+import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
 import { StatementConflictDialog } from './statement-conflict-dialog';
-import { toFormValues } from './use-problem-workbench-save';
+import { toFormValues, useProblemWorkbenchSave } from './use-problem-workbench-save';
 
-vi.mock('../api/problems-api', () => ({ getAdminProblem: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({ useBlocker: () => ({ status: 'idle' }) }));
+vi.mock(import('../api/problems-api'), async (original) => ({
+  ...(await original()),
+  getAdminProblem: vi.fn(),
+  updateProblem: vi.fn(),
+}));
 
 type ProblemSnapshot = Awaited<ReturnType<typeof getAdminProblem>>;
 
@@ -36,6 +41,114 @@ const problem: ProblemSnapshot = {
   rowVersion: 4,
 };
 
+function openWorkbench() {
+  vi.mocked(updateProblem).mockReset();
+  const client = new QueryClient();
+  const hook = renderHook((current) => useProblemWorkbenchSave(current, false, false, true), {
+    initialProps: problem,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  return { ...hook, client };
+}
+
+const changed: ProblemSnapshot = {
+  ...problem,
+  title: '乘法',
+  statementMarkdown: '计算乘积',
+  samples: [{ ordinal: 1, input: '1 2', output: '2', explanationMarkdown: null }],
+  allowedLanguages: problem.allowedLanguages.map((language) => ({
+    ...language,
+    starterCode: 'int product();',
+  })),
+  rowVersion: 5,
+};
+
+test('重读时没有本地修改才同步整份题面，保存使用同一版本的样例和起始代码', async () => {
+  const { result, rerender } = openWorkbench();
+  rerender(changed);
+  expect(result.current.formValues).toEqual(toFormValues(changed));
+  expect(result.current.hasUnsavedEdits).toBe(false);
+  act(() => result.current.form.setFieldValue('hintMarkdown', '注意溢出'));
+  vi.mocked(updateProblem).mockResolvedValueOnce({
+    ...changed,
+    hintMarkdown: '注意溢出',
+    rowVersion: 6,
+  });
+  await act(() => result.current.form.handleSubmit());
+  expect(updateProblem).toHaveBeenCalledWith(
+    problem.id,
+    expect.objectContaining({
+      title: changed.title,
+      statementMarkdown: changed.statementMarkdown,
+      samples: changed.samples,
+      starterCode: changed.allowedLanguages[0]?.starterCode,
+      rowVersion: changed.rowVersion,
+      hintMarkdown: '注意溢出',
+    }),
+  );
+  expect(result.current.hasUnsavedEdits).toBe(false);
+});
+
+test('草稿遇到外部刷新时保留编辑基线，不能越过语言冲突或静默重新保存', async () => {
+  const { result, rerender, client } = openWorkbench();
+  const save = vi.fn();
+  act(() => {
+    result.current.languageEditor.current = {
+      save,
+      add: vi.fn(),
+      selectForRepair: vi.fn(),
+      stage: vi.fn(),
+    };
+    result.current.setLanguagesDirty(true);
+    result.current.form.setFieldValue('hintMarkdown', '保留本地提示');
+  });
+  rerender(changed);
+  expect(result.current.conflict).toBe(true);
+  expect(result.current.formValues.hintMarkdown).toBe('保留本地提示');
+  expect(result.current.languageProblem).toBe(problem);
+  expect(result.current.comparison.problem).toBe(problem);
+  act(() => result.current.requestSave());
+  expect(save).not.toHaveBeenCalled();
+  expect(updateProblem).not.toHaveBeenCalled();
+  vi.mocked(getAdminProblem).mockResolvedValueOnce(changed);
+  render(
+    <QueryClientProvider client={client}>
+      <StatementConflictDialog {...result.current.comparison} />
+    </QueryClientProvider>,
+  );
+  await userEvent.setup().click(screen.getByRole('button', { name: '对比修改' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('语言配置也有冲突');
+  expect(screen.getByRole('button', { name: '合并到题面' })).toBeDisabled();
+});
+
+test('核对期间又有新版时，旧的对比结果不能回退缓存或重放本地修改', async () => {
+  const { result, rerender, client } = openWorkbench();
+  act(() => result.current.form.setFieldValue('hintMarkdown', '本地提示'));
+  const latest = { ...changed, title: '另一次修改', rowVersion: 6 };
+  const key = problemKeys.adminProblem(problem.id);
+  client.setQueryData(key, latest);
+  rerender(latest);
+  act(() => result.current.comparison.onApply(changed, new Set(['hintMarkdown'])));
+  expect(client.getQueryData(key)).toEqual(latest);
+  expect(result.current.formValues.title).toBe(problem.title);
+  expect(result.current.conflict).toBe(true);
+  expect(result.current.formValues.hintMarkdown).toBe('本地提示');
+  vi.mocked(getAdminProblem).mockResolvedValueOnce(changed).mockResolvedValueOnce(latest);
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <StatementConflictDialog {...result.current.comparison} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: '对比修改' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('题目又有更新');
+  expect(screen.queryByRole('button', { name: '合并到题面' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '重新读取' }));
+  expect(await screen.findByText(latest.title)).toBeVisible();
+});
+
 async function compare(latest: ProblemSnapshot, languagesDirty = false) {
   const user = userEvent.setup();
   const onApply = vi.fn();
@@ -48,6 +161,7 @@ async function compare(latest: ProblemSnapshot, languagesDirty = false) {
         local={{ ...base, title: '本地标题' }}
         languagesDirty={languagesDirty}
         problem={problem}
+        latestKnownVersion={problem.rowVersion}
         onApply={onApply}
       />
     </QueryClientProvider>,

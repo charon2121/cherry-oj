@@ -1,5 +1,5 @@
 import { Button, Disclosure, Popover, Spinner, Tabs, Typography } from '@heroui/react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
   type ReactNode,
@@ -27,7 +27,7 @@ import type {
 } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import { languageLimitsQuery, problemKeys, replaceProblemLanguages } from '../api/problems-api';
+import { languageLimitsQuery, replaceProblemLanguages } from '../api/problems-api';
 import { problemLimitSource } from '../lib/problem-language-limits';
 import {
   allAwaitCalibration,
@@ -185,7 +185,6 @@ export function ProblemLanguagesEditor({
   buildAvailable?: boolean | undefined;
   refresh: () => Promise<void>;
 }) {
-  const client = useQueryClient();
   const [sessions] = useState(() => new EditorSessions());
   // 首次进入再创建代码编辑器。切换出题阶段只隐藏面板，保留选区与撤销历史。
   const [visited, setVisited] = useState(active);
@@ -262,20 +261,7 @@ export function ProblemLanguagesEditor({
         rowVersion: submitted.rowVersion,
         allowedLanguages: submitted.languages,
       }),
-    onSuccess: async (result, submitted) => {
-      setSaved(submitted.languages);
-      const queryKey = problemKeys.adminProblem(problem.id);
-      await client.cancelQueries({ queryKey, exact: true });
-      client.setQueryData(queryKey, result);
-      void client.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
-      void client.invalidateQueries({ queryKey: problemKeys.limits(problem.id) });
-      void client.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
-      if (problem.visibility === 'PUBLIC') {
-        void client.invalidateQueries({ queryKey: problemKeys.readyLanguages(problem.slug) });
-        void client.invalidateQueries({ queryKey: problemKeys.detail(problem.slug) });
-        void client.invalidateQueries({ queryKey: [...problemKeys.all, 'public-list'] });
-      }
-    },
+    onSuccess: (_, submitted) => setSaved(submitted.languages),
   });
   useImperativeHandle(saveRef, () => ({
     add: addLanguages,

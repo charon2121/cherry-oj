@@ -1,9 +1,9 @@
 # Cherry OJ 代码质量审计与修复清单
 
-**下一项 · 01 自动保存覆盖他人修改**。先用两个管理员会话复现，再检查手动保存、自动保存和切回工作台三条路径。
+**下一项 · 02 私有题草稿恢复**。先复现运行限制保存失败、随后重读也失败的情况，再核对重试、权限失效和切换账号。
 
-2026-12-20 复核。两轮审计以 `575a2a81` 为基线，本次对照 `49b41380` 及本地尚未提交的判题预算改动。
-原全面审计共 12 组，复核时 **1 组完成、4 组部分完成、7 组未解决**。下方同时收录早先的硬编码审计和复核中发现的关联问题，分项数量与原分组不同。
+2026-12-21 更新。两轮审计以 `575a2a81` 为基线，进度包含已提交的判题预算调整和本地通过回归的并发编辑修复。
+原全面审计共 12 组，目前 **2 组完成、4 组部分完成、6 组未解决**。下方同时收录早先的硬编码审计和复核中发现的关联问题，分项数量与原分组不同。
 
 - 复现方式沿用原审计记录。模拟异常响应说明校验存在缺口，静态风险仍需复测。目前没有证据表明已发生真实数据损失或误判。
 - 每次处理一项。通过对应回归检查后勾选，补上验证范围和测试或提交链接，并同步更新索引。部分修复保留未勾选状态。
@@ -13,8 +13,8 @@
 
 | 原编号 | 问题 | 状态 | 对应分项 |
 | --- | --- | --- | --- |
-| 1 | 旧表单配上新版本号，自动保存覆盖他人修改 | 未解决 | 01 |
-| 2 | 公开检查通过，正式提交才发现整题预算超限 | 本地完成 | 08 |
+| 1 | 旧表单配上新版本号，自动保存覆盖他人修改 | 本地完成 | 01 |
+| 2 | 公开检查通过，正式提交才发现整题预算超限 | 已提交 | 08 |
 | 3 | 部分编译错误使提交停在判题中 | 未解决 | 06 |
 | 4 | 测试数据文件损坏仍能公开 | 未解决 | 09 |
 | 5 | 生成候选与原始任务不一致 | 未解决 | 10 |
@@ -32,7 +32,7 @@
 
 | 事项 | 实施范围与余项 |
 | --- | --- |
-| 1. 动态期限 | 本地已实现整题单次最多 3 分钟，任务共用 5–8 分钟。详见 08。 |
+| 1. 动态期限 | 已实现整题单次最多 3 分钟，任务共用 5–8 分钟。详见 08。 |
 | 2. 执行容量 | 保留现有主要容量，核对实际可执行空间。私有题可暂存，公开前拦截不可执行的数据。详见 11、12、16。 |
 | 3. 语言就绪 | 已落实。公开时至少一门语言同时满足全部条件，作答只列就绪语言。公开后临时无可用语言仍可阅读。公开题换数据继续整组核对。见[运行限制协议](./docs/protocols/limits.md)。 |
 | 4. 故障恢复 | 已有限次重试、租约接管和超期保护。故障分类、死信重投与状态对账见 13–16。 |
@@ -41,7 +41,7 @@
 
 ## 第一轮 · 保护编辑内容和操作归属（P0）
 
-- [ ] **01 自动保存与并发修改**。隔离复现过 A 缓存旧题，B 保存新版，A 重开只改提示却覆盖 B 的题面和样例。核对编辑内容与 `rowVersion` 始终来自同一快照。冲突时保留本地输入，禁止用新版本号静默重放旧内容。[保存逻辑](./apps/web/src/features/problems/components/use-problem-workbench-save.ts) · [工作台](./apps/web/src/features/problems/components/admin-problem-workbench.tsx)
+- [x] **01 自动保存与并发修改**。用两个独立 Chromium 会话和模拟接口复现并复测。B 修改标题、正文和样例后，A 从列表重开只改提示。私有题自动保存与公开题手动保存都保留了 B 的修改。题面与语言配置共用编辑快照及其 `rowVersion`。重读遇到本地修改时保留草稿，核对期间版本再次变化时要求重读。已覆盖保存中继续输入、取消对比、离开保护、语言冲突及确认合并。[保存逻辑](./apps/web/src/features/problems/components/use-problem-workbench-save.ts) · [双会话回归](./apps/web/e2e/published-problem.spec.ts) · [版本与合并测试](./apps/web/src/features/problems/components/statement-conflict-dialog.test.tsx) · [语言回归](./apps/web/e2e/multilanguage.spec.ts)
 - [ ] **02 私有题草稿恢复**。公开题已有临时读错保护。私有题保存限制失败、随后的重读也失败时，检查草稿和参考程序仍在，恢复时只重读，不重复提交。权限失效和切换账号时不得向新用户展示原草稿。[运行限制](./apps/web/src/features/problems/components/problem-limits-panel.tsx)
 - [ ] **03 管理员身份切换**。静态风险。两个标签页分别以 A、B 登录后，A 留下的保存、公开、删除、上传以及令牌刷新后的重试均不能由 B 执行。审计时 24 个管理写操作尚未统一绑定预期账号。给这些操作增加 `X-Expected-User-Id` 的具体契约仍待审核。[Web 客户端](./apps/web/src/lib/api/api-client.ts) · [公开 API](./contracts/web-api.openapi.json)
 - [ ] **04 语言临时下线与草稿**。复核发现自动回退可能重挂编辑器。作答时让当前语言下线，分别验证还有其他语言和全部下线两种情况。保留原语言草稿，避免误用其他语言执行。后台区分已配置语言数和当前可作答数。[作答页](./apps/web/src/features/problems/components/problem-detail-page.tsx) · [限制面板](./apps/web/src/features/problems/components/problem-limits-panel.tsx)
@@ -54,7 +54,7 @@
 
 ## 第三轮 · 公开前检查数据和执行能力（P0）
 
-- [x] **08 正式判题预算与期限**。本地已验证。手动设置、标定、公开检查、作答语言、正式提交共用整题预算，单次最多 180 秒，含等号。总期限从原始事件起算，取 `2 × 单次预算 + 120 秒`，限定在 300–480 秒。排队、取数、重试和租约转移不重置期限。未取到数据时使用 480 秒兜底。自测独立计单点。
+- [x] **08 正式判题预算与期限**。已提交 `5183ab6f`、`812a7c3b`。手动设置、标定、公开检查、作答语言、正式提交共用整题预算，单次最多 180 秒，含等号。总期限从原始事件起算，取 `2 × 单次预算 + 120 秒`，限定在 300–480 秒。排队、取数、重试和租约转移不重置期限。未取到数据时使用 480 秒兜底。自测独立计单点。
   默认 C++ 每点 CPU 1 秒，13 点需 173 秒，14 点需 184 秒。隔离五服务已验证前者可保存、后者拒绝。另有等值边界、无空槽到期、迟到结果与多语言修复回归。[预算测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/formal/ExecutionBudgetTests.java) · [任务测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/formal/FormalTaskStoreTests.java) · [端到端](./scripts/e2e.py) · [浏览器](./apps/web/e2e/multilanguage.spec.ts)
 - [ ] **09 测试数据完整性**。隔离复现过删除一个 `.out`、保留清单后仍通过检查。覆盖缺失、篡改、不可读及检查后被替换，验证公开检查和最终公开都不会放行坏数据。强制指纹和目录归属检查已完成，实际文件仍需核验。[公开检查](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/application/ProblemReadinessChecks.java) · [文件存储](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/storage/FileTestDataStore.java)
 - [ ] **10 生成候选与冻结任务**。模拟执行器曾返回错误名称、数量或同名不同输入。核对归档内容、顺序、名称、数量及指纹，生成答案时逐份保留原输入。拒绝小数版本 `1.5`、字符串数量 `"1"` 等错误类型，异常产物不能进入成功、预览或应用路径。[任务执行](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/application/AuthoringWorker.java) · [审核应用](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/application/AuthoringService.java)

@@ -143,7 +143,8 @@ export function AdminProblemWorkbench({
       signal.throwIfAborted();
       return getAdminProblem(problemId, signal);
     },
-    // 编辑中的表单与打开时的行版本配对。切回窗口或重新联网时，不能只刷新版本而留下旧内容。
+    // 离开工作台就丢弃旧详情。新建题仍直接使用创建接口返回的完整快照。
+    gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -379,6 +380,7 @@ function WorkbenchEditor({
     confirmLeave,
     lastSavedAt,
     languageEditor,
+    languageProblem,
     setComposing,
     composing,
     blockLanguageSave,
@@ -1253,7 +1255,7 @@ function WorkbenchEditor({
                 readiness={publication.checkError ? undefined : check?.languages}
                 composing={composing}
                 sectionId={languagesId}
-                problem={problem}
+                problem={languageProblem}
                 blocked={blockLanguageSave}
                 saveFailed={!!languageSaveFailure}
                 onDirtyChange={setLanguagesDirty}

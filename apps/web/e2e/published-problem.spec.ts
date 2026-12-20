@@ -56,6 +56,7 @@ async function mockBackend(
     problem: ReturnType<typeof adminProblem>;
     requests: { method: string; path: string; body: unknown }[];
   },
+  adminId = problemId,
 ) {
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
@@ -66,7 +67,7 @@ async function mockBackend(
         return success(route, {
           authenticated: true,
           user: {
-            id: problemId,
+            id: adminId,
             username: 'admin',
             role: 'ADMIN',
             status: 'ACTIVE',
@@ -148,7 +149,10 @@ async function mockBackend(
         return success(route, state.problem);
       }
       if (path === `/api/admin/problems/${problemId}` && request.method() === 'PATCH') {
-        const body = request.postDataJSON() as { title: string; rowVersion: number };
+        const body = request.postDataJSON() as Pick<
+          ReturnType<typeof adminProblem>,
+          'title' | 'statementMarkdown' | 'samples' | 'rowVersion'
+        >;
         if (body.rowVersion !== state.problem.rowVersion)
           return route.fulfill({
             status: 409,
@@ -162,7 +166,13 @@ async function mockBackend(
               meta: { requestId },
             }),
           });
-        state.problem = { ...state.problem, title: body.title, rowVersion: body.rowVersion + 1 };
+        state.problem = {
+          ...state.problem,
+          title: body.title,
+          statementMarkdown: body.statementMarkdown,
+          samples: body.samples,
+          rowVersion: body.rowVersion + 1,
+        };
         return success(route, state.problem);
       }
       if (path === `/api/admin/problems/${problemId}`) return success(route, state.problem);
@@ -1067,6 +1077,82 @@ test('an author retries a failed check, calibrates an eligible language and revi
   await expect(nav).toBeVisible();
   expect(state.requests).toHaveLength(0);
 });
+
+for (const visibility of ['PRIVATE', 'PUBLIC'] as const) {
+  test(`${visibility} reopening a cached problem preserves another admin's statement and samples`, async ({
+    page,
+    browser,
+  }) => {
+    const state = {
+      problem: adminProblem({ visibility, publishedAt: visibility === 'PUBLIC' ? time : null }),
+      requests: [] as { method: string; path: string; body: unknown }[],
+    };
+    await page.clock.install();
+    await mockBackend(page, state);
+    await page.route('**/api/admin/problems?**', (route) =>
+      success(
+        route,
+        { items: [{ ...state.problem, hasTestData: true }] },
+        {
+          pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 },
+        },
+      ),
+    );
+    const url = '/admin/problems/' + problemId;
+    await page.goto(url);
+    await expect(page.getByLabel('题目标题')).toHaveValue(state.problem.title);
+    await page
+      .getByRole('navigation', { name: '管理主导航' })
+      .getByRole('link', { name: '题目', exact: true })
+      .click();
+    const reopen = page.getByRole('link', { name: state.problem.title, exact: true });
+    await expect(reopen).toBeVisible();
+
+    const other = await browser.newPage();
+    try {
+      await mockBackend(other, state, 'd0e35399-6487-4ac8-8138-8d5bd60eb003');
+      await other.goto(url);
+      const title = other.getByLabel('题目标题');
+      await title.fill('');
+      for (const [field, text] of [
+        ['题目正文', '求两个数的积'],
+        ['样例 1输出', '2'],
+      ] as const) {
+        const editor = other.getByRole('textbox', { name: field, exact: true });
+        await editor.press('ControlOrMeta+a');
+        await other.keyboard.insertText(text);
+      }
+      await title.fill('乘法');
+      await title.press('ControlOrMeta+s');
+      await expect.poll(() => state.problem.title).toBe('乘法');
+    } finally {
+      await other.close();
+    }
+    const latest = state.problem;
+    expect(latest.statementMarkdown).toBe('求两个数的积');
+    expect(latest.samples[0]?.output).toBe('2');
+    // 在同一 SPA 中重新进入，让旧的详情缓存超过默认新鲜期。
+    await page.clock.fastForward(31_000);
+    const read = page.waitForResponse((response) => response.url().endsWith('/api' + url));
+    await reopen.click();
+    await read;
+    await page.getByRole('button', { name: '添加提示' }).click();
+    await page.getByRole('textbox', { name: '提示', exact: true }).click();
+    await page.keyboard.insertText('注意溢出');
+    if (visibility === 'PUBLIC') await page.getByRole('button', { name: '保存题面并生效' }).click();
+    await expect
+      .poll(() => state.requests.at(-1)?.body)
+      .toMatchObject({
+        rowVersion: latest.rowVersion,
+        title: latest.title,
+        statementMarkdown: latest.statementMarkdown,
+        samples: latest.samples,
+        hintMarkdown: '注意溢出',
+      });
+    await expect(page.getByLabel('题目标题')).toHaveValue(latest.title);
+    await expect(page.getByRole('textbox', { name: '样例 1输出' })).toHaveText('2');
+  });
+}
 
 test('an autosave conflict keeps local edits and asks before leaving until the latest version is loaded', async ({
   page,
