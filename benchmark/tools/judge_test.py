@@ -7,12 +7,14 @@ import stat
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import corpus as lib
 import fake
 import judge as judge_lib
 import report
 from report import Declared, Item, ProblemResult, parse_declared
+from sandbox import NodeInspector, Residue
 
 
 class JudgeTest(fake.TempCase):
@@ -52,6 +54,31 @@ class JudgeTest(fake.TempCase):
                 self.assertEqual(f.read_bytes(), b"3 5\nx")
                 raise RuntimeError
         self.assertEqual(f.read_bytes(), b"3 5\n")
+
+    def test_negative_assertions_require_a_valid_submit_result(self) -> None:
+        corpus = lib.load_corpus(fake.REAL_CORPUS)
+        common = corpus.attack_common
+        assert common is not None
+        sample = next(s for s in corpus.attack_samples if s.judge == ("verdictNot", "AC"))
+        inspector = Mock(spec=NodeInspector)
+        inspector.residue.return_value = Residue(0, 0, 0)
+        good = fake.ideal_corpus(corpus, self.root)
+        loc = self.root / "attack-common"
+        valid = {"verdict": "WA", "testDataDigest": common.digest, "testcaseResults": [{"idx": 1, "verdict": "WA"}]}
+        invalid = (
+            {}, {"verdict": "FUTURE"}, {"verdict": "RAN"}, {"verdict": []}, {"verdict": "AC", "score": 100},
+            {**valid, "testDataDigest": "0" * 64}, {**valid, "score": False}, {**valid, "testcaseResults": 1},
+            *({**valid, "testcaseResults": [{"idx": 1, "verdict": value}]} for value in ("RAN", "FUTURE", "AC")),
+            {**valid, "testcaseResults": [{"idx": True, "verdict": "WA"}]},
+        )
+        def respond(req: dict[str, Any]) -> tuple[int, Any]:
+            return good(req) if req["problemId"] == "attack-probe" else (200, payload)
+        with fake.FakeJudge(respond) as srv:
+            runner = judge_lib.JudgeRunner(judge_lib.JudgeClient(srv.url), self.root, Declared(backend="linux"))
+            for payload in (*invalid, valid):
+                with self.subTest(payload=payload):
+                    item = runner.run_attack(sample, common, loc, inspector)
+                    self.assertEqual(item.status, "pass" if payload is valid else "fail", item.diffs)
 
     def test_leaks_probe_and_failure_modes(self) -> None:
         wa_src = self.problem.submissions["wa_minus"].source

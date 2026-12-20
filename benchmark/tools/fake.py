@@ -136,7 +136,7 @@ def ideal_problem(problem: Problem, location: Path, strict_whitespace: bool = Fa
             rows = [{**_row(i, t.name, t.verdict), "stderr": {"excerpt": "", "bytes": 0}, **({"output": {"excerpt": "3\n", "bytes": 2}} if t.verdict in ("RAN", "AC", "WA") else {}),
                      **{lbl: {"excerpt": chk.value, "bytes": len(chk.value.encode("utf-8"))} for lbl, chk in (("output", t.output), ("stderr", t.stderr)) if chk is not None}}
                     for i, t in enumerate(case.testcases, 1)]
-            return 200, {"verdict": case.verdict, "score": 0, "testcaseResults": rows}
+            return 200, {"verdict": case.verdict, "score": 100 if case.verdict == "AC" else 0, "testcaseResults": rows}
         if req["testDataLocation"] != str(location):
             return _se("load testcases: unsupported test data location")
         if any((location / f"{n}{s}").read_bytes() != (problem.testdata / f"{n}{s}").read_bytes() for n in problem.testcase_names for s in (".in", ".out")):
@@ -158,7 +158,7 @@ def ideal_corpus(corpus: Corpus, root: Path, strict_whitespace: bool = False) ->
             return 200, {"verdict": "AC", "score": 100, "memoryBytes": 1 << 20, "testDataDigest": digest, "testcaseResults": [_row(1, "1", "AC")]}
         kind, value = samples[pid].judge  # type: ignore[misc]
         verdict = value if kind == "verdict" else "WA"
-        return 200, {"verdict": verdict, "score": 0, "testDataDigest": digest, "testcaseResults": [_row(1, "1", verdict)]}
+        return 200, {"verdict": verdict, "score": 100 if verdict == "AC" else 0, "testDataDigest": digest, "testcaseResults": [_row(1, "1", verdict)]}
     return respond
 
 class FakeJudge:

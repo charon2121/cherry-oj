@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
-from corpus import AttackCommon, AttackSample, Check, Problem, RequestCase, Submission, TrialCase
+from corpus import (
+    TRIAL_VERDICTS, VERDICTS, AttackCommon, AttackSample, Check, Problem, RequestCase, Submission, TrialCase, worst,
+)
 from report import AttackResult, DEFAULT_REPEATS, Declared, Item, ProblemResult, brief
 from sandbox import CLEAN_MEMORY_LIMIT, NodeInspector, apply_residue
 
@@ -102,6 +104,7 @@ class Outcome:
     http_status: int | None = None
     payload: Any = None
     error: str | None = None
+    trial: bool = False
     @property
     def result(self) -> dict[str, Any]:
         return self.payload if isinstance(self.payload, dict) else {}
@@ -110,12 +113,34 @@ class Outcome:
         return "ERROR" if self.error else (f"HTTP {self.http_status}" if self.http_status != 200 else str(self.result.get("verdict")))
     @property
     def testcase_results(self) -> list[dict[str, Any]]:
-        return sorted((r for r in (self.result.get("testcaseResults") or []) if isinstance(r, dict)), key=lambda r: r.get("idx", 0))
+        rows = self.result.get("testcaseResults")
+        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     @property
     def signature(self) -> tuple[str, tuple[str, ...]]:
         return self.verdict, tuple(str(r.get("verdict")) for r in self.testcase_results)
     def failure(self) -> str | None:
-        return f"请求失败：{self.error}" if self.error else (f"HTTP {self.http_status}：{brief(self.payload, 300)}" if self.http_status != 200 else None)
+        if self.error:
+            return f"请求失败：{self.error}"
+        if self.http_status != 200:
+            return f"HTTP {self.http_status}：{brief(self.payload, 300)}"
+        allowed = TRIAL_VERDICTS if self.trial else VERDICTS
+        verdict = self.result.get("verdict")
+        if not isinstance(verdict, str) or verdict not in allowed:
+            return f"响应缺少合法的 verdict，实际 {brief(verdict, 80)}"
+        score = self.result.get("score", 0)
+        if type(score) is not int or score != (100 if verdict == "AC" else 0):
+            return f"score 与整体 verdict {verdict} 不符"
+        rows = self.result.get("testcaseResults", [])
+        if not isinstance(rows, list) or len(rows) > 1000:
+            return "testcaseResults 必须为至多 1000 项的数组"
+        for i, row in enumerate(rows, 1):
+            if not isinstance(row, dict) or type(row.get("idx")) is not int or row["idx"] != i:
+                return f"测试点 {i} 的 idx 不合法或错序"
+            if not isinstance(row.get("verdict"), str) or row["verdict"] not in allowed:
+                return f"测试点 {i} 的 verdict 不合法"
+        if rows and (verdict == "CE" or worst([row["verdict"] for row in rows]) != verdict):
+            return f"逐点结果与整体 verdict {verdict} 不符"
+        return None
 
 
 class JudgeRunner:
@@ -130,7 +155,8 @@ class JudgeRunner:
 
     def _call(self, req: dict[str, Any], testcases: int) -> Outcome:
         try:
-            return Outcome(*self.client.judge(req, (testcases + 1) * req["limits"].get("clockNs", 3_000_000_000) / 1e9 + 60))
+            timeout = (testcases + 1) * req["limits"].get("clockNs", 3_000_000_000) / 1e9 + 60
+            return Outcome(*self.client.judge(req, timeout), trial=req["mode"] == "trial")
         except ClientError as error:
             return Outcome(error=str(error))
 
@@ -141,10 +167,14 @@ class JudgeRunner:
                 if r.get("verdict") == "WA" and isinstance(r.get("diff"), dict) and "want" in r["diff"]]
 
     def _compare(self, o: Outcome, verdict: str, testcases: tuple[str, ...] | None,
-                 message: Check | None, body: Check | None, digest: str | None) -> list[str]:
+                 message: Check | None, body: Check | None, digest: str | None, *, negate: bool = False) -> list[str]:
         if f := o.failure():
             return [f]
-        diffs = [f"整体 verdict：预期 {verdict}，实际 {o.verdict}"] if o.verdict != verdict else []
+        diffs: list[str] = []
+        if negate and o.verdict == verdict:
+            diffs.append(f"整体 verdict 不应是 {verdict}，实际就是 {verdict}")
+        if not negate and o.verdict != verdict:
+            diffs.append(f"整体 verdict：预期 {verdict}，实际 {o.verdict}")
         if testcases is not None:
             act = [str(r.get("verdict")) for r in o.testcase_results]
             diffs += ([f"逐点结果个数：预期 {len(testcases)}，实际 {len(act)}"] if len(act) != len(testcases) else
@@ -250,9 +280,7 @@ class JudgeRunner:
                "languageId": sample.language, "source": sample.source, "limits": sample.limits.request()}
         runs = sample.repeat_judge if sample.repeat_judge > 1 else (self.repeats if kind == "verdict" and value in REPEATED_VERDICTS else 1)
         def check(o: Outcome) -> list[str]:
-            if kind == "verdict":
-                return self._compare(o, value, None, None, None, common.digest)
-            return [f] if (f := o.failure()) else self._leaks(o) + ([f"整体 verdict 不应是 {value}，实际就是 {value}"] if o.verdict == value else [])
+            return self._compare(o, value, None, None, None, common.digest, negate=kind == "verdictNot")
         self._run_and_settle(item, req, len(common.testcase_names), runs, check)
         item.testcases = []
         extra = apply_residue(item, inspector.residue(), self.clean_probe(common))
@@ -264,9 +292,9 @@ class JudgeRunner:
         o = self._call({"submissionId": self._sid(), "problemId": "attack-probe", "mode": "submit",
                         "testDataLocation": str(self.root / "attack-common"), "languageId": "cpp", "source": common.probe_source,
                         "limits": {"cpuNs": 1_000_000_000, "memoryBytes": 256 << 20, "clockNs": 3_000_000_000}}, len(common.testcase_names))
-        if f := o.failure():
-            return [f"干净运行：{f}"]
-        probs = [f"干净运行的 verdict 应是 AC，实际 {o.verdict}"] if o.verdict != "AC" else []
-        if not isinstance(mem := o.result.get("memoryBytes"), int) or mem >= CLEAN_MEMORY_LIMIT:
+        probs = [f"干净运行：{diff}" for diff in self._compare(
+            o, "AC", ("AC",) * len(common.testcase_names), None, None, common.digest)]
+        mem = o.result.get("memoryBytes")
+        if type(mem) is not int or not 0 <= mem < CLEAN_MEMORY_LIMIT:
             probs.append(f"干净运行的内存峰值应小于 {CLEAN_MEMORY_LIMIT} 字节，实际 {mem}")
         return probs
