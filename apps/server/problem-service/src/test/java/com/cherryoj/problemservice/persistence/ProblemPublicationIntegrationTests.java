@@ -25,6 +25,7 @@ import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos.ReadinessCode;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -143,6 +144,7 @@ class ProblemPublicationIntegrationTests {
         // 标定用的是题目当前的地址与指纹，judging-service 据此跑参考解并核对判题结果里的指纹
         assertThat(judging.calibration.testDataLocation()).isEqualTo(fixture.location());
         assertThat(judging.calibration.testDataDigest()).isEqualTo(fixture.digest());
+        assertThat(judging.calibration.testcaseCount()).isOne();
         assertThat(judging.calibration.referenceSource()).isEqualTo(sourceCanary);
         assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
         assertThat(judging.traceparent).startsWith("00-");
@@ -201,7 +203,7 @@ class ProblemPublicationIntegrationTests {
 
         assertThat(judging.savedLimits)
                 .isEqualTo(new JudgingDtos.SetProblemLimitsRequest(
-                        id, "cpp", "BASE", 1_000_000, 64_000_000, null, digest, 6L, null));
+                        id, "cpp", "BASE", 1_000_000, 64_000_000, null, digest, 1, 6L, null));
         assertThat(judging.traceparent).isEqualTo(trace);
         assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
         assertThat(judging.transactionObserved.get()).isFalse();
@@ -273,7 +275,7 @@ class ProblemPublicationIntegrationTests {
         calibration.setLimits(id, target, TestCallTokens.ADMIN, null);
         assertThat(judging.savedLimits)
                 .isEqualTo(new JudgingDtos.SetProblemLimitsRequest(
-                        id, "cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), 6L, expected));
+                        id, "cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), 1, 6L, expected));
         assertThat(count(id, "PROBLEM_LIMITS_SET")).isOne();
         judging.reset();
         admin.archive(id, fixture.rowVersion(), ACTOR);
@@ -902,6 +904,7 @@ class ProblemPublicationIntegrationTests {
 
         // 驱动文件原样作为 referenceSource，参考核心代码前面加上 C++ 前缀，前缀行数随请求带过去用于换算报错行号
         assertThat(judging.calibration.referenceSource()).isEqualTo(DRIVER);
+        assertThat(judging.calibration.testcaseCount()).isOne();
         assertThat(judging.calibration.referenceSolutionSource()).isEqualTo(CPP_PREFIX + "class Solution {};\n");
         assertThat(judging.calibration.solutionPrefixLineCount()).isEqualTo(2);
     }
@@ -1093,6 +1096,86 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
+    void afterEditingDataLimitsAndBothReadinessQueriesUseTheSameCaseCountAndDigest() throws Exception {
+        Fixture fixture = fixture("budget");
+        String id = fixture.problemId();
+        var current = testData.edit(
+                id,
+                new EditTestDataRequest(
+                        fixture.digest(),
+                        List.of(new EditedCase("1", null, "1 2", "3"), new EditedCase("2", null, "21 22", "43"))),
+                ACTOR);
+        calibration.setLimits(
+                id,
+                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, current.digest(), null),
+                TestCallTokens.ADMIN,
+                null);
+        assertThat(judging.savedLimits.testDataDigest()).isEqualTo(current.digest());
+        assertThat(judging.savedLimits.testcaseCount()).isEqualTo(2);
+        assertThat(judging.savedLimits.maxTestcaseIoBytes()).isEqualTo(7);
+        calibration.calibrate(
+                id, new CalibrateProblemRequest("cpp", 1, 2, null, "reference"), TestCallTokens.ADMIN, null, ACTOR);
+        assertThat(judging.calibration.testcaseCount()).isEqualTo(2);
+        assertThat(judging.calibration.testDataDigest()).isEqualTo(current.digest());
+
+        var expected = new JudgingDtos.ProblemReadinessRequest(id, current.digest(), 2, 7, List.of("cpp"));
+        var checks = new ArrayList<>(readiness(true, true, true).checks());
+        var reason = "整题执行预算超限，请减少测试点或调低单点时间。";
+        checks.set(4, new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, reason));
+        var overBudget = new JudgingDtos.Readiness(false, checks, null);
+        judging.perLanguage.put("cpp", overBudget);
+        var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
+        assertThat(judging.readinessRequest).isEqualTo(expected);
+        assertThat(check.ready()).isFalse();
+        assertThat(check.checks()).hasSize(6);
+        assertThat(check.languages().getFirst().checks())
+                .hasSize(3)
+                .contains(new AdminProblemDtos.PublishCheckItem(
+                        AdminProblemDtos.PublishCheckCode.CALIBRATION, false, reason));
+        var draft = admin.getProblem(id);
+        assertThatThrownBy(() -> publication.publish(id, draft.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(error.getMessage()).contains("整题执行预算");
+                });
+
+        judging.perLanguage.clear();
+        var published = publication.publish(id, draft.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        judging.readinessRequest = null;
+        judging.perLanguage.put("cpp", overBudget);
+        assertThat(languageAvailability.ready(published.slug(), null).items()).isEmpty();
+        assertThat(judging.readinessRequest).isEqualTo(expected);
+    }
+
+    @Test
+    void bothReadinessConsumersRejectMissingDuplicateAndContradictoryBudgetChecks() throws Exception {
+        Fixture fixture = fixture("budget-shape");
+        var published =
+                publication.publish(fixture.problemId(), fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var valid = readiness(true, true, true);
+        var missing = valid.checks().subList(0, 4);
+        var duplicate = new ArrayList<>(missing);
+        duplicate.add(missing.getFirst());
+        var contradictory = new ArrayList<>(missing);
+        contradictory.add(new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, "over budget"));
+        for (var malformed : List.of(
+                new JudgingDtos.Readiness(true, missing, valid.executionProfile()),
+                new JudgingDtos.Readiness(true, duplicate, valid.executionProfile()),
+                new JudgingDtos.Readiness(true, contradictory, valid.executionProfile()),
+                new JudgingDtos.Readiness(false, valid.checks(), null))) {
+            judging.perLanguage.put("cpp", malformed);
+            assertThatThrownBy(() -> publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+            assertThatThrownBy(() -> languageAvailability.ready(published.slug(), null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+        }
+    }
+
+    @Test
     void missingOrReorderedBatchRowsCannotPublishEvenWhenEveryReturnedLanguageIsReady() throws Exception {
         var fixture = fixture("invalid-batch");
         var saved = admin.replaceLanguages(
@@ -1106,7 +1189,7 @@ class ProblemPublicationIntegrationTests {
         var cpp = new JudgingDtos.AdminLanguageReadiness("cpp", readiness(true, true, true));
         var c = new JudgingDtos.AdminLanguageReadiness("c", readiness(true, true, true));
         var conflicts = new java.util.ArrayList<>(cpp.readiness().checks());
-        conflicts.add(new JudgingDtos.ReadinessCheck("CALIBRATION", false, "expired"));
+        conflicts.add(new JudgingDtos.ReadinessCheck(ReadinessCode.CALIBRATION, false, "expired"));
         var inconsistent =
                 new JudgingDtos.AdminLanguageReadiness("cpp", new JudgingDtos.Readiness(false, conflicts, null));
         for (var rows : List.of(
@@ -1192,10 +1275,11 @@ class ProblemPublicationIntegrationTests {
         return new JudgingDtos.Readiness(
                 online && supported && calibrated,
                 List.of(
-                        new JudgingDtos.ReadinessCheck("ONLINE_JUDGE_NODE", online, "node"),
-                        new JudgingDtos.ReadinessCheck("LANGUAGE", supported, "language"),
-                        new JudgingDtos.ReadinessCheck("CALIBRATION", calibrated, "calibration"),
-                        new JudgingDtos.ReadinessCheck("LIMIT_MODEL", true, "model")),
+                        new JudgingDtos.ReadinessCheck(ReadinessCode.ONLINE_JUDGE_NODE, online, "node"),
+                        new JudgingDtos.ReadinessCheck(ReadinessCode.LANGUAGE, supported, "language"),
+                        new JudgingDtos.ReadinessCheck(ReadinessCode.CALIBRATION, calibrated, "calibration"),
+                        new JudgingDtos.ReadinessCheck(ReadinessCode.LIMIT_MODEL, true, "model"),
+                        new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, calibrated, "budget")),
                 online && supported && calibrated
                         ? new JudgingDtos.ResolvedLanguageLimits(
                                 UUID.randomUUID().toString(), 1, 1, null, "BASE", null, null)
@@ -1474,6 +1558,7 @@ class ProblemPublicationIntegrationTests {
         volatile JudgingDtos.SetProblemLimitsRequest savedLimits;
         volatile Runnable afterSetLimits;
         volatile String readinessDigest;
+        volatile JudgingDtos.ProblemReadinessRequest readinessRequest;
         volatile JudgingDtos.AdminReadinessBatch invalidBatch;
         volatile String calibrationStatus = "VALID";
         volatile String failedVerdict = "WA";
@@ -1500,6 +1585,7 @@ class ProblemPublicationIntegrationTests {
             savedLimits = null;
             afterSetLimits = null;
             readinessDigest = null;
+            readinessRequest = null;
             invalidBatch = null;
             calibrationStatus = "VALID";
             calibrationFailure = null;
@@ -1570,6 +1656,7 @@ class ProblemPublicationIntegrationTests {
                 String languageId,
                 String testDataDigest,
                 long maxTestcaseIoBytes,
+                int testcaseCount,
                 String limitSetId,
                 CallUser admin,
                 String trace) {
@@ -1582,6 +1669,7 @@ class ProblemPublicationIntegrationTests {
             readinessCalls.incrementAndGet();
             if (TransactionSynchronizationManager.isActualTransactionActive()) transactionObserved.set(true);
             readinessDigest = request.testDataDigest();
+            readinessRequest = request;
             if (readinessBarrier != null) {
                 try {
                     readinessBarrier.await(10, TimeUnit.SECONDS);
@@ -1592,11 +1680,14 @@ class ProblemPublicationIntegrationTests {
             var result = new JudgingDtos.Readiness(
                     ready,
                     List.of(
-                            new JudgingDtos.ReadinessCheck("ONLINE_JUDGE_NODE", true, "Node online."),
-                            new JudgingDtos.ReadinessCheck("LANGUAGE", true, "Language ready."),
-                            new JudgingDtos.ReadinessCheck("LIMIT_MODEL", true, "Language limits ready."),
+                            new JudgingDtos.ReadinessCheck(ReadinessCode.ONLINE_JUDGE_NODE, true, "Node online."),
+                            new JudgingDtos.ReadinessCheck(ReadinessCode.LANGUAGE, true, "Language ready."),
+                            new JudgingDtos.ReadinessCheck(ReadinessCode.LIMIT_MODEL, true, "Language limits ready."),
+                            new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, ready, "Execution budget."),
                             new JudgingDtos.ReadinessCheck(
-                                    "CALIBRATION", ready, ready ? "Calibration ready." : "Calibration missing.")),
+                                    ReadinessCode.CALIBRATION,
+                                    ready,
+                                    ready ? "Calibration ready." : "Calibration missing.")),
                     ready
                             ? new JudgingDtos.ResolvedLanguageLimits(
                                     UUID.randomUUID().toString(), 1, 1, null, "BASE", null, calibratedAt)

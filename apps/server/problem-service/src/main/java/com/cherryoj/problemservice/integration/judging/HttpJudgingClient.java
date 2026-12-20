@@ -141,18 +141,22 @@ public final class HttpJudgingClient implements JudgingClient {
             String languageId,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            int testcaseCount,
             String limitSetId,
             CallUser admin,
             String traceparent) {
         String query = "?problemId=" + encode(problemId)
                 + "&languageId=" + encode(languageId)
                 + "&testDataDigest=" + encode(testDataDigest)
-                + "&maxTestcaseIoBytes=" + maxTestcaseIoBytes;
-        return send(
+                + "&maxTestcaseIoBytes=" + maxTestcaseIoBytes
+                + "&testcaseCount=" + testcaseCount;
+        var result = send(
                 request(withLimitSet("/internal/admin/readiness" + query, limitSetId), admin, traceparent)
                         .GET()
                         .build(),
                 JudgingDtos.Readiness.class);
+        if (result == null || !result.consistent()) throw downstream("JUDGING_INVALID_RESPONSE", "判题服务返回的就绪检查不完整或不一致。");
+        return result;
     }
 
     private HttpRequest.Builder request(String path, CallUser admin, String traceparent) {
@@ -249,7 +253,7 @@ public final class HttpJudgingClient implements JudgingClient {
         if (status == 422 || status == 400) {
             String detail = switch (code) {
                 case "LANGUAGE_NOT_BASE_ELIGIBLE" -> "该语言不能作为基准，请选择其他语言。";
-                case "LIMIT_ABOVE_PLATFORM" -> "运行限制超过平台上限，请调低后重试。";
+                case "LIMIT_ABOVE_PLATFORM" -> "单点运行限制或整题执行预算超过平台上限，请调低限制或减少测试点后重试。";
                 default -> "判题服务拒绝了请求数据。";
             };
             return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "JUDGING_VALIDATION_FAILED", detail);

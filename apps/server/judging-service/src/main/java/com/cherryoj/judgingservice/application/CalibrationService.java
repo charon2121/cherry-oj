@@ -116,10 +116,10 @@ public class CalibrationService {
             var limits = readiness.resolveLimits(row, request.maxTestcaseIoBytes());
             try {
                 requireAllowedLimits(
-                        languageId, limits.limitSource(), limits.cpuNs(), limits.memoryBytes(), limits.clockNs());
-                budgets.formalBudgetNs(
-                        languages.requiresCompilation(languageId),
+                        languageId,
+                        limits.limitSource(),
                         limits.cpuNs(),
+                        limits.memoryBytes(),
                         limits.clockNs(),
                         request.testcaseCount());
             } catch (ArithmeticException | IllegalArgumentException | JudgingApiException invalid) {
@@ -198,7 +198,7 @@ public class CalibrationService {
 
     public void setLimits(SetProblemLimitsRequest request, String actorId, String traceId, String limitSetId) {
         var setting = request.setting();
-        var before = prepare(setting, traceId, limitSetId);
+        var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
         var effective = before.effective();
         if (!Objects.equals(request.expectedCalibrationId(), effective == null ? null : effective.id())) {
             throw changed();
@@ -237,7 +237,7 @@ public class CalibrationService {
                     "参考用户文件与前缀行数必须同时给出，且只用于支持核心代码模式的语言。");
         }
         var setting = request.setting();
-        var before = prepare(setting, traceId, limitSetId);
+        var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
         String sourceSha = sha256(source);
         String id;
         CalibrationBenchmark benchmark;
@@ -373,7 +373,8 @@ public class CalibrationService {
         });
     }
 
-    private void requireAllowedLimits(String languageId, String kind, long cpuNs, long memoryBytes, Long clockNs) {
+    private void requireAllowedLimits(
+            String languageId, String kind, long cpuNs, long memoryBytes, Long clockNs, int testcaseCount) {
         if ("BASE".equals(kind)) {
             LimitModel model = languages.limitModel(languageId);
             if (model == null || !model.baseEligible()) {
@@ -385,11 +386,21 @@ public class CalibrationService {
                 || (clockNs != null && clockNs > platform.maxClockNs())) {
             throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LIMIT_ABOVE_PLATFORM", "限制超过平台上限。");
         }
+        try {
+            budgets.formalBudgetNs(languages.requiresCompilation(languageId), cpuNs, clockNs, testcaseCount);
+        } catch (ArithmeticException | IllegalArgumentException invalid) {
+            throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LIMIT_ABOVE_PLATFORM", "整题判题预算超过平台上限。");
+        }
     }
 
-    private Resolution prepare(LimitSetting setting, String traceId, String limitSetId) {
+    private Resolution prepare(LimitSetting setting, int testcaseCount, String traceId, String limitSetId) {
         requireAllowedLimits(
-                setting.languageId(), setting.kind(), setting.cpuNs(), setting.memoryBytes(), setting.clockNs());
+                setting.languageId(),
+                setting.kind(),
+                setting.cpuNs(),
+                setting.memoryBytes(),
+                setting.clockNs(),
+                testcaseCount);
         String digest = setting.testDataDigest();
         Resolution before = readiness.inspect(setting.problemId(), setting.languageId(), digest, limitSetId, false);
         if ("OVERRIDE".equals(setting.kind()) && before.baseCurrent() && before.isBaseLanguage()) {

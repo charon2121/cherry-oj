@@ -46,28 +46,24 @@ class FormalAttemptRunner {
     }
 
     void execute(FormalTaskStore.Task task) {
-        Instant deadline = task.createdAt().toInstant(ZoneOffset.UTC).plus(properties.deadline());
+        Instant createdAt = task.createdAt().toInstant(ZoneOffset.UTC);
+        FormalDeadline deadline = task.deadline();
         try {
-            if (!clock.instant().isBefore(deadline)) throw new FormalFailure("JUDGE_DEADLINE_EXCEEDED");
+            deadline.requireTime(clock.instant());
             if (task.attemptNo() > properties.maxAttempts()) throw new FormalFailure("JUDGE_ATTEMPTS_EXHAUSTED");
             JudgeInput judgeInput = judgeInputs.get(task.submissionId(), task.traceParent());
             JudgeInputValidator.validate(judgeInput, task.submissionId(), languages);
             // 重试也要按冻结指纹重新解析地址与执行预算。
+            deadline.requireTime(clock.instant());
             var data = resolveTestData(judgeInput, task.traceParent());
-            Duration budget;
-            try {
-                budget = properties.executionBudget(
-                        languages.requiresCompilation(judgeInput.languageId()),
-                        judgeInput.effectiveLimits().cpuNs(),
-                        judgeInput.effectiveLimits().clockNs(),
-                        data.testcaseCount());
-            } catch (ArithmeticException | IllegalArgumentException error) {
+            Duration budget = executionBudget(judgeInput, data);
+            if (task.executionBudgetNs() == null) {
+                deadline = FormalDeadline.resolved(createdAt, budget);
+                if (!store.recordBudget(task, deadline)) return;
+            } else if (!deadline.budget().equals(budget)) {
                 throw new FormalFailure("JUDGE_BUDGET_UNAVAILABLE");
             }
-            if (budget.isNegative()
-                    || budget.isZero()
-                    || clock.instant().plus(budget).isAfter(deadline))
-                throw new FormalFailure("JUDGE_BUDGET_UNAVAILABLE");
+            deadline.requireTime(clock.instant());
             // 派发时选负载最低且健康的在线节点，重试时尽量避开本任务此前失败的节点。
             var lease = router.acquire(
                     judgeInput.languageId(), JudgeNodeRouter.Workload.FORMAL, store.failedNodeIds(task.id()));
@@ -75,6 +71,7 @@ class FormalAttemptRunner {
             JudgeGateway.JudgeResult result;
             try (lease) {
                 store.recordNode(task, lease.node().nodeId());
+                deadline.requireTime(clock.instant());
                 try {
                     result = judge.judge(
                             lease.node().endpoint(),
@@ -88,7 +85,7 @@ class FormalAttemptRunner {
                                     judgeInput.effectiveLimits(),
                                     "submit"),
                             task.traceParent(),
-                            budget);
+                            deadline.budget());
                 } catch (Exception error) {
                     // 线程中断多来自租约丢失或进程停机，不应把健康判题节点误标为故障。
                     if (!Thread.currentThread().isInterrupted()) lease.markFailed();
@@ -107,6 +104,7 @@ class FormalAttemptRunner {
             if (Thread.currentThread().isInterrupted()) return;
             store.finish(
                     task,
+                    deadline,
                     FormalResultMapper.toLifecycleResult(result, data.testcaseCount(), judgeInput, languages),
                     result.testDataDigest(),
                     null,
@@ -115,10 +113,22 @@ class FormalAttemptRunner {
             if (Thread.currentThread().isInterrupted()) return;
             String code = error instanceof FormalFailure ? error.getMessage() : "JUDGE_EXECUTION_FAILED";
             boolean retry = task.attemptNo() < properties.maxAttempts()
-                    && clock.instant().isBefore(deadline)
                     && !Set.of("INVALID_JUDGE_INPUT", "JUDGE_BUDGET_UNAVAILABLE")
                             .contains(code);
-            store.finish(task, null, null, code, retry ? Duration.ofSeconds(task.attemptNo() == 1 ? 1 : 5) : null);
+            store.finish(
+                    task, deadline, null, null, code, retry ? Duration.ofSeconds(task.attemptNo() == 1 ? 1 : 5) : null);
+        }
+    }
+
+    private Duration executionBudget(JudgeInput input, ProblemTestData data) {
+        try {
+            return Duration.ofNanos(properties.formalBudgetNs(
+                    languages.requiresCompilation(input.languageId()),
+                    input.effectiveLimits().cpuNs(),
+                    input.effectiveLimits().clockNs(),
+                    data.testcaseCount()));
+        } catch (ArithmeticException | IllegalArgumentException invalid) {
+            throw new FormalFailure("JUDGE_BUDGET_UNAVAILABLE");
         }
     }
 

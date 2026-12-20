@@ -353,7 +353,7 @@ ExecutionProfile {
   effectiveLimits { cpuNs, memoryBytes, clockNs? },
   limitSource,            // BASE、OVERRIDE 或 DERIVED
   limitDerivation,        // 仅 DERIVED 有推导记录，其他情况为 null
-  executionBudgetNs,      // 正式提交按同一份数据的测试点数计，自测按一个测试点计
+  executionBudgetNs,      // 必填，正式提交按同一份数据的测试点数计，自测按一个测试点计
   testDataDigest          // 解析限制所用的数据指纹，自测仍使用本次提供的输入
 }
 ```
@@ -376,6 +376,8 @@ ExecutionProfile {
 | `leaseToken` | 否 | 当前租约 fencing token |
 | `leaseUntil` | 否 | 租约到期时间 |
 | `nextAttemptAt` | 否 | 退避后可领取时间 |
+| `executionBudgetNs` | 否 | 首次解析冻结数据后保存的单次整题预算，重试复用 |
+| `deadlineAt` | 是 | 从原事件时间计算的到期扫描时刻，解析前按最长 8 分钟计算 |
 | `lastErrorCode` | 否 | 稳定错误码 |
 | `lastErrorMessage` | 否 | 安全摘要 |
 | `createdAt` | 是 | 创建时间 |
@@ -630,14 +632,16 @@ CreateSubmissionRequest { problemId, languageId, source }
 2. Worker 通过条件更新领取 leaseToken，提交事务后执行外部调用。
 3. 发布 JudgeStarted。
 4. 使用服务身份从 submission-service 拉取 JudgeInput；校验 sha256（CORE 两份都校验）。
-5. 按题号与冻结指纹向 problem-service 取地址（取不到按可重试故障处理），按对应测试点数重算执行预算；
+5. 按题号与冻结指纹向 problem-service 取地址（取不到按可重试故障处理），按对应测试点数重算执行预算。
+   [任务期限](./protocols/limits.md#41-正式判题预算与任务期限)从原事件计时，剩余时间须覆盖完整预算。
    选一个可用节点（在线、支持该语言），构造带 `testDataLocation` 的 JudgeRequest；没有可用节点按可重试故障处理。
 6. Go judge 按地址读取数据并按冻结的限制返回 JudgeResult（含实际读取的数据指纹）。CORE 时 judging-service
    按冻结的前缀行数改写编译诊断与运行错误片段中的用户文件行号，再保存。
-7. 当前 leaseToken 匹配时保存 Attempt（含数据指纹），任务置为 DONE 并发布 JudgeCompleted。
-8. 可重试故障进入 RETRY_WAITING。重试耗尽或不可重试错误时，任务置为 DONE 并发布 JudgeFailed。
+7. 当前 leaseToken 匹配、租约和任务期限均有效时保存 Attempt（含数据指纹），任务置为 DONE 并发布 JudgeCompleted。
+8. 可重试故障在退避后仍有足够预算时进入 RETRY_WAITING。期限或重试次数耗尽、预算不足或不可重试时，任务置为 DONE 并发布 JudgeFailed。
 
-RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹，缺少指纹时拒绝执行。
+Worker 每轮独立检查到期任务，无须等待判题槽位。到期扫描与正常写回共用任务行锁，只能产生一次终态事件。
+RETRY_WAITING 再次领取时沿用已存预算与期限，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹，缺少指纹时拒绝执行。
 
 ### 8.3 自定义测试
 
@@ -786,6 +790,7 @@ language_calibration(problem_id, language_id, valid_slot) unique
 language_calibration(problem_id, base_valid_slot) unique
 judge_task(submission_id) unique
 judge_task(status, next_attempt_at, lease_until) index
+judge_task(status, deadline_at) index
 judge_attempt(task_id, attempt_no) unique
 outbox_event(status, next_attempt_at) index
 inbox_event(event_id) unique

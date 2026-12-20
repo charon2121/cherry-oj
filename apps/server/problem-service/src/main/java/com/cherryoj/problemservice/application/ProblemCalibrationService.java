@@ -100,6 +100,7 @@ public class ProblemCalibrationService {
                     request.memoryBytes(),
                     request.clockNs(),
                     info.digest(),
+                    info.testcaseCount(),
                     info.maxTestcaseIoBytes(),
                     request.expectedCalibrationId());
             judging.setLimits(target, current.limitSetId(), admin, traceparent);
@@ -182,35 +183,21 @@ public class ProblemCalibrationService {
      */
     private static JudgingDtos.CalibrationRequest calibrationRequest(
             String problemId, CalibrateProblemRequest request, PublicationSnapshot local) {
-        String location = local.problem().testDataLocation();
-        String digest = local.info().digest();
-        if (local.problem().codeMode() != AdminProblemDtos.CodeMode.CORE) {
-            return new JudgingDtos.CalibrationRequest(
-                    problemId,
-                    request.languageId(),
-                    request.kind(),
-                    location,
-                    digest,
-                    request.cpuNs(),
-                    request.memoryBytes(),
-                    request.clockNs(),
-                    request.referenceSource(),
-                    null,
-                    null);
-        }
-        String prefix = local.prefixes().get(request.languageId()).solutionPrefix();
+        boolean core = local.problem().codeMode() == AdminProblemDtos.CodeMode.CORE;
+        String prefix = core ? local.prefixes().get(request.languageId()).solutionPrefix() : null;
         return new JudgingDtos.CalibrationRequest(
                 problemId,
                 request.languageId(),
                 request.kind(),
-                location,
-                digest,
+                local.problem().testDataLocation(),
+                local.info().digest(),
+                local.info().testcaseCount(),
                 request.cpuNs(),
                 request.memoryBytes(),
                 request.clockNs(),
-                selected(local, request.languageId()).judgeTemplate(),
-                prefix + request.referenceSource(),
-                lineCount(prefix));
+                core ? selected(local, request.languageId()).judgeTemplate() : request.referenceSource(),
+                core ? prefix + request.referenceSource() : null,
+                core ? lineCount(prefix) : null);
     }
 
     private static int lineCount(String prefix) {

@@ -2,6 +2,8 @@ package com.cherryoj.judgingservice.formal;
 
 import com.cherryoj.messaging.OutboxStore;
 import com.cherryoj.persistence.UuidV7;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,17 +36,38 @@ public class FormalTaskStore implements OutboxStore {
             String leaseToken,
             LocalDateTime createdAt,
             String traceId,
-            String traceParent) {}
+            String traceParent,
+            Long executionBudgetNs) {
+        FormalDeadline deadline() {
+            Instant origin = createdAt.toInstant(ZoneOffset.UTC);
+            return executionBudgetNs == null
+                    ? FormalDeadline.pending(origin)
+                    : FormalDeadline.resolved(origin, Duration.ofNanos(executionBudgetNs));
+        }
+    }
+
+    private static Task readTask(ResultSet rs, int index) throws SQLException {
+        return new Task(
+                rs.getString("id"),
+                rs.getString("submission_id"),
+                rs.getInt("attempt_no"),
+                rs.getString("lease_token"),
+                rs.getObject("created_at", LocalDateTime.class),
+                rs.getString("trace_id"),
+                rs.getString("trace_parent"),
+                rs.getObject("execution_budget_ns", Long.class));
+    }
 
     public void receive(String eventId, String submissionId, Instant occurredAt, String traceId, String traceParent) {
         transaction.executeWithoutResult(status -> {
             if (jdbc.update("INSERT IGNORE INTO inbox_event VALUES(?,?)", eventId, now()) == 0) return;
             jdbc.update(
-                    "INSERT IGNORE INTO judge_task(id,submission_id,status,next_attempt_at,created_at,trace_id,trace_parent) VALUES(?,?,'READY',?,?,?,?)",
+                    "INSERT IGNORE INTO judge_task(id,submission_id,status,next_attempt_at,created_at,deadline_at,trace_id,trace_parent) VALUES(?,?,'READY',?,?,?,?,?)",
                     ids.next().toString(),
                     submissionId,
                     now(),
                     LocalDateTime.ofInstant(occurredAt, ZoneOffset.UTC),
+                    LocalDateTime.ofInstant(FormalDeadline.pending(occurredAt).expiresAt(), ZoneOffset.UTC),
                     traceId,
                     traceParent);
         });
@@ -52,55 +75,80 @@ public class FormalTaskStore implements OutboxStore {
 
     public Task claim(Duration lease) {
         return transaction.execute(status -> {
-            var rows = jdbc.query(
-                    """
-                    SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent
+            var rows = jdbc.query("""
+                    SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent,execution_budget_ns
                     FROM judge_task WHERE status IN ('READY','RETRY_WAITING','RUNNING')
                     AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?)
                     ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-                    """,
-                    (rs, n) -> new Task(
-                            rs.getString(1),
-                            rs.getString(2),
-                            rs.getInt(3),
-                            rs.getString(4),
-                            rs.getObject(5, LocalDateTime.class),
-                            rs.getString(6),
-                            rs.getString(7)),
+                    """, FormalTaskStore::readTask, now(), now());
+            return rows.isEmpty() ? null : startAttempt(rows.getFirst(), lease);
+        });
+    }
+
+    private Task startAttempt(Task before, Duration lease) {
+        String token = ids.next().toString();
+        int attempt = before.attemptNo() + 1;
+        if (before.leaseToken() != null)
+            jdbc.update(
+                    "UPDATE judge_attempt SET status='ABANDONED',error_code='LEASE_EXPIRED',finished_at=? WHERE task_id=? AND attempt_no=? AND status='RUNNING'",
                     now(),
-                    now());
-            if (rows.isEmpty()) return null;
-            Task before = rows.getFirst();
-            String token = ids.next().toString();
-            int attempt = before.attemptNo() + 1;
-            if (before.leaseToken() != null)
-                jdbc.update(
-                        "UPDATE judge_attempt SET status='ABANDONED',error_code='LEASE_EXPIRED',finished_at=? WHERE task_id=? AND attempt_no=? AND status='RUNNING'",
-                        now(),
-                        before.id(),
-                        before.attemptNo());
-            jdbc.update(
-                    "UPDATE judge_task SET status='RUNNING',attempt_no=?,lease_token=?,lease_until=? WHERE id=?",
-                    attempt,
-                    token,
-                    now().plus(lease),
-                    before.id());
-            jdbc.update(
-                    "INSERT INTO judge_attempt(task_id,attempt_no,lease_token,status,started_at) VALUES(?,?,?,'RUNNING',?)",
                     before.id(),
-                    attempt,
-                    token,
-                    now());
-            var task = new Task(
-                    before.id(),
-                    before.submissionId(),
-                    attempt,
-                    token,
-                    before.createdAt(),
-                    before.traceId(),
-                    before.traceParent());
-            emit(task, "JudgeStarted", Map.of("startedAt", clock.instant().toString()));
-            return task;
+                    before.attemptNo());
+        jdbc.update(
+                "UPDATE judge_task SET status='RUNNING',attempt_no=?,lease_token=?,lease_until=? WHERE id=?",
+                attempt,
+                token,
+                now().plus(lease),
+                before.id());
+        jdbc.update(
+                "INSERT INTO judge_attempt(task_id,attempt_no,lease_token,status,started_at) VALUES(?,?,?,'RUNNING',?)",
+                before.id(),
+                attempt,
+                token,
+                now());
+        var task = new Task(
+                before.id(),
+                before.submissionId(),
+                attempt,
+                token,
+                before.createdAt(),
+                before.traceId(),
+                before.traceParent(),
+                before.executionBudgetNs());
+        emit(task, "JudgeStarted", Map.of("startedAt", clock.instant().toString()));
+        return task;
+    }
+
+    // 先持久化再派发，避免进程退出、租约转移或重试取数失败时恢复到较长的兜底期限。
+    boolean recordBudget(Task task, FormalDeadline deadline) {
+        return jdbc.update(
+                        """
+                UPDATE judge_task SET execution_budget_ns=?, deadline_at=?
+                WHERE id=? AND lease_token=? AND status='RUNNING' AND lease_until>? AND execution_budget_ns IS NULL
+                """,
+                        deadline.budget().toNanos(),
+                        LocalDateTime.ofInstant(deadline.expiresAt(), ZoneOffset.UTC),
+                        task.id(),
+                        task.leaseToken(),
+                        now())
+                == 1;
+    }
+
+    // 不占用判题槽位。与领取、写回争用同一行锁，单次限量，避免大量积压拖延续租。
+    void expireDue() {
+        transaction.executeWithoutResult(status -> {
+            var rows = jdbc.query("""
+                    SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent,execution_budget_ns
+                    FROM judge_task WHERE status IN ('READY','RETRY_WAITING','RUNNING') AND deadline_at<=?
+                    ORDER BY deadline_at LIMIT 16 FOR UPDATE SKIP LOCKED
+                    """, FormalTaskStore::readTask, now());
+            for (Task row : rows) {
+                var deadline = row.deadline();
+                if (clock.instant().isBefore(deadline.expiresAt())) continue;
+                // 排队中尚无活跃尝试，沿用领取时的审计及事件顺序，在同一事务内直接失败。
+                Task task = row.leaseToken() == null ? startAttempt(row, Duration.ZERO) : row;
+                finishLocked(task, deadline, clock.instant(), null, null, FormalDeadline.EXPIRED, null);
+            }
         });
     }
 
@@ -130,51 +178,63 @@ public class FormalTaskStore implements OutboxStore {
                 taskId));
     }
 
-    public boolean finish(
-            Task task, Map<String, Object> result, String testDataDigest, String errorCode, Duration retry) {
+    boolean finish(
+            Task task,
+            FormalDeadline deadline,
+            Map<String, Object> result,
+            String testDataDigest,
+            String errorCode,
+            Duration retry) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             var rows = jdbc.queryForList(
-                    "SELECT id FROM judge_task WHERE id=? AND lease_token=? AND status='RUNNING' AND lease_until>? FOR UPDATE",
-                    String.class,
+                    "SELECT lease_until FROM judge_task WHERE id=? AND lease_token=? AND status='RUNNING' FOR UPDATE",
+                    LocalDateTime.class,
                     task.id(),
-                    task.leaseToken(),
-                    now());
-            if (rows.isEmpty()) return false;
-            String state = retry == null ? "DONE" : "RETRY_WAITING";
-            jdbc.update(
-                    "UPDATE judge_task SET status=?,lease_token=NULL,lease_until=NULL,next_attempt_at=? WHERE id=?",
-                    state,
-                    retry == null ? now() : now().plus(retry),
-                    task.id());
-            jdbc.update(
-                    "UPDATE judge_attempt SET status=?,error_code=?,test_data_digest=?,finished_at=? WHERE task_id=? AND attempt_no=? AND lease_token=?",
-                    result != null ? "COMPLETED" : "FAILED",
-                    errorCode,
-                    testDataDigest,
-                    now(),
-                    task.id(),
-                    task.attemptNo(),
                     task.leaseToken());
-            if (retry == null) {
-                if (result != null)
-                    emit(
-                            task,
-                            "JudgeCompleted",
-                            Map.of("finishedAt", clock.instant().toString(), "result", result));
-                else
-                    emit(
-                            task,
-                            "JudgeFailed",
-                            Map.of(
-                                    "finishedAt",
-                                    clock.instant().toString(),
-                                    "errorCode",
-                                    errorCode,
-                                    "message",
-                                    "平台判题暂时失败。"));
-            }
+            // 等行锁也可能耗尽期限。锁内以同一时刻核对租约、结果和退避后的剩余时间。
+            Instant finished = clock.instant();
+            LocalDateTime now = LocalDateTime.ofInstant(finished, ZoneOffset.UTC);
+            if (rows.isEmpty() || !now.isBefore(rows.getFirst())) return false;
+            finishLocked(task, deadline, finished, result, testDataDigest, errorCode, retry);
             return true;
         }));
+    }
+
+    private void finishLocked(
+            Task task,
+            FormalDeadline deadline,
+            Instant finished,
+            Map<String, Object> result,
+            String testDataDigest,
+            String errorCode,
+            Duration retry) {
+        LocalDateTime now = LocalDateTime.ofInstant(finished, ZoneOffset.UTC);
+        boolean expired = !finished.isBefore(deadline.expiresAt());
+        boolean completed = result != null && !expired;
+        String failure = expired ? FormalDeadline.EXPIRED : errorCode;
+        boolean retrying = retry != null && deadline.canStart(finished.plus(retry));
+        jdbc.update(
+                "UPDATE judge_task SET status=?,lease_token=NULL,lease_until=NULL,next_attempt_at=? WHERE id=?",
+                retrying ? "RETRY_WAITING" : "DONE",
+                retrying ? now.plus(retry) : now,
+                task.id());
+        jdbc.update(
+                "UPDATE judge_attempt SET status=?,error_code=?,test_data_digest=?,finished_at=? WHERE task_id=? AND attempt_no=? AND lease_token=?",
+                completed ? "COMPLETED" : "FAILED",
+                failure,
+                completed ? testDataDigest : null,
+                now,
+                task.id(),
+                task.attemptNo(),
+                task.leaseToken());
+        if (!retrying) {
+            if (completed) emit(task, "JudgeCompleted", Map.of("finishedAt", finished.toString(), "result", result));
+            else
+                emit(
+                        task,
+                        "JudgeFailed",
+                        Map.of("finishedAt", finished.toString(), "errorCode", failure, "message", "平台判题暂时失败。"));
+        }
     }
 
     private void emit(Task task, String type, Map<String, Object> extra) {

@@ -95,10 +95,14 @@ CREATE TABLE judge_task (
     lease_token CHAR(36) CHARACTER SET ascii NULL,
     lease_until DATETIME(6) NULL,
     next_attempt_at DATETIME(6) NOT NULL,
+    -- 首次取得冻结数据后固定预算。deadline_at 供到期扫描，派发及写回以事件时间和纳秒预算精确计算。
+    execution_budget_ns BIGINT NULL,
+    deadline_at DATETIME(6) NOT NULL,
     created_at DATETIME(6) NOT NULL,
     trace_id CHAR(32) CHARACTER SET ascii NOT NULL,
     trace_parent VARCHAR(55) NULL,
-    INDEX task_ready(status,next_attempt_at,lease_until)
+    INDEX task_ready(status,next_attempt_at,lease_until),
+    INDEX task_deadline(status,deadline_at)
 );
 
 -- test_data_digest：这次判题实际读取的测试数据指纹（judge 随结果返回），用来追溯「拿哪份数据判的」。

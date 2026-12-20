@@ -5,6 +5,7 @@ import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.JudgeNodeRegistry;
 import com.cherryoj.judgingservice.application.JudgingReadinessService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -74,9 +75,16 @@ public class AdminJudgingController {
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) String languageId,
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
+            @RequestParam @Pattern(regexp = "[0-9]+") @Min(1) @Max(1000) String testcaseCount,
             @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestParam @Min(0) long maxTestcaseIoBytes) {
-        return noStore(readiness.readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId));
+        return noStore(readiness.readiness(
+                problemId,
+                languageId,
+                testDataDigest,
+                Integer.parseInt(testcaseCount),
+                maxTestcaseIoBytes,
+                limitSetId));
     }
 
     @PostMapping("/readiness/batch")

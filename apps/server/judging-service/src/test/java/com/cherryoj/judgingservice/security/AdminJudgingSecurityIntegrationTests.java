@@ -25,10 +25,13 @@ import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.cherryoj.judgingservice.api.JudgingDtos.AdminLanguageReadiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.AdminReadinessBatch;
+import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
 import com.cherryoj.judgingservice.api.JudgingDtos.PrepareLimitsRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
+import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCheck;
+import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCode;
 import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
@@ -40,6 +43,7 @@ import com.cherryoj.judgingservice.formal.JudgeInputClient;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +51,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -83,6 +88,16 @@ class AdminJudgingSecurityIntegrationTests {
                 .build();
     }
 
+    private void rejectsInvalidCounts(String body, Supplier<MockHttpServletRequestBuilder> route) throws Exception {
+        for (String invalid : List.of("", "null", "0", "1001", "1.5", "\"2\"", "4294967297")) {
+            String count = invalid.isEmpty() ? "" : "\"testcaseCount\":" + invalid + ",";
+            mvc.perform(route.get()
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(body.replace("\"testcaseCount\":2,", count)))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
     @Test
     void preparationRequiresAdminAndOnlyAcceptsExplicitDistinctLists() throws Exception {
         String problem = "019c8e42-7f70-7000-8000-000000000010";
@@ -101,7 +116,6 @@ class AdminJudgingSecurityIntegrationTests {
         for (String invalid : List.of(
                 body.replace("\"cpp\"", "\"c\""),
                 body.replace("\"cpp\"", "\"C\""),
-                body.replace("\"testcaseCount\":2", "\"testcaseCount\":1.5"),
                 body.replace("\"maxTestcaseIoBytes\":0,", ""),
                 body.replace("\"calibrationIds\":[", "\"calibrationIds\":[\"" + problem + "\","),
                 body.replace("}", ",\"unknown\":null}"))) {
@@ -111,6 +125,7 @@ class AdminJudgingSecurityIntegrationTests {
                             .content(invalid))
                     .andExpect(status().isBadRequest());
         }
+        rejectsInvalidCounts(body, () -> post(path).header("Authorization", admin));
         verifyNoInteractions(calibrations);
         mvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -165,8 +180,17 @@ class AdminJudgingSecurityIntegrationTests {
                 null,
                 LocalDateTime.of(2026, 10, 2, 1, 2, 3));
         return new AdminReadinessBatch(List.of(
-                new AdminLanguageReadiness("cpp", new Readiness(true, List.of(), profile)),
-                new AdminLanguageReadiness("c", new Readiness(false, List.of(), null))));
+                new AdminLanguageReadiness("cpp", new Readiness(true, checks(true), profile)),
+                new AdminLanguageReadiness("c", new Readiness(false, checks(false), null))));
+    }
+
+    private static List<ReadinessCheck> checks(boolean withinBudget) {
+        return List.of(
+                new ReadinessCheck(ReadinessCode.ONLINE_JUDGE_NODE, true, "在线"),
+                new ReadinessCheck(ReadinessCode.LANGUAGE, true, "支持"),
+                new ReadinessCheck(ReadinessCode.CALIBRATION, true, "已设置"),
+                new ReadinessCheck(ReadinessCode.LIMIT_MODEL, true, "有效"),
+                new ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, withinBudget, withinBudget ? "可执行" : "超过上限"));
     }
 
     @Test
@@ -176,7 +200,7 @@ class AdminJudgingSecurityIntegrationTests {
         String group = "019c8e42-7f70-7000-8000-000000000011";
         String digest = "0".repeat(64);
         String body = """
-            {"problemId":"%s","testDataDigest":"%s","maxTestcaseIoBytes":0,"languageIds":["cpp","c"]}
+            {"problemId":"%s","testDataDigest":"%s","testcaseCount":2,"maxTestcaseIoBytes":0,"languageIds":["cpp","c"]}
             """.formatted(problem, digest);
         String admin = problemService(TestCallTokens.ADMIN);
         mvc.perform(post(path)).andExpect(status().isUnauthorized());
@@ -210,8 +234,9 @@ class AdminJudgingSecurityIntegrationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
+        rejectsInvalidCounts(body, () -> post(path).header("Authorization", admin));
         verifyNoInteractions(service);
-        var request = new ProblemReadinessRequest(problem, digest, 0L, List.of("cpp", "c"));
+        var request = new ProblemReadinessRequest(problem, digest, 2, 0L, List.of("cpp", "c"));
         when(service.readinessBatch(request, group)).thenReturn(batch());
         mvc.perform(post(path)
                         .queryParam("limitSetId", group)
@@ -223,14 +248,19 @@ class AdminJudgingSecurityIntegrationTests {
                 .andExpect(jsonPath("$.languages[0].languageId").value("cpp"))
                 .andExpect(jsonPath("$.languages[0].readiness.executionProfile.calibratedAt")
                         .value("2026-10-02T01:02:03"))
-                .andExpect(jsonPath("$.languages[1].readiness.ready").value(false));
+                .andExpect(jsonPath("$.languages[1].readiness.ready").value(false))
+                .andExpect(jsonPath("$.languages[1].readiness.checks[4].code").value("EXECUTION_BUDGET"))
+                .andExpect(jsonPath("$.languages[1].readiness.checks[4].passed").value(false));
     }
 
     @Test
     void publicLanguageReadinessAcceptsOnlyProblemServiceAndNeedsNoUser() throws Exception {
         when(service.readinessBatch(any(), isNull())).thenReturn(batch());
         String body = "{\"problemId\":\"019c8e42-7f70-7000-8000-000000000010\",\"testDataDigest\":\"" + "0".repeat(64)
-                + "\",\"maxTestcaseIoBytes\":0,\"languageIds\":[\"cpp\",\"c\"]}";
+                + "\",\"testcaseCount\":2,\"maxTestcaseIoBytes\":0,\"languageIds\":[\"cpp\",\"c\"]}";
+        String caller = problemService(null);
+        rejectsInvalidCounts(body, () -> post("/internal/problems/readiness").header("Authorization", caller));
+        verifyNoInteractions(service);
         mvc.perform(post("/internal/problems/readiness")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -248,6 +278,8 @@ class AdminJudgingSecurityIntegrationTests {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.languages[1].languageId").value("c"))
                 .andExpect(jsonPath("$.languages[0].ready").value(true))
+                .andExpect(jsonPath("$.languages[1].checks[4].code").value("EXECUTION_BUDGET"))
+                .andExpect(jsonPath("$.languages[1].checks[4].passed").value(false))
                 .andExpect(jsonPath("$..executionProfile").isEmpty());
         mvc.perform(post("/internal/problems/readiness")
                         .header("Authorization", problemService(null))
@@ -265,17 +297,26 @@ class AdminJudgingSecurityIntegrationTests {
     void readinessRejectsAnonymousAndUserButAllowsAdminWithoutCaching() throws Exception {
         String path = "/internal/admin/readiness?problemId=019c8e42-7f70-7000-8000-000000000010"
                 + "&languageId=cpp&testDataDigest=" + "0".repeat(64) + "&maxTestcaseIoBytes=0";
-        when(service.readiness(anyString(), anyString(), anyString(), anyLong(), isNull()))
-                .thenReturn(new Readiness(false, List.of(), null));
+        String admin = problemService(TestCallTokens.ADMIN);
+        for (String suffix : List.of("", "=0", "=1001", "=1.5", "=0x2", "=2&testcaseCount=3")) {
+            String uri = suffix.isEmpty() ? path : path + "&testcaseCount" + suffix;
+            mvc.perform(get(uri).header("Authorization", admin)).andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(service);
 
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(get(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
                 .andExpect(status().isForbidden());
         mvc.perform(get(path).header("Authorization", problemService(TestCallTokens.USER)))
                 .andExpect(status().isForbidden());
-        mvc.perform(get(path).header("Authorization", problemService(TestCallTokens.ADMIN)))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "no-store"));
+        for (int count : List.of(1, 1000)) {
+            when(service.readiness(anyString(), anyString(), anyString(), eq(count), eq(0L), isNull()))
+                    .thenReturn(new Readiness(false, checks(false), null));
+            mvc.perform(get(path + "&testcaseCount=" + count).header("Authorization", admin))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.checks[4].code").value("EXECUTION_BUDGET"));
+        }
     }
 
     @Test
@@ -314,7 +355,7 @@ class AdminJudgingSecurityIntegrationTests {
         String problem = "019c8e42-7f70-7000-8000-000000000010";
         String digest = "a".repeat(64);
         String body = """
-                {"problemId":"%s","maxTestcaseIoBytes":0,"languageId":"cpp","kind":"BASE",
+                {"problemId":"%s","testcaseCount":2,"maxTestcaseIoBytes":0,"languageId":"cpp","kind":"BASE",
                  "cpuNs":1000000000,"memoryBytes":268435456,"clockNs":null,
                  "testDataDigest":"%s","expectedCalibrationId":null}
                 """.formatted(problem, digest);
@@ -342,6 +383,7 @@ class AdminJudgingSecurityIntegrationTests {
                             .content(invalid))
                     .andExpect(status().isBadRequest());
         }
+        rejectsInvalidCounts(body, () -> put(path).header("Authorization", admin));
         verifyNoInteractions(calibrations);
         mvc.perform(put(path)
                         .header("Authorization", admin)
@@ -352,7 +394,7 @@ class AdminJudgingSecurityIntegrationTests {
         verify(calibrations)
                 .setLimits(
                         new SetProblemLimitsRequest(
-                                problem, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, digest, null),
+                                problem, 2, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, digest, null),
                         TestCallTokens.ADMIN.id(),
                         null,
                         null);
@@ -406,34 +448,51 @@ class AdminJudgingSecurityIntegrationTests {
 
     @Test
     void calibrationRejectsZeroMissingAndOverflowLimitsBeforeCallingService() throws Exception {
-        String prefix = """
-                {"problemId":"019c8e42-7f70-7000-8000-000000000010",
-                 "languageId":"cpp","testDataLocation":"/data/problems/p",
-                 "testDataDigest":"%s",
-                """.formatted("0".repeat(64));
-        String suffix = "\"memoryBytes\":268435456,\"referenceSource\":\"int main(){}\"}";
+        String path = "/internal/admin/calibrations";
+        String problem = "019c8e42-7f70-7000-8000-000000000010";
+        String digest = "0".repeat(64);
+        String body = """
+                {"problemId":"%s","kind":"BASE","languageId":"cpp","testDataLocation":"/data/problems/p",
+                 "testDataDigest":"%s","testcaseCount":2,"cpuNs":1,"clockNs":null,"memoryBytes":268435456,
+                 "referenceSource":"int main(){}"}
+                """.formatted(problem, digest);
         String authorization = problemService(TestCallTokens.ADMIN);
-
-        mvc.perform(post("/internal/admin/calibrations")
+        rejectsInvalidCounts(body, () -> post(path).header("Authorization", authorization));
+        for (String invalid : List.of(
+                body.replace("\"cpuNs\":1", "\"cpuNs\":0"),
+                body.replace("\"cpuNs\":1,", ""),
+                body.replace("\"clockNs\":null", "\"clockNs\":0"),
+                body.replace("\"cpuNs\":1", "\"cpuNs\":9223372036854775808"))) {
+            mvc.perform(post(path)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .header("Authorization", authorization)
+                            .content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(calibrations);
+        mvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", authorization)
-                        .content(prefix + "\"cpuNs\":0," + suffix))
-                .andExpect(status().isBadRequest());
-        mvc.perform(post("/internal/admin/calibrations")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", authorization)
-                        .content(prefix + suffix))
-                .andExpect(status().isBadRequest());
-        mvc.perform(post("/internal/admin/calibrations")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", authorization)
-                        .content(prefix + "\"cpuNs\":1,\"clockNs\":0," + suffix))
-                .andExpect(status().isBadRequest());
-        mvc.perform(post("/internal/admin/calibrations")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", authorization)
-                        .content(prefix + "\"cpuNs\":9223372036854775808," + suffix))
-                .andExpect(status().isBadRequest());
+                        .content(body))
+                .andExpect(status().isOk());
+        verify(calibrations)
+                .calibrate(
+                        new CalibrationRequest(
+                                problem,
+                                "cpp",
+                                "BASE",
+                                "/data/problems/p",
+                                digest,
+                                2,
+                                1,
+                                268435456,
+                                null,
+                                "int main(){}",
+                                null,
+                                null),
+                        TestCallTokens.ADMIN.id(),
+                        null,
+                        null);
     }
 
     @Test

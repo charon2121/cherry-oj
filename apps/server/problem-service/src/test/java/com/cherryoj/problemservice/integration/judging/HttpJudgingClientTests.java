@@ -62,6 +62,7 @@ class HttpJudgingClientTests {
                 "BASE",
                 "/srv/problem/p",
                 "a".repeat(64),
+                3,
                 1_000_000_000L,
                 268_435_456L,
                 null,
@@ -86,7 +87,8 @@ class HttpJudgingClientTests {
         assertThat(contentType.get()).isEqualTo("application/json");
         assertThat(new String(requestBody.get(), StandardCharsets.UTF_8))
                 .contains("\"testDataLocation\":\"/srv/problem/p\"", "\"testDataDigest\":\"" + "a".repeat(64) + "\"")
-                .doesNotContain("Bearer", "ersion");
+                .contains("\"testcaseCount\":3", "\"clockNs\":null")
+                .doesNotContain("Bearer", "ersion", "referenceSolutionSource", "solutionPrefixLineCount");
     }
 
     @Test
@@ -130,7 +132,7 @@ class HttpJudgingClientTests {
         assertThat(sent.has("previousLimitSetId")).isFalse();
         assertThat(sent.required("limitSetId").asString()).isEqualTo(group);
         client.setLimits(
-                new JudgingDtos.SetProblemLimitsRequest(id, "cpp", "BASE", 1, 2, null, "a".repeat(64), 9, null),
+                new JudgingDtos.SetProblemLimitsRequest(id, "cpp", "BASE", 1, 2, null, "a".repeat(64), 3, 9, null),
                 group,
                 TestCallTokens.ADMIN,
                 null);
@@ -156,7 +158,7 @@ class HttpJudgingClientTests {
     @Test
     void manualLimitsSendOnlyTheCurrentDataFactsAndRequireAConfirmedSave() throws Exception {
         var target = new JudgingDtos.SetProblemLimitsRequest(
-                "019c8e42-7f70-7000-8000-000000000010", "cpp", "BASE", 1000, 2000, null, "b".repeat(64), 12, null);
+                "019c8e42-7f70-7000-8000-000000000010", "cpp", "BASE", 1000, 2000, null, "b".repeat(64), 7, 12, null);
         var authorization = new AtomicReference<String>();
         var request = new AtomicReference<String>();
         var body = new AtomicReference<byte[]>();
@@ -179,7 +181,8 @@ class HttpJudgingClientTests {
         client.setLimits(target, null, TestCallTokens.ADMIN, null);
         assertThat(request.get()).isEqualTo("PUT /internal/admin/limits");
         var bytes = JsonMapper.builder().build().readTree(body.get());
-        assertThat(bytes.size()).isEqualTo(9);
+        assertThat(bytes.size()).isEqualTo(10);
+        assertThat(bytes.required("testcaseCount").asInt()).isEqualTo(7);
         assertThat(bytes.required("expectedCalibrationId").isNull()).isTrue();
         assertThat(bytes.required("clockNs").isNull()).isTrue();
         assertThat(bytes.required("maxTestcaseIoBytes").asLong()).isEqualTo(12);
@@ -201,7 +204,10 @@ class HttpJudgingClientTests {
         assertThatThrownBy(() -> client.setLimits(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.status().value()).isEqualTo(422);
-                    assertThat(error.getMessage()).contains("平台上限").doesNotContain("private");
+                    assertThat(error.code()).isEqualTo("JUDGING_VALIDATION_FAILED");
+                    assertThat(error.getMessage())
+                            .contains("平台上限", "整题执行预算", "测试点")
+                            .doesNotContain("private");
                 });
         status.set(200);
         assertThatThrownBy(() -> client.setLimits(target, null, TestCallTokens.ADMIN, null))
@@ -258,7 +264,7 @@ class HttpJudgingClientTests {
         var body = new AtomicReference<byte[]>();
         var group = "019c8e42-7f70-7000-8000-000000000012";
         var request = new JudgingDtos.ProblemReadinessRequest(
-                "019c8e42-7f70-7000-8000-000000000010", "b".repeat(64), 10, List.of("cpp", "c"));
+                "019c8e42-7f70-7000-8000-000000000010", "b".repeat(64), 2, 10, List.of("cpp", "c"));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/admin/readiness/batch", exchange -> {
             path.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
@@ -266,14 +272,13 @@ class HttpJudgingClientTests {
             body.set(exchange.getRequestBody().readAllBytes());
             respond(exchange, 200, """
                     {"languages":[
-                      {"languageId":"cpp","readiness":{"ready":true,"checks":[],"executionProfile":{
+                      {"languageId":"cpp","readiness":{"ready":true,"checks":%s,"executionProfile":{
                         "calibrationId":"019c8e42-7f70-7000-8000-000000000011","cpuNs":1000,"memoryBytes":4096,
                         "clockNs":null,"limitSource":"BASE","limitDerivation":null,
                         "calibratedAt":"2026-11-01T00:00:00.123456"}}},
-                      {"languageId":"c","readiness":{"ready":false,"checks":[
-                        {"code":"LANGUAGE","passed":false,"message":"Offline"}],"executionProfile":null}}
+                      {"languageId":"c","readiness":{"ready":false,"checks":%s,"executionProfile":null}}
                     ]}
-                    """);
+                    """.formatted(checks(true), checks(false)));
         });
         server.start();
 
@@ -299,6 +304,18 @@ class HttpJudgingClientTests {
                         .calibratedAt())
                 .isEqualTo("2026-11-01T00:00:00.123456");
         assertThat(response.languages().getLast().readiness().ready()).isFalse();
+        assertThat(response.languages())
+                .allMatch(language -> language.readiness().consistent());
+    }
+
+    private static String checks(boolean budget) {
+        return """
+                [{"code":"ONLINE_JUDGE_NODE","passed":true,"message":"node"},
+                 {"code":"LANGUAGE","passed":true,"message":"language"},
+                 {"code":"CALIBRATION","passed":true,"message":"limits"},
+                 {"code":"LIMIT_MODEL","passed":true,"message":"model"},
+                 {"code":"EXECUTION_BUDGET","passed":%s,"message":"budget"}]
+                """.formatted(budget);
     }
 
     @Test
@@ -307,7 +324,7 @@ class HttpJudgingClientTests {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/admin/readiness", exchange -> {
             query.set(exchange.getRequestURI().getRawQuery());
-            respond(exchange, 200, "{\"ready\":false,\"checks\":[],\"executionProfile\":null}");
+            respond(exchange, 200, "{\"ready\":false,\"checks\":" + checks(false) + ",\"executionProfile\":null}");
         });
         server.start();
 
@@ -317,6 +334,7 @@ class HttpJudgingClientTests {
                         "cpp",
                         "b".repeat(64),
                         10,
+                        3,
                         null,
                         TestCallTokens.ADMIN,
                         null);
@@ -324,7 +342,61 @@ class HttpJudgingClientTests {
         assertThat(readiness.ready()).isFalse();
         assertThat(query.get())
                 .isEqualTo("problemId=019c8e42-7f70-7000-8000-000000000010&languageId=cpp&testDataDigest="
-                        + "b".repeat(64) + "&maxTestcaseIoBytes=10");
+                        + "b".repeat(64) + "&maxTestcaseIoBytes=10&testcaseCount=3");
+    }
+
+    @Test
+    void singleLanguageReadinessRejectsIncompleteOrInconsistentChecks() throws Exception {
+        var body = new AtomicReference<String>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/readiness", exchange -> respond(exchange, 200, body.get()));
+        server.start();
+        var client = client(Duration.ofSeconds(2));
+        for (var checks : List.of(
+                "[]",
+                checks(true),
+                checks(false).replace("EXECUTION_BUDGET", "LIMIT_MODEL"),
+                checks(false).replace("EXECUTION_BUDGET", "UNKNOWN"),
+                checks(false).replace("\"passed\":true", "\"passed\":1"),
+                checks(false).replace("\"passed\":false", "\"passed\":\"false\""),
+                checks(false).replace("\"passed\":false", "\"passed\":null"),
+                checks(false).replace("\"passed\":false,", ""))) {
+            body.set("{\"ready\":false,\"checks\":" + checks + ",\"executionProfile\":null}");
+            assertThatThrownBy(() -> client.readiness("problem", "cpp", "hash", 0, 1, null, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+        }
+    }
+
+    @Test
+    void bothReadinessBatchesRequireBooleanConclusions() throws Exception {
+        var body = new AtomicReference<String>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/", exchange -> respond(exchange, 200, body.get()));
+        server.start();
+        var client = client(Duration.ofSeconds(2));
+        var request = new JudgingDtos.ProblemReadinessRequest(
+                "019c8e42-7f70-7000-8000-000000000010", "b".repeat(64), 2, 10, List.of("cpp"));
+        for (var invalid : List.of("1", "\"true\"", "null")) {
+            body.set("""
+                    {"languages":[{"languageId":"cpp","ready":%s,"checks":%s}]}
+                    """.formatted(invalid, checks(true)));
+            assertThatThrownBy(() -> client.problemReadiness(request, null, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+            body.set("""
+                    {"languages":[{"languageId":"cpp","readiness":{"ready":%s,"checks":%s,"executionProfile":{
+                      "calibrationId":"019c8e42-7f70-7000-8000-000000000011","cpuNs":1000,"memoryBytes":4096,
+                      "clockNs":null,"limitSource":"BASE","limitDerivation":null,
+                      "calibratedAt":"2026-11-01T00:00:00.123456"}}}]}
+                    """.formatted(invalid, checks(true)));
+            assertThatThrownBy(() -> client.adminReadinessBatch(request, null, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+        }
     }
 
     @Test
@@ -340,6 +412,7 @@ class HttpJudgingClientTests {
                                 "cpp",
                                 "a".repeat(64),
                                 0,
+                                1,
                                 null,
                                 TestCallTokens.ADMIN,
                                 null))
@@ -361,7 +434,7 @@ class HttpJudgingClientTests {
         for (String value : List.of("NO_ONLINE_JUDGE_NODE", "JUDGE_NODE_UNREACHABLE", "UNKNOWN")) {
             code.set(value);
             assertThatThrownBy(() -> client(Duration.ofSeconds(2))
-                            .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
+                            .readiness("problem", "cpp", "hash", 0, 1, null, TestCallTokens.ADMIN, null))
                     .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                         assertThat(error.code()).isEqualTo(value.equals("UNKNOWN") ? "JUDGING_UNAVAILABLE" : value);
                         assertThat(error.getMessage()).doesNotContain("private", "token", "path");
@@ -388,7 +461,7 @@ class HttpJudgingClientTests {
         server.start();
         try {
             assertThatThrownBy(() -> client(Duration.ofSeconds(1))
-                            .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
+                            .readiness("problem", "cpp", "hash", 0, 1, null, TestCallTokens.ADMIN, null))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
                             error -> assertThat(error.code()).isEqualTo("JUDGING_TIMEOUT"));
@@ -404,7 +477,7 @@ class HttpJudgingClientTests {
         server.createContext("/internal/admin/readiness", exchange -> respond(exchange, 503, "x".repeat(1_048_577)));
         server.start();
         assertThatThrownBy(() -> client(Duration.ofSeconds(3))
-                        .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
+                        .readiness("problem", "cpp", "hash", 0, 1, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));

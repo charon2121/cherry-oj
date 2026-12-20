@@ -12,10 +12,11 @@ public record FormalProperties(
         int parallelism,
         int maxAttempts,
         Duration leaseDuration,
-        Duration deadline,
         Duration compileBudget,
         long wallRatio,
         Duration testcaseOverhead) {
+    public static final Duration MAX_EXECUTION_BUDGET = Duration.ofSeconds(180);
+
     public FormalProperties {
         if (parallelism < 1
                 || parallelism > 32
@@ -24,9 +25,6 @@ public record FormalProperties(
                 || wallRatio < 1
                 || leaseDuration == null
                 || leaseDuration.compareTo(Duration.ofSeconds(5)) < 0
-                || deadline == null
-                || deadline.isNegative()
-                || deadline.isZero()
                 || compileBudget == null
                 || compileBudget.isNegative()
                 || compileBudget.isZero()
@@ -36,10 +34,10 @@ public record FormalProperties(
     }
 
     public long formalBudgetNs(boolean requiresCompilation, long cpuNs, Long clockNs, int testcaseCount) {
-        long budget = executionBudget(requiresCompilation, cpuNs, clockNs, testcaseCount)
-                .toNanos();
-        if (budget >= deadline.toNanos()) throw new IllegalArgumentException("formal budget exceeds deadline");
-        return budget;
+        Duration budget = executionBudget(requiresCompilation, cpuNs, clockNs, testcaseCount);
+        if (budget.compareTo(MAX_EXECUTION_BUDGET) > 0)
+            throw new IllegalArgumentException("formal budget exceeds " + MAX_EXECUTION_BUDGET);
+        return budget.toNanos();
     }
 
     public Duration executionBudget(boolean requiresCompilation, long cpuNs, Long clockNs, int testcaseCount) {

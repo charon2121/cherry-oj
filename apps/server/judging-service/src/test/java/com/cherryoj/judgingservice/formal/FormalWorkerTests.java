@@ -24,7 +24,6 @@ class FormalWorkerTests {
                 1,
                 3,
                 Duration.ofSeconds(30),
-                Duration.ofMinutes(10),
                 Duration.ofSeconds(30),
                 10,
                 Duration.ofSeconds(1));
@@ -38,6 +37,7 @@ class FormalWorkerTests {
                 UUID.randomUUID().toString(),
                 LocalDateTime.now(),
                 trace.repeat(32),
+                null,
                 null);
     }
 
@@ -61,6 +61,7 @@ class FormalWorkerTests {
         verifyNoInteractions(runner);
         worker.poll();
         verify(store, times(2)).claim(any());
+        verify(store, times(3)).expireDue();
 
         queued.getAllValues().getLast().run();
         verify(runner).execute(second);

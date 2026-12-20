@@ -33,7 +33,7 @@ class ExecutionProfileServiceTests {
         assertEquals(Reason.NOT_READY, error.reason());
 
         var limits = new ResolvedLanguageLimits("cal", 1000, 2000, 3000L, "BASE", null, null);
-        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L, null)).thenReturn(limits);
+        when(readiness.onlineLimits(PROBLEM, "cpp", DIGEST, 0L, null)).thenReturn(limits);
         var profile = service.resolve(PROBLEM, "cpp", Purpose.FORMAL, "trace");
 
         assertEquals(limits, profile.limits());
@@ -48,7 +48,7 @@ class ExecutionProfileServiceTests {
     void executionUsesTheGroupAndDigestFromTheSameProblemSnapshot() {
         String group = "019c8e42-7f70-7000-8000-000000000011";
         when(testData.current(PROBLEM, null)).thenReturn(new ProblemTestData("/data/new", DIGEST, 1, 9, 9L, group));
-        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 9, group))
+        when(readiness.onlineLimits(PROBLEM, "cpp", DIGEST, 9, group))
                 .thenReturn(new ResolvedLanguageLimits("new", 1000, 2000, 3000L, "BASE", null, null));
         var result = service(TRIAL_CAP).resolve(PROBLEM, "cpp", Purpose.FORMAL, null);
         assertEquals("new", result.limits().calibrationId());
@@ -58,7 +58,7 @@ class ExecutionProfileServiceTests {
     @Test
     void budgetFollowsTheCurrentTestcaseCountAndTrialUsesOneCase() {
         var service = service(TRIAL_CAP);
-        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L, null))
+        when(readiness.onlineLimits(PROBLEM, "cpp", DIGEST, 0L, null))
                 .thenReturn(new ResolvedLanguageLimits("cal", 1000, 2000, 3000L, "BASE", null, null));
         when(testData.current(PROBLEM, null)).thenReturn(data(10), data(20), data(20));
 
@@ -86,7 +86,7 @@ class ExecutionProfileServiceTests {
     void twoSecondCompiledTrialIsAdmittedWithoutChangingLimitsAndCapIsInclusive() {
         when(testData.current(PROBLEM, null)).thenReturn(data(4));
         var limits = new ResolvedLanguageLimits("cal", 2_000_000_000L, 128L << 20, null, "OVERRIDE", null, null);
-        when(readiness.readyLimits(PROBLEM, "c", DIGEST, 0L, null)).thenReturn(limits);
+        when(readiness.onlineLimits(PROBLEM, "c", DIGEST, 0L, null)).thenReturn(limits);
 
         var accepted = service(Duration.ofSeconds(51)).resolve(PROBLEM, "c", Purpose.TRIAL, null);
         assertEquals(51_000_000_000L, accepted.executionBudgetNs());
@@ -100,6 +100,23 @@ class ExecutionProfileServiceTests {
                 limited.resolve(PROBLEM, "c", Purpose.FORMAL, null).executionBudgetNs());
     }
 
+    @Test
+    void formalAdmissionCountsEveryCaseWithoutChargingTrialForTheFullDataset() {
+        var service = service(TRIAL_CAP);
+        when(testData.current(PROBLEM, null)).thenReturn(data(13), data(14));
+        when(readiness.onlineLimits(PROBLEM, "cpp", DIGEST, 0L, null))
+                .thenReturn(new ResolvedLanguageLimits("cal", 1_000_000_000L, 128L << 20, null, "BASE", null, null));
+
+        assertEquals(
+                173_000_000_000L,
+                service.resolve(PROBLEM, "cpp", Purpose.FORMAL, null).executionBudgetNs());
+        var rejected = assertThrows(Rejected.class, () -> service.resolve(PROBLEM, "cpp", Purpose.FORMAL, null));
+        assertEquals(Reason.NOT_READY, rejected.reason());
+        assertEquals(
+                41_000_000_000L,
+                service.resolve(PROBLEM, "cpp", Purpose.TRIAL, null).executionBudgetNs());
+    }
+
     private ExecutionProfileService service(Duration cap) {
         var budgets = new FormalProperties(
                 false,
@@ -109,7 +126,6 @@ class ExecutionProfileServiceTests {
                 2,
                 3,
                 Duration.ofSeconds(30),
-                Duration.ofMinutes(10),
                 Duration.ofSeconds(30),
                 10,
                 Duration.ofSeconds(1));

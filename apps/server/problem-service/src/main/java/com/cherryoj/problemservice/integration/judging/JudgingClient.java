@@ -33,14 +33,14 @@ public interface JudgingClient {
     void revokeOverride(JudgingDtos.OverrideRemoval target, String limitSetId, CallUser admin, String traceparent);
 
     /**
-     * testDataDigest 是题目当前测试数据的指纹：标定记录的指纹对不上就视为过期。maxTestcaseIoBytes 是当前数据里单个测试点
-     * 输入加输出的最大字节数，judging-service 推导其他语言的限制时要用（docs/protocols/limits.md）。
+     * 指纹、最大单点 I/O 和测试点数来自同一份数据，分别用于核对限制、推导限制和检查整题执行预算。
      */
     JudgingDtos.Readiness readiness(
             String problemId,
             String languageId,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            int testcaseCount,
             String limitSetId,
             CallUser admin,
             String traceparent);

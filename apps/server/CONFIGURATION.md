@@ -92,6 +92,11 @@ prod/production 保留既有严格秘密检查与 Secure Cookie 行为；通过 
 
 ## 测试、打包和迁移
 
+正式判题的整题预算上限固定为 180 秒。judging-service 根据 `cherry.formal.compile-budget`、
+`wall-ratio` 和 `testcase-overhead` 计算单次预算，默认分别为 30 秒、10 和 1 秒。
+[任务期限](../../docs/protocols/limits.md#41-正式判题预算与任务期限)从原始提交事件起按预算计算，最短 5 分钟、最长 8 分钟。
+`cherry.formal.deadline` 已移除。同步标定仍使用独立的 `CHERRY_JUDGE_TIMEOUT`。
+
 自测预算上限由 judging-service 的 `CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET` 配置，默认 `180s`，
 可调低但必须大于 0、且不能超过 `180s`；非法值阻止启动。它只控制单次自测准入，不改变题目的运行限制或正式提交。
 编译阶段取自构建时打包的 `contracts/languages.json`。各层期限见

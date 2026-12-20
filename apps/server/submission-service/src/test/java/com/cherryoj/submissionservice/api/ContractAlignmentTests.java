@@ -1,6 +1,7 @@
 package com.cherryoj.submissionservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.submissionservice.judging.ExecutionProfile;
 import com.cherryoj.submissionservice.judging.JudgeInput;
@@ -55,6 +56,24 @@ class ContractAlignmentTests {
 
         assertThat(core.solutionSource()).startsWith("#include <bits/stdc++.h>");
         assertThat(core.solutionPrefixLineCount()).isEqualTo(2);
+    }
+
+    @Test
+    void executionBudgetIsRequiredAndCannotBeCoerced() throws Exception {
+        var json = JsonMapper.builder().build();
+        var schema = schema("execution-profile.schema.json");
+        assertThat(schema.path("required").toString()).contains("\"executionBudgetNs\"");
+        assertThat(schema.at("/properties/executionBudgetNs/maximum").longValue())
+                .isEqualTo(ExecutionProfile.MAX_EXECUTION_BUDGET_NS);
+        var example = (tools.jackson.databind.node.ObjectNode) schema.at("/examples/0");
+        example.remove("executionBudgetNs");
+        assertThatThrownBy(() -> json.treeToValue(example, ExecutionProfile.class))
+                .isInstanceOf(tools.jackson.core.JacksonException.class);
+        for (String bad : new String[] {"1.2", "\"100\"", "9223372036854775808"}) {
+            example.set("executionBudgetNs", json.readTree(bad));
+            assertThatThrownBy(() -> json.treeToValue(example, ExecutionProfile.class))
+                    .hasMessageContaining("executionBudgetNs");
+        }
     }
 
     @Test

@@ -8,6 +8,8 @@ import com.cherryoj.judgingservice.api.JudgingDtos.PreviousLanguageLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCheck;
+import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCode;
+import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.LimitModel;
 import com.cherryoj.judgingservice.limits.PlatformLimits;
@@ -36,6 +38,7 @@ public class JudgingReadinessService {
     private final TransactionTemplate readTransactions;
     private final PlatformLimits platform;
     private final LanguageCatalog languages;
+    private final FormalProperties budgets;
 
     public JudgingReadinessService(
             JudgingRepository repository,
@@ -43,7 +46,9 @@ public class JudgingReadinessService {
             PlatformTransactionManager transactionManager,
             JudgeNodeRepository nodes,
             PlatformLimits platform,
-            LanguageCatalog languages) {
+            LanguageCatalog languages,
+            FormalProperties budgets) {
+        this.budgets = budgets;
         this.repository = repository;
         this.platform = platform;
         this.languages = languages;
@@ -53,19 +58,18 @@ public class JudgingReadinessService {
         this.readTransactions.setReadOnly(true);
     }
 
-    /**
-     * @param maxTestcaseIoBytes 题目当前测试数据里单个测试点输入加输出的最大字节数，推导限制的 IO 项要用
-     */
-    public Readiness readiness(String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes) {
-        return readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, null);
-    }
-
     public Readiness readiness(
-            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
+            String problemId,
+            String languageId,
+            String testDataDigest,
+            int testcaseCount,
+            long maxTestcaseIoBytes,
+            String limitSetId) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
         return readTransactions.execute(status -> resolveReadiness(
                 inspect(problemId, languageId, testDataDigest, limitSetId, false),
                 nodes.onlineLanguages(now()),
+                testcaseCount,
                 maxTestcaseIoBytes));
     }
 
@@ -77,43 +81,46 @@ public class JudgingReadinessService {
             return new AdminReadinessBatch(inspectAll(
                             request.problemId(), request.languageIds(), request.testDataDigest(), limitSetId)
                     .map(r -> new AdminLanguageReadiness(
-                            r.languageId(), resolveReadiness(r, online, request.maxTestcaseIoBytes())))
+                            r.languageId(),
+                            resolveReadiness(r, online, request.testcaseCount(), request.maxTestcaseIoBytes())))
                     .toList());
         });
     }
 
-    public ResolvedLanguageLimits readyLimits(
-            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes) {
-        return readyLimits(problemId, languageId, testDataDigest, maxTestcaseIoBytes, null);
-    }
-
-    public ResolvedLanguageLimits readyLimits(
+    // 正式判题按整份数据计算，自测只算单点。调用方解析执行配置时按用途核对预算。
+    public ResolvedLanguageLimits onlineLimits(
             String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
-        Readiness readiness = readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId);
-        return readiness.ready() ? readiness.executionProfile() : null;
+        if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
+        return readTransactions.execute(status -> {
+            var r = inspect(problemId, languageId, testDataDigest, limitSetId, false);
+            if (r.effective() == null || !nodes.onlineLanguages(now()).contains(languageId)) return null;
+            return resolveLimits(r, maxTestcaseIoBytes);
+        });
     }
 
     /**
      * 题目当前的测试数据指纹 = 标定时的指纹，旧标定才算数；数据一换，标定即过期。
      * 限制按 docs/protocols/limits.md 第 2 节取第一个可用的：该语言的覆盖标定 → 基础标定本身 → 由基础标定推导。
      */
-    private Readiness resolveReadiness(Resolution r, Set<String> onlineLanguages, long maxTestcaseIoBytes) {
+    private Readiness resolveReadiness(
+            Resolution r, Set<String> onlineLanguages, int testcaseCount, long maxTestcaseIoBytes) {
         ArrayList<ReadinessCheck> checks = new ArrayList<>();
         boolean online = !onlineLanguages.isEmpty();
-        checks.add(check("ONLINE_JUDGE_NODE", online, online ? "在线判题节点可用。" : "当前没有在线判题节点，请启动节点并等待注册。"));
+        checks.add(new ReadinessCheck(
+                ReadinessCode.ONLINE_JUDGE_NODE, online, online ? "在线判题节点可用。" : "当前没有在线判题节点，请启动节点并等待注册。"));
         boolean language = onlineLanguages.contains(r.languageId());
-        checks.add(check("LANGUAGE", language, language ? "有在线节点支持该语言。" : "没有在线节点支持该语言。"));
+        checks.add(new ReadinessCheck(ReadinessCode.LANGUAGE, language, language ? "有在线节点支持该语言。" : "没有在线节点支持该语言。"));
 
-        checks.add(check(
-                "CALIBRATION",
+        checks.add(new ReadinessCheck(
+                ReadinessCode.CALIBRATION,
                 r.calibrated(),
                 r.override() != null
                         ? "该语言已单独设置运行限制。"
                         : r.baseCurrent()
                                 ? "题目已设置基准限制。"
                                 : r.base() == null && r.own() == null ? "请设置运行限制。" : "测试数据已更新，请重新设置运行限制。"));
-        checks.add(check(
-                "LIMIT_MODEL",
+        checks.add(new ReadinessCheck(
+                ReadinessCode.LIMIT_MODEL,
                 r.modelPassed(),
                 r.override() != null
                         ? "该语言已单独设置运行限制。"
@@ -123,8 +130,25 @@ public class JudgingReadinessService {
                                         ? "该语言缺少推导参数，请单独设置运行限制。"
                                         : r.modelPassed() ? "该语言支持推导限制。" : "基准语言的推导参数已移除，请重新设置基准限制。"));
 
+        var limits = r.effective() == null ? null : resolveLimits(r, maxTestcaseIoBytes);
+        checks.add(budgetCheck(r.languageId(), limits, testcaseCount));
         boolean ready = checks.stream().allMatch(ReadinessCheck::passed);
-        return new Readiness(ready, checks, ready ? resolveLimits(r, maxTestcaseIoBytes) : null);
+        return new Readiness(ready, checks, ready ? limits : null);
+    }
+
+    private ReadinessCheck budgetCheck(String languageId, ResolvedLanguageLimits limits, int testcaseCount) {
+        if (limits == null) return new ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, "设置有效的运行限制后才能计算整题用时。");
+        try {
+            budgets.formalBudgetNs(
+                    languages.requiresCompilation(languageId), limits.cpuNs(), limits.clockNs(), testcaseCount);
+            return new ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, true, "整题判题预算在允许范围内。");
+        } catch (ArithmeticException | IllegalArgumentException invalid) {
+            return new ReadinessCheck(
+                    ReadinessCode.EXECUTION_BUDGET,
+                    false,
+                    "%d 个测试点的整题判题预算超过 %d 分钟，请调低该语言的时间限制或减少测试点。"
+                            .formatted(testcaseCount, FormalProperties.MAX_EXECUTION_BUDGET.toMinutes()));
+        }
     }
 
     /**
@@ -289,9 +313,5 @@ public class JudgingReadinessService {
 
     private LocalDateTime now() {
         return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-    }
-
-    private static ReadinessCheck check(String code, boolean passed, String message) {
-        return new ReadinessCheck(code, passed, message);
     }
 }

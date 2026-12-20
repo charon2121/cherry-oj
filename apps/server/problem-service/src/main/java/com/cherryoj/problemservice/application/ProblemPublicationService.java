@@ -13,15 +13,14 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos.ReadinessCode;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -32,8 +31,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class ProblemPublicationService {
-    private static final Set<String> READINESS_CODES =
-            Set.of("LANGUAGE", "ONLINE_JUDGE_NODE", "CALIBRATION", "LIMIT_MODEL");
     private final AdminProblemMapper problems;
     private final ProblemReadinessChecks readiness;
     private final AdminProblemService adminProblems;
@@ -75,19 +72,20 @@ public class ProblemPublicationService {
             var remote = batch.isEmpty() ? null : batch.get(i).readiness();
             var support = remote == null
                     ? item(PublishCheckCode.LANGUAGE, false, "测试数据就绪后才能检查语言。")
-                    : remoteCheck(remote, "LANGUAGE", PublishCheckCode.LANGUAGE, "没有在线节点支持该语言。");
+                    : remoteCheck(remote, ReadinessCode.LANGUAGE);
             languageChecks.add(problem == null ? support : item(PublishCheckCode.LANGUAGE, false, problem));
             languageChecks.add(
                     remote == null
                             ? item(PublishCheckCode.ONLINE_JUDGE_NODE, false, "测试数据就绪后才能检查节点。")
-                            : remoteCheck(
-                                    remote, "ONLINE_JUDGE_NODE", PublishCheckCode.ONLINE_JUDGE_NODE, "当前没有在线判题节点。"));
+                            : remoteCheck(remote, ReadinessCode.ONLINE_JUDGE_NODE));
             var calibration = remote == null
                     ? item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查运行限制。")
-                    : remoteCheck(remote, "CALIBRATION", PublishCheckCode.CALIBRATION, "尚未设置运行限制。");
+                    : remoteCheck(remote, ReadinessCode.CALIBRATION);
             if (remote != null && calibration.passed()) {
-                var model = remoteCheck(remote, "LIMIT_MODEL", PublishCheckCode.CALIBRATION, "缺少可用的语言限制参数。");
+                var model = remoteCheck(remote, ReadinessCode.LIMIT_MODEL);
+                var budget = remoteCheck(remote, ReadinessCode.EXECUTION_BUDGET);
                 if (!model.passed()) calibration = model;
+                else if (!budget.passed()) calibration = budget;
                 String hint =
                         calibration.passed() ? recalibrationHint(local, language, remote.executionProfile()) : null;
                 if (hint != null) calibration = item(PublishCheckCode.CALIBRATION, true, calibration.message() + hint);
@@ -119,24 +117,17 @@ public class ProblemPublicationService {
         if (local.info() == null || local.languages().isEmpty()) return List.of();
         var ids = local.languages().stream().map(LanguageRow::languageId).toList();
         var request = new JudgingDtos.ProblemReadinessRequest(
-                local.problem().id(), local.info().digest(), local.info().maxTestcaseIoBytes(), ids);
+                local.problem().id(),
+                local.info().digest(),
+                local.info().testcaseCount(),
+                local.info().maxTestcaseIoBytes(),
+                ids);
         var response = judging.adminReadinessBatch(request, local.problem().limitSetId(), admin, traceparent);
         var rows = orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.AdminLanguageReadiness::languageId);
         for (var row : rows) {
             var result = row.readiness();
-            if (result == null || result.checks() == null || result.ready() != (result.executionProfile() != null))
-                throw invalidResponse();
-            // 重复的检查项可能先通过后失败，不能按第一项放行。
-            var codes = new HashSet<String>();
-            for (var check : result.checks()) {
-                if (check == null
-                        || check.code() == null
-                        || !READINESS_CODES.contains(check.code())
-                        || !codes.add(check.code())) throw invalidResponse();
-            }
-            if (result.ready() != result.checks().stream().allMatch(JudgingDtos.ReadinessCheck::passed)
-                    || (result.ready() && !codes.equals(READINESS_CODES))) throw invalidResponse();
+            if (result == null || !result.consistent()) throw invalidResponse();
         }
         return rows;
     }
@@ -221,7 +212,7 @@ public class ProblemPublicationService {
                 yield configuration == null ? "没有在线判题节点支持 " + language.displayName() + "。" : configuration;
             }
             case ONLINE_JUDGE_NODE -> "当前没有在线判题节点。";
-            case CALIBRATION -> language.displayName() + " 缺少适用于当前测试数据的运行限制。";
+            case CALIBRATION -> language.displayName() + " 的运行限制未通过检查，请核对当前数据的限制设置与整题执行预算。";
         };
         return item(failed.code(), false, reason);
     }
@@ -238,18 +229,20 @@ public class ProblemPublicationService {
         return adminProblems.getProblem(problemId);
     }
 
-    private static PublishCheckItem remoteCheck(
-            JudgingDtos.Readiness readiness, String remoteCode, PublishCheckCode publicCode, String fallback) {
+    private static PublishCheckItem remoteCheck(JudgingDtos.Readiness readiness, ReadinessCode code) {
+        var publicCode = switch (code) {
+            case LANGUAGE -> PublishCheckCode.LANGUAGE;
+            case ONLINE_JUDGE_NODE -> PublishCheckCode.ONLINE_JUDGE_NODE;
+            case CALIBRATION, LIMIT_MODEL, EXECUTION_BUDGET -> PublishCheckCode.CALIBRATION;
+        };
         for (JudgingDtos.ReadinessCheck check : readiness.checks()) {
-            if (remoteCode.equals(check.code()))
-                return item(publicCode, check.passed(), safeMessage(check.message(), fallback));
+            if (code == check.code()) {
+                String message = check.message();
+                return item(
+                        publicCode, check.passed(), message.length() <= 1024 ? message : message.substring(0, 1024));
+            }
         }
-        return item(publicCode, false, fallback);
-    }
-
-    private static String safeMessage(String message, String fallback) {
-        if (message == null || message.isBlank()) return fallback;
-        return message.length() <= 1024 ? message : message.substring(0, 1024);
+        throw invalidResponse();
     }
 
     private static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {

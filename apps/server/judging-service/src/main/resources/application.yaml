@@ -46,7 +46,6 @@ cherry:
     parallelism: 2
     max-attempts: 3
     lease-duration: 30s
-    deadline: 10m
     compile-budget: 30s
     wall-ratio: 10
     testcase-overhead: 1s

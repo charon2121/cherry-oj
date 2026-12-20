@@ -38,7 +38,6 @@ class PlatformLimitsTests {
                 1,
                 1,
                 Duration.ofSeconds(30),
-                Duration.ofMinutes(10),
                 Duration.ofSeconds(30),
                 wallRatio,
                 Duration.ofSeconds(1));

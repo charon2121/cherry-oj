@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/calibration.schema.json",
   "title": "Calibration internal v1",
-  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=：响应 Readiness；POST /internal/admin/readiness/batch 请求 ProblemReadinessRequest，响应 AdminReadinessBatch。maxTestcaseIoBytes 由 problem-service 从当前测试数据读出，推导限制时用。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用限制不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。 DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=&calibrationId=&testDataDigest=：参数见 OverrideRemoval，无请求体，沿用 problem-service 代表 ADMIN 的身份要求。仅当指定题目、语言、测试数据指纹与标定 ID 匹配同一条 VALID OVERRIDE 时，原子标记为 SUPERSEDED 并记审计，返回 204。缺失或非法参数返回 400，不匹配返回 409 CALIBRATION_STATE_CONFLICT。 PUT /internal/admin/limits 接收 SetProblemLimitsRequest，仅允许 problem-service 代表 ADMIN 设置。成功返回 204。字段或数值非法返回 400，所选语言生效编号变化或覆盖当前基准语言返回 409。 原有读写、标定、撤销及两种就绪查询支持可选 query 参数 limitSetId（UUID），缺省限定在旧组。POST /internal/admin/limits/prepare 接收 PrepareLimitsRequest，仅允许 problem-service 代表 ADMIN 调用。完成整组预备返回 204，记录或基线冲突返回 409，非法输入返回 400 或 422。预备不改变当前组。",
+  "description": "problem-service → judging-service 的标定与就绪检查内部接口，需要 problem-service 的调用令牌，并带 ADMIN 用户（docs/protocols/service-identity.md）。POST /internal/admin/calibrations：请求体 CalibrationRequest，响应 Calibration；GET /internal/admin/readiness?problemId=&languageId=&testDataDigest=&maxTestcaseIoBytes=&testcaseCount=：响应 Readiness；POST /internal/admin/readiness/batch 请求 ProblemReadinessRequest，响应 AdminReadinessBatch。testcaseCount 为当前数据的测试点数（1–1000），用于核对正式判题预算。maxTestcaseIoBytes 用于推导限制。两者均由 problem-service 读取。手动设置和标定超过正式预算上限时返回 400 LIMIT_ABOVE_PLATFORM。GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=cpp&languageIds=...：响应 LanguageLimitsList；languageIds 由 problem-service 给出题目开放的语言（judging-service 不知道题目开放了哪些语言），1–32 个且不重复，否则 400。时间均为 UTC，序列化为不带时区后缀的 ISO-8601 本地时间（微秒精度）。参考源码只用于本次标定，不得写入日志。cpuNs、memoryBytes 超过 judging-service 的平台上限时返回 400（docs/protocols/limits.md）。 新增 POST /internal/problems/readiness：请求 ProblemReadinessRequest，响应 ProblemReadiness。仅允许 problem-service 的服务身份，不要求用户；供公开作答页查询就绪语言，不能伪造 ADMIN 用户。缺失或非法字段、重复语言返回 400；无在线节点或无可用限制不是接口故障，仍为 200、对应 ready=false。它是只读查询，不运行程序、不创建标定，所有响应 no-store。现有 /internal/admin/** 的 ADMIN 要求不变。 DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=&calibrationId=&testDataDigest=：参数见 OverrideRemoval，无请求体，沿用 problem-service 代表 ADMIN 的身份要求。仅当指定题目、语言、测试数据指纹与标定 ID 匹配同一条 VALID OVERRIDE 时，原子标记为 SUPERSEDED 并记审计，返回 204。缺失或非法参数返回 400，不匹配返回 409 CALIBRATION_STATE_CONFLICT。 PUT /internal/admin/limits 接收 SetProblemLimitsRequest，仅允许 problem-service 代表 ADMIN 设置。成功返回 204。字段或数值非法返回 400，所选语言生效编号变化或覆盖当前基准语言返回 409。 原有读写、标定、撤销及两种就绪查询支持可选 query 参数 limitSetId（UUID），缺省限定在旧组。POST /internal/admin/limits/prepare 接收 PrepareLimitsRequest，仅允许 problem-service 代表 ADMIN 调用。完成整组预备返回 204，记录或基线冲突返回 409，非法输入返回 400 或 422。预备不改变当前组。",
   "x-contract-version": 1,
   "definitions": {
     "CalibrationRequest": {
@@ -15,6 +15,7 @@
         "kind",
         "testDataLocation",
         "testDataDigest",
+        "testcaseCount",
         "cpuNs",
         "memoryBytes",
         "clockNs",
@@ -40,6 +41,9 @@
         "testDataDigest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "testcaseCount": {
+          "$ref": "#/definitions/PrepareLimitsRequest/properties/testcaseCount"
         },
         "cpuNs": {
           "type": "integer",
@@ -93,7 +97,8 @@
           "clockNs": null,
           "referenceSource": "#include \"solution.cpp\"\nint main() { int a, b; cin >> a >> b; cout << Solution().add(a, b) << \"\\n\"; }\n",
           "referenceSolutionSource": "#include <bits/stdc++.h>\nusing namespace std;\nclass Solution {\npublic:\n    int add(int a, int b) { return a + b; }\n};\n",
-          "solutionPrefixLineCount": 2
+          "solutionPrefixLineCount": 2,
+          "testcaseCount": 2
         }
       ]
     },
@@ -262,7 +267,8 @@
             "ONLINE_JUDGE_NODE",
             "LANGUAGE",
             "CALIBRATION",
-            "LIMIT_MODEL"
+            "LIMIT_MODEL",
+            "EXECUTION_BUDGET"
           ]
         },
         "passed": {
@@ -365,6 +371,9 @@
         },
         "checks": {
           "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "description": "五种检查各一次。仅当全部通过才就绪。EXECUTION_BUDGET 按该语言的有效限制和本次数据的测试点数判断正式判题预算。",
           "items": {
             "$ref": "#/definitions/ReadinessCheck"
           }
@@ -539,6 +548,7 @@
       "required": [
         "problemId",
         "testDataDigest",
+        "testcaseCount",
         "maxTestcaseIoBytes",
         "languageIds"
       ],
@@ -550,6 +560,9 @@
         "testDataDigest": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "testcaseCount": {
+          "$ref": "#/definitions/PrepareLimitsRequest/properties/testcaseCount"
         },
         "maxTestcaseIoBytes": {
           "type": "integer",
@@ -565,7 +578,19 @@
           },
           "uniqueItems": true
         }
-      }
+      },
+      "examples": [
+        {
+          "problemId": "0198cafe-0000-7000-8000-000000000012",
+          "testDataDigest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4",
+          "testcaseCount": 2,
+          "maxTestcaseIoBytes": 9,
+          "languageIds": [
+            "cpp",
+            "java"
+          ]
+        }
+      ]
     },
     "ProblemLanguageReadiness": {
       "type": "object",
@@ -585,8 +610,9 @@
         },
         "checks": {
           "type": "array",
-          "minItems": 4,
-          "maxItems": 4,
+          "minItems": 5,
+          "maxItems": 5,
+          "description": "五种检查各一次。仅当全部通过才就绪。EXECUTION_BUDGET 按该语言的有效限制和本次数据的测试点数判断正式判题预算。",
           "items": {
             "$ref": "#/definitions/ReadinessCheck"
           }
@@ -678,6 +704,7 @@
         "memoryBytes",
         "clockNs",
         "testDataDigest",
+        "testcaseCount",
         "expectedCalibrationId"
       ],
       "properties": {
@@ -715,6 +742,9 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "testcaseCount": {
+          "$ref": "#/definitions/PrepareLimitsRequest/properties/testcaseCount"
+        },
         "expectedCalibrationId": {
           "type": [
             "string",
@@ -723,7 +753,21 @@
           "format": "uuid",
           "description": "该语言当前限制行的 calibrationId，推导时取基准记录编号，当前无有效限制时显式传 null。"
         }
-      }
+      },
+      "examples": [
+        {
+          "problemId": "0198cafe-0000-7000-8000-000000000012",
+          "maxTestcaseIoBytes": 9,
+          "languageId": "cpp",
+          "kind": "BASE",
+          "cpuNs": 1000000000,
+          "memoryBytes": 268435456,
+          "clockNs": null,
+          "testDataDigest": "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4",
+          "testcaseCount": 2,
+          "expectedCalibrationId": null
+        }
+      ]
     },
     "PrepareLimitsRequest": {
       "type": "object",

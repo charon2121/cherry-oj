@@ -544,6 +544,8 @@ judging_audit_event
 | `attempt_no` | `INT UNSIGNED` | 否 | 该任务已经开始的尝试次数。 |
 | `lease_token` | `BINARY(16)` | 是 | 当前 Worker 的 fencing token。 |
 | `lease_until` | `DATETIME(6)` | 是 | 当前 Worker 租约到期时间。 |
+| `execution_budget_ns` | `BIGINT` | 是 | 首次解析冻结输入及测试数据前为空，之后跨尝试保留整题预算。 |
+| `deadline_at` | `DATETIME(6)` | 否 | 到期扫描使用的 UTC 时刻。初值为事件时间加 8 分钟，取得预算时按公式缩短。 |
 | `next_attempt_at` | `DATETIME(6)` | 否 | READY 或 RETRY_WAITING 任务最早可领取时间。 |
 | `last_error_code` | `VARCHAR(64)` | 是 | 最近一次稳定、可聚合的系统错误码。 |
 | `last_error_message` | `TEXT` | 是 | 最近一次失败的安全摘要。 |
@@ -631,7 +633,7 @@ judging_audit_event
 1. 取得当前测试数据指纹、测试点数与 `maxTestcaseIoBytes`，并确认有支持目标语言的在线节点。
 2. 优先取目标语言匹配当前指纹的 VALID 覆盖或基准。否则从当前基准按语言参数与 IO 规模推导，
    规则见[运行限制协议](./protocols/limits.md)。无法解析时拒绝提交。
-3. 返回依据记录 ID、绝对限制、来源与推导依据，并计算执行预算。推导时记录 ID 指向基准。
+3. 按用途检查[执行预算](./protocols/limits.md#41-正式判题预算与任务期限)，返回必填的 `executionBudgetNs`、依据记录 ID、绝对限制、来源与推导依据。推导时记录 ID 指向基准。
 
 ### 6.5 运行限制生效
 
@@ -655,7 +657,9 @@ judging_audit_event
    该 Attempt 记为 STALE，不能发布完成事件。
 4. 成功结果、Task 终态和 lifecycle Outbox 在同一事务提交；可重试失败清空租约并设置
    `RETRY_WAITING + next_attempt_at`。
-5. 独立恢复器使用 `(status, lease_until, id)` 索引扫描过期 RUNNING，不与普通领取查询混在一个 OR 条件。
+5. Worker 每轮在执行槽之外按 `(status, deadline_at)` 分批检查到期任务。
+   首次取到冻结数据后，在派发前按当前租约保存预算与期限。重试重新核对预算，不能重置期限。
+   到期扫描与领取、结果写回互斥，锁内按原事件时间和纳秒预算判断。到期后原租约失效，任务和失败事件一起提交。
 
 ---
 
@@ -689,7 +693,7 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 - 解析 ExecutionProfile 时，`uq_calibration_one_valid(problem_id, limit_set_id, language_id, valid_slot)` 支持目标语言查询，
   `uq_calibration_one_valid_base(problem_id, limit_set_id, base_valid_slot)` 支持基准查询。
 - 可领取任务：`idx_judge_task_available(status, next_attempt_at, id)`。
-- 过期租约：`idx_judge_task_expired_lease(status, lease_until, id)`。
+- 任务到期扫描使用 `task_deadline(status, deadline_at)`。
 - 节点任务/Attempt 排障：`idx_judge_attempt_node_started`。
 
 任何新联合索引都必须附带真实 SQL、`EXPLAIN ANALYZE` 和代表性数据量。不能只因为管理页面可能筛选某列

@@ -2,11 +2,13 @@ package com.cherryoj.judgingservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
@@ -16,13 +18,51 @@ import tools.jackson.databind.json.JsonMapper;
 /** problem-service 与 judging-service 各有一份标定 DTO：两份都以 contracts/calibration.schema.json 为准。 */
 class CalibrationContractTests {
 
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    @Test
+    void budgetChecksUseTheSameRequiredCountInEachContractExample() throws Exception {
+        JsonNode definitions = json.readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")))
+                .get("definitions");
+        for (var type : List.of(
+                JudgingDtos.ProblemReadinessRequest.class,
+                JudgingDtos.CalibrationRequest.class,
+                JudgingDtos.SetProblemLimitsRequest.class,
+                JudgingDtos.PrepareLimitsRequest.class)) {
+            var schema = definitions.required(type.getSimpleName());
+            assertThat(schema.required("required").valueStream().map(JsonNode::stringValue))
+                    .contains("testcaseCount");
+            var example = schema.required("examples").required(0);
+            var request = json.treeToValue(example, type);
+            assertThat(json.valueToTree(request).required("testcaseCount").intValue())
+                    .isEqualTo(2);
+        }
+        var codes = definitions.at("/ReadinessCheck/properties/code/enum");
+        assertThat(codes.valueStream().map(JsonNode::stringValue))
+                .containsExactlyInAnyOrderElementsOf(Arrays.stream(JudgingDtos.ReadinessCode.values())
+                        .map(Enum::name)
+                        .toList());
+        for (String response : List.of("Readiness", "ProblemLanguageReadiness")) {
+            var checks = definitions.at("/" + response + "/properties/checks");
+            assertThat(checks.required("minItems").intValue()).isEqualTo(codes.size());
+            assertThat(checks.required("maxItems").intValue()).isEqualTo(codes.size());
+        }
+    }
+
+    @Test
+    void singleAttemptCeilingMatchesSubmissionProfile() throws Exception {
+        JsonNode schema = json.readTree(Files.readString(Path.of("../../../contracts/execution-profile.schema.json")));
+        assertThat(schema.at("/properties/executionBudgetNs/maximum").longValue())
+                .isEqualTo(FormalProperties.MAX_EXECUTION_BUDGET.toNanos());
+    }
+
     @Test
     void calibrationDtosHaveExactlyTheContractFields() throws Exception {
-        JsonNode definitions = JsonMapper.builder()
-                .build()
-                .readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")))
+        JsonNode definitions = json.readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")))
                 .get("definitions");
 
+        assertThat(components(JudgingDtos.ProblemReadinessRequest.class))
+                .isEqualTo(properties(definitions, "ProblemReadinessRequest"));
         assertThat(components(JudgingDtos.PrepareLimitsRequest.class))
                 .isEqualTo(properties(definitions, "PrepareLimitsRequest"));
         var prepared = JsonMapper.builder()

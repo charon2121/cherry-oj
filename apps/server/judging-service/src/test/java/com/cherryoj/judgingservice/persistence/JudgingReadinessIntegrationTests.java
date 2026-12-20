@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -13,6 +14,7 @@ import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
 import com.cherryoj.judgingservice.api.JudgingDtos.PrepareLimitsRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
+import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCode;
 import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.JudgeNodeRegistry;
@@ -98,6 +100,8 @@ class JudgingReadinessIntegrationTests {
 
     @BeforeEach
     void onlineNode() {
+        // 测试用的无模型语言没有登记在真实语言目录，显式声明其编译策略。
+        doReturn(false).when(languages).requiresCompilation("python");
         jdbc.update("DELETE FROM judging_audit_event");
         jdbc.update("UPDATE language_calibration SET supersedes_id = NULL");
         jdbc.update("DELETE FROM language_calibration");
@@ -121,18 +125,18 @@ class JudgingReadinessIntegrationTests {
             assertThat(limits.getFirst().limitSource()).isEqualTo("DERIVED");
 
             before = selects();
-            var batch = service.readinessBatch(new ProblemReadinessRequest(problem, DIGEST, 0L, ids), null)
+            var batch = service.readinessBatch(new ProblemReadinessRequest(problem, DIGEST, 1, 0L, ids), null)
                     .languages();
             assertThat(selects() - before).isEqualTo(2);
             assertThat(batch).extracting(row -> row.languageId()).containsExactlyElementsOf(ids);
-            assertThat(batch.getFirst().readiness()).isEqualTo(service.readiness(problem, "java", DIGEST, 0));
+            assertThat(batch.getFirst().readiness()).isEqualTo(service.readiness(problem, "java", DIGEST, 1, 0, null));
             assertThat(batch.getFirst().readiness().ready()).isTrue();
             if (ids.size() > 1) {
                 var offline = batch.get(1).readiness();
                 assertThat(offline.ready()).isFalse();
                 assertThat(offline.checks())
                         .extracting(check -> check.passed())
-                        .containsExactly(true, false, true, true);
+                        .containsExactly(true, false, true, true, true);
             }
         }
     }
@@ -193,7 +197,8 @@ class JudgingReadinessIntegrationTests {
                 List.of(before.get(1).calibrationId(), base));
         calibrations.prepareLimits(request, ACTOR, null);
         assertThat(service.limits(problem, ids, DIGEST, 0).languages()).isEqualTo(before);
-        assertThat(service.readyLimits(problem, "cpp", fresh, 10)).isNull();
+        assertThat(service.readiness(problem, "cpp", fresh, 1, 10, null).executionProfile())
+                .isNull();
         var prepared = service.limits(problem, ids, fresh, 10, group).languages();
         assertThat(prepared).extracting(row -> row.limitSource()).containsExactly("BASE", "OVERRIDE", "DERIVED");
         assertThat(prepared).allMatch(row -> "MANUAL".equals(row.method()));
@@ -201,9 +206,12 @@ class JudgingReadinessIntegrationTests {
         assertThat(next).isNotEqualTo(base);
         assertThat(prepared.getLast().calibrationId()).isEqualTo(next);
         assertThat(prepared.get(1).clockNs()).isEqualTo(before.get(1).clockNs());
-        assertThat(service.readyLimits(problem, "cpp", fresh, 10, group).calibrationId())
+        assertThat(service.readiness(problem, "cpp", fresh, 1, 10, group)
+                        .executionProfile()
+                        .calibrationId())
                 .isEqualTo(next);
-        assertThat(service.readyLimits(problem, "java", fresh, 10, group)).isNull();
+        assertThat(service.readiness(problem, "java", fresh, 1, 10, group).executionProfile())
+                .isNull();
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM judging_audit_event WHERE action = 'MANUAL_LIMITS_PREPARED'",
                         Integer.class))
@@ -226,7 +234,9 @@ class JudgingReadinessIntegrationTests {
                 new PrepareLimitsRequest(problem, again, group, fresh, DIGEST, 1, 0, ids, List.of(benchmark.id())),
                 ACTOR,
                 null);
-        assertThat(service.readyLimits(problem, "cpp", DIGEST, 0, again).calibrationId())
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, again)
+                        .executionProfile()
+                        .calibrationId())
                 .isNotEqualTo(originalAfter.languages().getFirst().calibrationId());
     }
 
@@ -237,7 +247,9 @@ class JudgingReadinessIntegrationTests {
         String fresh = "b".repeat(64);
         var ids = List.of("cpp", "c", "java");
         calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
-        String base = service.readyLimits(problem, "cpp", DIGEST, 0).calibrationId();
+        String base = service.readiness(problem, "cpp", DIGEST, 1, 0, null)
+                .executionProfile()
+                .calibrationId();
         calibrations.setLimits(manual(problem, "c", "OVERRIDE", DIGEST, base), ACTOR, null);
         var before = service.limits(problem, ids, DIGEST, 0);
         var override = before.languages().get(1).calibrationId();
@@ -255,9 +267,9 @@ class JudgingReadinessIntegrationTests {
                 0,
                 ids,
                 List.of(override, UUID.randomUUID().toString())));
-        // 两个直接设置的墙钟均为 5 秒，40 组在截止时间内，但 Java 的推导值会超出预算。
+        // 两个直接设置的墙钟均为 5 秒，5 组在截止时间内，但 Java 的推导值会超出预算。
         assertPreparationConflict(
-                new PrepareLimitsRequest(problem, group, null, DIGEST, fresh, 40, 0, ids, List.of(base, override)));
+                new PrepareLimitsRequest(problem, group, null, DIGEST, fresh, 5, 0, ids, List.of(base, override)));
         assertThat(service.limits(problem, ids, DIGEST, 0)).isEqualTo(before);
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM language_calibration WHERE limit_set_id=UUID_TO_BIN(?)",
@@ -265,6 +277,91 @@ class JudgingReadinessIntegrationTests {
                         group))
                 .isZero();
         verifyNoInteractions(judge, testData);
+    }
+
+    @Test
+    void checksTheWholeDatasetPerLanguageBeforePublication() {
+        String problem = UUID.randomUUID().toString();
+        registry.register(
+                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "java")));
+        calibrations.setLimits(
+                new SetProblemLimitsRequest(
+                        problem, 5, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, DIGEST, null),
+                ACTOR,
+                null);
+        var request = new ProblemReadinessRequest(problem, DIGEST, 5, 0L, List.of("cpp", "java"));
+        var rows = service.readinessBatch(request, null).languages();
+        assertThat(rows.getFirst().readiness().ready()).isTrue();
+        // 推导出的 Java 限制为 3.48 秒，5 个测试点合计需要 209 秒。
+        var over = rows.getLast().readiness();
+        assertThat(over).isEqualTo(service.readiness(problem, "java", DIGEST, 5, 0, null));
+        assertThat(over.ready()).isFalse();
+        assertThat(over.executionProfile()).isNull();
+        assertThat(over.checks())
+                .filteredOn(check -> !check.passed())
+                .singleElement()
+                .satisfies(check -> {
+                    assertThat(check.code()).isEqualTo(ReadinessCode.EXECUTION_BUDGET);
+                    assertThat(check.message()).contains("5 个测试点", "3 分钟");
+                });
+        String base = rows.getFirst().readiness().executionProfile().calibrationId();
+        calibrations.setLimits(
+                new SetProblemLimitsRequest(
+                        problem, 5, 0, "java", "OVERRIDE", 2_900_000_000L, 256L << 20, null, DIGEST, base),
+                ACTOR,
+                null);
+        assertThat(service.readinessBatch(request, null).languages())
+                .allMatch(row -> row.readiness().ready());
+        verifyNoInteractions(judge);
+    }
+
+    @Test
+    void rejectsAnExcessiveBudgetBeforeStartingCalibrationOrReplacingValidLimits() {
+        String problem = UUID.randomUUID().toString();
+        long clockNs = 14_000_000_000L; // 30 + 10 × (14 + 1) = 180
+        calibrations.setLimits(
+                new SetProblemLimitsRequest(
+                        problem, 10, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, clockNs, DIGEST, null),
+                ACTOR,
+                null);
+        var accepted = service.readiness(problem, "cpp", DIGEST, 10, 0, null);
+        assertThat(accepted.ready()).isTrue();
+        var manual = new SetProblemLimitsRequest(
+                problem,
+                10,
+                0,
+                "cpp",
+                "BASE",
+                1_000_000_000L,
+                256L << 20,
+                clockNs + 1,
+                DIGEST,
+                accepted.executionProfile().calibrationId());
+        var benchmark = new CalibrationRequest(
+                problem,
+                "cpp",
+                "BASE",
+                LOCATION,
+                DIGEST,
+                10,
+                1_000_000_000L,
+                256L << 20,
+                clockNs + 1,
+                "// source",
+                null,
+                null);
+        for (var action : List.<Runnable>of(
+                () -> calibrations.setLimits(manual, ACTOR, null),
+                () -> calibrations.calibrate(benchmark, ACTOR, null))) {
+            assertThatThrownBy(action::run).isInstanceOfSatisfying(JudgingApiException.class, error -> {
+                assertThat(error.status().value()).isEqualTo(400);
+                assertThat(error.code()).isEqualTo("LIMIT_ABOVE_PLATFORM");
+            });
+        }
+        verifyNoInteractions(judge);
+        assertThat(service.readiness(problem, "cpp", DIGEST, 10, 0, null)).isEqualTo(accepted);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM language_calibration", Integer.class))
+                .isOne();
     }
 
     private void assertPreparationConflict(PrepareLimitsRequest request) {
@@ -290,8 +387,9 @@ class JudgingReadinessIntegrationTests {
         assertThat(derived.method()).isEqualTo("MANUAL");
         assertThat(derived.calibrationId()).isEqualTo(base.calibrationId());
         assertThat(derived.clockNs()).isNull();
-        assertThat(service.readiness(problem, "java", DIGEST, 0).ready()).isFalse();
-        var frozen = service.readyLimits(problem, "cpp", DIGEST, 0);
+        assertThat(service.readiness(problem, "java", DIGEST, 1, 0, null).ready())
+                .isFalse();
+        var frozen = service.readiness(problem, "cpp", DIGEST, 1, 0, null).executionProfile();
         assertThat(frozen.calibrationId()).isEqualTo(base.calibrationId());
         assertThat(frozen.limitDerivation().baseLanguageId()).isEqualTo("java");
         assertThat(frozen.cpuNs()).isEqualTo(derived.cpuNs());
@@ -350,7 +448,8 @@ class JudgingReadinessIntegrationTests {
         var rows = service.limits(problem, languages, fresh, 0).languages();
         assertThat(rows)
                 .allMatch(row -> row.limitSource() == null && row.cpuNs() == null && row.calibrationId() == null);
-        assertThat(service.readyLimits(problem, "cpp", fresh, 0)).isNull();
+        assertThat(service.readiness(problem, "cpp", fresh, 1, 0, null).executionProfile())
+                .isNull();
         assertThat(rows.getFirst().previous().kind()).isEqualTo("BASE");
         assertThat(rows.getFirst().previous().method()).isEqualTo("BENCHMARK");
         assertThat(rows.getFirst().previous().cpuNs()).isEqualTo(base.cpuNs());
@@ -388,7 +487,9 @@ class JudgingReadinessIntegrationTests {
         assertConflict(old, "TEST_DATA_CHANGED");
         assertConflict(manual(problem, "java", "BASE", DIGEST, null), "TEST_DATA_CHANGED");
         assertThat(validCalibration(problem)).isEqualTo(freshId);
-        assertThat(service.readyLimits(problem, "cpp", fresh, 0).calibrationId())
+        assertThat(service.readiness(problem, "cpp", fresh, 1, 0, null)
+                        .executionProfile()
+                        .calibrationId())
                 .isEqualTo(freshId);
         verifyNoInteractions(judge);
     }
@@ -417,12 +518,15 @@ class JudgingReadinessIntegrationTests {
         String group = UUID.randomUUID().toString();
         String fresh = "b".repeat(64);
         calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
-        String original = service.readyLimits(problem, "cpp", DIGEST, 0).calibrationId();
+        String original = service.readiness(problem, "cpp", DIGEST, 1, 0, null)
+                .executionProfile()
+                .calibrationId();
         var request =
                 new PrepareLimitsRequest(problem, group, null, DIGEST, fresh, 1, 0, List.of("cpp"), List.of(original));
         when(judge.judge(anyString(), any(), any())).thenAnswer(call -> {
             assertPreparationConflict(request);
-            assertThat(service.readyLimits(problem, "cpp", fresh, 0, group)).isNull();
+            assertThat(service.readiness(problem, "cpp", fresh, 1, 0, group).executionProfile())
+                    .isNull();
             // 只移动执行行的开始时间来模拟超时，不等待真实的标定请求超时。
             assertThat(jdbc.update("""
                     UPDATE language_calibration SET created_at = created_at - INTERVAL 1 DAY
@@ -435,9 +539,13 @@ class JudgingReadinessIntegrationTests {
                 .isInstanceOfSatisfying(
                         JudgingApiException.class,
                         error -> assertThat(error.status().value()).isEqualTo(409));
-        assertThat(service.readyLimits(problem, "cpp", DIGEST, 0).calibrationId())
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, null)
+                        .executionProfile()
+                        .calibrationId())
                 .isEqualTo(original);
-        assertThat(service.readyLimits(problem, "cpp", fresh, 0, group).limitSource())
+        assertThat(service.readiness(problem, "cpp", fresh, 1, 0, group)
+                        .executionProfile()
+                        .limitSource())
                 .isEqualTo("BASE");
         assertThat(jdbc.queryForObject("""
                 SELECT error_message FROM language_calibration
@@ -506,7 +614,7 @@ class JudgingReadinessIntegrationTests {
         for (var limits : new long[][] {{10_000_000_001L, 1, 1}, {1, (1L << 30) + 1, 1}, {1, 1, 120_000_000_001L}}) {
             assertThatThrownBy(() -> calibrations.setLimits(
                             new SetProblemLimitsRequest(
-                                    problem, 0, "cpp", "BASE", limits[0], limits[1], limits[2], DIGEST, null),
+                                    problem, 1, 0, "cpp", "BASE", limits[0], limits[1], limits[2], DIGEST, null),
                             ACTOR,
                             null))
                     .isInstanceOfSatisfying(
@@ -528,14 +636,15 @@ class JudgingReadinessIntegrationTests {
     private static SetProblemLimitsRequest manual(
             String problem, String language, String kind, String digest, String expectedId) {
         return new SetProblemLimitsRequest(
-                problem, 2, language, kind, 1_000_000_000L, 256L << 20, 5_000_000_000L, digest, expectedId);
+                problem, 1, 2, language, kind, 1_000_000_000L, 256L << 20, 5_000_000_000L, digest, expectedId);
     }
 
     @Test
     void acCalibrationMakesReadinessTrueAndAuditHoldsNoSource() throws Exception {
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
-        assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, null).ready())
+                .isFalse();
 
         CalibrationRequest request = calibration(problem, DIGEST, "int main(){return 0;}");
         var calibrated = calibrations.calibrate(request, ACTOR, "trace-1");
@@ -543,7 +652,7 @@ class JudgingReadinessIntegrationTests {
         assertThat(calibrated.testDataDigest()).isEqualTo(DIGEST);
         assertThat(calibrated.benchmarkSummary().verdict()).isEqualTo("AC");
 
-        var readiness = service.readiness(problem, "cpp", DIGEST, 0);
+        var readiness = service.readiness(problem, "cpp", DIGEST, 1, 0, null);
         assertThat(readiness.ready()).isTrue();
         assertThat(readiness.checks()).allMatch(check -> check.passed());
         assertThat(readiness.executionProfile().cpuNs()).isEqualTo(1_000_000_000L);
@@ -574,19 +683,21 @@ class JudgingReadinessIntegrationTests {
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         var old = calibrations.calibrate(calibration(problem, DIGEST, "// ref"), ACTOR, null);
 
-        var stale = service.readiness(problem, "cpp", newDigest, 0);
+        var stale = service.readiness(problem, "cpp", newDigest, 1, 0, null);
         assertThat(stale.ready()).isFalse();
         assertThat(stale.executionProfile()).isNull();
         assertThat(stale.checks())
                 .filteredOn(check -> !check.passed())
                 .extracting("code")
-                .containsExactly("CALIBRATION");
+                .containsExactly(ReadinessCode.CALIBRATION, ReadinessCode.EXECUTION_BUDGET);
 
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(newDigest));
         when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, newDigest, 1, 2, 2L, null));
         var fresh = calibrations.calibrate(calibration(problem, newDigest, "// ref"), ACTOR, null);
-        assertThat(service.readiness(problem, "cpp", newDigest, 0).ready()).isTrue();
-        assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
+        assertThat(service.readiness(problem, "cpp", newDigest, 1, 0, null).ready())
+                .isTrue();
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, null).ready())
+                .isFalse();
         assertThat(status(old.id())).isEqualTo("SUPERSEDED");
         assertThat(status(fresh.id())).isEqualTo("VALID");
     }
@@ -598,7 +709,8 @@ class JudgingReadinessIntegrationTests {
         var result = calibrations.calibrate(calibration(problem, DIGEST, "// ref"), ACTOR, null);
         assertThat(result.status()).isEqualTo("FAILED");
         assertThat(result.errorMessage()).isEqualTo("TEST_DATA_CHANGED");
-        assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, null).ready())
+                .isFalse();
         // 判题结果没带指纹同样不能当作成功
         when(judge.judge(anyString(), any(), any())).thenReturn(new JudgeGateway.JudgeResult("AC", 1L, 2L, 100));
         assertThat(calibrations
@@ -637,6 +749,7 @@ class JudgingReadinessIntegrationTests {
                                 "OVERRIDE",
                                 LOCATION,
                                 DIGEST,
+                                1,
                                 1_000_000_000L,
                                 268_435_456L,
                                 null,
@@ -694,6 +807,7 @@ class JudgingReadinessIntegrationTests {
                         "BASE",
                         LOCATION,
                         DIGEST,
+                        1,
                         1_000_000_000L,
                         268_435_456L,
                         null,
@@ -720,6 +834,7 @@ class JudgingReadinessIntegrationTests {
                                 "BASE",
                                 LOCATION,
                                 DIGEST,
+                                1,
                                 1_000_000_000L,
                                 268_435_456L,
                                 null,
@@ -829,7 +944,7 @@ class JudgingReadinessIntegrationTests {
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         var base = calibrations.calibrate(calibration(problem, DIGEST, "// base"), ACTOR, null);
 
-        var readiness = service.readiness(problem, "python", DIGEST, 2_000_000);
+        var readiness = service.readiness(problem, "python", DIGEST, 1, 2_000_000, null);
 
         assertThat(readiness.ready()).isTrue();
         var profile = readiness.executionProfile();
@@ -848,7 +963,7 @@ class JudgingReadinessIntegrationTests {
         assertThat(derivation.languageLimitModel().cpuFactorPermille()).isEqualTo(3200);
 
         // 基础语言自己就是基础标定，不推导
-        var own = service.readiness(problem, "cpp", DIGEST, 2_000_000).executionProfile();
+        var own = service.readiness(problem, "cpp", DIGEST, 1, 2_000_000, null).executionProfile();
         assertThat(own.limitSource()).isEqualTo("BASE");
         assertThat(own.limitDerivation()).isNull();
     }
@@ -862,7 +977,7 @@ class JudgingReadinessIntegrationTests {
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         calibrations.calibrate(request(problem, "cpp", "BASE", DIGEST, 8_000_000_000L, 1L << 30), ACTOR, null);
 
-        var readiness = service.readiness(problem, "python", DIGEST, 0);
+        var readiness = service.readiness(problem, "python", DIGEST, 1, 0, null);
 
         assertThat(readiness.ready()).isTrue();
         assertThat(readiness.executionProfile().cpuNs()).isEqualTo(10_000_000_000L);
@@ -880,16 +995,16 @@ class JudgingReadinessIntegrationTests {
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         calibrations.calibrate(calibration(problem, DIGEST, "// base"), ACTOR, null);
 
-        var missing = service.readiness(problem, "python", DIGEST, 0);
+        var missing = service.readiness(problem, "python", DIGEST, 1, 0, null);
         assertThat(missing.ready()).isFalse();
         assertThat(missing.checks()).anySatisfy(check -> {
-            assertThat(check.code()).isEqualTo("LIMIT_MODEL");
+            assertThat(check.code()).isEqualTo(ReadinessCode.LIMIT_MODEL);
             assertThat(check.passed()).isFalse();
         });
 
         var override = calibrations.calibrate(
                 request(problem, "python", "OVERRIDE", DIGEST, 2_000_000_000L, 268_435_456L), ACTOR, null);
-        var profile = service.readiness(problem, "python", DIGEST, 0).executionProfile();
+        var profile = service.readiness(problem, "python", DIGEST, 1, 0, null).executionProfile();
         assertThat(profile.limitSource()).isEqualTo("OVERRIDE");
         assertThat(profile.calibrationId()).isEqualTo(override.id());
         assertThat(profile.cpuNs()).isEqualTo(2_000_000_000L);
@@ -928,7 +1043,7 @@ class JudgingReadinessIntegrationTests {
                         error -> assertThat(error.status().value()).isEqualTo(409));
         assertThat(status(base.id())).isEqualTo("VALID");
         assertThat(status(active.id())).isEqualTo("SUPERSEDED");
-        var derived = service.readiness(problem, "python", DIGEST, 0).executionProfile();
+        var derived = service.readiness(problem, "python", DIGEST, 1, 0, null).executionProfile();
         assertThat(derived.limitSource()).isEqualTo("DERIVED");
         assertThat(derived.calibrationId()).isEqualTo(base.id());
         assertThat(derived.cpuNs()).isEqualTo(3_480_000_000L);
@@ -951,7 +1066,8 @@ class JudgingReadinessIntegrationTests {
                 service.limits(problem, List.of("cpp"), DIGEST, 0).languages().getFirst();
         assertThat(limits.unavailableReason()).isEqualTo("NO_CALIBRATION");
         assertThat(limits.limitSource()).isNull();
-        assertThat(service.readiness(problem, "cpp", DIGEST, 0).ready()).isFalse();
+        assertThat(service.readiness(problem, "cpp", DIGEST, 1, 0, null).ready())
+                .isFalse();
     }
 
     @Test
@@ -968,7 +1084,8 @@ class JudgingReadinessIntegrationTests {
         calibrations.calibrate(calibration(problem, newDigest, "// base"), ACTOR, null);
 
         // 覆盖标定对应旧数据，已经过期：按新数据的基础标定推导
-        var profile = service.readiness(problem, "python", newDigest, 0).executionProfile();
+        var profile =
+                service.readiness(problem, "python", newDigest, 1, 0, null).executionProfile();
         assertThat(profile.limitSource()).isEqualTo("DERIVED");
         assertThat(profile.cpuNs()).isEqualTo(3_480_000_000L);
     }
@@ -1013,11 +1130,11 @@ class JudgingReadinessIntegrationTests {
     private static CalibrationRequest request(
             String problem, String language, String kind, String digest, long cpuNs, long memoryBytes) {
         return new CalibrationRequest(
-                problem, language, kind, LOCATION, digest, cpuNs, memoryBytes, null, "// source", null, null);
+                problem, language, kind, LOCATION, digest, 1, cpuNs, memoryBytes, null, "// source", null, null);
     }
 
     private static CalibrationRequest calibration(String problem, String digest, String source) {
         return new CalibrationRequest(
-                problem, "cpp", "BASE", LOCATION, digest, 1_000_000_000L, 268_435_456L, null, source, null, null);
+                problem, "cpp", "BASE", LOCATION, digest, 1, 1_000_000_000L, 268_435_456L, null, source, null, null);
     }
 }

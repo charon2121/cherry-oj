@@ -101,6 +101,7 @@ public class FormalWorker {
                 running.cancel();
             }
         }
+        store.expireDue();
         while (slots.tryAcquire()) {
             FormalTaskStore.Task task;
             try {

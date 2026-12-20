@@ -19,16 +19,18 @@ public final class JudgingDtos {
     public record ProblemReadinessRequest(
             @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
             @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
+            @Min(1) @Max(1000) int testcaseCount,
             @jakarta.validation.constraints.NotNull @Min(0) Long maxTestcaseIoBytes,
 
             @jakarta.validation.constraints.NotNull @Size(min = 1, max = 32)
             List<@NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String> languageIds) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static ProblemReadinessRequest fromJson(JsonNode body) {
-            if (!body.isObject() || body.size() != 4) throw new IllegalArgumentException("Invalid readiness request");
+            if (!body.isObject() || body.size() != 5) throw new IllegalArgumentException("Invalid readiness request");
             return new ProblemReadinessRequest(
                     text(body.required("problemId")),
                     text(body.required("testDataDigest")),
+                    readTestcaseCount(body),
                     integer(body.required("maxTestcaseIoBytes")),
                     stringValues(body.required("languageIds")));
         }
@@ -81,7 +83,7 @@ public final class JudgingDtos {
                     previous ? text(body.required("previousLimitSetId")) : null,
                     text(body.required("baseDigest")),
                     text(body.required("testDataDigest")),
-                    Math.toIntExact(integer(body.required("testcaseCount"))),
+                    readTestcaseCount(body),
                     integer(body.required("maxTestcaseIoBytes")),
                     uniqueValues(body.required("languageIds")),
                     uniqueValues(body.required("calibrationIds")));
@@ -98,6 +100,7 @@ public final class JudgingDtos {
 
     public record SetProblemLimitsRequest(
             @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
+            @Min(1) @Max(1000) int testcaseCount,
             @Min(0) long maxTestcaseIoBytes,
             @NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String languageId,
             @NotBlank @Pattern(regexp = KIND_PATTERN) String kind,
@@ -114,13 +117,14 @@ public final class JudgingDtos {
         // 拒绝缺失的前置条件、附带的参考程序以及会被 Jackson 截断的小数。
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static SetProblemLimitsRequest fromJson(JsonNode body) {
-            if (!body.isObject() || body.size() != 9) throw new IllegalArgumentException("Invalid limits request");
+            if (!body.isObject() || body.size() != 10) throw new IllegalArgumentException("Invalid limits request");
             var clock = body.required("clockNs");
             var expected = body.required("expectedCalibrationId");
             if (!expected.isNull() && !expected.isString())
                 throw new IllegalArgumentException("Invalid expectedCalibrationId");
             return new SetProblemLimitsRequest(
                     body.required("problemId").stringValue(),
+                    readTestcaseCount(body),
                     integer(body.required("maxTestcaseIoBytes")),
                     body.required("languageId").stringValue(),
                     body.required("kind").stringValue(),
@@ -151,6 +155,10 @@ public final class JudgingDtos {
         return value.longValue();
     }
 
+    private static int readTestcaseCount(JsonNode body) {
+        return Math.toIntExact(integer(body.required("testcaseCount")));
+    }
+
     /**
      * testDataLocation 与 testDataDigest 是 problem-service 此刻给出的；判题结果里的指纹必须与之一致。
      * CORE：referenceSource 是驱动文件，referenceSolutionSource 是前缀 + 参考核心代码，两个 CORE 字段同时出现或同时缺席。
@@ -162,12 +170,34 @@ public final class JudgingDtos {
             @NotBlank @Pattern(regexp = KIND_PATTERN) String kind,
             @NotBlank @Size(max = 2048) String testDataLocation,
             @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
+            @Min(1) @Max(1000) int testcaseCount,
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
             @NotBlank @Size(max = 1048576) String referenceSource,
             @Size(min = 1, max = 327680) String referenceSolutionSource,
             @Min(0) Integer solutionPrefixLineCount) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static CalibrationRequest fromJson(JsonNode body) {
+            boolean core = body.has("referenceSolutionSource");
+            if (!body.isObject() || body.size() != (core ? 12 : 10))
+                throw new IllegalArgumentException("Invalid calibration request");
+            var clock = body.required("clockNs");
+            return new CalibrationRequest(
+                    text(body.required("problemId")),
+                    text(body.required("languageId")),
+                    text(body.required("kind")),
+                    text(body.required("testDataLocation")),
+                    text(body.required("testDataDigest")),
+                    readTestcaseCount(body),
+                    integer(body.required("cpuNs")),
+                    integer(body.required("memoryBytes")),
+                    clock.isNull() ? null : integer(clock),
+                    text(body.required("referenceSource")),
+                    core ? text(body.required("referenceSolutionSource")) : null,
+                    core ? Math.toIntExact(integer(body.required("solutionPrefixLineCount"))) : null);
+        }
+
         public LimitSetting setting() {
             return new LimitSetting(problemId, languageId, kind, testDataDigest, cpuNs, memoryBytes, clockNs);
         }
@@ -192,7 +222,15 @@ public final class JudgingDtos {
             LocalDateTime updatedAt,
             long rowVersion) {}
 
-    public record ReadinessCheck(String code, boolean passed, String message) {}
+    public enum ReadinessCode {
+        ONLINE_JUDGE_NODE,
+        LANGUAGE,
+        CALIBRATION,
+        LIMIT_MODEL,
+        EXECUTION_BUDGET
+    }
+
+    public record ReadinessCheck(ReadinessCode code, boolean passed, String message) {}
 
     public record Readiness(boolean ready, List<ReadinessCheck> checks, ResolvedLanguageLimits executionProfile) {}
 

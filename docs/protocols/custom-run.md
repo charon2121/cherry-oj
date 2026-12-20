@@ -2,7 +2,7 @@
 
 规定浏览器 → Gateway → submission-service → judging-service → Go judge 的同步自测调用。
 字段以 [公开 API](../../contracts/web-api.openapi.json)、[内部请求](../../contracts/custom-run-internal.schema.json)
-和 [执行配置](../../contracts/execution-profile.schema.json) 为准；本文是预算、期限和取消行为的真源。
+和 [执行配置](../../contracts/execution-profile.schema.json) 为准。本文规定自测的预算上限、期限和取消行为。
 
 ## 最小调用
 
@@ -17,25 +17,19 @@
 
 ## 1. 执行预算
 
-judging-service 统一解析自测与正式提交的当前有效限制。令：
-
-- `C`：部署配置的编译调用预算，默认 30 s；至少覆盖节点编译墙钟及其调度、传输余量。
-- `W`：显式 `clockNs`，或 `cpuNs × wallRatio`，默认倍率 10。
-- `H`：每测试点调用开销，默认 1 s。
-- `N`：正式提交取当前测试点数；自测只取 1。
-- `K`：`contracts/languages.json` 的 `requiresCompilation` 为 true 时取 1，否则取 0。
-
-`executionBudgetNs = K × C + N × (W + H)`，所有计算用整数 ns，溢出即拒绝。
-未知语言不能当成无需编译。Go 语言注册中的实际编译阶段必须与目录中的声明一致。
-编译本身仍受节点配置约束；这不是新增给用户程序的 CPU 或内存配额。
+judging-service 为自测和正式提交解析同一门语言在当前测试数据下的有效限制。
+自测也需要该语言有在线节点，执行配置必须包含 `testDataDigest` 和 `executionBudgetNs`。
+自测只运行请求中的一份输入，在[调用预算公式](./limits.md#41-正式判题预算与任务期限)中固定取 `N = 1`，
+即 `executionBudgetNs = K × C + W + H`。正式数据的测试点数不参与这次预算计算。
 
 自测的预算上限由 judging-service 配置 `cherry.custom-run.max-execution-budget`
 （环境变量 `CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET`）控制，默认 180 s，允许大于 0 且不超过 180 s；
 非法配置拒绝启动。预算大于上限返回 `422 RUN_LIMIT_UNSUPPORTED`，等于上限可以准入。
-正式提交继续使用正式任务期限，不套用自测上限。两者的 `cpuNs`、`memoryBytes`、`clockNs` 不因调用期限改变。
+调低自测上限只影响自测。正式提交按整份数据核对独立的 180 s 上限，任务总期限为 5–8 分钟。
+两种调用都不得因期限缩短而下调题目的 `cpuNs`、`memoryBytes` 或 `clockNs`。
 
-默认配置下：2 s CPU 的 C/C++ 自测预算为 `30 + 1 × (2 × 10 + 1) = 51 s`，可以准入；
-无需编译的语言在同等运行限制下为 21 s。这里描述预算规则，不代表已上线新的语言。
+默认配置下，2 s CPU 且未指定墙钟的 C/C++ 自测预算为 `30 + 1 × (2 × 10 + 1) = 51 s`，
+无需编译的语言在同等运行限制下为 21 s。
 
 ## 2. 全链路期限
 
@@ -59,7 +53,7 @@ judging-service 统一解析自测与正式提交的当前有效限制。令：
 ## 3. 错误与取消
 
 - 程序正常执行、CE、RE、TLE、MLE、OLE 都是 HTTP 200，读取正文状态区分。
-- 422 RUN_LIMIT_UNSUPPORTED 仅表示题目预算超过部署上限；不能把传输或解析耗时误报为题目配置不支持。
+- 422 RUN_LIMIT_UNSUPPORTED 仅表示单点自测预算超过部署上限。传输或解析耗时不能误报为题目配置不支持。
 - 504 CUSTOM_RUN_TIMEOUT 表示结果未确认；浏览器不据此宣称程序 TLE，也不自动重发。
 - 取消或期限耗尽时，调用方取消未完成的 HTTP future；judging-service 中断工作任务，槽位只能释放一次。
   Go judge 断连取消请求上下文，并用独立的清理上下文释放执行器进程、cgroup、工作目录和临时引用。
@@ -68,13 +62,9 @@ judging-service 统一解析自测与正式提交的当前有效限制。令：
 
 ## 4. 兼容与发布
 
-公开请求与响应字段、内部请求字段不变；`deadlineEpochMs` 保留已有单位。
-语言目录增加必填 `requiresCompilation`，目录版本升至 2；所有消费者与契约对齐测试在同一改动中更新，
-仅对正式登记语言要求这个声明，开发用语言桩不因此变成平台可用语言。
-
-先部署浏览器、代理与 Gateway 的较长等待窗口，再部署内部服务的新预算策略；
-整体原子切换也可以。滚回旧的 45 s 策略时，2 s CPU 的编译语言自测会恢复 422，正式提交不变。
-不能仅放宽内部服务而保留旧浏览器或代理超时。
+公开自测请求与响应字段、内部自测请求字段不变。`deadlineEpochMs` 保留已有单位。
+语言目录 v2 中正式登记的语言须声明 `requiresCompilation`，开发用语言桩不因此变成平台可用语言。
+部署时应核对第 2 节各层等待窗口。调整正式判题总期限不会改变同步自测的等待窗口或取消规则。
 
 ## 5. 实测记录
 

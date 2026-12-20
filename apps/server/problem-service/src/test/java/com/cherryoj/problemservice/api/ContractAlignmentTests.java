@@ -115,6 +115,38 @@ class ContractAlignmentTests {
     }
 
     @Test
+    void budgetInputsCarryTheContractTestcaseCountAndOnlyRecognizedReadinessChecks() throws Exception {
+        var internal = schema("calibration.schema.json").get("definitions");
+        var calibration = internal.get("CalibrationRequest");
+        var manual = internal.get("SetProblemLimitsRequest");
+        var readiness = internal.get("ProblemReadinessRequest");
+        assertThat(components(JudgingDtos.ProblemReadinessRequest.class))
+                .isEqualTo(fieldNames(readiness.get("properties")))
+                .isEqualTo(required(readiness));
+        assertThat(required(calibration)).contains("testcaseCount");
+        var data = JSON.treeToValue(
+                schema("problem-test-data.schema.json").at("/examples/0"), TestDataDtos.ProblemTestData.class);
+        var benchmark = JSON.treeToValue(calibration.at("/examples/0"), JudgingDtos.CalibrationRequest.class);
+        var setting = JSON.treeToValue(manual.at("/examples/0"), JudgingDtos.SetProblemLimitsRequest.class);
+        var decoded = JSON.treeToValue(readiness.at("/examples/0"), JudgingDtos.ProblemReadinessRequest.class);
+        assertThat(benchmark.testDataDigest()).isEqualTo(data.digest());
+        assertThat(benchmark.testcaseCount()).isEqualTo(data.testcaseCount());
+        assertThat(setting.testDataDigest()).isEqualTo(data.digest());
+        assertThat(setting.testcaseCount()).isEqualTo(data.testcaseCount());
+        assertThat(setting.maxTestcaseIoBytes()).isEqualTo(data.maxTestcaseIoBytes());
+        assertThat(decoded.testDataDigest()).isEqualTo(data.digest());
+        assertThat(decoded.testcaseCount()).isEqualTo(data.testcaseCount());
+        assertThat(decoded.maxTestcaseIoBytes()).isEqualTo(data.maxTestcaseIoBytes());
+        assertThat(decoded.languageIds()).containsExactly("cpp", "java");
+        assertThat(internal.at("/ReadinessCheck/properties/code/enum")
+                        .valueStream()
+                        .map(JsonNode::asString))
+                .containsExactlyInAnyOrderElementsOf(Arrays.stream(JudgingDtos.ReadinessCode.values())
+                        .map(Enum::name)
+                        .toList());
+    }
+
+    @Test
     void manualLimitFieldsMatchBothContracts() throws Exception {
         var web = schema("web-api.openapi.json").at("/components/schemas");
         var internal = schema("calibration.schema.json").get("definitions");

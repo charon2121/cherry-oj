@@ -305,6 +305,7 @@ public class SubmissionService {
                 || !validLimitSource(executionProfile)) throw invalidJudgePrerequisite();
         var limits = executionProfile.effectiveLimits();
         if (executionProfile.executionBudgetNs() <= 0
+                || executionProfile.executionBudgetNs() > ExecutionProfile.MAX_EXECUTION_BUDGET_NS
                 || limits.cpuNs() <= 0
                 || limits.memoryBytes() <= 0
                 || (limits.clockNs() != null && limits.clockNs() <= 0)) throw invalidJudgePrerequisite();

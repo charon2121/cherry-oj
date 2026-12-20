@@ -115,6 +115,7 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
 - 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`，返回地址、指纹、用量和可选 `limitSetId`。不带参数读取当前数据，指定 `testDataDigest` 必须精确匹配。
 - 后台公开检查和公开作答分别调用判题服务的[批量就绪接口](./protocols/limits.md#122-公开检查与作答语言)。前者代表管理员，可读取执行配置和标定时间。后者只用服务身份，按语言读取检查结果。
+  两者使用同一份数据的指纹、测试点数和最大单点 I/O。判题服务按语言检查整题预算，超限原因归入后台运行限制项。
 - 代理管理员读取和设置运行限制、撤销覆盖、发起标定。手动设置时，在调用 judging-service 前后核对题目在用、语言已配置及测试数据指纹一致，跨服务请求期间不持有本地事务。
 
 problem-service 不保存 Submission，不选择判题节点，不维护生效的绝对限制，不执行判题。
@@ -153,7 +154,7 @@ JudgeInput 只能通过受服务身份保护的内部接口提供给 judging-ser
 它提供：
 
 - `ResolveExecutionProfile`：输入 `problemId + languageId`，向 problem-service 取当前测试数据的指纹和测试点数，
-  在同一限制组内确认当前指纹有可用限制、存在在线节点，正式提交返回指纹、绝对限制和执行预算。
+  在同一限制组内确认当前指纹有可用限制、存在在线节点，正式提交按整题核对预算后返回指纹、绝对限制和必填的 `executionBudgetNs`。
 - 管理端运行限制接口接受 problem-service 的管理员委托。读取、手动设置和撤销覆盖均不执行程序，也不要求节点在线。
 - 正式判题 Worker：消费 JudgeRequested、拉取 JudgeInput，按题号和冻结指纹向 problem-service 取测试数据地址，
   任选一个在线节点调用 Go judge，并保存判题实际读取的数据指纹。
@@ -344,7 +345,8 @@ EventEnvelope {
 - 消费者在本地事务中先写 Inbox，再推进业务状态。
 - `eventId` 唯一约束负责去重。
 - JudgeTask 使用 `leaseToken + leaseUntil + attemptNo`；只有当前 token 能落结果。
-- 暂时不可执行的判题任务在尝试次数和总期限内重试。无效的 JudgeInput 或无法满足的执行预算直接结束任务。
+- 暂时不可执行的判题任务在尝试次数和[动态期限](./protocols/limits.md#41-正式判题预算与任务期限)内重试。
+  每次派发须留足一次完整判题的时间。无效的 JudgeInput 或无法满足的执行预算直接结束任务。
 - Submission 的 DONE 状态不可回退；重复完成事件不覆盖已经接受的终态。
 
 ---

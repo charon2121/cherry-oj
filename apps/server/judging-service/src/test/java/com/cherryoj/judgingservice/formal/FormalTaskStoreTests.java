@@ -15,6 +15,8 @@ import java.security.SecureRandom;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -83,9 +85,10 @@ class FormalTaskStoreTests {
         var current = store.claim(Duration.ofSeconds(10));
         assertEquals(2, current.attemptNo());
         assertFalse(store.renew(old, Duration.ofSeconds(10)));
-        assertFalse(store.finish(old, Map.of("verdict", "AC"), null, null, null));
-        assertTrue(store.finish(current, Map.of("verdict", "WA"), "b".repeat(64), null, null));
-        assertFalse(store.finish(current, Map.of("verdict", "AC"), null, null, null));
+        var deadline = FormalDeadline.resolved(current.createdAt().toInstant(ZoneOffset.UTC), Duration.ofSeconds(31));
+        assertFalse(store.finish(old, deadline, Map.of("verdict", "AC"), null, null, null));
+        assertTrue(store.finish(current, deadline, Map.of("verdict", "WA"), "b".repeat(64), null, null));
+        assertFalse(store.finish(current, deadline, Map.of("verdict", "AC"), null, null, null));
         assertEquals(
                 1,
                 pendingPayloads().stream()
@@ -125,6 +128,125 @@ class FormalTaskStoreTests {
         assertEquals("INVALID_JUDGE_INPUT", jdbc.queryForObject("SELECT error_code FROM judge_attempt", String.class));
         assertTrue(pendingPayloads().stream().anyMatch(event -> event.contains("JudgeFailed")));
         clock.advance(30);
+        assertNull(store.claim(Duration.ofSeconds(30)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "480,1,0,0,JUDGE_DEADLINE_EXCEEDED",
+        "300,1,1,0,JUDGE_DEADLINE_EXCEEDED",
+        "0,150,1,0,JUDGE_BUDGET_UNAVAILABLE",
+        "268,1,1,1,NO_MATCHING_JUDGE_NODE",
+        "267,1,1,1,JUDGE_BUDGET_UNAVAILABLE"
+    })
+    void queueAndRetryShareTheOriginalDeadline(long queueSeconds, int count, int fetches, int routes, String failure) {
+        String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
+        store.receive(
+                UUID.randomUUID().toString(), id, clock.instant().minusSeconds(queueSeconds), "a".repeat(32), null);
+        var judgeInputs = mock(JudgeInputClient.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var judge = mock(JudgeGateway.class);
+        var testData = mock(ProblemTestDataClient.class);
+        var input = input(id, problem, "a".repeat(64));
+        when(judgeInputs.get(id, null)).thenReturn(input);
+        when(testData.byDigest(problem, input.testDataDigest(), null))
+                .thenReturn(new ProblemTestData("/data/p", input.testDataDigest(), count, 10, 0L, null));
+        var runner = new FormalAttemptRunner(
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+
+        // 一个测试点需要 31s + 3µs。已排队 268s 时还能派发，但退避 1s 后不再够用。
+        runner.execute(store.claim(Duration.ofSeconds(30)));
+        clock.advance(2);
+        var retry = store.claim(Duration.ofSeconds(30));
+        if (retry != null) runner.execute(retry);
+        verify(judgeInputs, times(fetches)).get(id, null);
+        verify(nodes, times(routes)).online(eq("cpp"), any());
+        verifyNoInteractions(judge);
+        var terminal = pendingPayloads().stream()
+                .map(json::readTree)
+                .filter(event -> event.path("eventType").asString().equals("JudgeFailed"))
+                .toList();
+        assertEquals(1, terminal.size());
+        assertEquals(failure, terminal.getFirst().at("/payload/errorCode").asString());
+    }
+
+    @Test
+    void resolvedBudgetSurvivesLeaseLossAndFailedInputFetchOnRetry() {
+        var submitted = clock.instant().minusSeconds(260);
+        store.receive(UUID.randomUUID().toString(), UUID.randomUUID().toString(), submitted, "a".repeat(32), null);
+        var first = store.claim(Duration.ofSeconds(5));
+        var resolved = FormalDeadline.resolved(submitted, Duration.ofSeconds(31));
+        assertTrue(store.recordBudget(first, resolved));
+        clock.advance(6);
+        var second = store.claim(Duration.ofSeconds(30));
+        assertEquals(resolved, second.deadline());
+        assertFalse(store.recordBudget(first, FormalDeadline.resolved(submitted, Duration.ofSeconds(150))));
+        // 剩余 34 秒，取数失败后若再退避 5 秒，将无法容纳原预算。
+        assertTrue(
+                store.finish(second, second.deadline(), null, null, "JUDGE_EXECUTION_FAILED", Duration.ofSeconds(5)));
+        clock.advance(5);
+        assertNull(store.claim(Duration.ofSeconds(30)));
+        assertTrue(pendingPayloads().stream().anyMatch(event -> event.contains("JudgeFailed")));
+    }
+
+    @Test
+    void expirationDoesNotRequireAnExecutionSlotOrAcceptLateWrites() {
+        var submitted = clock.instant();
+        store.receive(UUID.randomUUID().toString(), UUID.randomUUID().toString(), submitted, "a".repeat(32), null);
+        var running = store.claim(Duration.ofSeconds(600));
+        var deadline = FormalDeadline.resolved(submitted, Duration.ofSeconds(31));
+        assertTrue(store.recordBudget(running, deadline));
+        store.receive(UUID.randomUUID().toString(), UUID.randomUUID().toString(), submitted, "b".repeat(32), null);
+        clock.advance(299);
+        store.expireDue();
+        assertEquals(1, pendingPayloads().size());
+        clock.advance(1);
+        store.expireDue();
+        assertFalse(store.renew(running, Duration.ofSeconds(600)));
+        assertFalse(store.finish(running, deadline, Map.of("verdict", "AC"), null, null, null));
+        assertEquals(
+                1,
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeFailed"))
+                        .count());
+        clock.advance(180);
+        store.expireDue();
+        store.expireDue();
+        assertEquals(
+                2,
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeFailed"))
+                        .count());
+        assertEquals(
+                2,
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM judge_attempt WHERE error_code='JUDGE_DEADLINE_EXCEEDED'",
+                        Integer.class));
+        assertNull(store.claim(Duration.ofSeconds(30)));
+    }
+
+    @Test
+    void successAfterTheDeadlineFailsEvenWithAnActiveLease() {
+        String id = UUID.randomUUID().toString();
+        var submitted = clock.instant().minusSeconds(299);
+        store.receive(UUID.randomUUID().toString(), id, submitted, "a".repeat(32), null);
+        var task = store.claim(Duration.ofSeconds(30));
+        var deadline = FormalDeadline.resolved(submitted, Duration.ofSeconds(31));
+        clock.advance(2);
+        assertTrue(store.finish(task, deadline, Map.of("verdict", "AC"), "b".repeat(64), null, null));
+
+        assertEquals(
+                "JUDGE_DEADLINE_EXCEEDED", jdbc.queryForObject("SELECT error_code FROM judge_attempt", String.class));
+        assertNull(jdbc.queryForObject("SELECT test_data_digest FROM judge_attempt", String.class));
+        assertTrue(pendingPayloads().stream().anyMatch(event -> event.contains("JudgeFailed")));
+        assertTrue(pendingPayloads().stream().noneMatch(event -> event.contains("JudgeCompleted")));
         assertNull(store.claim(Duration.ofSeconds(30)));
     }
 
@@ -438,7 +560,6 @@ class FormalTaskStoreTests {
                 1,
                 3,
                 Duration.ofSeconds(30),
-                Duration.ofMinutes(10),
                 Duration.ofSeconds(30),
                 10,
                 Duration.ofSeconds(1));

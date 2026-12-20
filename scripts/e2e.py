@@ -372,12 +372,27 @@ def main() -> int:
         assert "versions" not in problem and problem["testData"] is None and problem["visibility"] == "PRIVATE"
         acm_body = lambda row, title="E2E 加法校验": problem_body(row, "e2e-plus", title, "给定两个整数，输出它们的和。", "一个整数。")
         request(problem_path, "PATCH", acm_body(problem))
+        source = '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}'
+
+        # 同样的 1 秒 CPU，整题预算从 173 秒升至 184 秒。节点离线时也须先拒绝超限设置。
+        cases = [(str(i), b"1 2\n", b"3\n") for i in range(1, 15)]
+        limits = {"languageId": "cpp", "kind": "BASE", "cpuNs": 1000000000, "memoryBytes": 268435456,
+                  "clockNs": None, "expectedCalibrationId": None}
+        too_many = put_test_data(pid, cases)
+        rejected = request(f"{problem_path}/limits", "PUT", {**limits, "testDataDigest": too_many["digest"]}, expect=422)
+        assert rejected["code"] == "JUDGING_VALIDATION_FAILED"
+        assert calibrate(problem_path, "cpp", source, 1000000000, 268435456, expect=422)["code"] == rejected["code"]
+        assert request(f"{problem_path}/limits")["languages"][0]["limitSource"] is None
+        within_budget = put_test_data(pid, cases[:-1])
+        request(f"{problem_path}/limits", "PUT", {**limits, "testDataDigest": within_budget["digest"]}, expect=204)
+        assert check_code(problem_path, "CALIBRATION")["passed"]
+        print("C++ formal budget with 13 and 14 cases: PASS.", flush=True)
+
         asset = put_test_data(pid, [("1", b"1 2\n", b"3\n")])
         assert asset["testcaseCount"] == 1 and len(asset["digest"]) == 64 and "location" not in asset and request(problem_path)["testData"]["digest"] == asset["digest"]
         directory = Path(sql(f"SELECT test_data_location FROM cherry_problem.problem WHERE id=UUID_TO_BIN('{uuid.UUID(pid)}')"))
         assert directory.is_relative_to(testdata_root) and (directory / "testdata.json").is_file() and (directory / "1.in").is_file()
         assert not check_code(problem_path, "ONLINE_JUDGE_NODE")["passed"]
-        source = '#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}'
         assert calibrate(problem_path, "cpp", source, 1000000000, 268435456, expect=503)["code"] == "NO_ONLINE_JUDGE_NODE"
         dc("up", "-d", "--wait", "judge")
         wait_nodes(1, "node registration")

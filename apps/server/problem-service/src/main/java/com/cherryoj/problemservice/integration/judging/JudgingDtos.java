@@ -1,9 +1,15 @@
 package com.cherryoj.problemservice.integration.judging;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.List;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.util.StdConverter;
 
 public final class JudgingDtos {
     private JudgingDtos() {}
@@ -28,6 +34,7 @@ public final class JudgingDtos {
             long memoryBytes,
             Long clockNs,
             String testDataDigest,
+            int testcaseCount,
             long maxTestcaseIoBytes,
             String expectedCalibrationId) {}
 
@@ -46,9 +53,10 @@ public final class JudgingDtos {
             String kind,
             String testDataLocation,
             String testDataDigest,
+            int testcaseCount,
             long cpuNs,
             long memoryBytes,
-            Long clockNs,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Long clockNs,
             String referenceSource,
             String referenceSolutionSource,
             Integer solutionPrefixLineCount) {}
@@ -72,7 +80,48 @@ public final class JudgingDtos {
             LocalDateTime updatedAt,
             long rowVersion) {}
 
-    public record ReadinessCheck(String code, boolean passed, String message) {}
+    public enum ReadinessCode {
+        ONLINE_JUDGE_NODE,
+        LANGUAGE,
+        CALIBRATION,
+        LIMIT_MODEL,
+        EXECUTION_BUDGET
+    }
+
+    // 就绪结论和单项结果必须是 JSON 布尔值，禁止把数字或字符串转换为通过。
+    static final class ReadinessFlagReader extends StdConverter<JsonNode, Boolean> {
+        @Override
+        public Boolean convert(JsonNode value) {
+            if (!value.isBoolean()) throw new IllegalArgumentException("Invalid readiness flag");
+            return value.booleanValue();
+        }
+    }
+
+    public record ReadinessCheck(
+            ReadinessCode code,
+
+            @JsonProperty(required = true)
+            @JsonSetter(nulls = Nulls.FAIL)
+            @JsonDeserialize(converter = ReadinessFlagReader.class)
+            boolean passed,
+
+            String message) {}
+
+    // 公开检查和作答选择器都不能信任缺项、重复或与明细矛盾的就绪结论。
+    private static boolean consistentChecks(boolean ready, List<ReadinessCheck> checks) {
+        if (checks == null) return false;
+        var missing = EnumSet.allOf(ReadinessCode.class);
+        boolean passed = true;
+        for (var check : checks) {
+            if (check == null
+                    || !missing.remove(check.code())
+                    || check.message() == null
+                    || check.message().isBlank()) return false;
+            passed &= check.passed();
+        }
+        return missing.isEmpty() && ready == passed;
+    }
+
     /**
      * calibratedAt 是所依据那条标定的批准时间（UTC）；驱动代码或前缀晚于它修改时提示重新标定。
      * limitSource 与 limitDerivation 见 docs/protocols/limits.md；problem-service 不解读推导依据，原样接收。
@@ -86,12 +135,39 @@ public final class JudgingDtos {
             JsonNode limitDerivation,
             LocalDateTime calibratedAt) {}
 
-    public record Readiness(boolean ready, List<ReadinessCheck> checks, ResolvedLanguageLimits executionProfile) {}
+    public record Readiness(
+            @JsonProperty(required = true)
+            @JsonSetter(nulls = Nulls.FAIL)
+            @JsonDeserialize(converter = ReadinessFlagReader.class)
+            boolean ready,
+
+            List<ReadinessCheck> checks,
+            @JsonProperty(required = true) ResolvedLanguageLimits executionProfile) {
+        public boolean consistent() {
+            return ready == (executionProfile != null) && consistentChecks(ready, checks);
+        }
+    }
 
     public record ProblemReadinessRequest(
-            String problemId, String testDataDigest, long maxTestcaseIoBytes, List<String> languageIds) {}
+            String problemId,
+            String testDataDigest,
+            int testcaseCount,
+            long maxTestcaseIoBytes,
+            List<String> languageIds) {}
 
-    public record ProblemLanguageReadiness(String languageId, boolean ready, List<ReadinessCheck> checks) {}
+    public record ProblemLanguageReadiness(
+            String languageId,
+
+            @JsonProperty(required = true)
+            @JsonSetter(nulls = Nulls.FAIL)
+            @JsonDeserialize(converter = ReadinessFlagReader.class)
+            boolean ready,
+
+            List<ReadinessCheck> checks) {
+        public boolean consistent() {
+            return consistentChecks(ready, checks);
+        }
+    }
 
     public record ProblemReadiness(List<ProblemLanguageReadiness> languages) {}
 

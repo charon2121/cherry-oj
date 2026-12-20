@@ -16,6 +16,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 class HttpProblemTestDataClientTests {
@@ -103,6 +105,15 @@ class HttpProblemTestDataClientTests {
         body = body.replace("\"" + DIGEST + "\"", numeric);
         assertThatThrownBy(() -> client().current(PROBLEM, null)).hasMessage("TEST_DATA_INVALID");
         assertThatThrownBy(() -> client().byDigest(PROBLEM, numeric, null)).hasMessage("TEST_DATA_INVALID");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"2\"", "2.9", "null", "2147483648", "1001"})
+    void rejectsInvalidCountsBeforeCalculatingCurrentOrFrozenBudgets(String count) {
+        body = body.replace("\"testcaseCount\":2", "\"testcaseCount\":" + count);
+        var client = client();
+        assertThatThrownBy(() -> client.current(PROBLEM, null)).hasMessage("TEST_DATA_INVALID");
+        assertThatThrownBy(() -> client.byDigest(PROBLEM, DIGEST, null)).hasMessage("TEST_DATA_INVALID");
     }
 
     @Test

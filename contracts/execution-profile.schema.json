@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/execution-profile.schema.json",
   "title": "ExecutionProfile v1",
-  "description": "judging-service 为 submission-service 解析的执行配置。只有目标语言有在线节点、题目已有可读取的测试数据，并且能按 docs/protocols/limits.md 解析出限制（该语言有对应当前指纹的覆盖限制，或题目有对应当前指纹的基准限制且该语言有限制参数）时返回；失败时禁止生成默认限制。",
+  "description": "judging-service 为 submission-service 解析的执行配置。只有目标语言有在线节点、题目已有可读取的测试数据，并且能按 docs/protocols/limits.md 解析出限制（该语言有对应当前指纹的覆盖限制，或题目有对应当前指纹的基准限制且该语言有限制参数），且执行预算在对应上限以内时返回。失败时禁止生成默认限制。",
   "x-contract-version": 1,
   "type": "object",
   "additionalProperties": false,
@@ -13,6 +13,7 @@
     "effectiveLimits",
     "limitSource",
     "limitDerivation",
+    "executionBudgetNs",
     "testDataDigest"
   ],
   "properties": {
@@ -50,7 +51,8 @@
     "executionBudgetNs": {
       "type": "integer",
       "minimum": 1,
-      "description": "完整 judge 调用预算 ns，公式见 docs/protocols/custom-run.md：按语言是否编译计入编译预算，再加每个测试点的墙钟与开销；trial 只计一个测试点。只控制传输等待，不改变题目限制；超过自测预算上限返回 422 RUN_LIMIT_UNSUPPORTED，正式提交不受此上限影响。"
+      "description": "完整 judge 调用预算，单位 ns，正式与自测均必填。编译预算按需计入，再加各测试点的墙钟与调用开销。正式上限为 180 秒，含等号。自测只计一个测试点，独立上限见 docs/protocols/custom-run.md。正式任务总期限见 docs/protocols/limits.md。",
+      "maximum": 180000000000
     },
     "testDataDigest": {
       "type": "string",
@@ -223,7 +225,7 @@
       "problemId": "0198cafe-0000-7000-8000-000000000002",
       "languageId": "cpp",
       "languageCalibrationId": "0198cafe-0000-7000-8000-000000000006",
-      "executionBudgetNs": 40000000000,
+      "executionBudgetNs": 52000000000,
       "effectiveLimits": {
         "cpuNs": 1000000000,
         "memoryBytes": 268435456

@@ -175,6 +175,32 @@ class SubmissionPersistenceTests {
     }
 
     @Test
+    void acceptsTheExactBudgetLimitButRefusesInvalidBudgetsBeforeSaving() {
+        var snapshot = prerequisites.resolveProblemJudgeSnapshot(problem.toString(), "cpp");
+        long max = ExecutionProfile.MAX_EXECUTION_BUDGET_NS;
+        String key = UUID.randomUUID().toString();
+        for (long budget : new long[] {0, -1, max + 1, max}) {
+            when(prerequisites.resolveExecutionProfile(snapshot))
+                    .thenReturn(new ExecutionProfile(
+                            problem.toString(),
+                            "cpp",
+                            calibration,
+                            new JudgeLimits(1000, 2000, null),
+                            "BASE",
+                            null,
+                            budget,
+                            dataDigest));
+            if (budget == max) {
+                assertNotNull(service.create(user, key, request("int main() {}")));
+            } else {
+                var failure = assertThrows(
+                        SubmissionException.class, () -> service.create(user, key, request("int main() {}")));
+                assertEquals("INVALID_JUDGE_SNAPSHOT", failure.code());
+            }
+        }
+    }
+
+    @Test
     void newSubmissionsNeverFallBackToUnpinnedInputs() {
         var snapshot = prerequisites.resolveProblemJudgeSnapshot(problem.toString(), "cpp");
         for (String invalid : new String[] {null, "", "a".repeat(63), "Z".repeat(64)}) {

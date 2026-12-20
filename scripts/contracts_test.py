@@ -185,7 +185,7 @@ class ContractsTest(unittest.TestCase):
         self.assertIn("204", operation["responses"])
         self.assertIn("#/components/parameters/CsrfToken", {p.get("$ref") for p in operation["parameters"]})
         fields = {"languageId", "kind", "cpuNs", "memoryBytes", "clockNs", "testDataDigest", "expectedCalibrationId"}
-        for schema, extra in ((schemas, set()), (internal, {"problemId", "maxTestcaseIoBytes"})):
+        for schema, extra in ((schemas, set()), (internal, {"problemId", "maxTestcaseIoBytes", "testcaseCount"})):
             request = schema["SetProblemLimitsRequest"]
             self.assertEqual(set(request["required"]), fields | extra)
             self.assertEqual(set(request["properties"]), fields | extra)

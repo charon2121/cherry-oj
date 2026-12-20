@@ -36,7 +36,7 @@ public class ExecutionProfileService {
 
     public ExecutionProfile resolve(String problemId, String languageId, Purpose purpose, String trace) {
         ProblemTestData data = currentTestData(problemId, trace);
-        ResolvedLanguageLimits limits = readiness.readyLimits(
+        ResolvedLanguageLimits limits = readiness.onlineLimits(
                 problemId, languageId, data.digest(), data.maxTestcaseIoBytes(), data.limitSetId());
         if (limits == null) throw new Rejected(Reason.NOT_READY);
 

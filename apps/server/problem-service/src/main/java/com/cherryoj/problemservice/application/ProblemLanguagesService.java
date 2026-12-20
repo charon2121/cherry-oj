@@ -41,14 +41,16 @@ public class ProblemLanguagesService {
         var ids = languages.stream().map(AnswerLanguage::languageId).toList();
         var response = judging.problemReadiness(
                 new JudgingDtos.ProblemReadinessRequest(
-                        problem.problemId(), info.digest(), info.maxTestcaseIoBytes(), ids),
+                        problem.problemId(), info.digest(), info.testcaseCount(), info.maxTestcaseIoBytes(), ids),
                 problem.limitSetId(),
                 traceparent);
         var rows = ProblemReadinessChecks.orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.ProblemLanguageReadiness::languageId);
         var ready = new ArrayList<PublicProblemDtos.ProblemLanguage>();
         for (int i = 0; i < languages.size(); i++) {
-            if (!rows.get(i).ready()) continue;
+            var row = rows.get(i);
+            if (!row.consistent()) throw ProblemReadinessChecks.invalidResponse();
+            if (!row.ready()) continue;
             var language = languages.get(i);
             if (problem.core()
                     && (language.judgeTemplate() == null
