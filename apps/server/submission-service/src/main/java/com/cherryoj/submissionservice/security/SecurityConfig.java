@@ -21,7 +21,7 @@ class SecurityConfig {
                 .endpoint(HttpMethod.POST, "/api/custom-runs")
                 .callers(ServiceNames.GATEWAY)
                 .anyUser()
-                .endpoint(HttpMethod.GET, "/internal/judging/judge-inputs/*")
+                .endpoint(HttpMethod.GET, "/internal/judging/judge-inputs/*", "/internal/judging/test-data-in-use")
                 .callers(ServiceNames.JUDGING)
                 .withoutUser()
                 .build();

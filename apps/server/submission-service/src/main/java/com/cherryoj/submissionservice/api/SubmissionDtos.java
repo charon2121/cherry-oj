@@ -40,6 +40,8 @@ public final class SubmissionDtos {
 
     public record Progress(List<ProblemProgress> items) {}
 
+    public record TestDataUsage(boolean inUse) {}
+
     public record ProblemProgress(UUID problemId, String status) {}
 
     public record HistoryQuery(

@@ -75,6 +75,14 @@ public class SubmissionController {
         return service.getJudgeInput(id.toString());
     }
 
+    @GetMapping("/internal/judging/test-data-in-use")
+    public ResponseEntity<SubmissionDtos.TestDataUsage> testDataUsage(
+            @RequestParam MultiValueMap<String, String> params) {
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .body(service.testDataUsage(params.get("problemId"), params.get("testDataDigest")));
+    }
+
     private static String userId() {
         return CurrentCall.requireUser().id();
     }

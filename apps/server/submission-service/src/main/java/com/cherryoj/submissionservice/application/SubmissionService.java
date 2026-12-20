@@ -30,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SubmissionService {
+    private static final Pattern TEST_DATA_DIGEST = Pattern.compile("[a-f0-9]{64}");
     private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final SubmissionMapper store;
     private final SubmissionPrerequisites prerequisites;
@@ -107,7 +108,8 @@ public class SubmissionService {
                 executionProfile.effectiveLimits(),
                 executionProfile.limitSource(),
                 executionProfile.limitDerivation(),
-                now);
+                now,
+                executionProfile.testDataDigest());
         String payload = json.writeValueAsString(Map.of(
                 "eventId",
                 event,
@@ -254,10 +256,31 @@ public class SubmissionService {
         return new SubmissionSource(row.id(), row.problemId(), view.languageId(), row.source());
     }
 
+    public TestDataUsage testDataUsage(List<String> problemIds, List<String> digests) {
+        if (problemIds == null
+                || problemIds.size() != 1
+                || !UUID_FORMAT.matcher(problemIds.getFirst()).matches()
+                || digests == null
+                || digests.size() != 1
+                || !TEST_DATA_DIGEST.matcher(digests.getFirst()).matches()) {
+            throw problem(HttpStatus.BAD_REQUEST, "INVALID_SUBMISSION_REQUEST", "题目编号或测试数据指纹不合法。");
+        }
+        return new TestDataUsage(
+                store.hasUnfinishedInput(UUID.fromString(problemIds.getFirst()).toString(), digests.getFirst()));
+    }
+
     public JudgeInput getJudgeInput(String submissionId) {
         String judgeInputJson = store.getJudgeInputJson(submissionId);
         if (judgeInputJson == null) throw missing();
-        return json.readValue(judgeInputJson, JudgeInput.class);
+        var stored = json.readTree(judgeInputJson);
+        // 旧 v2 只能缺字段。显式 null 若先转 DTO，会被 NON_NULL 隐去并错误退回当前数据。
+        var digest = stored.get("testDataDigest");
+        if (digest != null
+                && (!digest.isString()
+                        || !TEST_DATA_DIGEST.matcher(digest.stringValue()).matches())) {
+            throw new IllegalStateException("冻结的测试数据指纹无效。");
+        }
+        return json.treeToValue(stored, JudgeInput.class);
     }
 
     private static void validateProblemJudgeSnapshot(ProblemJudgeSnapshot snapshot, Create request) {
@@ -273,6 +296,8 @@ public class SubmissionService {
                 || !snapshot.problemId().equals(executionProfile.problemId())
                 || !snapshot.languageId().equals(executionProfile.languageId())
                 || executionProfile.languageCalibrationId() == null
+                || executionProfile.testDataDigest() == null
+                || !TEST_DATA_DIGEST.matcher(executionProfile.testDataDigest()).matches()
                 || executionProfile.effectiveLimits() == null
                 || !validLimitSource(executionProfile)) throw invalidJudgePrerequisite();
         var limits = executionProfile.effectiveLimits();

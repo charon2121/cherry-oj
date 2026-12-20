@@ -78,6 +78,9 @@ class EndpointPolicyTests {
 
     @Test
     void judgeInputsAreForJudgingOnly() throws Exception {
+        expect(get("/internal/judging/test-data-in-use"), JUDGING, null, status().isOk());
+        expect(get("/internal/judging/test-data-in-use"), GATEWAY, USER, rejected(403, "CALLER_FORBIDDEN"));
+        mvc.perform(get("/internal/judging/test-data-in-use")).andExpect(rejected(401, "CALL_UNAUTHENTICATED"));
         expect(get("/internal/judging/judge-inputs/7"), JUDGING, null, status().isOk());
         expect(get("/internal/judging/judge-inputs/7"), GATEWAY, USER, rejected(403, "CALLER_FORBIDDEN"));
         mvc.perform(get("/internal/judging/judge-inputs/7")).andExpect(rejected(401, "CALL_UNAUTHENTICATED"));
@@ -112,7 +115,8 @@ class EndpointPolicyTests {
         @GetMapping({
             "/api/submissions/{id}/source",
             "/api/submission-requests/{key}",
-            "/internal/judging/judge-inputs/{id}"
+            "/internal/judging/judge-inputs/{id}",
+            "/internal/judging/test-data-in-use"
         })
         String ok() {
             return "ok";

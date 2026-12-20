@@ -45,6 +45,13 @@ class ContractAlignmentTests {
     void theCoreJudgeInputExampleDecodesIntoTheInput() throws Exception {
         JsonNode examples = schema("judge-input.schema.json").get("examples");
         var core = JsonMapper.builder().build().treeToValue(examples.get(1), JudgeInput.class);
+        var json = JsonMapper.builder().build();
+        var pinned = json.treeToValue(examples.get(0), JudgeInput.class);
+        var profile = json.treeToValue(
+                schema("execution-profile.schema.json").get("examples").get(0), ExecutionProfile.class);
+        assertThat(pinned.testDataDigest()).matches("[a-f0-9]{64}").isEqualTo(profile.testDataDigest());
+        assertThat(core.testDataDigest()).isNull();
+        assertThat(json.valueToTree(core).has("testDataDigest")).isFalse();
 
         assertThat(core.solutionSource()).startsWith("#include <bits/stdc++.h>");
         assertThat(core.solutionPrefixLineCount()).isEqualTo(2);

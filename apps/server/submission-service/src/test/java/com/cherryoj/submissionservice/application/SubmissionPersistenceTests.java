@@ -81,6 +81,7 @@ class SubmissionPersistenceTests {
     final String user = UUID.randomUUID().toString();
     final UUID problem = UUID.randomUUID();
     final String calibration = UUID.randomUUID().toString();
+    final String dataDigest = "a".repeat(64);
 
     @BeforeEach
     void setup() {
@@ -96,11 +97,102 @@ class SubmissionPersistenceTests {
                         new JudgeLimits(1000000000L, 268435456L, 3000000000L),
                         "BASE",
                         null,
-                        40000000000L));
+                        40000000000L,
+                        dataDigest));
     }
 
     Create request(String source) {
         return new Create(problem, "cpp", source);
+    }
+
+    @Test
+    void onlyAMissingDigestMayUseTheLegacyLookup() {
+        var id = service.create(user, UUID.randomUUID().toString(), request("int main() {}"))
+                .view()
+                .id();
+        var input = (tools.jackson.databind.node.ObjectNode) json.readTree(store.getJudgeInputJson(id));
+        var stored = mock(SubmissionMapper.class);
+        var reader = new SubmissionService(stored, prerequisites, json, manager, true, true);
+        input.remove("testDataDigest");
+        when(stored.getJudgeInputJson(id)).thenReturn(input.toString());
+        assertNull(reader.getJudgeInput(id).testDataDigest());
+        for (var value : List.of("null", "1".repeat(64), "\"invalid\"")) {
+            input.set("testDataDigest", json.readTree(value));
+            when(stored.getJudgeInputJson(id)).thenReturn(input.toString());
+            assertThrows(IllegalStateException.class, () -> reader.getJudgeInput(id));
+        }
+    }
+
+    @Test
+    void onlyUnfinishedInputsPinTheirOwnProblemAndDigest(@Autowired WebApplicationContext context) throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .apply(springSecurity())
+                .build();
+        var id = service.create(user, UUID.randomUUID().toString(), request("int main() {}"))
+                .view()
+                .id();
+        assertEquals(dataDigest, service.getJudgeInput(id).testDataDigest());
+        String usage = "/internal/judging/test-data-in-use";
+        mvc.perform(get(usage)
+                        .param("problemId", problem.toString())
+                        .param("testDataDigest", dataDigest)
+                        .header("Authorization", authorization(JUDGING, SUBMISSION, null)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.inUse").value(true));
+        mvc.perform(get(usage)
+                        .param("problemId", problem.toString())
+                        .param("testDataDigest", dataDigest, "invalid")
+                        .header("Authorization", authorization(JUDGING, SUBMISSION, null)))
+                .andExpect(status().isBadRequest());
+        assertFalse(store.hasUnfinishedInput(UUID.randomUUID().toString(), dataDigest));
+        assertFalse(store.hasUnfinishedInput(problem.toString(), "b".repeat(64)));
+        String task = UUID.randomUUID().toString();
+        lifecycle.apply(id, event(id, task, "JudgeStarted", 1, null));
+        assertTrue(store.hasUnfinishedInput(problem.toString(), dataDigest));
+        lifecycle.apply(
+                id,
+                event(
+                        id,
+                        task,
+                        "JudgeCompleted",
+                        1,
+                        Map.of(
+                                "verdict",
+                                "AC",
+                                "passedTestcaseCount",
+                                1,
+                                "executedTestcaseCount",
+                                1,
+                                "testcaseCount",
+                                1)));
+        assertFalse(store.hasUnfinishedInput(problem.toString(), dataDigest));
+        assertEquals(dataDigest, service.getJudgeInput(id).testDataDigest());
+    }
+
+    @Test
+    void newSubmissionsNeverFallBackToUnpinnedInputs() {
+        var snapshot = prerequisites.resolveProblemJudgeSnapshot(problem.toString(), "cpp");
+        for (String invalid : new String[] {null, "", "a".repeat(63), "Z".repeat(64)}) {
+            when(prerequisites.resolveExecutionProfile(snapshot))
+                    .thenReturn(new ExecutionProfile(
+                            problem.toString(),
+                            "cpp",
+                            calibration,
+                            new JudgeLimits(1000, 2000, null),
+                            "BASE",
+                            null,
+                            40000000000L,
+                            invalid));
+            var failure = assertThrows(
+                    SubmissionException.class,
+                    () -> service.create(user, UUID.randomUUID().toString(), request("int main() {}")));
+            assertEquals("INVALID_JUDGE_SNAPSHOT", failure.code());
+        }
+        assertEquals(
+                0,
+                jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM submission WHERE problem_id=?", Integer.class, problem.toString()));
     }
 
     @Test
@@ -161,7 +253,8 @@ class SubmissionPersistenceTests {
                         new JudgeLimits(1000000000L, 268435456L, 3000000000L),
                         "BASE",
                         null,
-                        40000000000L));
+                        40000000000L,
+                        dataDigest));
         String source = "class Solution {};\n";
 
         String id = service.create(user, UUID.randomUUID().toString(), request(source))
@@ -221,7 +314,8 @@ class SubmissionPersistenceTests {
                             new JudgeLimits(1000000000L, 268435456L, null),
                             (String) source[0],
                             (LimitDerivation) source[1],
-                            40000000000L));
+                            40000000000L,
+                            dataDigest));
             var error = assertThrows(
                     SubmissionException.class,
                     () -> service.create(user, UUID.randomUUID().toString(), request("x")));

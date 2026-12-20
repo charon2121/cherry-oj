@@ -86,6 +86,17 @@ public interface SubmissionMapper {
     @Select("SELECT payload FROM judge_input WHERE submission_id=#{id}")
     String getJudgeInputJson(String id);
 
+    // 先按题号与非终态筛选，避免回收旧目录时逐份读取历史源码。
+    @Select("""
+            SELECT EXISTS (
+                SELECT 1 FROM submission s
+                JOIN judge_input j ON j.submission_id = s.id
+                WHERE s.problem_id = #{problemId} AND s.status <> 'DONE'
+                  AND j.payload->>'$.testDataDigest' = #{digest}
+            )
+            """)
+    boolean hasUnfinishedInput(@Param("problemId") String problemId, @Param("digest") String digest);
+
     @Insert(
             "INSERT INTO submission(id,user_id,problem_id,status,read_model,source,created_at) VALUES(#{id},#{user},#{problem},'PENDING',#{model},#{source},#{now})")
     void put(

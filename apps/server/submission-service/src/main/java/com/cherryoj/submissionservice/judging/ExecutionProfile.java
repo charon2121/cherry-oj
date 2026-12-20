@@ -10,7 +10,8 @@ public record ExecutionProfile(
         JudgeLimits effectiveLimits,
         String limitSource,
         LimitDerivation limitDerivation,
-        long executionBudgetNs) {
+        long executionBudgetNs,
+        String testDataDigest) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record JudgeLimits(long cpuNs, long memoryBytes, Long clockNs) {}

@@ -81,7 +81,8 @@ class SubmissionKafkaTests {
                         new JudgeLimits(1000, 2000, 3000L),
                         "BASE",
                         null,
-                        40000000000L));
+                        40000000000L,
+                        "a".repeat(64)));
         var created =
                 service.create(user, UUID.randomUUID().toString(), new Create(problem, "cpp", "private source marker"));
         String id = created.view().id();
