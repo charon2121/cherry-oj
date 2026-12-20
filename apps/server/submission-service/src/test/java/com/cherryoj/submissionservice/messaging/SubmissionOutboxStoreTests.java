@@ -154,6 +154,49 @@ class SubmissionOutboxStoreTests {
     }
 
     @Test
+    void reconciliationIsBoundedAndOnlyReplaysOldAcknowledgedUnfinishedRequests() {
+        var now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        var problem = UUID.randomUUID().toString();
+        var digest = "a".repeat(64);
+        for (String status : List.of("PENDING", "JUDGING", "DONE")) {
+            String id = UUID.randomUUID().toString();
+            mapper.put(id, UUID.randomUUID().toString(), problem, "{}", "x", now);
+            mapper.putJudgeInput(id, "{\"testDataDigest\":\"" + digest + "\"}");
+            jdbc.update("UPDATE submission SET status=? WHERE id=?", status, id);
+            mapper.putOutbox(UUID.randomUUID().toString(), id, "{\"eventType\":\"JudgeRequested\"}", null, now);
+        }
+        var original = store.claimOutbox(10, Duration.ofSeconds(30));
+        assertEquals(3, original.size());
+        original.forEach(e -> store.markPublished(e.id(), e.leaseToken()));
+        clock.advance(599);
+        assertTrue(store.requeueUnfinished().isEmpty());
+        clock.advance(1);
+        var requests = store.requeueUnfinished();
+        assertEquals(
+                List.of("JUDGING", "PENDING"),
+                requests.stream()
+                        .map(SubmissionMapper.StalledRequest::status)
+                        .sorted()
+                        .toList());
+        assertTrue(store.requeueUnfinished().isEmpty());
+        assertTrue(mapper.hasUnfinishedInput(problem, digest));
+        var replay = store.claimOutbox(10, Duration.ofSeconds(30));
+        assertEquals(2, replay.size());
+        for (var event : replay) {
+            assertTrue(original.stream()
+                    .anyMatch(before -> before.id().equals(event.id())
+                            && before.key().equals(event.key())
+                            && before.payload().equals(event.payload())));
+            store.markPublished(event.id(), event.leaseToken());
+        }
+        assertTrue(store.requeueUnfinished().isEmpty());
+        jdbc.update("UPDATE submission SET status='DONE' WHERE problem_id=?", problem);
+        clock.advance(601);
+        assertTrue(store.requeueUnfinished().isEmpty());
+        assertFalse(mapper.hasUnfinishedInput(problem, digest));
+    }
+
+    @Test
     void outboxBackoffPreventsHeadOfLineBlockingAndDeadLettersPoisonEvent() {
         String poisonEvent = UUID.randomUUID().toString();
         String healthyEvent = UUID.randomUUID().toString();

@@ -6,6 +6,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -14,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Repository
 public class FormalTaskStore implements OutboxStore {
+    private static final Logger log = LoggerFactory.getLogger(FormalTaskStore.class);
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final UuidV7 ids;
@@ -60,7 +63,10 @@ public class FormalTaskStore implements OutboxStore {
 
     public void receive(String eventId, String submissionId, Instant occurredAt, String traceId, String traceParent) {
         transaction.executeWithoutResult(status -> {
-            if (jdbc.update("INSERT IGNORE INTO inbox_event VALUES(?,?)", eventId, now()) == 0) return;
+            if (jdbc.update("INSERT IGNORE INTO inbox_event VALUES(?,?)", eventId, now()) == 0) {
+                replayTerminalResult(submissionId, traceId);
+                return;
+            }
             jdbc.update(
                     "INSERT IGNORE INTO judge_task(id,submission_id,status,next_attempt_at,created_at,deadline_at,trace_id,trace_parent) VALUES(?,?,'READY',?,?,?,?,?)",
                     ids.next().toString(),
@@ -71,6 +77,20 @@ public class FormalTaskStore implements OutboxStore {
                     traceId,
                     traceParent);
         });
+    }
+
+    /** 已处理过的原请求只用于补投确认过的终态。正在判题、发送重试中或刚发出的事件不动。 */
+    private void replayTerminalResult(String submissionId, String traceId) {
+        LocalDateTime current = now();
+        int restored = jdbc.update("""
+                UPDATE outbox_event o JOIN judge_task t ON o.message_key=t.submission_id
+                SET o.published=FALSE,o.next_attempt_at=?
+                WHERE o.message_key=? AND t.trace_id=? AND t.status='DONE'
+                  AND o.published=TRUE AND o.next_attempt_at<=?
+                  AND o.payload->>'$.eventType' IN ('JudgeCompleted','JudgeFailed')
+                  AND o.payload->>'$.payload.taskId'=t.id
+                """, current, submissionId, traceId, current.minusMinutes(1));
+        if (restored > 0) log.warn("judging.reconcile.terminal submissionId={}", submissionId);
     }
 
     public Task claim(Duration lease) {
@@ -316,7 +336,8 @@ public class FormalTaskStore implements OutboxStore {
     @Override
     public void markPublished(String id, String leaseToken) {
         jdbc.update(
-                "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
+                "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
+                now(),
                 id,
                 leaseToken);
     }

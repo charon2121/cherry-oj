@@ -541,6 +541,44 @@ class FormalTaskStoreTests {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM judge_attempt", Integer.class));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void duplicateRequestReplaysAnOldTerminalEventWithoutRerunning(boolean completed) {
+        String submission = UUID.randomUUID().toString(),
+                eventId = UUID.randomUUID().toString();
+        var originalTime = clock.instant();
+        Runnable receive = () -> store.receive(eventId, submission, originalTime, "a".repeat(32), null);
+        receive.run();
+        var task = store.claim(Duration.ofSeconds(30));
+        var started = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        store.markPublished(started.id(), started.leaseToken());
+        receive.run();
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        assertTrue(store.finish(
+                task,
+                task.deadline(),
+                completed ? Map.of("verdict", "AC") : null,
+                completed ? "a".repeat(64) : null,
+                completed ? null : "JUDGE_SYSTEM_ERROR",
+                null));
+        var terminal = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        assertTrue(terminal.payload().contains(completed ? "JudgeCompleted" : "JudgeFailed"));
+        receive.run();
+        store.markPublished(terminal.id(), terminal.leaseToken());
+        receive.run();
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        clock.advance(600);
+        receive.run();
+        receive.run();
+        var replay = store.claimOutbox(10, Duration.ofSeconds(30));
+        assertEquals(1, replay.size());
+        assertEquals(terminal.payload(), replay.getFirst().payload());
+        assertEquals(terminal.id(), replay.getFirst().id());
+        assertNull(store.claim(Duration.ofSeconds(30)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM judge_attempt", Integer.class));
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM outbox_event", Integer.class));
+    }
+
     @Test
     void outboxBackoffPreventsHeadOfLineBlockingAndDeadLettersPoisonEvent() {
         String poisonSubmission = UUID.randomUUID().toString();

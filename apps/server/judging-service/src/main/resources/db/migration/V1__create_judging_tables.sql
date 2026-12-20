@@ -151,6 +151,7 @@ CREATE TABLE outbox_event (
     lease_until DATETIME(6) NULL,
     last_error VARCHAR(255) NULL,
     created_at DATETIME(6) NOT NULL,
+    INDEX idx_outbox_event_message_key (message_key),
     INDEX outbox_pending (published, next_attempt_at),
     INDEX outbox_claim (published, dead_lettered, next_attempt_at, lease_until, created_at, event_id)
 );

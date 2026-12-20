@@ -51,7 +51,23 @@ public class SubmissionOutboxStore implements OutboxStore {
 
     @Override
     public void markPublished(String eventId, String leaseToken) {
-        mapper.markPublished(eventId, leaseToken);
+        mapper.markPublished(eventId, leaseToken, now());
+    }
+
+    /** 任务硬期限 8 分钟；留出传输余量后只重投原请求，终态必须由判题事件确定。 */
+    public List<SubmissionMapper.StalledRequest> requeueUnfinished() {
+        return transaction.execute(status -> {
+            LocalDateTime current = now();
+            var stale = mapper.lockStalled(current.minusMinutes(10));
+            if (!stale.isEmpty()) {
+                mapper.requeueRequests(
+                        stale.stream()
+                                .map(SubmissionMapper.StalledRequest::eventId)
+                                .toList(),
+                        current);
+            }
+            return stale;
+        });
     }
 
     @Override

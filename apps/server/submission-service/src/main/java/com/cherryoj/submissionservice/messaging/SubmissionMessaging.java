@@ -40,6 +40,16 @@ public class SubmissionMessaging {
         delivery.publish(outbox, requests, log, "submission");
     }
 
+    @Scheduled(fixedDelay = 60_000)
+    public void reconcile() {
+        for (var replay : outbox.requeueUnfinished())
+            log.warn(
+                    "submission.reconcile.request eventId={} submissionId={} status={}",
+                    replay.eventId(),
+                    replay.messageKey(),
+                    replay.status());
+    }
+
     @KafkaListener(topics = "${cherry.submission.lifecycle-topic}")
     public void receive(ConsumerRecord<String, String> record) {
         try {

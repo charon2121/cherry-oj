@@ -142,8 +142,29 @@ public interface SubmissionMapper {
             @Param("leaseUntil") LocalDateTime leaseUntil);
 
     @Update(
-            "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
-    void markPublished(@Param("id") String id, @Param("token") String token);
+            "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,next_attempt_at=#{now},lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
+    void markPublished(@Param("id") String id, @Param("token") String token, @Param("now") LocalDateTime now);
+
+    record StalledRequest(String eventId, String messageKey, String status) {}
+
+    @Select("""
+            SELECT o.event_id, o.message_key, s.status
+            FROM submission s STRAIGHT_JOIN outbox_event o ON s.id=o.message_key
+            WHERE s.status IN ('PENDING','JUDGING') AND s.created_at<=#{cutoff}
+              AND o.published=TRUE AND o.next_attempt_at<=#{cutoff}
+            ORDER BY o.next_attempt_at, o.event_id
+            LIMIT 32 FOR UPDATE SKIP LOCKED
+            """)
+    List<StalledRequest> lockStalled(@Param("cutoff") LocalDateTime cutoff);
+
+    @Update("""
+            <script>
+            UPDATE outbox_event SET published=FALSE, next_attempt_at=#{now}
+            WHERE published=TRUE AND event_id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    void requeueRequests(@Param("ids") List<String> ids, @Param("now") LocalDateTime now);
 
     @Update(
             "UPDATE outbox_event SET attempts=#{attempts},dead_lettered=#{dead},next_attempt_at=#{nextAttemptAt},lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
