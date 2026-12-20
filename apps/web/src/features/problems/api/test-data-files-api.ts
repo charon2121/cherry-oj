@@ -33,6 +33,7 @@ export function getTestDataFile(
 }
 
 export async function editTestData(
+  expectedUserId: string,
   problemId: string,
   request: EditTestDataRequest,
   review?: LimitReview,
@@ -51,6 +52,7 @@ export async function editTestData(
           ...testDataConfirmation(problemId, review, request.baseDigest),
           method: 'PATCH',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,

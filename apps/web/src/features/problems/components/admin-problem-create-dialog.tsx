@@ -54,13 +54,14 @@ function recentLanguage(key: string | undefined) {
 
 function createErrorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return '创建失败，请稍后重试。';
-  if (error.status === 409) return '这个题目标识已经存在，请更换后重试。';
+  if (error.status === 409 && error.code !== 'SESSION_CHANGED')
+    return '这个题目标识已经存在，请更换后重试。';
   const requestSuffix = error.requestId ? ` 请求编号：${error.requestId}` : '';
   return `${error.problem?.detail ?? '创建失败，请稍后重试。'}${requestSuffix}`;
 }
 
 function slugErrorMessage(error: unknown) {
-  if (error instanceof ApiError && error.status === 409) {
+  if (error instanceof ApiError && error.status === 409 && error.code !== 'SESSION_CHANGED') {
     return '这个题目标识已经存在，请更换后重试。';
   }
   return undefined;

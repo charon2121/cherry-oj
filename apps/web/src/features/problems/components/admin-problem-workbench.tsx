@@ -49,6 +49,7 @@ import {
 import { CopyButton } from '@/components/copy-button';
 import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -231,6 +232,7 @@ function WorkbenchEditor({
   panel: ProblemWorkbenchPanel | undefined;
   onPanelChange: (panel: ProblemWorkbenchPanel | undefined) => void;
 }) {
+  const expectedUserId = useAdminId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { list } = useSearch({ from: '/admin/problems/$problemId' });
@@ -511,11 +513,11 @@ function WorkbenchEditor({
   };
 
   const archive = useMutation({
-    mutationFn: () => archiveProblem(problem.id, problem.rowVersion),
+    mutationFn: () => archiveProblem(expectedUserId, problem.id, problem.rowVersion),
     onSuccess: refresh,
   });
   const remove = useMutation({
-    mutationFn: () => deleteProblem(problem.id, problem.rowVersion),
+    mutationFn: () => deleteProblem(expectedUserId, problem.id, problem.rowVersion),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: problemKeys.admin });
       await navigate({ to: '/admin/problems', search: list ?? { page: 1, q: '', status: 'ALL' } });

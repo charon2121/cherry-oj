@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet } from '@tanstack/react-router';
 
 import { sessionQueryOptions } from '@/features/auth/api/session-query';
+import { AdminIdContext } from '@/features/auth/lib/admin-id';
 
 import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
@@ -71,7 +72,13 @@ export function Console() {
         className="relative min-h-0 min-w-0 overflow-auto outline-none"
       >
         <div className="mx-auto w-full max-w-7xl px-4 sm:px-8">
-          {admin ? <Outlet key={admin.id} /> : <Link to="/">登录状态已变化，返回首页</Link>}
+          {admin ? (
+            <AdminIdContext key={admin.id} value={admin.id}>
+              <Outlet />
+            </AdminIdContext>
+          ) : (
+            <Link to="/">登录状态已变化，返回首页</Link>
+          )}
         </div>
       </main>
     </div>

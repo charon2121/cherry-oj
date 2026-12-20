@@ -18,6 +18,7 @@ import {
   adminLanguageKeys,
   listLanguageSettings,
 } from '@/features/admin-languages/api/admin-languages-api';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import { driverSkeleton, editorSyntax } from '@/features/languages/language';
 import type {
   AdminProblem,
@@ -185,6 +186,7 @@ export function ProblemLanguagesEditor({
   buildAvailable?: boolean | undefined;
   refresh: () => Promise<void>;
 }) {
+  const expectedUserId = useAdminId();
   const [sessions] = useState(() => new EditorSessions());
   // 首次进入再创建代码编辑器。切换出题阶段只隐藏面板，保留选区与撤销历史。
   const [visited, setVisited] = useState(active);
@@ -257,7 +259,7 @@ export function ProblemLanguagesEditor({
     gcTime: 0,
     networkMode: 'always',
     mutationFn: (submitted: { languages: ProblemLanguageInput[]; rowVersion: number }) =>
-      replaceProblemLanguages(problem.id, {
+      replaceProblemLanguages(expectedUserId, problem.id, {
         rowVersion: submitted.rowVersion,
         allowedLanguages: submitted.languages,
       }),

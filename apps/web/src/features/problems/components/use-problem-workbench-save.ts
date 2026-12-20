@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem, AdminProblemSample, ProblemDifficulty } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
@@ -135,7 +136,9 @@ function cloneWorkbenchValues(value: WorkbenchValues): WorkbenchValues {
 
 function isSaveConflict(error: unknown): boolean {
   return (
-    error instanceof ApiError && (error.status === 409 || error.code?.includes('CONFLICT') === true)
+    error instanceof ApiError &&
+    ((error.status === 409 && error.code !== 'SESSION_CHANGED') ||
+      error.code?.includes('CONFLICT') === true)
   );
 }
 
@@ -147,6 +150,7 @@ export function useProblemWorkbenchSave(
   editingProblem: boolean,
   readFailed = false,
 ) {
+  const expectedUserId = useAdminId();
   const queryClient = useQueryClient();
   const [composing, setComposing] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<Date>();
@@ -248,7 +252,7 @@ export function useProblemWorkbenchSave(
     // 断网时也让本次请求及时失败，保留草稿与重试入口，避免离开操作无限挂起。
     networkMode: 'always',
     mutationFn: ({ values: value, base }: SaveSubmission) =>
-      updateProblem(problem.id, {
+      updateProblem(expectedUserId, problem.id, {
         slug: base.slug,
         ...statementFields(value),
         starterCode: base.allowedLanguages[0]?.starterCode ?? '',

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { newIdempotencyKey } from '@/lib/api/idempotency-key';
@@ -24,6 +25,7 @@ export function useMaterialSnapshot(
   refresh: () => Promise<void>,
   onSaved?: () => void,
 ) {
+  const expectedUserId = useAdminId();
   const [result, setResult] = useState<MaterialRead>();
   const [attempt, setAttempt] = useState(0);
   const [saveState, setSaveState] = useState<ActionState>({ status: 'idle' });
@@ -70,7 +72,7 @@ export function useMaterialSnapshot(
     if (saveState.status === 'pending') return;
     setSaveState({ status: 'pending' });
     try {
-      const saved = await saveMaterials(problem.id, value);
+      const saved = await saveMaterials(expectedUserId, problem.id, value);
       if (!mounted.current) return;
       readRequest.current?.abort();
       setResult({ status: 'ready', data: saved, requestedVersion: problem.rowVersion });
@@ -100,6 +102,7 @@ export function usePackageMaterials(
   selectJob: (job: AuthoringJobDetail) => Promise<void>,
   onDirty: (dirty: boolean) => void,
 ) {
+  const expectedUserId = useAdminId();
   const [draft, setDraft] = useState<MaterialDraft>();
   const { query, save, mounted, resetSave } = useMaterialSnapshot(problem, enabled, refresh, () => {
     setDraft(undefined);
@@ -119,7 +122,12 @@ export function usePackageMaterials(
       repeatKey.current = { version: problem.rowVersion, key: newIdempotencyKey() };
     }
     try {
-      const job = await rebuildPackage(problem.id, problem.rowVersion, repeatKey.current.key);
+      const job = await rebuildPackage(
+        expectedUserId,
+        problem.id,
+        problem.rowVersion,
+        repeatKey.current.key,
+      );
       if (!mounted.current) return;
       repeatKey.current = undefined;
       await selectJob(job);

@@ -107,6 +107,7 @@ test('keeps valid admin filters in the backend query', async () => {
 });
 
 const digest = '6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4';
+const adminId = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
 const csrf = http.get('/api/auth/csrf', () =>
   response({ token: 'csrf-token-for-problem-tests', headerName: 'X-CSRF-Token' }),
 );
@@ -117,6 +118,7 @@ test('replaces the single test data with PUT and no version in the path', async 
   server.use(
     csrf,
     http.put(`/api/admin/problems/${problemId}/test-data`, ({ request }) => {
+      expect(request.headers.get('X-Expected-User-Id')).toBe(adminId);
       method = request.method;
       path = new URL(request.url).pathname;
       return response({
@@ -129,7 +131,7 @@ test('replaces the single test data with PUT and no version in the path', async 
     }),
   );
 
-  const result = await replaceTestData(problemId, new File(['zip'], 'data.zip'));
+  const result = await replaceTestData(adminId, problemId, new File(['zip'], 'data.zip'));
 
   expect(method).toBe('PUT');
   expect(path).toBe(`/api/admin/problems/${problemId}/test-data`);
@@ -141,6 +143,7 @@ test('unpublish and delete address the problem itself', async () => {
   server.use(
     csrf,
     http.post(`/api/admin/problems/${problemId}/unpublish`, ({ request }) => {
+      expect(request.headers.get('X-Expected-User-Id')).toBe(adminId);
       seen.push(`${request.method} ${new URL(request.url).pathname}`);
       return response({
         id: problemId,
@@ -166,14 +169,15 @@ test('unpublish and delete address the problem itself', async () => {
       });
     }),
     http.delete(`/api/admin/problems/${problemId}`, ({ request }) => {
+      expect(request.headers.get('X-Expected-User-Id')).toBe(adminId);
       const url = new URL(request.url);
       seen.push(`${request.method} ${url.pathname}?${url.searchParams.toString()}`);
       return new HttpResponse(null, { status: 204, headers: { 'X-Request-Id': requestId } });
     }),
   );
 
-  await unpublish(problemId, 3);
-  await deleteProblem(problemId, 4);
+  await unpublish(adminId, problemId, 3);
+  await deleteProblem(adminId, problemId, 4);
 
   expect(seen).toEqual([
     `POST /api/admin/problems/${problemId}/unpublish`,

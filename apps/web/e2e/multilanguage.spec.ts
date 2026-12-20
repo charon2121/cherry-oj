@@ -80,6 +80,7 @@ async function backend(page: Page, role: 'ADMIN' | 'USER') {
   };
   const state = {
     problem,
+    accountId: userId,
     ready: ['cpp', 'c'],
     calibration: { languageId: '', kind: '' },
     submissions: [] as { languageId: string; source: string }[],
@@ -109,7 +110,7 @@ async function backend(page: Page, role: 'ADMIN' | 'USER') {
         return success(route, {
           authenticated: true,
           user: {
-            id: userId,
+            id: state.accountId,
             username: 'multi-user',
             role,
             status: 'ACTIVE',
@@ -2448,4 +2449,46 @@ test('replacing a removed base rechecks the derived record before accepting conf
   await dialog.getByRole('button', { name: '取消' }).click();
   await expect(page.getByLabel('CPU 时间')).toHaveValue('1100');
   expect(writes).toEqual([]);
+});
+
+test('admin autosave keeps the original account through CSRF refresh and discards its draft on account switch', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const owners: string[] = [];
+  await page.route('**/api/admin/problems/' + problemId, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    owners.push(route.request().headers()['x-expected-user-id'] ?? '');
+    const first = owners.length === 1;
+    const status = first ? 403 : 409;
+    const code = first ? 'CSRF_REJECTED' : 'SESSION_CHANGED';
+    const title = first ? 'CSRF 校验失败' : '登录账号已切换';
+    return route.fulfill({
+      status,
+      headers: { 'X-Request-Id': requestId },
+      contentType: 'application/problem+json',
+      json: {
+        type: 'urn:cherry-oj:problem:' + code.toLowerCase().replaceAll('_', '-'),
+        title,
+        detail: title,
+        status,
+        code,
+        instance: 'urn:cherry-oj:request:' + requestId,
+        meta: { requestId },
+      },
+    });
+  });
+  await page.clock.install();
+  await page.goto('/admin/problems/' + problemId);
+  const title = page.getByRole('textbox', { name: '题目标题', exact: true });
+  await title.fill('仅属于原管理员');
+  await expect.poll(() => owners).toEqual([userId, userId]);
+  await expect(page.getByText(/登录账号已切换/).first()).toBeVisible();
+  await expect(title).toHaveValue('仅属于原管理员');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  state.accountId = calibrationId;
+  await page.clock.fastForward(20000);
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(title).toHaveValue(state.problem.title);
+  expect(owners).toEqual([userId, userId]);
 });

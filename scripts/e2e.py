@@ -258,6 +258,8 @@ def main() -> int:
         if method != "GET":
             csrf = csrf or request("/api/auth/csrf")["token"]
             headers.update({"X-CSRF-Token": csrf, "Content-Type": content_type})
+            if path.startswith("/api/admin/"):
+                headers["X-Expected-User-Id"] = owner or ""
         if extra_headers:
             headers.update(extra_headers)
         payload = body if isinstance(body, bytes) else None if body is None else json.dumps(body).encode()
@@ -364,6 +366,9 @@ def main() -> int:
                 assert err.code == 401 and json.load(err)["code"] == "NODE_UNAUTHORIZED"
 
         owner = login_with_new_password("e2eadmin", "E2e-Initial-Password", "E2e-Changed-Password")
+        changed = request("/api/admin/users", "POST", {"username": "e2euser"}, expect=409,
+                          extra_headers={"X-Expected-User-Id": "00000000-0000-4000-8000-000000000001"})
+        assert changed["code"] == "SESSION_CHANGED"
         other = request("/api/admin/users", "POST", {"username": "e2euser"}, expect=201)
 
         # ACM 题目：上传测试数据 → 协议目录 → 地址标定 → 公开

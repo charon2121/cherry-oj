@@ -190,25 +190,36 @@ export async function getAuthoringJob(problemId: string, jobId: string, signal: 
   return (await requestJson(jobPath(problemId, jobId), authoringDetailSchema, { signal })).data;
 }
 
-export function createAuthoringJob(problemId: string, body: CreateAuthoringJob) {
+export function createAuthoringJob(
+  expectedUserId: string,
+  problemId: string,
+  body: CreateAuthoringJob,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(jobsPath(problemId), authoringDetailSchema, {
           method: 'POST',
           body,
+          expectedUserId,
           csrfToken,
         })
       ).data,
   );
 }
 
-export function changeAuthoringJob(problemId: string, jobId: string, action: 'retry' | 'cancel') {
+export function changeAuthoringJob(
+  expectedUserId: string,
+  problemId: string,
+  jobId: string,
+  action: 'retry' | 'cancel',
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`${jobPath(problemId, jobId)}/${action}`, authoringDetailSchema, {
           method: 'POST',
+          expectedUserId,
           csrfToken,
         })
       ).data,
@@ -216,6 +227,7 @@ export function changeAuthoringJob(problemId: string, jobId: string, action: 're
 }
 
 export function applyAuthoringBuild(
+  expectedUserId: string,
   problemId: string,
   jobId: string,
   body: ProblemAuthoringApplyRequest,
@@ -226,6 +238,7 @@ export function applyAuthoringBuild(
         await requestJson(`${jobPath(problemId, jobId)}/apply`, testDataSchema, {
           method: 'POST',
           body,
+          expectedUserId,
           csrfToken,
         })
       ).data,

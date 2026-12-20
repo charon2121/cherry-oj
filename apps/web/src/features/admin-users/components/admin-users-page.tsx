@@ -24,8 +24,10 @@ import { SearchInput } from '@/components/search-input';
 import { authKeys } from '@/features/auth/api/session-query';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { UsernameField } from '@/features/auth/components/username-field';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
 import type { UserAccountData } from '@/generated/api';
+import type { CreateUserRequest } from '@/generated/api/types.gen';
 import { ApiError } from '@/lib/api/api-client';
 
 import {
@@ -317,6 +319,7 @@ export function AdminUsersPage({ page }: { page: number }) {
     heading.current?.focus();
     void navigate({ to: '/admin/users', search: { page: next } });
   };
+  const expectedUserId = useAdminId();
   const queryClient = useQueryClient();
   const [credential, setCredential] = useState<{ username: string; password: string }>();
   const [query, setQuery] = useState('');
@@ -329,7 +332,7 @@ export function AdminUsersPage({ page }: { page: number }) {
   });
   const refresh = () => queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
   const create = useMutation({
-    mutationFn: createUser,
+    mutationFn: (request: CreateUserRequest) => createUser(expectedUserId, request),
     onSuccess: async (result) => {
       setCredential({ username: result.user.username, password: result.temporaryPassword });
       await refresh();
@@ -342,7 +345,11 @@ export function AdminUsersPage({ page }: { page: number }) {
     }: {
       user: UserAccountData;
       nextStatus: 'ACTIVE' | 'DISABLED';
-    }) => updateUserStatus(user.id, { status: nextStatus, rowVersion: user.rowVersion }),
+    }) =>
+      updateUserStatus(expectedUserId, user.id, {
+        status: nextStatus,
+        rowVersion: user.rowVersion,
+      }),
     onSuccess: async () => {
       setPendingAction(undefined);
       await refresh();
@@ -350,7 +357,7 @@ export function AdminUsersPage({ page }: { page: number }) {
   });
   const passwordReset = useMutation({
     mutationFn: (user: UserAccountData) =>
-      resetUserPassword(user.id, { rowVersion: user.rowVersion }),
+      resetUserPassword(expectedUserId, user.id, { rowVersion: user.rowVersion }),
     onSuccess: async (result, user) => {
       setPendingAction(undefined);
       setCredential({ username: user.username, password: result.temporaryPassword });

@@ -33,6 +33,7 @@ import {
 import { EditorSessions } from '@/components/editors/editor-sessions';
 import type { TextEditorHandle } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem, AnswerCases, EditTestDataRequest } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -200,6 +201,7 @@ export function TestDataPanel({
       : undefined;
   const [validationError, setValidationError] = useState<string>();
   const [oversizeError, setOversizeError] = useState<string>();
+  const expectedUserId = useAdminId();
   const [draft, setDraft] = useState<TestDataDraft>();
   const [pendingInputs, setPendingInputs] = useState<AnswerCases>([]);
   const listPosition = useRef<FileListPosition>({ offset: 0 });
@@ -249,7 +251,7 @@ export function TestDataPanel({
     }: {
       request: EditTestDataRequest;
       review: LimitReview | undefined;
-    }) => editTestData(problem.id, request, review),
+    }) => editTestData(expectedUserId, problem.id, request, review),
     onError: async (error, { review }) => {
       if (
         review &&

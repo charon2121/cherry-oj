@@ -152,6 +152,21 @@ class ContractsTest(unittest.TestCase):
         for path in ("/api/auth/csrf", "/api/auth/session"):
             self.assertEqual(paths[path]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"], "no-store")
 
+    def test_all_admin_writes_bind_the_expected_actor(self) -> None:
+        doc = load("web-api.openapi.json")
+        header = doc["components"]["parameters"]["ExpectedAdminId"]
+        self.assertEqual((header["name"], header["in"], header["required"], header["schema"]["format"]),
+                         ("X-Expected-User-Id", "header", True, "uuid"))
+        for path, methods in doc["paths"].items():
+            if not path.startswith("/api/admin/"):
+                continue
+            for method, op in methods.items():
+                if method not in {"post", "put", "patch", "delete"}:
+                    continue
+                names = [p.get("$ref") for p in op["parameters"]]
+                self.assertEqual(names.count("#/components/parameters/ExpectedAdminId"), 1, path)
+                self.assertTrue({"400", "409"}.issubset(op["responses"]), path)
+
     def test_calibration_and_formal_submission_share_verdicts(self) -> None:
         schemas = load("web-api.openapi.json")["components"]["schemas"]
         expected = set(load("verdict.json")["enum"]) - {"RAN"}

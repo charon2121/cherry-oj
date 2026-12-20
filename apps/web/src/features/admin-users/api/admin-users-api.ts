@@ -45,39 +45,50 @@ export async function listUsers(page: number, size: number, signal?: AbortSignal
   return { items: response.data.items, pagination };
 }
 
-export function createUser(request: CreateUserRequest) {
+export function createUser(expectedUserId: string, request: CreateUserRequest) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson('/api/admin/users', createdUserSchema, {
           method: 'POST',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,
   );
 }
 
-export function updateUserStatus(userId: string, request: UpdateUserStatusRequest) {
+export function updateUserStatus(
+  expectedUserId: string,
+  userId: string,
+  request: UpdateUserStatusRequest,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`/api/admin/users/${userId}/status`, userSchema, {
           method: 'PATCH',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,
   );
 }
 
-export function resetUserPassword(userId: string, request: ResetUserPasswordRequest) {
+export function resetUserPassword(
+  expectedUserId: string,
+  userId: string,
+  request: ResetUserPasswordRequest,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`/api/admin/users/${userId}/password-reset`, resetPasswordSchema, {
           method: 'POST',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,

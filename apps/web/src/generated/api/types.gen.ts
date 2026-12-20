@@ -1271,6 +1271,11 @@ export type CursorPageSize = number;
  */
 export type RowVersion = number;
 
+/**
+ * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+ */
+export type ExpectedAdminId = string;
+
 export type CreateCustomRunData = {
     body: CustomRunRequest;
     headers: {
@@ -1781,6 +1786,10 @@ export type CreateProblemData = {
     body: CreateProblemRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path?: never;
     query?: never;
@@ -1788,6 +1797,14 @@ export type CreateProblemData = {
 };
 
 export type CreateProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -1809,6 +1826,10 @@ export type DeleteProblemData = {
     body?: never;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -1823,6 +1844,14 @@ export type DeleteProblemData = {
 };
 
 export type DeleteProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -1871,6 +1900,10 @@ export type UpdateProblemData = {
     body: UpdateProblemRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -1880,6 +1913,14 @@ export type UpdateProblemData = {
 };
 
 export type UpdateProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -1901,6 +1942,10 @@ export type ArchiveProblemData = {
     body: RowVersionRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -1910,6 +1955,14 @@ export type ArchiveProblemData = {
 };
 
 export type ArchiveProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -1966,6 +2019,10 @@ export type EditTestDataData = {
          * 公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
          */
         'X-Reuse-Limits'?: string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2016,6 +2073,10 @@ export type ReplaceTestDataData = {
          * 公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
          */
         'X-Reuse-Limits'?: string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2124,6 +2185,10 @@ export type CreateUserData2 = {
     body: CreateUserRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path?: never;
     query?: never;
@@ -2131,6 +2196,14 @@ export type CreateUserData2 = {
 };
 
 export type CreateUserErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2152,6 +2225,10 @@ export type UpdateUserStatusData = {
     body: UpdateUserStatusRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         userId: string;
@@ -2161,6 +2238,14 @@ export type UpdateUserStatusData = {
 };
 
 export type UpdateUserStatusErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2182,6 +2267,10 @@ export type ResetUserPasswordData2 = {
     body: ResetUserPasswordRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         userId: string;
@@ -2191,6 +2280,14 @@ export type ResetUserPasswordData2 = {
 };
 
 export type ResetUserPasswordErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2239,6 +2336,10 @@ export type CalibrateProblemData = {
     body: CalibrateProblemRequestWritable;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2248,6 +2349,14 @@ export type CalibrateProblemData = {
 };
 
 export type CalibrateProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2296,6 +2405,10 @@ export type PublishProblemData = {
     body: PublishProblemRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2305,6 +2418,14 @@ export type PublishProblemData = {
 };
 
 export type PublishProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2326,6 +2447,10 @@ export type UnpublishProblemData = {
     body: RowVersionRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2335,6 +2460,14 @@ export type UnpublishProblemData = {
 };
 
 export type UnpublishProblemErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2406,6 +2539,10 @@ export type UpdateLanguageSettingData = {
     body: UpdateLanguageSettingRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         languageId: string;
@@ -2415,6 +2552,14 @@ export type UpdateLanguageSettingData = {
 };
 
 export type UpdateLanguageSettingErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2436,6 +2581,10 @@ export type ReplaceProblemLanguagesData = {
     body: ReplaceProblemLanguagesRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2445,6 +2594,14 @@ export type ReplaceProblemLanguagesData = {
 };
 
 export type ReplaceProblemLanguagesErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2466,6 +2623,10 @@ export type RevokeProblemCalibrationOverrideData = {
     body?: never;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2479,6 +2640,14 @@ export type RevokeProblemCalibrationOverrideData = {
 };
 
 export type RevokeProblemCalibrationOverrideErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2527,6 +2696,10 @@ export type SetProblemLimitsData = {
     body: SetProblemLimitsRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2536,6 +2709,14 @@ export type SetProblemLimitsData = {
 };
 
 export type SetProblemLimitsErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -2643,6 +2824,10 @@ export type CreateProblemAuthoringJobData = {
     body: ProblemAuthoringJobRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2825,6 +3010,10 @@ export type CancelProblemAuthoringJobData = {
     body?: never;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2888,6 +3077,10 @@ export type RetryProblemAuthoringJobData = {
     body?: never;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -2951,6 +3144,10 @@ export type ApplyProblemAuthoringBuildData = {
     body: ProblemAuthoringApplyRequest;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -3069,6 +3266,10 @@ export type PreviewProblemPackageData = {
     body: ProblemPackageSchema;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path?: never;
     query?: never;
@@ -3126,6 +3327,10 @@ export type ImportProblemPackageData = {
     headers: {
         'X-CSRF-Token': string;
         'Idempotency-Key': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path?: never;
     query: {
@@ -3239,6 +3444,10 @@ export type PutProblemPackageMaterialsData = {
     body: ProblemPackageMaterials;
     headers: {
         'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;
@@ -3298,6 +3507,10 @@ export type RebuildProblemPackageData = {
     headers: {
         'X-CSRF-Token': string;
         'Idempotency-Key': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
     };
     path: {
         problemId: string;

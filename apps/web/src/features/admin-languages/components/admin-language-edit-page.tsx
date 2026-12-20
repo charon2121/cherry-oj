@@ -20,6 +20,7 @@ import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { OptionFilter } from '@/components/option-filter';
 import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminLanguageSetting } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
@@ -35,6 +36,7 @@ import { useRedirectWhenSignedOut } from './use-redirect-when-signed-out';
 function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   const [compare, setCompare] = useState(false);
   const headingId = useId();
+  const expectedUserId = useAdminId();
   const queryClient = useQueryClient();
   // 后台刷新不能覆盖草稿，也不能让旧稿使用新版本号提交。
   const [edit, setEdit] = useState<{ value: string; updatedAt: string }>();
@@ -45,7 +47,7 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   const normalized = draft.endsWith('\n') ? draft : `${draft}\n`;
   const save = useMutation({
     mutationFn: () =>
-      updateLanguageSetting(language.id, {
+      updateLanguageSetting(expectedUserId, language.id, {
         solutionPrefix: normalized,
         expectedUpdatedAt: edit?.updatedAt ?? language.updatedAt,
       }),

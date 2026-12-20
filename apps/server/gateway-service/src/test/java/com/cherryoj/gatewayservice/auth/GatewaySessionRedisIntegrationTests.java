@@ -323,6 +323,7 @@ class GatewaySessionRedisIntegrationTests {
                 .uri("/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/test-data")
                 .cookie("CHERRY_SESSION", authenticatedCookie.getValue())
                 .header("X-CSRF-Token", token(csrf))
+                .header("X-Expected-User-Id", "019c8e42-7f70-7000-8000-000000000001")
                 .body(BodyInserters.fromMultipartData(multipart.build()))
                 .exchange()
                 .expectStatus()

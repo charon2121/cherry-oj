@@ -62,7 +62,7 @@
 |---|---|---|
 | 追踪 | HTTP 只传 W3C `traceparent` / `tracestate`，不传 baggage，追踪字段不进入请求体；`X-Request-Id` 只关联同一次同步调用 | [`logging.md`](../logging.md)、[`architecture.md`](../architecture.md) |
 | 错误格式 | RFC 9457 `application/problem+json`，带稳定的 `code` 与 `meta.requestId` | [`architecture.md`](../architecture.md)、[`backend.md`](../backend.md) |
-| 幂等与账号前置 | 创建提交要 `Idempotency-Key`；`X-Expected-User-Id` 防止编辑器账号与登录账号错位 | [`data-model.md`](../data-model.md)、[`frontend.md`](../frontend.md) |
+| 幂等与账号前置 | 创建提交要 `Idempotency-Key`；`X-Expected-User-Id` 防止编辑器账号与登录账号错位。所有管理写请求也必须携带打开页面时的单个账号 UUID，刷新 CSRF 和重试时保持原值。网关核实管理员后，缺失、重复或格式错误返回 400，账号变化返回 409 `SESSION_CHANGED`，均不转发 | [`data-model.md`](../data-model.md)、[`frontend.md`](../frontend.md) |
 | 日志字段 | Java 与 Go 统一的字段、Trace 传播与文件滚动 | [`logging.md`](../logging.md) |
 | 命名 | 同一个东西只有一个名字（写法可随层变）：testdata 是一堆 testcase，digest 叫「指纹」 | [`testdata.md`](./testdata.md) 的「术语」 |
 

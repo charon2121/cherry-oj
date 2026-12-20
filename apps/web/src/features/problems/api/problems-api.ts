@@ -280,13 +280,14 @@ export function adminProblemListQuery({ q, status, page, visibility }: AdminProb
   });
 }
 
-export async function createProblem(request: CreateProblemRequest) {
+export async function createProblem(expectedUserId: string, request: CreateProblemRequest) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson('/api/admin/problems', adminProblemSchema, {
           method: 'POST',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,
@@ -299,19 +300,25 @@ export async function getAdminProblem(problemId: string, signal?: AbortSignal) {
     })
   ).data;
 }
-export async function updateProblem(problemId: string, request: UpdateProblemRequest) {
+export async function updateProblem(
+  expectedUserId: string,
+  problemId: string,
+  request: UpdateProblemRequest,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`/api/admin/problems/${problemId}`, adminProblemSchema, {
           method: 'PATCH',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,
   );
 }
 function problemRequest<T>(
+  expectedUserId: string,
   problemId: string,
   path: string,
   schema: z.ZodType<T>,
@@ -324,12 +331,14 @@ function problemRequest<T>(
         await requestJson(`/api/admin/problems/${problemId}${path}`, schema, {
           method,
           body: payload,
+          expectedUserId,
           csrfToken,
         })
       ).data,
   );
 }
 export async function replaceTestData(
+  expectedUserId: string,
   problemId: string,
   file: File,
   signal?: AbortSignal,
@@ -343,16 +352,22 @@ export async function replaceTestData(
         await requestMultipart(`/api/admin/problems/${problemId}/test-data`, form, testDataSchema, {
           ...testDataConfirmation(problemId, review),
           method: 'PUT',
+          expectedUserId,
           csrfToken,
           ...(signal === undefined ? {} : { signal }),
         })
       ).data,
   );
 }
-export function setProblemLimits(problemId: string, request: SetProblemLimitsRequest) {
+export function setProblemLimits(
+  expectedUserId: string,
+  problemId: string,
+  request: SetProblemLimitsRequest,
+) {
   return withCsrf((csrfToken) =>
     requestVoid(`/api/admin/problems/${encodeURIComponent(problemId)}/limits`, {
       method: 'PUT',
+      expectedUserId,
       csrfToken,
       body: request,
     }),
@@ -360,6 +375,7 @@ export function setProblemLimits(problemId: string, request: SetProblemLimitsReq
 }
 
 export function revokeCalibrationOverride(
+  expectedUserId: string,
   { problemId, languageId }: RevokeProblemCalibrationOverrideData['path'],
   precondition: RevokeProblemCalibrationOverrideData['query'],
 ) {
@@ -367,13 +383,24 @@ export function revokeCalibrationOverride(
   return withCsrf((csrfToken) =>
     requestVoid(
       `/api/admin/problems/${encodeURIComponent(problemId)}/calibration/overrides/${encodeURIComponent(languageId)}?${query}`,
-      { method: 'DELETE', csrfToken },
+      { method: 'DELETE', expectedUserId, csrfToken },
     ),
   );
 }
 
-export async function calibrate(problemId: string, request: CalibrateProblemRequestWritable) {
-  return problemRequest(problemId, '/calibration', calibrationSchema, 'POST', request);
+export async function calibrate(
+  expectedUserId: string,
+  problemId: string,
+  request: CalibrateProblemRequestWritable,
+) {
+  return problemRequest(
+    expectedUserId,
+    problemId,
+    '/calibration',
+    calibrationSchema,
+    'POST',
+    request,
+  );
 }
 // 同一版题目的列表与工作台共用结果。标定、节点变化不会更新题目时间。
 export function publishCheckOptions({ id, updatedAt }: Pick<AdminProblem, 'id' | 'updatedAt'>) {
@@ -390,20 +417,31 @@ export async function getPublishCheck(problemId: string, signal?: AbortSignal) {
     })
   ).data as PublishCheck;
 }
-export async function publish(problemId: string, rowVersion: number) {
-  return problemRequest(problemId, '/publish', adminProblemSchema, 'POST', { rowVersion });
+export async function publish(expectedUserId: string, problemId: string, rowVersion: number) {
+  return problemRequest(expectedUserId, problemId, '/publish', adminProblemSchema, 'POST', {
+    rowVersion,
+  });
 }
-export async function unpublish(problemId: string, rowVersion: number) {
-  return problemRequest(problemId, '/unpublish', adminProblemSchema, 'POST', { rowVersion });
+export async function unpublish(expectedUserId: string, problemId: string, rowVersion: number) {
+  return problemRequest(expectedUserId, problemId, '/unpublish', adminProblemSchema, 'POST', {
+    rowVersion,
+  });
 }
-export async function archiveProblem(problemId: string, rowVersion: number) {
-  return problemRequest(problemId, '/archive', adminProblemSchema, 'POST', { rowVersion });
+export async function archiveProblem(
+  expectedUserId: string,
+  problemId: string,
+  rowVersion: number,
+) {
+  return problemRequest(expectedUserId, problemId, '/archive', adminProblemSchema, 'POST', {
+    rowVersion,
+  });
 }
 /** 只能删除从未公开过的题目；公开过的只能归档。 */
-export async function deleteProblem(problemId: string, rowVersion: number) {
+export async function deleteProblem(expectedUserId: string, problemId: string, rowVersion: number) {
   return withCsrf((csrfToken) =>
     requestVoid(`/api/admin/problems/${problemId}?rowVersion=${rowVersion}`, {
       method: 'DELETE',
+      expectedUserId,
       csrfToken,
     }),
   );
@@ -430,10 +468,18 @@ export function readyLanguagesQuery(slug: string) {
 }
 
 export function replaceProblemLanguages(
+  expectedUserId: string,
   problemId: string,
   request: ReplaceProblemLanguagesRequest,
 ) {
-  return problemRequest(problemId, '/languages', adminProblemSchema, 'PUT', request);
+  return problemRequest(
+    expectedUserId,
+    problemId,
+    '/languages',
+    adminProblemSchema,
+    'PUT',
+    request,
+  );
 }
 
 const languageLimitsSchema = z

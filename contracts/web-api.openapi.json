@@ -1013,6 +1013,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1056,6 +1059,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -1119,6 +1128,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1156,6 +1168,12 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
       },
@@ -1177,6 +1195,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
@@ -1184,6 +1205,12 @@
             "$ref": "#/components/responses/NoContentResponse"
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -1204,6 +1231,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1240,6 +1270,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -1322,6 +1358,9 @@
               "maxLength": 1183,
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,31}$"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1410,6 +1449,9 @@
               "maxLength": 1183,
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,31}$"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1613,6 +1655,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1657,6 +1702,12 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
       }
@@ -1676,6 +1727,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1713,6 +1767,12 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
       }
@@ -1732,6 +1792,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1768,6 +1831,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -1833,6 +1902,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1869,6 +1941,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -1933,6 +2011,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -1970,6 +2051,12 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
       }
@@ -1990,6 +2077,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -2026,6 +2116,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -2131,6 +2227,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -2168,6 +2267,12 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
       }
@@ -2188,6 +2293,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
@@ -2214,6 +2322,12 @@
             }
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         },
@@ -2271,6 +2385,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
@@ -2278,6 +2395,12 @@
             "$ref": "#/components/responses/NoContentResponse"
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -2341,6 +2464,9 @@
           },
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -2358,6 +2484,12 @@
             "$ref": "#/components/responses/NoContentResponse"
           },
           "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
         }
@@ -2533,6 +2665,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -2943,6 +3078,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
@@ -3079,6 +3217,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
@@ -3215,6 +3356,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -3416,6 +3560,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -3503,6 +3650,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -3638,6 +3788,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -3726,6 +3879,9 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "requestBody": {
@@ -4032,6 +4188,16 @@
           "minimum": 0
         },
         "description": "乐观锁版本；过期值返回 409 ROW_VERSION_CONFLICT。"
+      },
+      "ExpectedAdminId": {
+        "name": "X-Expected-User-Id",
+        "in": "header",
+        "required": true,
+        "description": "管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
       }
     },
     "headers": {

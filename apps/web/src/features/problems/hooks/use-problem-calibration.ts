@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import { canBeLimitBase } from '@/features/languages/language';
 import type {
   AdminProblem,
@@ -63,6 +64,7 @@ export function useProblemCalibration(
   const [validated, setValidated] = useState<Record<string, string>>({});
   const [selection, setSelection] = useState<{ id: string; kind: CalibrationKind }>();
   const [benchmark, setBenchmark] = useState(false);
+  const expectedUserId = useAdminId();
   const [drafts, setDrafts] = useState<Record<string, LimitDraft>>({});
   const effective = useQuery(languageLimitsQuery(problem));
   const isCore = problem.codeMode === 'CORE';
@@ -152,6 +154,7 @@ export function useProblemCalibration(
   const revoke = useMutation({
     mutationFn: ({ languageId, calibrationId, testDataDigest }: OverrideTarget) =>
       revokeCalibrationOverride(
+        expectedUserId,
         { problemId: problem.id, languageId },
         { calibrationId, testDataDigest },
       ),
@@ -174,7 +177,9 @@ export function useProblemCalibration(
     target.testDataDigest !== problem.testData?.digest ||
     targetLimit?.limitSource !== 'OVERRIDE' ||
     targetLimit.calibrationId !== target.calibrationId ||
-    (revoke.error instanceof ApiError && revoke.error.status === 409);
+    (revoke.error instanceof ApiError &&
+      revoke.error.status === 409 &&
+      revoke.error.code !== 'SESSION_CHANGED');
   function reviewOverride(id: string) {
     const limit = limitFor(id);
     if (!problem.testData || limit?.limitSource !== 'OVERRIDE' || !limit.calibrationId) return;
@@ -188,7 +193,8 @@ export function useProblemCalibration(
     });
   }
   const manual = useMutation({
-    mutationFn: (request: SetProblemLimitsRequest) => setProblemLimits(problem.id, request),
+    mutationFn: (request: SetProblemLimitsRequest) =>
+      setProblemLimits(expectedUserId, problem.id, request),
     onSuccess: (_, request) => {
       clearDraft(request.languageId + ':' + request.kind);
     },
@@ -197,7 +203,12 @@ export function useProblemCalibration(
   const calibration = useMutation({
     mutationFn: () => {
       if (!values) throw new Error('请检查运行限制。');
-      return calibrate(problem.id, { languageId, kind, ...values, referenceSource });
+      return calibrate(expectedUserId, problem.id, {
+        languageId,
+        kind,
+        ...values,
+        referenceSource,
+      });
     },
     onSuccess: async (result) => {
       if (result.status === 'VALID') {

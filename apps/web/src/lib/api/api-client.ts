@@ -346,7 +346,10 @@ export async function requestMultipart<T>(
   path: ApiPath,
   formData: FormData,
   dataSchema: z.ZodType<T>,
-  options: Pick<ApiRequestOptions, 'csrfToken' | 'signal' | 'testDataHeaders'> & {
+  options: Pick<
+    ApiRequestOptions,
+    'csrfToken' | 'expectedUserId' | 'signal' | 'testDataHeaders'
+  > & {
     method?: 'POST' | 'PUT';
   } = {},
 ): Promise<ApiJsonResponse<T>> {
@@ -354,6 +357,8 @@ export async function requestMultipart<T>(
     ...options.testDataHeaders,
     Accept: 'application/json, application/problem+json',
   });
+  if (options.expectedUserId !== undefined)
+    headers.set('X-Expected-User-Id', options.expectedUserId);
   if (options.csrfToken !== undefined) headers.set('X-CSRF-Token', options.csrfToken);
   let response: Response;
   try {

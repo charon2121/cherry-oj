@@ -50,12 +50,13 @@ const comparison = z.object({
   ),
 }) satisfies z.ZodType<ProblemPackageComparison>;
 
-export function previewPackage(source: Blob, signal: AbortSignal) {
+export function previewPackage(expectedUserId: string, source: Blob, signal: AbortSignal) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`${base}/import/preview`, preview, {
           method: 'POST',
+          expectedUserId,
           csrfToken,
           rawJson: source,
           signal,
@@ -64,14 +65,14 @@ export function previewPackage(source: Blob, signal: AbortSignal) {
   );
 }
 
-export function restorePackage(source: Blob, slug: string, key: string) {
+export function restorePackage(expectedUserId: string, source: Blob, slug: string, key: string) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(
           `${base}/import?slug=${encodeURIComponent(slug)}`,
           z.object({ id: z.string().uuid(), slug: z.string() }),
-          { method: 'POST', csrfToken, rawJson: source, idempotencyKey: key },
+          { method: 'POST', expectedUserId, csrfToken, rawJson: source, idempotencyKey: key },
         )
       ).data,
   );
@@ -83,7 +84,7 @@ export async function getMaterials(id: string, signal: AbortSignal) {
   ).data;
 }
 
-export function saveMaterials(id: string, draft: MaterialDraft) {
+export function saveMaterials(expectedUserId: string, id: string, draft: MaterialDraft) {
   for (const [label, source] of [
     ['生成方案', draft.authoring],
     ['限额建议', draft.limitHints],
@@ -106,6 +107,7 @@ export function saveMaterials(id: string, draft: MaterialDraft) {
       (
         await requestJson(`${packageUrl(id)}/materials`, materials, {
           method: 'PUT',
+          expectedUserId,
           csrfToken,
           rawJson,
           preserveIntegers: true,
@@ -114,12 +116,18 @@ export function saveMaterials(id: string, draft: MaterialDraft) {
   );
 }
 
-export function rebuildPackage(id: string, rowVersion: number, key: string) {
+export function rebuildPackage(
+  expectedUserId: string,
+  id: string,
+  rowVersion: number,
+  key: string,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`${packageUrl(id)}/rebuild`, authoringDetailSchema, {
           method: 'POST',
+          expectedUserId,
           csrfToken,
           body: { rowVersion },
           idempotencyKey: key,

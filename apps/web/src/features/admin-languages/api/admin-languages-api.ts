@@ -24,13 +24,18 @@ export async function listLanguageSettings(signal?: AbortSignal) {
   return response.data.items;
 }
 
-export function updateLanguageSetting(languageId: string, request: UpdateLanguageSettingRequest) {
+export function updateLanguageSetting(
+  expectedUserId: string,
+  languageId: string,
+  request: UpdateLanguageSettingRequest,
+) {
   return withCsrf(
     async (csrfToken) =>
       (
         await requestJson(`/api/admin/languages/${languageId}`, languageSchema, {
           method: 'PUT',
           body: request,
+          expectedUserId,
           csrfToken,
         })
       ).data,

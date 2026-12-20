@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
@@ -13,6 +14,7 @@ export function useTestDataUpload(
   refreshTestData: () => Promise<void>,
   finish: TestDataLimits['finish'] = refreshTestData,
 ) {
+  const expectedUserId = useAdminId();
   const activeUpload = useRef<AbortController | undefined>(undefined);
   const [uploadMessage, setUploadMessage] = useState<string>();
 
@@ -34,7 +36,7 @@ export function useTestDataUpload(
       baseDigest: string | null;
       review: LimitReview | undefined;
       controller: AbortController;
-    }) => replaceTestData(problemId, file, controller.signal, review),
+    }) => replaceTestData(expectedUserId, problemId, file, controller.signal, review),
     onSuccess: async (uploaded, { controller, baseDigest, review }) => {
       if (activeUpload.current === controller) {
         activeUpload.current = undefined;
@@ -59,7 +61,7 @@ export function useTestDataUpload(
         return;
       }
       const message = apiErrorMessage(error, '上传失败。');
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && error.code !== 'SESSION_CHANGED') {
         setUploadMessage(`${message} 请核对当前数据和限制后重新选择 ZIP。`);
         await refreshTestData();
       } else if (

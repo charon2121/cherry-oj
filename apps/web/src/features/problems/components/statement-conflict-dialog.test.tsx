@@ -3,6 +3,8 @@ import { act, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
+import { AdminIdContext } from '@/features/auth/lib/admin-id';
+
 import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
 import { StatementConflictDialog } from './statement-conflict-dialog';
 import { toFormValues, useProblemWorkbenchSave } from './use-problem-workbench-save';
@@ -47,7 +49,9 @@ function openWorkbench() {
   const hook = renderHook((current) => useProblemWorkbenchSave(current, false, false, true), {
     initialProps: problem,
     wrapper: ({ children }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        <AdminIdContext value="admin">{children}</AdminIdContext>
+      </QueryClientProvider>
     ),
   });
   return { ...hook, client };
@@ -78,6 +82,7 @@ test('重读时没有本地修改才同步整份题面，保存使用同一版�
   });
   await act(() => result.current.form.handleSubmit());
   expect(updateProblem).toHaveBeenCalledWith(
+    'admin',
     problem.id,
     expect.objectContaining({
       title: changed.title,

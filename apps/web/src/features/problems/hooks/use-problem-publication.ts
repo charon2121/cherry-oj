@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
@@ -9,6 +10,7 @@ export function useProblemPublication(
   problem: AdminProblem,
   onVisibilityChanged: () => Promise<void>,
 ) {
+  const expectedUserId = useAdminId();
   const { id: problemId, rowVersion } = problem;
   const check = useQuery({
     ...publishCheckOptions(problem),
@@ -23,7 +25,7 @@ export function useProblemPublication(
       (check.isStale || check.isError));
 
   const publishing = useMutation({
-    mutationFn: () => publish(problemId, rowVersion),
+    mutationFn: () => publish(expectedUserId, problemId, rowVersion),
     onSuccess: onVisibilityChanged,
     // 最终提交会重查在线节点和限制，返回失败时立即更新修复入口。
     onError: async () => {
@@ -31,7 +33,7 @@ export function useProblemPublication(
     },
   });
   const unpublishing = useMutation({
-    mutationFn: () => unpublish(problemId, rowVersion),
+    mutationFn: () => unpublish(expectedUserId, problemId, rowVersion),
     onSuccess: onVisibilityChanged,
   });
   return {

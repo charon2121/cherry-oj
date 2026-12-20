@@ -17,6 +17,7 @@ import { CodeBlockEditor } from '@/components/editors/code-block-editor';
 import { TextEditor } from '@/components/editors/text-editor';
 import { RequestState } from '@/components/request-state';
 import { SelectField } from '@/components/select-field';
+import { useAdminId } from '@/features/auth/lib/admin-id';
 import type {
   AdminProblem,
   ProblemAuthoringApplyRequest,
@@ -138,6 +139,7 @@ export function ProblemAuthoringDialog({
   onPlanDirty: (value: boolean) => void;
   onMaterialsDirty: (value: boolean) => void;
 }) {
+  const expectedUserId = useAdminId();
   const client = useQueryClient();
   const answersTab = useRef<HTMLDivElement>(null);
   const jobsTab = useRef<HTMLDivElement>(null);
@@ -348,7 +350,8 @@ export function ProblemAuthoringDialog({
     reviewed?.version === problem.rowVersion;
   const create = useMutation({
     gcTime: 0,
-    mutationFn: (request: CreateAuthoringJob) => createAuthoringJob(problem.id, request),
+    mutationFn: (request: CreateAuthoringJob) =>
+      createAuthoringJob(expectedUserId, problem.id, request),
     onSuccess: async (updated) => {
       if (updated.job.kind === 'PROPOSAL') setRevision(undefined);
       await selectJob(updated);
@@ -356,18 +359,18 @@ export function ProblemAuthoringDialog({
   });
   const change = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'cancel' | 'retry' }) =>
-      changeAuthoringJob(problem.id, id, action),
+      changeAuthoringJob(expectedUserId, problem.id, id, action),
     onSuccess: selectJob,
   });
   const apply = useMutation({
     mutationFn: ({ id, digest, version, mode, baseline }: NonNullable<typeof reviewed>) =>
-      applyAuthoringBuild(problem.id, id, {
+      applyAuthoringBuild(expectedUserId, problem.id, id, {
         rowVersion: version,
         testDataDigest: digest,
         ...(baseline ? { mode } : {}),
       }),
     onError: async (error) => {
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && error.code !== 'SESSION_CHANGED') {
         await Promise.all([refresh(), compare.refetch()]);
       }
     },
