@@ -69,6 +69,10 @@ curl -sS --noproxy '*' -X POST http://127.0.0.1:5051/judge -H 'Content-Type: app
 
 ### 结论 verdict
 
+[判定契约](../../contracts/verdict.json) 的 `x-worst-first` 定义严重度，`x-exclude` 按使用场景排除不适用的值。
+运行 `python3 scripts/generate_contracts.py` 同步 Go、Java、Web 和 Benchmark，CI 使用 `--check` 核对。
+正式终态和标定不含 `RAN`，程序结果排除系统故障，逐点程序结果也排除编译错误。自测可以返回 `RAN`。
+
 `AC` `WA` `PE` `CE` `RE` `TLE` `MLE` `OLE` `SE`，另有试运行专用的 `RAN`（运行了但没有 `expected`）。
 整体结论是各测试点结论按严重度取最坏者：`SE` > `CE` > `RE` > `MLE` > `OLE` > `TLE` > `WA` > `PE` > `RAN` > `AC`。
 

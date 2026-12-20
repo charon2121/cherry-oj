@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.application;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.http.ContractDefinition;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
@@ -189,9 +190,7 @@ public class SubmissionService {
                 || size > 100
                 || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
                 || (query.languageId() != null && !query.languageId().matches("[a-z][a-z0-9-]{0,31}"))
-                || (verdict != null
-                        && !java.util.Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
-                                .contains(verdict))) {
+                || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
             throw invalidHistoryQuery();
         }
         var from = historyTime(query.createdFrom());

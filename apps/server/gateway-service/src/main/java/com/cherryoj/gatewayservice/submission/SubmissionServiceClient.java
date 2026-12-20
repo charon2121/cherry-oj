@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.submission;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
 import com.cherryoj.gatewayservice.api.QueryParameters;
@@ -154,10 +155,8 @@ final class SubmissionServiceClient {
                 || !validLanguage(view.languageId())
                 || view.status() == null
                 || !Set.of("PENDING", "JUDGING", "DONE").contains(view.status())
-                || ("DONE".equals(view.status())
-                        && (view.verdict() == null
-                                || !Set.of("AC", "WA", "PE", "TLE", "MLE", "OLE", "RE", "CE", "SE")
-                                        .contains(view.verdict())))) throw unavailable();
+                || ("DONE".equals(view.status()) && (view.verdict() == null || !JudgeVerdict.isFormal(view.verdict()))))
+            throw unavailable();
         return view;
     }
 

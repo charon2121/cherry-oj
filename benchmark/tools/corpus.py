@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
 import testdata_pack  # noqa: E402
+from generated_verdicts import SEVERITY, TRIAL_VERDICTS, VERDICTS  # noqa: E402
 
 ASSERTION_KEYS = ("equals", "startsWith", "contains")
 LIMIT_KEYS = ("cpuNs", "memoryBytes", "clockNs")
@@ -24,9 +25,6 @@ PROBLEM_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 ITEM_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,62}")
 SPEC_ID = re.compile(r"[a-z0-9][a-z0-9_]{0,31}")
 RUNNER_PID = "${runnerPid}"
-VERDICTS = ("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
-TRIAL_VERDICTS = (*VERDICTS, "RAN")
-SEVERITY = ("SE", "CE", "RE", "MLE", "OLE", "TLE", "WA", "PE", "RAN", "AC")
 SANDBOX_SOURCE_LANGUAGES = {".c": "c", ".cpp": "cpp"}
 JUDGE_SOURCE_LANGUAGES = {**SANDBOX_SOURCE_LANGUAGES, ".py": "pypy", ".java": "java"}
 COMPARISONS = ("gt", "ge", "lt", "le", "in")

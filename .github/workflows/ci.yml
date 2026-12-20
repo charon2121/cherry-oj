@@ -22,6 +22,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: 核对跨语言契约生成结果
+        run: python3 scripts/generate_contracts.py --check
       - name: 契约与文档校验器测试
         run: python3 -m unittest discover -s scripts -p '*_test.py'
       - name: 应用发布工具测试

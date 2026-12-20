@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
 import type { JudgeVerdict, SubmissionData } from '@/generated/api';
+import { formalVerdicts } from '@/generated/verdicts';
 
-export const verdictSchema = z.enum(['AC', 'WA', 'PE', 'CE', 'RE', 'TLE', 'MLE', 'OLE', 'SE']);
+export const verdictSchema = z.enum(formalVerdicts);
 
 export const verdictLabels = {
   AC: '通过',

@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.http.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
@@ -242,18 +243,6 @@ public final class AdminProblemDtos {
         VALID,
         FAILED,
         SUPERSEDED
-    }
-
-    public enum JudgeVerdict {
-        AC,
-        WA,
-        PE,
-        TLE,
-        MLE,
-        OLE,
-        RE,
-        CE,
-        SE
     }
 
     public enum PublishCheckCode {

@@ -4,5 +4,13 @@
   "title": "Verdict",
   "description": "判题结果。AC=通过, WA=答案错误, TLE=超时, MLE=超内存, OLE=输出超限, RE=运行时错误, CE=编译错误, PE=格式错误, SE=判题机系统故障, RAN=已运行但未比对（自定义测试无 expected）。",
   "type": "string",
+  "x-worst-first": ["SE", "CE", "RE", "MLE", "OLE", "TLE", "WA", "PE", "RAN", "AC"],
+  "x-exclude": {
+    "formal": ["RAN"],
+    "calibration": ["RAN"],
+    "program": ["RAN", "SE"],
+    "testcase": ["RAN", "SE", "CE"],
+    "trial": []
+  },
   "enum": ["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "PE", "SE", "RAN"]
 }

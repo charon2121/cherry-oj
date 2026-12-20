@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.messaging;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.time.Instant;
@@ -13,7 +14,6 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class SubmissionLifecycle {
-    private static final Set<String> VERDICTS = Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE");
     private final SubmissionMapper store;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
@@ -122,7 +122,7 @@ public class SubmissionLifecycle {
                         "executedTestcaseCount",
                         "testcaseCount",
                         "message"));
-        if (!VERDICTS.contains(text(result, "verdict"))) throw invalid();
+        if (!JudgeVerdict.isFormal(text(result, "verdict"))) throw invalid();
         for (String field : ListHolder.NUMBERS) if (result.has(field)) number(result, field);
         for (String field : Set.of("passedTestcaseCount", "executedTestcaseCount", "testcaseCount"))
             if (result.has(field) && number(result, field) > 1000) throw invalid();

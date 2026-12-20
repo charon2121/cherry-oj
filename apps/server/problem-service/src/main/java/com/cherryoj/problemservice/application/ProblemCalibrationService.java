@@ -2,12 +2,12 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.ProblemReadinessChecks.*;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrationStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.JudgeVerdict;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;

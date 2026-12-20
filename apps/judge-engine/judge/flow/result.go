@@ -98,23 +98,9 @@ func firstN(s string, n int) string {
 	return s
 }
 
-var severity = map[contract.Verdict]int{
-	contract.VerdictSE:  0,
-	contract.VerdictCE:  1,
-	contract.VerdictRE:  2,
-	contract.VerdictMLE: 3,
-	contract.VerdictOLE: 4,
-	contract.VerdictTLE: 5,
-	contract.VerdictWA:  6,
-	contract.VerdictPE:  7,
-	contract.VerdictRAN: 8,
-	contract.VerdictAC:  9,
-}
-
 func worse(a, b contract.Verdict) contract.Verdict {
-	aRank, aKnown := severity[a]
-	bRank, bKnown := severity[b]
-	if !aKnown || !bKnown {
+	aRank, bRank := a.Severity(), b.Severity()
+	if aRank < 0 || bRank < 0 {
 		return contract.VerdictSE
 	}
 	if aRank <= bRank {

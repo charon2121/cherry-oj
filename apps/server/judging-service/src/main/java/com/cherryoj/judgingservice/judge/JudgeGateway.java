@@ -1,5 +1,7 @@
 package com.cherryoj.judgingservice.judge;
 
+import com.cherryoj.contract.JudgeVerdict;
+
 public interface JudgeGateway {
     JudgeResult judge(String endpointRef, JudgeRequest request, String traceParent) throws JudgeCallException;
 
@@ -41,7 +43,7 @@ public interface JudgeGateway {
             boolean accepted = verdict.equals("AC");
             if (score != null && score != (accepted ? 100 : 0)) return false;
             if (verdict.equals("CE")) return testcaseResults == null || testcaseResults.isEmpty();
-            int expected = severity(verdict);
+            int expected = JudgeVerdict.testcaseSeverity(verdict);
             if (expected < 0) return false;
             if (testcaseResults == null) return true;
             int executed = testcaseResults.size();
@@ -53,24 +55,11 @@ public interface JudgeGateway {
                         || test.idx() != ++index
                         || (test.cpuNs() != null && test.cpuNs() < 0)
                         || (test.memoryBytes() != null && test.memoryBytes() < 0)) return false;
-                int rank = severity(test.verdict());
+                int rank = JudgeVerdict.testcaseSeverity(test.verdict());
                 if (rank < 0) return false;
                 worst = Math.max(worst, rank);
             }
             return worst == expected;
-        }
-
-        private static int severity(String verdict) {
-            return switch (verdict) {
-                case "AC" -> 0;
-                case "PE" -> 1;
-                case "WA" -> 2;
-                case "TLE" -> 3;
-                case "OLE" -> 4;
-                case "MLE" -> 5;
-                case "RE" -> 6;
-                case null, default -> -1;
-            };
         }
 
         public JudgeResult(String verdict, Long cpuNs, Long memoryBytes, Integer score) {

@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.submission;
 
+import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.gatewayservice.api.*;
 import com.cherryoj.gatewayservice.auth.*;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -11,7 +12,6 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -166,9 +166,7 @@ public final class SubmissionController {
                     || size > 100
                     || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
                     || (languageId != null && !languageId.matches("[a-z][a-z0-9-]{0,31}"))
-                    || (verdict != null
-                            && !Set.of("AC", "WA", "PE", "CE", "RE", "TLE", "MLE", "OLE", "SE")
-                                    .contains(verdict))) {
+                    || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
                 throw invalidHistoryQuery();
             }
             var from = time(createdFrom);
