@@ -215,7 +215,7 @@ class TestDataPersistenceIntegrationTests {
         var current = testData.forJudging(problem.id());
         assertThat(current.location()).isNotEqualTo(address);
         assertThat(current.digest()).isEqualTo(second.digest());
-        assertThat(store.describe(address).digest()).isEqualTo(first.digest());
+        assertThat(store.describe(problem.id(), address).digest()).isEqualTo(first.digest());
         assertThat(Files.readString(Path.of(address).resolve("2.out"))).isEqualTo("93\n");
         assertThat(Files.readString(Path.of(current.location()).resolve("1.out")))
                 .isEqualTo("11\n");
@@ -223,12 +223,22 @@ class TestDataPersistenceIntegrationTests {
         var third = testData.upload(
                 problem.id(), multipart(zip(Map.of("1.in", bytes("7\n"), "1.out", bytes("8\n")))), ACTOR);
         assertThat(testData.forJudging(problem.id()).digest()).isEqualTo(third.digest());
-        assertThat(store.describe(address).digest()).isEqualTo(first.digest());
-        assertThat(store.describe(current.location()).digest()).isEqualTo(second.digest());
+        assertThat(store.describe(problem.id(), address).digest()).isEqualTo(first.digest());
+        assertThat(store.describe(problem.id(), current.location()).digest()).isEqualTo(second.digest());
         assertThat(jdbc.queryForList("""
                 SELECT action FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?) ORDER BY created_at
                 """, String.class, problem.id()))
                 .containsExactly("PROBLEM_CREATED", "TEST_DATA_UPLOADED", "TEST_DATA_UPLOADED", "TEST_DATA_UPLOADED");
+
+        recovery.recover();
+        Path marker = STORAGE_ROOT.resolve("tmp").resolve(Path.of(address).getFileName() + ".retired");
+        assertThat(Path.of(address)).isDirectory();
+        Files.setLastModifiedTime(marker, FileTime.from(Instant.now().minusSeconds(172_800)));
+        recovery.recover();
+        assertThat(Path.of(address)).doesNotExist();
+        assertThat(marker).doesNotExist();
+        assertThat(store.describe(problem.id(), current.location()).digest()).isEqualTo(second.digest());
+        assertThat(testData.forJudging(problem.id()).digest()).isEqualTo(third.digest());
     }
 
     @Test
@@ -359,33 +369,35 @@ class TestDataPersistenceIntegrationTests {
     }
 
     @Test
-    void aLegacyAddressRemainsReadableDuringAndAfterTheFirstReplacement() throws Exception {
+    void legacyAddressCannotBeReadOrReclaimedEvenWhenTheDatabasePointsAtIt() throws Exception {
         var problem = createProblem("legacy");
         testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
         Path source = Path.of(testData.forJudging(problem.id()).location());
-        Path legacyTarget = STORAGE_ROOT.resolve(".store").resolve(problem.id() + "-" + GOLDEN_DIGEST.substring(0, 16));
-        Files.move(source, legacyTarget);
-        Path legacy =
-                Files.createSymbolicLink(STORAGE_ROOT.resolve(problem.id()), STORAGE_ROOT.relativize(legacyTarget));
+        Path target = STORAGE_ROOT.resolve(".store").resolve(problem.id() + "-" + GOLDEN_DIGEST.substring(0, 16));
+        Files.move(source, target);
+        Path alias = Files.createSymbolicLink(STORAGE_ROOT.resolve(problem.id()), STORAGE_ROOT.relativize(target));
         jdbc.update(
-                "UPDATE problem SET test_data_location = ? WHERE id = UUID_TO_BIN(?)", legacy.toString(), problem.id());
-        assertThat(testData.forJudging(problem.id()).location()).isEqualTo(legacy.toString());
-        try (var file = testData.getFile(problem.id(), "2.out", GOLDEN_DIGEST)) {
-            assertThat(file.content().readAllBytes()).isEqualTo(bytes("93\n"));
-        }
+                "UPDATE problem SET test_data_location = ? WHERE id = UUID_TO_BIN(?)", alias.toString(), problem.id());
 
-        testData.upload(problem.id(), multipart(zip(Map.of("1.in", bytes("4\n"), "1.out", bytes("9\n")))), ACTOR);
-        var current = testData.forJudging(problem.id());
-        assertThat(current.location()).isNotEqualTo(legacy.toString());
-        recovery.recover();
-        assertThat(store.describe(legacy.toString()).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThatThrownBy(() -> testData.forJudging(problem.id()))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
+        assertThatThrownBy(() -> testData.getFile(problem.id(), "2.out", GOLDEN_DIGEST))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
 
-        Path retired = STORAGE_ROOT.resolve("tmp").resolve(legacyTarget.getFileName() + ".retired");
-        Files.setLastModifiedTime(retired, FileTime.from(Instant.now().minusSeconds(172_800)));
+        // 即便已无数据库引用且存在过期回收标记，也只处理发布目录内的新地址。
+        jdbc.update(
+                "UPDATE problem SET test_data_location = NULL, test_data_updated_at = NULL WHERE id = UUID_TO_BIN(?)",
+                problem.id());
+        Path marker = Files.createFile(STORAGE_ROOT.resolve("tmp").resolve(target.getFileName() + ".retired"));
+        Files.setLastModifiedTime(marker, FileTime.from(Instant.now().minusSeconds(172_800)));
         recovery.recover();
-        assertThat(Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)).isFalse();
-        assertThat(legacyTarget).doesNotExist();
-        assertThat(testData.forJudging(problem.id())).isEqualTo(current);
+        assertThat(alias).isSymbolicLink();
+        assertThat(Files.readString(target.resolve("2.out"))).isEqualTo("93\n");
+        assertThat(marker).isRegularFile();
     }
 
     @Test

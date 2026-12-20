@@ -303,7 +303,7 @@ public class ProblemPackageService {
             // 独立保存过建议（包括 []）后，读取原材料无需访问测试目录或判题服务。
             var location = includeTestData || !materials.hasSavedHints() ? row.testDataLocation() : null;
             try {
-                var info = location == null ? null : store.describeEditable(id, location);
+                var info = location == null ? null : store.describe(id, location);
                 var catalog =
                         info != null && !materials.hasSavedHints() ? problems.findLanguageIds() : List.<String>of();
                 return new PackageSnapshot(row.rowVersion(), materials, location, row.limitSetId(), info, catalog);

@@ -36,7 +36,7 @@ class ProblemReadinessChecks {
         String dataProblem = "还没有测试数据。";
         if (problem.testDataLocation() != null) {
             try {
-                info = testData.describe(problem.testDataLocation());
+                info = testData.describe(problem.id(), problem.testDataLocation());
             } catch (TestDataStore.AssetException error) {
                 dataProblem = "测试数据读取不到或已损坏，请重新上传。";
             }
@@ -57,7 +57,7 @@ class ProblemReadinessChecks {
         if (!target.languageEnabled()) throw state("该语言已从本题移除，请刷新运行限制。");
         if (target.testDataLocation() == null) throw state("请先添加测试数据。");
         try {
-            var info = testData.describe(target.testDataLocation());
+            var info = testData.describe(problemId, target.testDataLocation());
             if (!testDataDigest.equals(info.digest())) {
                 throw new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
             }

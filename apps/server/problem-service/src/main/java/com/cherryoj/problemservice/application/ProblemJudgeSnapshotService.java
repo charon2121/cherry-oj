@@ -54,7 +54,7 @@ public class ProblemJudgeSnapshotService {
         if (core && (row.judgeTemplate() == null || row.judgeTemplate().isBlank() || row.solutionPrefix() == null))
             throw unavailable();
         try {
-            testData.describe(row.testDataLocation());
+            testData.describe(row.problemId(), row.testDataLocation());
         } catch (TestDataStore.AssetException error) {
             throw unavailable();
         }

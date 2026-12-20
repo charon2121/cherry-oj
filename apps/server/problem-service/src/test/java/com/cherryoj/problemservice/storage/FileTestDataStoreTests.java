@@ -74,7 +74,7 @@ class FileTestDataStoreTests {
             assertThat(staged).isEmpty();
         }
 
-        var described = store.describe(location);
+        var described = store.describe(PROBLEM, location);
         assertThat(described).isEqualTo(prepared.info());
         assertThat(described.testcases())
                 .extracting(TestDataMetadata.TestcaseEntry::name)
@@ -108,7 +108,7 @@ class FileTestDataStoreTests {
         byte[] zip = zip(goldenEntries());
         var prepared = store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "1"));
         String location = store.seal(prepared);
-        assertThat(store.describe(location).testcases())
+        assertThat(store.describe(PROBLEM, location).testcases())
                 .extracting(TestDataMetadata.TestcaseEntry::name)
                 .containsExactly("2", "1");
         assertThat(prepared.info().digest()).isNotEqualTo(GOLDEN_DIGEST);
@@ -145,10 +145,10 @@ class FileTestDataStoreTests {
         var fits = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("0", null, "1234", "")));
         var merged = store.prepareAppend(location, original.info(), fits);
         assertThat(merged.info().totalBytes()).isEqualTo(20);
-        assertThat(store.describe(store.seal(merged)).testcases())
+        assertThat(store.describe(PROBLEM, store.seal(merged)).testcases())
                 .extracting(TestDataMetadata.TestcaseEntry::name)
                 .containsExactly("1", "2", "0");
-        assertThat(store.describe(location)).isEqualTo(original.info());
+        assertThat(store.describe(PROBLEM, location)).isEqualTo(original.info());
     }
 
     @Test
@@ -183,8 +183,8 @@ class FileTestDataStoreTests {
         var fits = store.prepareEdits(PROBLEM, null, null, List.of(new EditedCase("1", null, "1 2\n", "123456")));
         var updated = store.prepareOutputUpdate(location, original.info(), fits);
         assertThat(updated.info().totalBytes()).isEqualTo(20);
-        assertThat(store.describe(location)).isEqualTo(original.info());
-        assertThat(store.describe(store.seal(updated)).testcases().getLast())
+        assertThat(store.describe(PROBLEM, location)).isEqualTo(original.info());
+        assertThat(store.describe(PROBLEM, store.seal(updated)).testcases().getLast())
                 .isEqualTo(original.info().testcases().getLast());
     }
 
@@ -192,9 +192,8 @@ class FileTestDataStoreTests {
     void onlineEditCannotCrossProblemFoldersOrReadFileSymlinks() throws Exception {
         var store = store(temporary.resolve("editor-paths"), 100);
         String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));
-        var info = store.describeEditable(PROBLEM, location);
-        assertThatThrownBy(() -> store.describeEditable(OTHER_PROBLEM, location))
-                .isInstanceOf(AssetException.class);
+        var info = store.describe(PROBLEM, location);
+        assertInvalidLocation(store, OTHER_PROBLEM, location);
         assertThatThrownBy(() -> store.openFile(PROBLEM, location, info, "../1.in"))
                 .isInstanceOfSatisfying(
                         AssetException.class,
@@ -218,7 +217,7 @@ class FileTestDataStoreTests {
     void onlineEditValidatesPairingAndUtf8ByteLimitsBeforePublishing() throws Exception {
         var store = store(temporary.resolve("editor-limits"), 100);
         String location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));
-        var info = store.describeEditable(PROBLEM, location);
+        var info = store.describe(PROBLEM, location);
         assertThatThrownBy(() -> store.prepareEdits(
                         PROBLEM,
                         location,
@@ -238,7 +237,7 @@ class FileTestDataStoreTests {
                         AssetException.class,
                         error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.PAYLOAD_TOO_LARGE));
         assertThat(store.storedDirectories()).hasSize(1);
-        assertThat(store.describeEditable(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThat(store.describe(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
     }
 
     @Test
@@ -464,8 +463,8 @@ class FileTestDataStoreTests {
         String second = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(archive)));
 
         assertThat(first).isNotEqualTo(second);
-        assertThat(store.describe(first).digest())
-                .isEqualTo(store.describe(second).digest());
+        assertThat(store.describe(PROBLEM, first).digest())
+                .isEqualTo(store.describe(PROBLEM, second).digest());
     }
 
     @Test
@@ -492,28 +491,42 @@ class FileTestDataStoreTests {
                 .forEach(entry ->
                         afterExpiry.reclaim(entry, location -> location.equals(current) || location.equals(other)));
         assertThat(Path.of(retired)).doesNotExist();
-        assertThat(afterExpiry.describe(current).digest()).isEqualTo(GOLDEN_DIGEST);
-        assertThat(afterExpiry.describe(other).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThat(afterExpiry.describe(PROBLEM, current).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThat(afterExpiry.describe(OTHER_PROBLEM, other).digest()).isEqualTo(GOLDEN_DIGEST);
     }
 
     @Test
-    void legacyAliasAndItsTargetRemainReadableUntilCleanup() throws Exception {
+    void onlyPublishedDirectoriesForTheRequestedProblemCanBeReadAndScanned() throws Exception {
         Path root = temporary.resolve("legacy");
-        FileTestDataStore store = store(root, 100);
-        Path source = Path.of(store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries())))));
+        var store = store(root, 100);
+        byte[] archive = zip(goldenEntries());
+        Path published = Path.of(store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(archive))));
         Path target = root.resolve(".store").resolve(PROBLEM + "-" + GOLDEN_DIGEST.substring(0, 16));
-        Files.move(source, target);
-        Path legacy = Files.createSymbolicLink(root.resolve(PROBLEM), root.relativize(target));
+        Files.move(published, target);
+        Path fixed = root.resolve(PROBLEM);
+        Path alias = Files.createSymbolicLink(fixed, root.relativize(target));
+        Path symlink = Files.createSymbolicLink(published, target);
 
-        store.storedDirectories().forEach(entry -> store.reclaim(entry, legacy.toString()::equals));
-        assertThat(store.describe(legacy.toString()).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertInvalidLocation(store, PROBLEM, alias.toString());
+        assertInvalidLocation(store, PROBLEM, target.toString());
+        assertInvalidLocation(store, PROBLEM, symlink.toString());
+        assertThat(store.storedDirectories()).isEmpty();
 
-        store.storedDirectories().forEach(entry -> store.reclaim(entry, ignored -> false));
-        assertThat(store.describe(legacy.toString()).digest()).isEqualTo(GOLDEN_DIGEST);
-        FileTestDataStore later = store(root, 100, Clock.offset(CLOCK, Duration.ofHours(25)));
-        later.storedDirectories().forEach(entry -> later.reclaim(entry, ignored -> false));
-        assertThat(Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)).isFalse();
-        assertThat(target).doesNotExist();
+        Files.delete(alias);
+        Files.move(target, fixed);
+        assertInvalidLocation(store, PROBLEM, fixed.toString());
+        assertInvalidLocation(store, PROBLEM, symlink.toString());
+        assertThat(store.storedDirectories()).isEmpty();
+        assertThat(Files.readString(fixed.resolve("2.out"))).isEqualTo("93\n");
+    }
+
+    private static void assertInvalidLocation(FileTestDataStore store, String problemId, String location) {
+        assertThatThrownBy(() -> store.describe(problemId, location))
+                .as(location)
+                .isInstanceOfSatisfying(AssetException.class, error -> {
+                    assertThat(error.kind()).isEqualTo(TestDataStore.Kind.STORAGE_UNAVAILABLE);
+                    assertThat(error.getMessage()).isEqualTo("TEST_DATA_LOCATION_INVALID");
+                });
     }
 
     @Test
@@ -531,7 +544,7 @@ class FileTestDataStoreTests {
         store.discard(live);
 
         assertThat(staging).doesNotExist();
-        assertThat(store.describe(location).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThat(store.describe(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
     }
 
     @Test
@@ -541,11 +554,21 @@ class FileTestDataStoreTests {
         var prepared = store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries())));
         String location = store.seal(prepared);
 
+        Path published = root.resolve(".store/published");
         for (String bad : List.of(
-                "/etc", "relative/path", "", root.resolve("../elsewhere").toString())) {
-            assertThatThrownBy(() -> store.describe(bad)).as(bad).isInstanceOf(AssetException.class);
+                "/etc",
+                "relative/path",
+                "",
+                root.resolve("../elsewhere").toString(),
+                root.resolve(PROBLEM).toString(),
+                published
+                        .resolve(PROBLEM + "-" + GOLDEN_DIGEST.substring(0, 16))
+                        .toString(),
+                published.resolve(PROBLEM + "-" + OTHER_PROBLEM.toUpperCase()).toString())) {
+            assertInvalidLocation(store, PROBLEM, bad);
         }
-        assertThatThrownBy(() -> store.describe(root.resolve(OTHER_PROBLEM).toString()))
+        String missing = published.resolve(PROBLEM + "-" + OTHER_PROBLEM).toString();
+        assertThatThrownBy(() -> store.describe(PROBLEM, missing))
                 .isInstanceOfSatisfying(
                         AssetException.class,
                         error -> assertThat(error.kind()).isEqualTo(TestDataStore.Kind.NOT_FOUND));
@@ -560,7 +583,9 @@ class FileTestDataStoreTests {
                 valid.replace(GOLDEN_DIGEST, "0".repeat(64)),
                 valid.replace("\"schemaVersion\":1", "\"schemaVersion\":2"))) {
             Files.writeString(metadata, broken);
-            assertThatThrownBy(() -> store.describe(location)).as(broken).isInstanceOf(AssetException.class);
+            assertThatThrownBy(() -> store.describe(PROBLEM, location))
+                    .as(broken)
+                    .isInstanceOf(AssetException.class);
         }
     }
 
@@ -576,7 +601,7 @@ class FileTestDataStoreTests {
     }
 
     @Test
-    void recoveryDeletesOnlyOldTemporaryFilesLinksAndDirectories() throws Exception {
+    void recoveryOnlyDeletesStaleUploadsAndPublishedStagingDirectories() throws Exception {
         Path root = temporary.resolve("recovery");
         // 时钟拨到两天之后：此刻新建的文件都算「过期」，用将来的修改时间标出需要保留的「新」文件。
         // （macOS 上改不了符号链接自身的时间，所以不能反过来给链接设一个旧时间。）
@@ -599,10 +624,12 @@ class FileTestDataStoreTests {
         Path staleUpload = root.resolve("tmp/" + java.util.UUID.randomUUID() + ".upload");
         Path freshUpload = root.resolve("tmp/" + java.util.UUID.randomUUID() + ".upload");
         Path staleLink = root.resolve("." + PROBLEM + ".stale.link");
-        Path staleBuilding = root.resolve(".store/published/." + live.generation() + ".stale.tmp");
+        Path staleBuilding = root.resolve(".store/published/." + live.generation() + ".tmp");
+        Path legacyBuilding = root.resolve(".store/." + PROBLEM + "-" + GOLDEN_DIGEST.substring(0, 16) + ".tmp");
         Files.write(staleUpload, bytes("temporary"));
         Files.write(freshUpload, bytes("temporary"));
         Files.createSymbolicLink(staleLink, Path.of(".store", live.generation()));
+        Files.createDirectory(legacyBuilding);
         Files.createDirectory(staleBuilding);
         Files.write(staleBuilding.resolve("1.in"), bytes("half written"));
         Path unrelated = root.resolve("tmp/do-not-touch.txt");
@@ -613,14 +640,15 @@ class FileTestDataStoreTests {
 
         var result = store.recover();
 
-        assertThat(result.temporaryFilesDeleted()).isEqualTo(2);
+        assertThat(result.temporaryFilesDeleted()).isEqualTo(1);
         assertThat(result.temporaryDirectoriesDeleted()).isEqualTo(1);
         assertThat(staleUpload).doesNotExist();
         assertThat(staleBuilding).doesNotExist();
-        assertThat(Files.exists(staleLink, LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(staleLink).isSymbolicLink();
+        assertThat(legacyBuilding).isDirectory();
         assertThat(freshUpload).exists();
         assertThat(unrelated).exists();
-        assertThat(store.describe(location).digest()).isEqualTo(GOLDEN_DIGEST);
+        assertThat(store.describe(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
     }
 
     private FileTestDataStore store(Path root, double ratio) {

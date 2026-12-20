@@ -23,7 +23,8 @@ public interface TestDataStore {
     /** 逐个匹配同名、输入相同的测试点，仅替换输出。没有原数据或有任何不匹配的候选都拒绝整套更新。 */
     Prepared prepareOutputUpdate(String location, Info original, Prepared candidate) throws AssetException;
 
-    Info describeEditable(String problemId, String location) throws AssetException;
+    /** 核对题号和发布目录的归属，读取 testdata.json。 */
+    Info describe(String problemId, String location) throws AssetException;
 
     Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> testcases)
             throws AssetException;
@@ -41,11 +42,8 @@ public interface TestDataStore {
 
     List<StoredDirectory> storedDirectories();
 
-    /** 标记未引用目录，或回收已过保留期的目录及其旧地址。 */
+    /** 标记未引用目录，或回收已过保留期的目录。 */
     void reclaim(StoredDirectory directory, Predicate<String> isReferenced);
-
-    /** 读地址下的 testdata.json。 */
-    Info describe(String location) throws AssetException;
 
     /** 清理中断的上传留下的临时文件。 */
     RecoveryResult recover();
@@ -68,7 +66,7 @@ public interface TestDataStore {
         }
     }
 
-    record StoredDirectory(String problemId, String generation, boolean legacy) {}
+    record StoredDirectory(String problemId, String generation) {}
 
     record RecoveryResult(int temporaryFilesDeleted, int temporaryDirectoriesDeleted) {}
 

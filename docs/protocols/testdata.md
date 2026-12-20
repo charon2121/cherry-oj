@@ -147,7 +147,9 @@ testdata 是一堆 testcase。「摘要」不指 digest。
 ## 7. 版本与兼容
 
 - 格式版本是 `schemaVersion`，目前只有 `1`。读取方遇到不认识的版本、未知字段或多余内容，一律拒绝。
-- 已有的固定地址继续可读。升级后第一次成功替换时，数据库改存新目录地址，旧地址及其目标目录按保留期清理。
+- problem-service 的本地存储只接受 `<root>/.store/published/<problemId>-<uploadId>/`，两个编号均为小写 UUID。
+  读取时核对所属题目并拒绝符号链接。回收只扫描该发布目录，旧版固定地址、别名及旧格式目录不读取、不清理。
+  每次上传的独立目录仍遵守第 6 节的指纹和保留规则。此布局不改变第 2 节的 judge 本地路径与 HTTP(S) 读取协议。
 - 改动字段、校验规则或指纹算法，必须同时修改 problem-service、judge、`scripts/testdata_pack.py` 和相关测试，并升级 `schemaVersion`。
 - 不在本协议范围内：请求字段名、数据库列、HTTP 接口、前端展示、题目的发布状态；地址的来源限制（允许哪些根目录或 HTTP 源）。
 

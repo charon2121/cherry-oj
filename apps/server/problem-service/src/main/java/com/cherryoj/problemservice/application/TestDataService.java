@@ -89,7 +89,7 @@ public class TestDataService {
 
     public OpenFile getFile(String problemId, String fileName, String digest) {
         var problem = requireProblem(problemId, false);
-        var current = describeEditable(problem);
+        var current = describeIfPresent(problem);
         requireDigest(digest, current);
         return access(() -> store.openFile(problemId, problem.testDataLocation(), current, fileName));
     }
@@ -102,16 +102,16 @@ public class TestDataService {
             String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId, ReuseLimits reuse) {
         var problem = requireProblem(problemId, false);
         requireActive(problem);
-        var original = describeEditable(problem);
+        var original = describeIfPresent(problem);
         requireDigest(request.baseDigest(), original);
         var prepared =
                 access(() -> store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases()));
         return save(problem, prepared, actorUserId, reuse, request);
     }
 
-    private Info describeEditable(ProblemRow problem) {
+    private Info describeIfPresent(ProblemRow problem) {
         if (problem.testDataLocation() == null) return null;
-        return access(() -> store.describeEditable(problem.id(), problem.testDataLocation()));
+        return access(() -> store.describe(problem.id(), problem.testDataLocation()));
     }
 
     private static void requireDigest(String expected, Info current) {
@@ -164,7 +164,7 @@ public class TestDataService {
                         locked -> {
                             if (locked.visibility() != Visibility.PRIVATE) throw changed();
                             if (edit == null) return null;
-                            var current = describeEditable(locked);
+                            var current = describeIfPresent(locked);
                             requireDigest(edit.baseDigest(), current);
                             return current != null && prepared.info().digest().equals(current.digest())
                                     ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
@@ -244,7 +244,7 @@ public class TestDataService {
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
         var problem = mode == ApplyMode.REPLACE ? null : requireProblem(problemId, false);
-        var original = problem == null ? null : describeEditable(problem);
+        var original = problem == null ? null : describeIfPresent(problem);
         Prepared candidate = prepareArtifact(problemId, archive, order, expectedDigest);
         if (mode == ApplyMode.REPLACE || (mode == ApplyMode.APPEND && original == null)) {
             return publishPrepared(problemId, candidate, actorUserId, verify, record);
@@ -271,7 +271,7 @@ public class TestDataService {
                 locked -> {
                     var replay = verify.apply(locked);
                     if (replay != null) return replay;
-                    requireDigest(original.digest(), describeEditable(locked));
+                    requireDigest(original.digest(), describeIfPresent(locked));
                     return null;
                 },
                 record);
@@ -306,7 +306,7 @@ public class TestDataService {
 
     /** 文件恢复、人工改动或损坏均不能只凭清单上的指纹判为已复现。 */
     Info baseline(ProblemRow row, boolean verifyBytes) {
-        var info = describeEditable(row);
+        var info = describeIfPresent(row);
         if (info != null && verifyBytes) verifyFiles(row, info);
         return info;
     }
@@ -445,7 +445,7 @@ public class TestDataService {
         }
         RetiredData retired = problems.findRetiredTestData(problemId, digest);
         if (retired == null) throw unavailable;
-        var info = access(() -> store.describe(retired.location()));
+        var info = access(() -> store.describe(row.id(), retired.location()));
         if (!digest.equals(info.digest())) throw missingData();
         return judgingData(retired.location(), info, retired.limitSetId());
     }
@@ -465,10 +465,11 @@ public class TestDataService {
     }
 
     private Info describe(ProblemRow problem) {
-        if (problem.testDataLocation() == null) {
+        var info = describeIfPresent(problem);
+        if (info == null) {
             throw new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目还没有测试数据。");
         }
-        return access(() -> store.describe(problem.testDataLocation()));
+        return info;
     }
 
     private ProblemRow requireProblem(String problemId, boolean forUpdate) {

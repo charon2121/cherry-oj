@@ -50,10 +50,9 @@ import tools.jackson.databind.ObjectMapper;
  * <pre>
  * &lt;root&gt;/tmp/                          暂存上传的 ZIP，私有
  * &lt;root&gt;/.store/published/&lt;problemId&gt;-&lt;uploadId&gt;/  每次上传的独立目录
- * &lt;root&gt;/&lt;problemId&gt;                    旧安装保留的固定地址，仍指向 .store 下的旧目录
  * </pre>
  *
- * 新上传只交付独立目录。当前数据由题目行发布，旧地址可以继续读取自己的内容。
+ * 每次上传交付独立目录。当前地址由题目行指定，仍被提交引用的目录按指纹保留。
  */
 @Component
 public final class FileTestDataStore implements TestDataStore {
@@ -62,7 +61,6 @@ public final class FileTestDataStore implements TestDataStore {
     private static final String UUID_FORMAT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final Pattern PROBLEM_ID = Pattern.compile(UUID_FORMAT);
     private static final Pattern PUBLISHED_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-" + UUID_FORMAT);
-    private static final Pattern LEGACY_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-[0-9a-f]{16}");
     private static final Pattern EDIT_FILE_NAME = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9._-]{0,123})\\.(in|out)$");
     private static final String STORE_DIRECTORY = ".store";
     private static final String TEMPORARY_DIRECTORY = "tmp";
@@ -83,7 +81,6 @@ public final class FileTestDataStore implements TestDataStore {
     private final ObjectMapper json;
     private Path root;
     private Path temporaryDirectory;
-    private Path storeDirectory;
     private Path publishedDirectory;
 
     public FileTestDataStore(TestDataStorageProperties properties, Clock clock, ObjectMapper json) {
@@ -101,7 +98,7 @@ public final class FileTestDataStore implements TestDataStore {
                 throw new IllegalStateException("Test data root must not be a symbolic link");
             }
             temporaryDirectory = root.resolve(TEMPORARY_DIRECTORY);
-            storeDirectory = root.resolve(STORE_DIRECTORY);
+            Path storeDirectory = root.resolve(STORE_DIRECTORY);
             publishedDirectory = storeDirectory.resolve("published");
             createStorageRoot(root);
             createDirectory(temporaryDirectory, PRIVATE_DIRECTORY);
@@ -137,8 +134,8 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     @Override
-    public Info describeEditable(String problemId, String location) throws AssetException {
-        return describeDirectory(editableDirectory(problemId, location));
+    public Info describe(String problemId, String location) throws AssetException {
+        return describeDirectory(resolvePublishedDirectory(problemId, location));
     }
 
     /** 先在私有目录完整写入并校验数据，再按正常流程交付。 */
@@ -172,7 +169,7 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public Prepared prepareAppend(String location, Info original, Prepared candidate) throws AssetException {
-        Path current = editableDirectory(candidate.problemId(), location);
+        Path current = resolvePublishedDirectory(candidate.problemId(), location);
         Path staged = candidateDirectory(candidate);
         var entries = new ArrayList<>(original.testcases());
         entries.addAll(candidate.info().testcases());
@@ -191,7 +188,7 @@ public final class FileTestDataStore implements TestDataStore {
                     "TEST_DATA_SOURCE_CASE_NOT_FOUND",
                     candidate.info().testcases().getFirst().name());
         }
-        Path current = editableDirectory(candidate.problemId(), location);
+        Path current = resolvePublishedDirectory(candidate.problemId(), location);
         Path staged = candidateDirectory(candidate);
         var entries = new ArrayList<>(original.testcases());
         var ordinals = new HashMap<String, Integer>();
@@ -219,7 +216,7 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     private Path candidateDirectory(Prepared candidate) throws AssetException {
-        if (!belongsTo(candidate.problemId(), candidate.generation(), PUBLISHED_GENERATION)) {
+        if (!belongsTo(candidate.problemId(), candidate.generation())) {
             throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
         }
         return stagingDirectory(candidate.generation());
@@ -290,7 +287,7 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException {
         long size = fileEntry(info, fileName).sizeBytes();
-        Path file = editableDirectory(problemId, location).resolve(fileName);
+        Path file = resolvePublishedDirectory(problemId, location).resolve(fileName);
         try {
             return new OpenFile(openRegularFile(file, size), size);
         } catch (IOException error) {
@@ -309,7 +306,7 @@ public final class FileTestDataStore implements TestDataStore {
             throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
         }
         var originalCases = new HashMap<String, TestDataMetadata.TestcaseEntry>();
-        Path sourceDirectory = original == null ? null : editableDirectory(problemId, location);
+        Path sourceDirectory = original == null ? null : resolvePublishedDirectory(problemId, location);
         if (original != null) {
             for (var testcase : original.testcases()) {
                 if (originalCases.put(testcase.name(), testcase) != null) {
@@ -433,7 +430,7 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public String seal(Prepared prepared) throws AssetException {
-        if (!belongsTo(prepared.problemId(), prepared.generation(), PUBLISHED_GENERATION)) {
+        if (!belongsTo(prepared.problemId(), prepared.generation())) {
             throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
         }
         Path building = stagingDirectory(prepared.generation());
@@ -456,7 +453,7 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public void discard(Prepared prepared) {
-        if (belongsTo(prepared.problemId(), prepared.generation(), PUBLISHED_GENERATION)) {
+        if (belongsTo(prepared.problemId(), prepared.generation())) {
             deleteTree(stagingDirectory(prepared.generation()));
         }
     }
@@ -464,38 +461,27 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public List<StoredDirectory> storedDirectories() {
         var directories = new ArrayList<StoredDirectory>();
-        scanDirectories(publishedDirectory, false, directories);
-        scanDirectories(storeDirectory, true, directories);
-        return directories;
-    }
-
-    private void scanDirectories(Path parent, boolean legacy, List<StoredDirectory> directories) {
-        Pattern pattern = legacy ? LEGACY_GENERATION : PUBLISHED_GENERATION;
-        try (var children = Files.list(parent)) {
+        try (var children = Files.list(publishedDirectory)) {
             children.filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
                     .forEach(path -> {
                         String name = path.getFileName().toString();
-                        var match = pattern.matcher(name);
-                        if (match.matches()) directories.add(new StoredDirectory(match.group(1), name, legacy));
+                        var match = PUBLISHED_GENERATION.matcher(name);
+                        if (match.matches()) directories.add(new StoredDirectory(match.group(1), name));
                     });
         } catch (IOException error) {
-            LOG.warn("testdata.cleanup.scan_failed legacy={}", legacy);
+            LOG.warn("testdata.cleanup.scan_failed");
         }
+        return directories;
     }
 
     @Override
     public void reclaim(StoredDirectory directory, Predicate<String> isReferenced) {
-        boolean legacy = directory.legacy();
         String generation = directory.generation();
-        if (!belongsTo(directory.problemId(), generation, legacy ? LEGACY_GENERATION : PUBLISHED_GENERATION)) return;
-        Path path = (legacy ? storeDirectory : publishedDirectory).resolve(generation);
+        if (!belongsTo(directory.problemId(), generation)) return;
+        Path path = publishedDirectory.resolve(generation);
         Path marker = temporaryDirectory.resolve(generation + ".retired");
-        Path alias = root.resolve(directory.problemId());
         try {
-            boolean hasAlias = legacy
-                    && Files.isSymbolicLink(alias)
-                    && Files.readSymbolicLink(alias).equals(Path.of(STORE_DIRECTORY, generation));
-            if (isReferenced.test(path.toString()) || (hasAlias && isReferenced.test(alias.toString()))) {
+            if (isReferenced.test(path.toString())) {
                 Files.deleteIfExists(marker);
                 return;
             }
@@ -510,7 +496,6 @@ public final class FileTestDataStore implements TestDataStore {
             Instant retiredAt =
                     Files.getLastModifiedTime(marker, LinkOption.NOFOLLOW_LINKS).toInstant();
             if (clock.instant().isBefore(retiredAt.plus(RETIRED_RETENTION))) return;
-            if (hasAlias) Files.deleteIfExists(alias);
             deleteTree(path);
             if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(marker);
         } catch (IOException error) {
@@ -518,50 +503,24 @@ public final class FileTestDataStore implements TestDataStore {
         }
     }
 
-    @Override
-    public Info describe(String location) throws AssetException {
-        Path directory;
-        try {
-            directory = Path.of(location).normalize();
-        } catch (InvalidPathException | NullPointerException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_LOCATION_INVALID");
-        }
-        // 地址都是本服务自己写出的；读取之前确认它没有指到存储根之外。
-        if (!directory.isAbsolute() || !directory.startsWith(root)) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_LOCATION_INVALID");
-        }
-        return describeDirectory(directory);
-    }
-
-    private Path editableDirectory(String problemId, String location) throws AssetException {
+    private Path resolvePublishedDirectory(String problemId, String location) throws AssetException {
         requireProblemId(problemId);
+        if (location == null) throw invalidLocation();
         try {
-            Path directory = Path.of(location).normalize();
-            Path alias = root.resolve(problemId);
-            if (directory.equals(alias) && Files.isSymbolicLink(alias)) {
-                directory = root.resolve(Files.readSymbolicLink(alias)).normalize();
-                if (!storeDirectory.equals(directory.getParent())
-                        || !belongsTo(problemId, directory.getFileName().toString(), LEGACY_GENERATION)) {
-                    throw invalidLocation();
-                }
-            }
-            if (!directory.equals(alias)) {
-                Path parent = directory.getParent();
-                if (parent == null
-                        || (!publishedDirectory.equals(parent) && !storeDirectory.equals(parent))
-                        || !belongsTo(
-                                problemId,
-                                directory.getFileName().toString(),
-                                publishedDirectory.equals(parent) ? PUBLISHED_GENERATION : LEGACY_GENERATION)) {
-                    throw invalidLocation();
-                }
+            Path directory = Path.of(location);
+            if (!publishedDirectory.equals(directory.getParent())
+                    || !belongsTo(problemId, directory.getFileName().toString())
+                    || Files.isSymbolicLink(directory)) {
+                throw invalidLocation();
             }
             Path expected = root.toRealPath().resolve(root.relativize(directory));
-            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || !expected.equals(directory.toRealPath())) {
+            if (!expected.equals(directory.toRealPath()) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
                 throw invalidLocation();
             }
             return directory;
-        } catch (InvalidPathException | IOException | NullPointerException error) {
+        } catch (NoSuchFileException missing) {
+            throw new AssetException(Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND");
+        } catch (InvalidPathException | IOException error) {
             throw invalidLocation();
         }
     }
@@ -599,9 +558,7 @@ public final class FileTestDataStore implements TestDataStore {
     public RecoveryResult recover() {
         Instant cutoff = clock.instant().minus(properties.staleAge());
         int files = deleteStale(temporaryDirectory, cutoff, ".upload", false);
-        files += deleteStale(root, cutoff, ".link", false);
-        int directories = deleteStale(storeDirectory, cutoff, ".tmp", true)
-                + deleteStale(publishedDirectory, cutoff, ".tmp", true);
+        int directories = deleteStale(publishedDirectory, cutoff, ".tmp", true);
         return new RecoveryResult(files, directories);
     }
 
@@ -629,11 +586,10 @@ public final class FileTestDataStore implements TestDataStore {
         return publishedDirectory.resolve("." + generation + ".tmp");
     }
 
-    private static boolean belongsTo(String problemId, String generation, Pattern pattern) {
-        return problemId != null
-                && generation != null
-                && pattern.matcher(generation).matches()
-                && generation.startsWith(problemId + "-");
+    private static boolean belongsTo(String problemId, String generation) {
+        if (generation == null) return false;
+        var match = PUBLISHED_GENERATION.matcher(generation);
+        return match.matches() && match.group(1).equals(problemId);
     }
 
     private static Info info(TestDataMetadata.Document document) {

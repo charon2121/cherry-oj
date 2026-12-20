@@ -34,7 +34,7 @@ public class ProblemLanguagesService {
             return new PublicProblemDtos.ProblemLanguages(List.of());
         TestDataStore.Info info;
         try {
-            info = data.describe(problem.testDataLocation());
+            info = data.describe(problem.problemId(), problem.testDataLocation());
         } catch (TestDataStore.AssetException error) {
             return new PublicProblemDtos.ProblemLanguages(List.of());
         }

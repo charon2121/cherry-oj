@@ -364,7 +364,7 @@ public class AdminProblemService {
             return null;
         }
         try {
-            TestDataStore.Info info = testDataStore.describe(row.testDataLocation());
+            TestDataStore.Info info = testDataStore.describe(row.id(), row.testDataLocation());
             return TestDataDtos.TestData.from(info, row.testDataUpdatedAt());
         } catch (TestDataStore.AssetException error) {
             return null;

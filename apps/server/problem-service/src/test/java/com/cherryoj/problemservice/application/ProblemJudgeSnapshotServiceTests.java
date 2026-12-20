@@ -39,7 +39,7 @@ class ProblemJudgeSnapshotServiceTests {
                         .code());
 
         when(problems.findJudgeTarget("p", "cpp")).thenReturn(ACM);
-        when(data.describe(LOCATION))
+        when(data.describe("p", LOCATION))
                 .thenThrow(new TestDataStore.AssetException(TestDataStore.Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND"))
                 .thenReturn(new TestDataStore.Info("a".repeat(64), 3, 10L, 4L, null));
         assertThrows(ProblemApiException.class, () -> service.resolve("p", "cpp"));
@@ -108,11 +108,11 @@ class ProblemJudgeSnapshotServiceTests {
             assertEquals(true, inTransaction.get(), "DB query should run inside read-only transaction");
             return ACM;
         });
-        when(data.describe(LOCATION)).thenAnswer(inv -> {
+        when(data.describe("p", LOCATION)).thenAnswer(inv -> {
             assertFalse(inTransaction.get(), "disk describe must run after DB transaction closes");
             return new TestDataStore.Info("a".repeat(64), 3, 10L, 4L, null);
         });
         assertEquals("p", txService.resolve("p", "cpp").problemId());
-        org.mockito.Mockito.verify(data).describe(LOCATION);
+        org.mockito.Mockito.verify(data).describe("p", LOCATION);
     }
 }
