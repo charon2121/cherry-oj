@@ -156,7 +156,7 @@ class UserPersistenceIntegrationTests {
 
     @Test
     @Order(3)
-    void mysqlValidationIgnoresLegacyIdleAndNeverExtendsAbsoluteDeadline() {
+    void sessionActivityNeverExtendsTheAbsoluteDeadline() {
         var created = users.createUser(null, "SessionLearner");
         String sessionId = sessionIds.generate();
         byte[] digest = sessionIds.digest(sessionId);
@@ -165,9 +165,10 @@ class UserPersistenceIntegrationTests {
         LocalDateTime absolute = now.plusDays(30);
         sessions.insert(uuidV7.next().toString(), created.user().id(), digest, 0, now, absolute);
 
-        var initial = sessions.findActiveByHash(digest, now.plusMinutes(31));
+        LocalDateTime lastUsed = now.plusDays(15);
+        var initial = sessions.findActiveByHash(digest, lastUsed);
         assertThat(initial).isNotNull();
-        assertThat(sessions.touch(initial.sessionId(), now.plusMinutes(31))).isEqualTo(1);
+        assertThat(sessions.touch(initial.sessionId(), lastUsed)).isEqualTo(1);
         var fixed = sessions.findActiveByHash(digest, now.plusDays(29));
         assertThat(fixed.absoluteExpiresAt()).isEqualTo(absolute);
         assertThat(sessions.findActiveByHash(digest, absolute)).isNull();

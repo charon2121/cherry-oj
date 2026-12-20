@@ -1,9 +1,6 @@
--- 判题服务只记四类事实：在线节点、题目×语言的标定、判题任务、审计。
--- 没有判题环境、没有测试数据部署：测试数据由 problem-service 按协议写成目录，判题时按地址读取。
-
 -- 串行化节点注册与续租，防止同一 nodeId 的两个进程竞争。
 CREATE TABLE judge_node_registry_lock (id TINYINT NOT NULL PRIMARY KEY);
-INSERT INTO judge_node_registry_lock VALUES (1);
+INSERT INTO judge_node_registry_lock (id) VALUES (1);
 
 -- 节点只带身份（nodeId + 会话）、访问地址和能判的语言。
 CREATE TABLE judge_node (
@@ -29,14 +26,12 @@ CREATE TABLE judge_node_session (
     CONSTRAINT fk_node_session_node FOREIGN KEY (node_id) REFERENCES judge_node(node_id)
 ) ENGINE = InnoDB;
 
--- 标定按「题目 × 语言」记录，并带着标定时的测试数据指纹：
--- 题目的测试数据换了（指纹变了），旧标定就不再对应它，需要重新标定。
--- 同一题目 × 语言最多一条 VALID，新的 VALID 批准后旧的转为 SUPERSEDED。
--- kind（docs/protocols/limits.md）：BASE 是题目的基础标定，每题最多一条 VALID，其余语言据它推导；
--- OVERRIDE 是某门语言的覆盖标定，取代推导值。
+-- 同一题目在每个限制组内最多一条有效基准，每门语言最多一条有效记录。
+-- 初始组用空字节串，避免 NULL 绕过唯一约束，且不会与 16 字节的组号冲突。
 CREATE TABLE language_calibration (
     id BINARY(16) NOT NULL,
     problem_id BINARY(16) NOT NULL,
+    limit_set_id VARBINARY(16) NOT NULL DEFAULT X'',
     language_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     test_data_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -56,8 +51,8 @@ CREATE TABLE language_calibration (
     updated_at DATETIME(6) NOT NULL,
     row_version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
-    CONSTRAINT uq_calibration_one_valid UNIQUE (problem_id, language_id, valid_slot),
-    CONSTRAINT uq_calibration_one_valid_base UNIQUE (problem_id, base_valid_slot),
+    CONSTRAINT uq_calibration_one_valid UNIQUE (problem_id, limit_set_id, language_id, valid_slot),
+    CONSTRAINT uq_calibration_one_valid_base UNIQUE (problem_id, limit_set_id, base_valid_slot),
     KEY idx_calibration_resolve (problem_id, language_id, status),
     KEY idx_calibration_supersedes (supersedes_id),
     CONSTRAINT fk_calibration_supersedes FOREIGN KEY (supersedes_id) REFERENCES language_calibration (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -72,7 +67,8 @@ CREATE TABLE language_calibration (
     CONSTRAINT ck_calibration_benchmark CHECK (benchmark_summary_json IS NULL OR JSON_TYPE(benchmark_summary_json) = 'OBJECT'),
     CONSTRAINT ck_calibration_error_length CHECK (error_message IS NULL OR CHAR_LENGTH(error_message) <= 8192),
     CONSTRAINT ck_calibration_row_version CHECK (row_version >= 0),
-    CONSTRAINT ck_calibration_time CHECK (updated_at >= created_at)
+    CONSTRAINT ck_calibration_time CHECK (updated_at >= created_at),
+    CONSTRAINT ck_calibration_set_id CHECK (OCTET_LENGTH(limit_set_id) IN (0, 16))
 ) ENGINE = InnoDB;
 
 CREATE TABLE judging_audit_event (
@@ -110,6 +106,8 @@ CREATE TABLE judge_attempt (
     task_id CHAR(36) CHARACTER SET ascii NOT NULL,
     attempt_no INT NOT NULL,
     lease_token CHAR(36) CHARACTER SET ascii NOT NULL,
+    -- 跨实例重试也要能避开失败节点。
+    node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
     status VARCHAR(20) NOT NULL,
     error_code VARCHAR(64) NULL,
     test_data_digest CHAR(64) CHARACTER SET ascii NULL,
@@ -118,17 +116,24 @@ CREATE TABLE judge_attempt (
     PRIMARY KEY(task_id,attempt_no),
     FOREIGN KEY(task_id) REFERENCES judge_task(id)
 );
+
 CREATE TABLE outbox_event (
     event_id CHAR(36) CHARACTER SET ascii PRIMARY KEY,
     message_key CHAR(36) CHARACTER SET ascii NOT NULL,
     payload JSON NOT NULL,
     trace_parent VARCHAR(55) NULL,
     published BOOLEAN NOT NULL DEFAULT FALSE,
+    dead_lettered BOOLEAN NOT NULL DEFAULT FALSE,
     attempts INT NOT NULL DEFAULT 0,
     next_attempt_at DATETIME(6) NOT NULL,
+    lease_token CHAR(36) CHARACTER SET ascii NULL,
+    lease_until DATETIME(6) NULL,
+    last_error VARCHAR(255) NULL,
     created_at DATETIME(6) NOT NULL,
-    INDEX outbox_pending(published,next_attempt_at)
+    INDEX outbox_pending (published, next_attempt_at),
+    INDEX outbox_claim (published, dead_lettered, next_attempt_at, lease_until, created_at, event_id)
 );
+
 CREATE TABLE inbox_event (
     event_id CHAR(36) CHARACTER SET ascii PRIMARY KEY,
     created_at DATETIME(6) NOT NULL

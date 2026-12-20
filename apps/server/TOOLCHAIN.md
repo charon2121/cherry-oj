@@ -85,7 +85,7 @@ WebMVC 只解决请求进入 Java 服务后的同步 Web 处理，不自动提�
 ## problem-service 的数据工具
 
 problem-service 单独引入 MyBatis Spring Boot Starter 4.0.1、Flyway、MySQL Connector/J 和测试阶段的
-Testcontainers MySQL。Flyway 只执行 `src/main/resources/db/migration` 中已发布、只追加的 migration；
+Testcontainers MySQL。Flyway 从 `src/main/resources/db/migration` 加载本服务的 V1 空库基线。
 MyBatis 的 XML mapper 负责题库键集分页和详情批量读取；Connector/J 只让该服务连接
 `cherry_oj_problem`，不会扩大到其它服务数据库。
 

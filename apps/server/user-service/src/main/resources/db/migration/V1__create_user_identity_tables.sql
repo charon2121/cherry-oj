@@ -27,18 +27,17 @@ CREATE TABLE user_account (
 CREATE TABLE user_login_session (
     id                    BINARY(16) NOT NULL,
     user_id               BINARY(16) NOT NULL,
-    grant_hash            BINARY(32) NOT NULL,
+    session_id_hash       BINARY(32) NOT NULL,
     session_version       BIGINT NOT NULL,
     created_at            DATETIME(6) NOT NULL,
     last_used_at          DATETIME(6) NOT NULL,
-    idle_expires_at       DATETIME(6) NOT NULL,
     absolute_expires_at   DATETIME(6) NOT NULL,
     revoked_at            DATETIME(6) NULL,
     revoke_reason         VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     row_version           BIGINT NOT NULL DEFAULT 0,
 
     PRIMARY KEY (id),
-    CONSTRAINT uq_user_login_session_grant_hash UNIQUE (grant_hash),
+    CONSTRAINT uq_user_login_session_session_id_hash UNIQUE (session_id_hash),
     KEY idx_user_login_session_user_active (user_id, revoked_at, absolute_expires_at),
     KEY idx_user_login_session_expiry (revoked_at, absolute_expires_at),
     CONSTRAINT fk_user_login_session_user FOREIGN KEY (user_id)
@@ -46,8 +45,7 @@ CREATE TABLE user_login_session (
     CONSTRAINT ck_user_login_session_version CHECK (session_version >= 0),
     CONSTRAINT ck_user_login_session_time_order CHECK (
         last_used_at >= created_at
-        AND idle_expires_at > created_at
-        AND absolute_expires_at >= idle_expires_at
+        AND absolute_expires_at > created_at
     ),
     CONSTRAINT ck_user_login_session_revoke CHECK (
         (revoked_at IS NULL AND revoke_reason IS NULL)

@@ -22,17 +22,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: 已合入的 Flyway 迁移只允许追加
-        env:
-          # 手动运行时使用已有实际部署记录的应用源码基线。
-          MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '31e60df07ee068e6a72341464cf3406987589694' }}
-        run: |
-          if ! git diff --exit-code --name-status --no-renames --diff-filter=a "$MIGRATION_BASE" HEAD -- \
-            ':(glob)apps/server/*-service/src/main/resources/db/migration/**'; then
-            echo '::error::已合入的 Flyway 迁移不可修改、删除或改名，请追加新版本。'
-            exit 1
-          fi
       - name: 契约与文档校验器测试
         run: python3 -m unittest discover -s scripts -p '*_test.py'
       - name: 应用发布工具测试
@@ -135,6 +124,20 @@ jobs:
       - name: 编译、测试与打包
         # 单服务数据库/消息测试使用 runner 的 Docker，真实 Linux 判题仍按需验证。
         run: ./mvnw -B -ntp clean verify
+      - name: 核对四个服务打包的空库基线
+        shell: bash
+        run: |
+          for service in user-service problem-service submission-service judging-service; do
+            sql=("$service"/src/main/resources/db/migration/*.sql)
+            jars=("$service"/target/*.jar)
+            if [[ ${#sql[@]} != 1 || ! -f "${sql[0]}" || ${sql[0]##*/} != V1__*.sql || ${#jars[@]} != 1 ]]; then
+              echo "::error::$service 需要一份 V1 建库脚本与一个应用包"
+              exit 1
+            fi
+            entry="BOOT-INF/classes/db/migration/${sql[0]##*/}"
+            [[ $(jar tf "${jars[0]}" | grep '^BOOT-INF/classes/db/migration/.*\.sql$') == "$entry" ]]
+            unzip -p "${jars[0]}" "$entry" | cmp - "${sql[0]}"
+          done
 
   sandbox:
     name: sandbox (C)

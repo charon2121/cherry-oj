@@ -122,11 +122,12 @@ UUID 以 RFC 4122/9562 网络字节序原样保存，不使用 `UUID_TO_BIN(uuid
 
 ```text
 user_account
+  ├─ user_login_session（user_id）
   └─ user_audit_event（actor/target；允许系统事件为空）
 ```
 
-Gateway Session 在 Redis；`session_version` 是使既有登录会话失效的持久化版本号。服务私钥属于
-部署 Secret，不进入 MySQL。
+Gateway Session 在 Redis。user-service 按会话标识摘要查询登录记录，要求账号启用、会话未撤销、
+未到固定过期时间且与账号的 `session_version` 一致。服务私钥属于部署 Secret，不进入 MySQL。
 
 ### 3.2 字段字典
 
@@ -137,14 +138,34 @@ Gateway Session 在 Redis；`session_version` 是使既有登录会话失效的�
 | 字段 | MySQL 类型 | 可空 | 功能 |
 |---|---|---:|---|
 | `id` | `BINARY(16)` | 否 | 该记录的 UUIDv7 主键。 |
-| `username` | `VARCHAR(64)` | 否 | 登录用户名；按项目规则规范化后做全局唯一比较。 |
+| `username` | `VARCHAR(64)` | 否 | 登录用户名。 |
+| `username_normalized` | `VARCHAR(64)` | 否 | 规范化后的用户名，全局唯一。 |
 | `password_hash` | `VARCHAR(255)` | 否 | Spring Security 自适应密码摘要；禁止通过 API、日志或事件返回。 |
 | `role` | `VARCHAR(16)` | 否 | 用户角色，MVP 仅允许 USER 或 ADMIN。 |
 | `status` | `VARCHAR(16)` | 否 | 该记录当前状态；允许值和必需字段组合由 CHECK 约束。 |
+| `password_change_required` | `BOOLEAN` | 否 | 是否要求修改密码。 |
+| `failed_login_count` | `SMALLINT UNSIGNED` | 否 | 登录失败计数。 |
+| `last_failed_login_at` | `DATETIME(6)` | 是 | 最近一次登录失败时间。 |
+| `locked_until` | `DATETIME(6)` | 是 | 登录锁定截止时间。 |
 | `session_version` | `BIGINT` | 否 | 会话失效版本；密码修改或封禁时递增，使已有登录会话失效。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，使用 UTC。 |
 | `updated_at` | `DATETIME(6)` | 否 | 记录最后更新时间，使用 UTC。 |
 | `row_version` | `BIGINT` | 否 | 乐观锁版本；每次成功更新递增。 |
+
+#### `user_login_session`
+
+| 字段 | MySQL 类型 | 可空 | 功能 |
+|---|---|---:|---|
+| `id` | `BINARY(16)` | 否 | 登录记录主键。 |
+| `user_id` | `BINARY(16)` | 否 | 所属账号主键。 |
+| `session_id_hash` | `BINARY(32)` | 否 | 会话标识摘要，全局唯一。 |
+| `session_version` | `BIGINT` | 否 | 创建会话时的账号会话版本。 |
+| `created_at` | `DATETIME(6)` | 否 | 会话创建时间。 |
+| `last_used_at` | `DATETIME(6)` | 否 | 最近使用时间，更新时不延长登录期限。 |
+| `absolute_expires_at` | `DATETIME(6)` | 否 | 创建时确定的过期时间。 |
+| `revoked_at` | `DATETIME(6)` | 是 | 撤销时间。 |
+| `revoke_reason` | `VARCHAR(32)` | 是 | 撤销原因，与撤销时间同时填写。 |
+| `row_version` | `BIGINT` | 否 | 行版本号。 |
 
 #### `user_audit_event`
 
@@ -154,58 +175,17 @@ Gateway Session 在 Redis；`session_version` 是使既有登录会话失效的�
 | `actor_user_id` | `BINARY(16)` | 是 | 执行该操作的用户 UUID；系统自动操作时可以为空。 |
 | `target_user_id` | `BINARY(16)` | 是 | 安全审计所针对的用户 UUID；无法解析用户时可以为空。 |
 | `action` | `VARCHAR(64)` | 否 | 稳定的审计操作类型。 |
+| `subject_digest` | `BINARY(32)` | 是 | 审计主体摘要。 |
 | `trace_id` | `VARCHAR(128)` | 是 | 跨服务调用与日志关联标识。 |
 | `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、JWT 或其它敏感正文。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，使用 UTC。 |
 
 ### 3.3 DDL
 
-```sql
-CREATE TABLE user_account (
-    id                BINARY(16) NOT NULL,
-    username          VARCHAR(64) COLLATE utf8mb4_0900_as_ci NOT NULL,
-    password_hash     VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    role              VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    status            VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    session_version   BIGINT NOT NULL DEFAULT 0,
-    created_at        DATETIME(6) NOT NULL,
-    updated_at        DATETIME(6) NOT NULL,
-    row_version       BIGINT NOT NULL DEFAULT 0,
-
-    PRIMARY KEY (id),
-    CONSTRAINT uq_user_account_username UNIQUE (username),
-    CONSTRAINT ck_user_account_role CHECK (role IN ('USER', 'ADMIN')),
-    CONSTRAINT ck_user_account_status CHECK (status IN ('ACTIVE', 'DISABLED')),
-    CONSTRAINT ck_user_account_session_version CHECK (session_version >= 0),
-    CONSTRAINT ck_user_account_row_version CHECK (row_version >= 0),
-    CONSTRAINT ck_user_account_time_order CHECK (updated_at >= created_at)
-) ENGINE = InnoDB;
-
-CREATE TABLE user_audit_event (
-    id                BINARY(16) NOT NULL,
-    actor_user_id     BINARY(16) NULL,
-    target_user_id    BINARY(16) NULL,
-    action            VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    trace_id          VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    detail_json       JSON NULL,
-    created_at        DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (id),
-    KEY idx_user_audit_target_created (target_user_id, created_at, id),
-    KEY idx_user_audit_actor_created (actor_user_id, created_at, id),
-    CONSTRAINT fk_user_audit_actor FOREIGN KEY (actor_user_id)
-        REFERENCES user_account (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT fk_user_audit_target FOREIGN KEY (target_user_id)
-        REFERENCES user_account (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_user_audit_detail CHECK (
-        detail_json IS NULL OR JSON_TYPE(detail_json) = 'OBJECT'
-    )
-) ENGINE = InnoDB;
-```
+[user-service 的建库脚本](../apps/server/user-service/src/main/resources/db/migration/V1__create_user_identity_tables.sql)定义账号、固定期限登录会话和审计记录。
 
 审计详情禁止包含密码、密码摘要、JWT、Cookie 或完整登录请求。未知用户名的失败登录可以让
-`target_user_id` 为空，只记录受限、不可逆的主体摘要；该字段以后按安全需求增加，不在 MVP DDL 中
-擅自保存明文登录输入。
+`target_user_id` 为空，使用 `subject_digest` 记录主体摘要，禁止保存明文登录输入。
 
 ---
 
@@ -309,136 +289,7 @@ problem
 
 ### 4.3 DDL
 
-以下就是 `V1__create_problem_tables.sql` 的内容（项目仍在开发期，已直接改写 V1，不写迁移）：
-
-```sql
--- 题目没有版本：题面、样例、语言和测试数据地址都直接属于 problem。
--- 测试数据以协议目录为准，当前地址与生效限制组在题目行一起切换。
-CREATE TABLE problem (
-    id                              BINARY(16) NOT NULL,
-    slug                            VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    visibility                      VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    status                          VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    code_mode                       VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    title                           VARCHAR(512) NOT NULL,
-    statement_markdown              MEDIUMTEXT NOT NULL,
-    input_description_markdown      MEDIUMTEXT NOT NULL,
-    output_description_markdown     MEDIUMTEXT NOT NULL,
-    constraints_markdown            MEDIUMTEXT NULL,
-    hint_markdown                   MEDIUMTEXT NULL,
-    difficulty                      VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    tags_json                       JSON NOT NULL,
-    checker_type                    VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    test_data_location              VARCHAR(1024) COLLATE utf8mb4_bin NULL,
-    test_data_updated_at            DATETIME(6) NULL,
-    limit_set_id                    BINARY(16) NULL,
-    limit_write_id                  BINARY(16) NULL,
-    limit_write_until               DATETIME(6) NULL,
-    created_by                      BINARY(16) NOT NULL,
-    created_at                      DATETIME(6) NOT NULL,
-    updated_at                      DATETIME(6) NOT NULL,
-    -- 第一次公开的时间。从没公开过的题目不可能有提交，所以只有它们可以被物理删除。
-    published_at                    DATETIME(6) NULL,
-    -- 乐观锁计数，与题目版本无关。
-    row_version                     BIGINT NOT NULL DEFAULT 0,
-
-    PRIMARY KEY (id),
-    CONSTRAINT uq_problem_slug UNIQUE (slug),
-    KEY idx_problem_listing (visibility, status, updated_at, id),
-    CONSTRAINT ck_problem_visibility CHECK (visibility IN ('PRIVATE', 'PUBLIC')),
-    CONSTRAINT ck_problem_status CHECK (status IN ('ACTIVE', 'ARCHIVED')),
-    CONSTRAINT ck_problem_code_mode CHECK (code_mode IN ('ACM', 'CORE')),
-    CONSTRAINT ck_problem_difficulty CHECK (difficulty IN ('UNRATED', 'EASY', 'MEDIUM', 'HARD')),
-    CONSTRAINT ck_problem_checker CHECK (checker_type IN ('DEFAULT')),
-    CONSTRAINT ck_problem_tags CHECK (JSON_TYPE(tags_json) = 'ARRAY'),
-    CONSTRAINT ck_problem_public CHECK (
-        visibility <> 'PUBLIC' OR (test_data_location IS NOT NULL AND published_at IS NOT NULL)
-    ),
-    CONSTRAINT ck_problem_test_data CHECK (
-        (test_data_location IS NULL) = (test_data_updated_at IS NULL)
-    ),
-    CONSTRAINT ck_problem_row_version CHECK (row_version >= 0),
-    CONSTRAINT ck_problem_time_order CHECK (
-        updated_at >= created_at
-        AND (published_at IS NULL OR published_at >= created_at)
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE problem_retired_test_data (
-    problem_id BINARY(16) NOT NULL,
-    digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    location VARCHAR(1024) COLLATE utf8mb4_bin NOT NULL,
-    limit_set_id BINARY(16) NULL,
-    retired_at DATETIME(6) NOT NULL,
-    PRIMARY KEY (problem_id, digest),
-    KEY idx_retired_test_data_age (retired_at),
-    KEY idx_retired_test_data_location (location(255)),
-    CONSTRAINT fk_retired_test_data_problem FOREIGN KEY (problem_id) REFERENCES problem (id)
-) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
-
-CREATE TABLE problem_sample (
-    id                          BINARY(16) NOT NULL,
-    problem_id                  BINARY(16) NOT NULL,
-    ordinal                     INT UNSIGNED NOT NULL,
-    input_text                  MEDIUMTEXT NOT NULL,
-    expected_output_text        MEDIUMTEXT NOT NULL,
-    explanation_markdown        MEDIUMTEXT NULL,
-
-    PRIMARY KEY (id),
-    CONSTRAINT uq_problem_sample_ordinal UNIQUE (problem_id, ordinal),
-    CONSTRAINT fk_problem_sample_problem FOREIGN KEY (problem_id)
-        REFERENCES problem (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_problem_sample_ordinal CHECK (ordinal > 0)
-) ENGINE = InnoDB;
-
-CREATE TABLE problem_language (
-    problem_id              BINARY(16) NOT NULL,
-    language_id             VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    display_order           SMALLINT UNSIGNED NOT NULL,
-    starter_code            MEDIUMTEXT NOT NULL,
-    judge_template          MEDIUMTEXT NULL,
-    judge_template_updated_at DATETIME(6) NULL,
-
-    PRIMARY KEY (problem_id, language_id),
-    CONSTRAINT uq_problem_language_order UNIQUE (problem_id, display_order),
-    CONSTRAINT fk_problem_language_problem FOREIGN KEY (problem_id)
-        REFERENCES problem (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_problem_language_id CHECK (
-        REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE language (
-    language_id             VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    display_name            VARCHAR(64) NOT NULL,
-    solution_prefix         MEDIUMTEXT NOT NULL,
-    updated_at              DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (language_id),
-    CONSTRAINT ck_language_id CHECK (
-        REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE problem_audit_event (
-    id                      BINARY(16) NOT NULL,
-    problem_id              BINARY(16) NOT NULL,
-    actor_user_id           BINARY(16) NOT NULL,
-    action                  VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    trace_id                VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    detail_json             JSON NULL,
-    created_at              DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (id),
-    KEY idx_problem_audit_problem_created (problem_id, created_at, id),
-    KEY idx_problem_audit_actor_created (actor_user_id, created_at, id),
-    CONSTRAINT fk_problem_audit_problem FOREIGN KEY (problem_id)
-        REFERENCES problem (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_problem_audit_detail CHECK (
-        detail_json IS NULL OR JSON_TYPE(detail_json) = 'OBJECT'
-    )
-) ENGINE = InnoDB;
-```
+[problem-service 的建库脚本](../apps/server/problem-service/src/main/resources/db/migration/V1__create_problem_tables.sql)定义题目、样例、四门初始语言、测试数据引用和出题任务。
 
 ### 4.4 数据库不能单独表达的不变量
 
@@ -469,9 +320,9 @@ outbox_event                发布 JudgeRequested
 inbox_event                 消费 JudgeStarted/Completed/Failed
 ```
 
-下列字段字典和 DDL 保留首期设计。现行 [submission-service 迁移](../apps/server/submission-service/src/main/resources/db/migration/V1__create_formal_submissions.sql)
+下列字段字典保留首期设计。现行 [submission-service 基线](../apps/server/submission-service/src/main/resources/db/migration/V1__create_formal_submissions.sql)
 使用 `submission.read_model` 存展示快照，`judge_input.payload` 冻结 `languageCalibrationId`、`effectiveLimits`、
-`limitSource`、`limitDerivation` 和送判文件。用户原文在 `submission.source`。源码与限制快照均不进入 Kafka。
+`limitSource`、`limitDerivation`、`testDataDigest` 和送判文件。用户原文在 `submission.source`。源码与限制快照均不进入 Kafka。
 
 ### 5.2 字段字典
 
@@ -574,190 +425,7 @@ inbox_event                 消费 JudgeStarted/Completed/Failed
 
 ### 5.3 DDL
 
-```sql
-CREATE TABLE submission (
-    id                          BINARY(16) NOT NULL,
-    user_id                     BINARY(16) NOT NULL,
-    problem_id                  BINARY(16) NOT NULL,
-    problem_title               VARCHAR(512) NOT NULL,
-    language_id                 VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    code_mode                   VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    language_calibration_id     BINARY(16) NOT NULL,
-    limit_cpu_ns                BIGINT NOT NULL,
-    limit_memory_bytes          BIGINT NOT NULL,
-    limit_clock_ns              BIGINT NULL,
-    source                      MEDIUMTEXT NOT NULL,
-    status                      VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    verdict                     VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    cpu_ns                      BIGINT NULL,
-    memory_bytes                BIGINT NULL,
-    score                       INT UNSIGNED NULL,
-    message                     TEXT NULL,
-    testcase_results_json           JSON NULL,
-    testcase_results_bytes          INT UNSIGNED NULL,
-    created_at                  DATETIME(6) NOT NULL,
-    started_at                  DATETIME(6) NULL,
-    finished_at                 DATETIME(6) NULL,
-    row_version                 BIGINT NOT NULL DEFAULT 0,
-
-    PRIMARY KEY (id),
-    KEY idx_submission_user_created (user_id, created_at, id),
-    KEY idx_submission_problem_created (problem_id, created_at, id),
-    KEY idx_submission_status_created (status, created_at, id),
-    KEY submission_problem_status (problem_id, status),
-    KEY idx_submission_user_problem_created (user_id, problem_id, created_at, id),
-    CONSTRAINT ck_submission_language CHECK (
-        REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')
-    ),
-    CONSTRAINT ck_submission_code_mode CHECK (code_mode IN ('ACM', 'CORE')),
-    CONSTRAINT ck_submission_limits CHECK (
-        limit_cpu_ns > 0
-        AND limit_memory_bytes > 0
-        AND (limit_clock_ns IS NULL OR limit_clock_ns > 0)
-    ),
-    CONSTRAINT ck_submission_status CHECK (status IN ('PENDING', 'JUDGING', 'DONE')),
-    CONSTRAINT ck_submission_verdict CHECK (
-        verdict IS NULL OR verdict IN ('AC', 'WA', 'TLE', 'MLE', 'OLE', 'RE', 'CE', 'PE', 'SE', 'RAN')
-    ),
-    CONSTRAINT ck_submission_usage CHECK (
-        (cpu_ns IS NULL OR cpu_ns >= 0)
-        AND (memory_bytes IS NULL OR memory_bytes >= 0)
-    ),
-    CONSTRAINT ck_submission_message_length CHECK (
-        message IS NULL OR CHAR_LENGTH(message) <= 8192
-    ),
-    CONSTRAINT ck_submission_testcase_results CHECK (
-        (testcase_results_json IS NULL AND testcase_results_bytes IS NULL)
-        OR (
-            testcase_results_json IS NOT NULL
-            AND JSON_TYPE(testcase_results_json) = 'ARRAY'
-            AND testcase_results_bytes IS NOT NULL
-            AND testcase_results_bytes <= 1048576
-        )
-    ),
-    CONSTRAINT ck_submission_terminal CHECK (
-        (status = 'DONE' AND verdict IS NOT NULL AND finished_at IS NOT NULL)
-        OR (status <> 'DONE' AND verdict IS NULL AND finished_at IS NULL)
-    ),
-    CONSTRAINT ck_submission_time_order CHECK (
-        (started_at IS NULL OR started_at >= created_at)
-        AND (finished_at IS NULL OR finished_at >= created_at)
-    ),
-    CONSTRAINT ck_submission_row_version CHECK (row_version >= 0)
-) ENGINE = InnoDB;
-
-CREATE TABLE judge_input (
-    submission_id              BINARY(16) NOT NULL,
-    contract_version           VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    problem_id                 BINARY(16) NOT NULL,
-    language_id                VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    complete_source            MEDIUMTEXT NOT NULL,
-    source_sha256              BINARY(32) NOT NULL,
-    solution_source            MEDIUMTEXT NULL,
-    solution_sha256            BINARY(32) NULL,
-    solution_prefix_line_count INT UNSIGNED NULL,
-    language_calibration_id    BINARY(16) NOT NULL,
-    limit_cpu_ns               BIGINT NOT NULL,
-    limit_memory_bytes         BIGINT NOT NULL,
-    limit_clock_ns             BIGINT NULL,
-    created_at                 DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (submission_id),
-    CONSTRAINT fk_judge_input_submission FOREIGN KEY (submission_id)
-        REFERENCES submission (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_judge_input_contract CHECK (contract_version IN ('2')),
-    CONSTRAINT ck_judge_input_solution CHECK (
-        (solution_source IS NULL) = (solution_sha256 IS NULL)
-        AND (solution_source IS NULL) = (solution_prefix_line_count IS NULL)
-    ),
-    CONSTRAINT ck_judge_input_language CHECK (
-        REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')
-    ),
-    CONSTRAINT ck_judge_input_limits CHECK (
-        limit_cpu_ns > 0
-        AND limit_memory_bytes > 0
-        AND (limit_clock_ns IS NULL OR limit_clock_ns > 0)
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE submission_request (
-    user_id             BINARY(16) NOT NULL,
-    idempotency_key     VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    request_digest      BINARY(32) NOT NULL,
-    submission_id       BINARY(16) NOT NULL,
-    created_at          DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (user_id, idempotency_key),
-    CONSTRAINT uq_submission_request_submission UNIQUE (submission_id),
-    CONSTRAINT fk_submission_request_submission FOREIGN KEY (submission_id)
-        REFERENCES submission (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_submission_request_key CHECK (CHAR_LENGTH(idempotency_key) > 0)
-) ENGINE = InnoDB;
-
-CREATE TABLE outbox_event (
-    event_id                BINARY(16) NOT NULL,
-    topic                   VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    message_key             VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_type              VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_version           INT UNSIGNED NOT NULL,
-    aggregate_id            BINARY(16) NOT NULL,
-    trace_id                VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    occurred_at             DATETIME(6) NOT NULL,
-    payload_json            JSON NOT NULL,
-    payload_bytes           INT UNSIGNED NOT NULL,
-    status                  VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    attempt_count           INT UNSIGNED NOT NULL DEFAULT 0,
-    next_attempt_at         DATETIME(6) NOT NULL,
-    lease_token             BINARY(16) NULL,
-    lease_until             DATETIME(6) NULL,
-    last_error_message      TEXT NULL,
-    created_at              DATETIME(6) NOT NULL,
-    published_at            DATETIME(6) NULL,
-
-    PRIMARY KEY (event_id),
-    KEY idx_outbox_delivery (status, next_attempt_at, created_at, event_id),
-    KEY idx_outbox_lease (status, lease_until, event_id),
-    KEY idx_outbox_aggregate (aggregate_id, created_at, event_id),
-    CONSTRAINT ck_outbox_event_version CHECK (event_version > 0),
-    CONSTRAINT ck_outbox_payload CHECK (
-        JSON_TYPE(payload_json) = 'OBJECT' AND payload_bytes <= 1048576
-    ),
-    CONSTRAINT ck_outbox_status CHECK (
-        status IN ('PENDING', 'PUBLISHING', 'PUBLISHED', 'FAILED')
-    ),
-    CONSTRAINT ck_outbox_lease CHECK (
-        (status = 'PUBLISHING' AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
-        OR (status <> 'PUBLISHING' AND lease_token IS NULL AND lease_until IS NULL)
-    ),
-    CONSTRAINT ck_outbox_published CHECK (
-        (status = 'PUBLISHED' AND published_at IS NOT NULL)
-        OR (status <> 'PUBLISHED' AND published_at IS NULL)
-    ),
-    CONSTRAINT ck_outbox_error_length CHECK (
-        last_error_message IS NULL OR CHAR_LENGTH(last_error_message) <= 8192
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE inbox_event (
-    event_id            BINARY(16) NOT NULL,
-    topic               VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    kafka_partition     INT NOT NULL,
-    kafka_offset        BIGINT NOT NULL,
-    event_type          VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_version       INT UNSIGNED NOT NULL,
-    aggregate_id        BINARY(16) NOT NULL,
-    trace_id            VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    occurred_at         DATETIME(6) NOT NULL,
-    processed_at        DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (event_id),
-    CONSTRAINT uq_inbox_kafka_position UNIQUE (topic, kafka_partition, kafka_offset),
-    KEY idx_inbox_aggregate (aggregate_id, processed_at, event_id),
-    CONSTRAINT ck_inbox_partition CHECK (kafka_partition >= 0),
-    CONSTRAINT ck_inbox_offset CHECK (kafka_offset >= 0),
-    CONSTRAINT ck_inbox_event_version CHECK (event_version > 0)
-) ENGINE = InnoDB;
-```
+[submission-service 的建库脚本](../apps/server/submission-service/src/main/resources/db/migration/V1__create_formal_submissions.sql)定义提交、冻结输入、幂等记录和消息收发。
 
 submission-service 和 judging-service 各自创建同名 Outbox/Inbox 表；它们是不同 database 中的独立表，
 不通过共享 Java 业务模块复用实体或 Mapper。
@@ -809,7 +477,7 @@ judging_audit_event
 `ExecutionProfile` 按需解析，不建表。判题节点只带身份，按请求里的地址读取数据。
 `language_calibration` 同时存手动设置与标程标定的显式限制。推导值不单独存表。
 [现行 V1 迁移](../apps/server/judging-service/src/main/resources/db/migration/V1__create_judging_tables.sql)
-定义 `kind`、`source_type` 和生成列。`V4__scope_language_calibrations.sql` 将组号纳入唯一约束。
+定义 `kind`、`source_type` 和生成列，并将限制组号纳入唯一约束。
 同题同组每门语言最多一条 VALID，整组最多一条 VALID 基准。
 
 ### 6.2 字段字典
@@ -956,258 +624,7 @@ judging_audit_event
 
 ### 6.3 DDL
 
-以下 DDL 保留首期结构。运行限制的现行列和唯一索引见 §6.1、§6.2 所列 Flyway 迁移。
-
-```sql
--- 串行化注册与心跳，防止同一 nodeId 的两个进程竞争。
-CREATE TABLE judge_node_registry_lock (id TINYINT NOT NULL PRIMARY KEY);
-
-CREATE TABLE judge_node (
-    node_id                 VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    session_id              BINARY(16) NOT NULL,
-    endpoint                VARCHAR(512) COLLATE utf8mb4_bin NOT NULL,
-    languages_json          JSON NOT NULL,
-    lease_expires_at        DATETIME(6) NOT NULL,
-    created_at              DATETIME(6) NOT NULL,
-    updated_at              DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (node_id),
-    KEY idx_node_online (lease_expires_at, node_id),
-    CONSTRAINT ck_node_id CHECK (REGEXP_LIKE(node_id, '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$', 'c')),
-    CONSTRAINT ck_node_languages CHECK (JSON_TYPE(languages_json) = 'ARRAY'),
-    CONSTRAINT ck_node_times CHECK (lease_expires_at > updated_at AND updated_at >= created_at)
-) ENGINE = InnoDB;
-
--- 已被接替的进程不能通过重新注册夺回同一个 nodeId。
-CREATE TABLE judge_node_session (
-    node_id                 VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    session_id              BINARY(16) NOT NULL,
-    registered_at           DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (node_id, session_id),
-    CONSTRAINT fk_node_session_node FOREIGN KEY (node_id) REFERENCES judge_node (node_id)
-) ENGINE = InnoDB;
-
-CREATE TABLE language_calibration (
-    id BINARY(16) NOT NULL,
-    limit_set_id VARBINARY(16) NOT NULL DEFAULT X'',
-    kind VARCHAR(16) NOT NULL,
-    base_valid_slot TINYINT GENERATED ALWAYS AS (CASE WHEN status = 'VALID' AND kind = 'BASE' THEN 1 ELSE NULL END) STORED,
-    problem_id BINARY(16) NOT NULL,
-    language_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    test_data_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    status VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    valid_slot TINYINT GENERATED ALWAYS AS (CASE WHEN status = 'VALID' THEN 1 ELSE NULL END) STORED,
-    source_type VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    cpu_ns BIGINT NULL,
-    memory_bytes BIGINT NULL,
-    clock_ns BIGINT NULL,
-    benchmark_summary_json JSON NULL,
-    approved_by BINARY(16) NULL,
-    approved_at DATETIME(6) NULL,
-    supersedes_id BINARY(16) NULL,
-    error_message TEXT NULL,
-    created_at DATETIME(6) NOT NULL,
-    updated_at DATETIME(6) NOT NULL,
-    row_version BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (id),
-    CONSTRAINT ck_calibration_set_id CHECK (OCTET_LENGTH(limit_set_id) IN (0, 16)),
-    CONSTRAINT uq_calibration_one_valid UNIQUE (problem_id, limit_set_id, language_id, valid_slot),
-    CONSTRAINT uq_calibration_one_valid_base UNIQUE (problem_id, limit_set_id, base_valid_slot),
-    KEY idx_calibration_resolve (problem_id, language_id, status),
-    KEY idx_calibration_supersedes (supersedes_id),
-    CONSTRAINT fk_calibration_supersedes FOREIGN KEY (supersedes_id) REFERENCES language_calibration (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_calibration_language CHECK (REGEXP_LIKE(language_id, '^[a-z][a-z0-9-]{0,31}$', 'c')),
-    CONSTRAINT ck_calibration_digest CHECK (REGEXP_LIKE(test_data_digest, '^[a-f0-9]{64}$', 'c')),
-    CONSTRAINT ck_calibration_status CHECK (status IN ('DRAFT', 'RUNNING', 'VALID', 'FAILED', 'SUPERSEDED')),
-    CONSTRAINT ck_calibration_source CHECK (source_type IN ('MANUAL', 'BENCHMARK')),
-    CONSTRAINT ck_calibration_limits CHECK ((cpu_ns IS NULL OR cpu_ns > 0) AND (memory_bytes IS NULL OR memory_bytes > 0) AND (clock_ns IS NULL OR clock_ns > 0)),
-    CONSTRAINT ck_calibration_valid CHECK (status <> 'VALID' OR (cpu_ns IS NOT NULL AND memory_bytes IS NOT NULL AND approved_by IS NOT NULL AND approved_at IS NOT NULL AND error_message IS NULL)),
-    CONSTRAINT ck_calibration_failed CHECK (status <> 'FAILED' OR error_message IS NOT NULL),
-    CONSTRAINT ck_calibration_benchmark CHECK (benchmark_summary_json IS NULL OR JSON_TYPE(benchmark_summary_json) = 'OBJECT'),
-    CONSTRAINT ck_calibration_error_length CHECK (error_message IS NULL OR CHAR_LENGTH(error_message) <= 8192),
-    CONSTRAINT ck_calibration_row_version CHECK (row_version >= 0),
-    CONSTRAINT ck_calibration_time CHECK (updated_at >= created_at)
-) ENGINE = InnoDB;
-
-CREATE TABLE judge_task (
-    id                              BINARY(16) NOT NULL,
-    submission_id                   BINARY(16) NOT NULL,
-    judge_input_contract_version    VARCHAR(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    status                          VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    attempt_no                      INT UNSIGNED NOT NULL DEFAULT 0,
-    lease_token                     BINARY(16) NULL,
-    lease_until                     DATETIME(6) NULL,
-    next_attempt_at                 DATETIME(6) NOT NULL,
-    last_error_code                 VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    last_error_message              TEXT NULL,
-    trace_id                        VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    created_at                      DATETIME(6) NOT NULL,
-    updated_at                      DATETIME(6) NOT NULL,
-    finished_at                     DATETIME(6) NULL,
-    row_version                     BIGINT NOT NULL DEFAULT 0,
-
-    PRIMARY KEY (id),
-    CONSTRAINT uq_judge_task_submission UNIQUE (submission_id),
-    KEY idx_judge_task_available (status, next_attempt_at, id),
-    KEY idx_judge_task_expired_lease (status, lease_until, id),
-    CONSTRAINT ck_judge_task_contract CHECK (judge_input_contract_version IN ('2')),
-    CONSTRAINT ck_judge_task_status CHECK (
-        status IN ('READY', 'RUNNING', 'RETRY_WAITING', 'SUCCEEDED', 'DEAD')
-    ),
-    CONSTRAINT ck_judge_task_lease CHECK (
-        (status = 'RUNNING' AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
-        OR (status <> 'RUNNING' AND lease_token IS NULL AND lease_until IS NULL)
-    ),
-    CONSTRAINT ck_judge_task_finished CHECK (
-        (status IN ('SUCCEEDED', 'DEAD') AND finished_at IS NOT NULL)
-        OR (status NOT IN ('SUCCEEDED', 'DEAD') AND finished_at IS NULL)
-    ),
-    CONSTRAINT ck_judge_task_error_code CHECK (
-        last_error_code IS NULL OR REGEXP_LIKE(last_error_code, '^[A-Z][A-Z0-9_]{0,63}$', 'c')
-    ),
-    CONSTRAINT ck_judge_task_error_length CHECK (
-        last_error_message IS NULL OR CHAR_LENGTH(last_error_message) <= 8192
-    ),
-    CONSTRAINT ck_judge_task_row_version CHECK (row_version >= 0),
-    CONSTRAINT ck_judge_task_time CHECK (
-        updated_at >= created_at
-        AND (finished_at IS NULL OR finished_at >= created_at)
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE judge_attempt (
-    id                          BINARY(16) NOT NULL,
-    task_id                     BINARY(16) NOT NULL,
-    attempt_no                  INT UNSIGNED NOT NULL,
-    lease_token                 BINARY(16) NOT NULL,
-    node_id                     VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    test_data_digest            CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    started_at                  DATETIME(6) NOT NULL,
-    finished_at                 DATETIME(6) NULL,
-    outcome                     VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    judge_result_json           JSON NULL,
-    judge_result_bytes          INT UNSIGNED NULL,
-    error_code                  VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    error_message               TEXT NULL,
-
-    PRIMARY KEY (id),
-    CONSTRAINT uq_judge_attempt_no UNIQUE (task_id, attempt_no),
-    KEY idx_judge_attempt_node_started (node_id, started_at, id),
-    CONSTRAINT fk_judge_attempt_task FOREIGN KEY (task_id)
-        REFERENCES judge_task (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
-    CONSTRAINT ck_judge_attempt_no CHECK (attempt_no > 0),
-    CONSTRAINT ck_judge_attempt_outcome CHECK (
-        outcome IS NULL OR outcome IN (
-            'COMPLETED', 'RETRYABLE_FAILURE', 'TERMINAL_FAILURE', 'STALE'
-        )
-    ),
-    CONSTRAINT ck_judge_attempt_result CHECK (
-        (judge_result_json IS NULL AND judge_result_bytes IS NULL)
-        OR (
-            judge_result_json IS NOT NULL
-            AND JSON_TYPE(judge_result_json) = 'OBJECT'
-            AND judge_result_bytes IS NOT NULL
-            AND judge_result_bytes <= 1048576
-        )
-    ),
-    CONSTRAINT ck_judge_attempt_finished CHECK (
-        (finished_at IS NULL AND outcome IS NULL)
-        OR (finished_at IS NOT NULL AND outcome IS NOT NULL AND finished_at >= started_at)
-    ),
-    CONSTRAINT ck_judge_attempt_error_code CHECK (
-        error_code IS NULL OR REGEXP_LIKE(error_code, '^[A-Z][A-Z0-9_]{0,63}$', 'c')
-    ),
-    CONSTRAINT ck_judge_attempt_error_length CHECK (
-        error_message IS NULL OR CHAR_LENGTH(error_message) <= 8192
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE outbox_event (
-    event_id                BINARY(16) NOT NULL,
-    topic                   VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    message_key             VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_type              VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_version           INT UNSIGNED NOT NULL,
-    aggregate_id            BINARY(16) NOT NULL,
-    trace_id                VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    occurred_at             DATETIME(6) NOT NULL,
-    payload_json            JSON NOT NULL,
-    payload_bytes           INT UNSIGNED NOT NULL,
-    status                  VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    attempt_count           INT UNSIGNED NOT NULL DEFAULT 0,
-    next_attempt_at         DATETIME(6) NOT NULL,
-    lease_token             BINARY(16) NULL,
-    lease_until             DATETIME(6) NULL,
-    last_error_message      TEXT NULL,
-    created_at              DATETIME(6) NOT NULL,
-    published_at            DATETIME(6) NULL,
-
-    PRIMARY KEY (event_id),
-    KEY idx_outbox_delivery (status, next_attempt_at, created_at, event_id),
-    KEY idx_outbox_lease (status, lease_until, event_id),
-    KEY idx_outbox_aggregate (aggregate_id, created_at, event_id),
-    CONSTRAINT ck_outbox_event_version CHECK (event_version > 0),
-    CONSTRAINT ck_outbox_payload CHECK (
-        JSON_TYPE(payload_json) = 'OBJECT' AND payload_bytes <= 1048576
-    ),
-    CONSTRAINT ck_outbox_status CHECK (
-        status IN ('PENDING', 'PUBLISHING', 'PUBLISHED', 'FAILED')
-    ),
-    CONSTRAINT ck_outbox_lease CHECK (
-        (status = 'PUBLISHING' AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
-        OR (status <> 'PUBLISHING' AND lease_token IS NULL AND lease_until IS NULL)
-    ),
-    CONSTRAINT ck_outbox_published CHECK (
-        (status = 'PUBLISHED' AND published_at IS NOT NULL)
-        OR (status <> 'PUBLISHED' AND published_at IS NULL)
-    ),
-    CONSTRAINT ck_outbox_error_length CHECK (
-        last_error_message IS NULL OR CHAR_LENGTH(last_error_message) <= 8192
-    )
-) ENGINE = InnoDB;
-
-CREATE TABLE inbox_event (
-    event_id            BINARY(16) NOT NULL,
-    topic               VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    kafka_partition     INT NOT NULL,
-    kafka_offset        BIGINT NOT NULL,
-    event_type          VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    event_version       INT UNSIGNED NOT NULL,
-    aggregate_id        BINARY(16) NOT NULL,
-    trace_id            VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    occurred_at         DATETIME(6) NOT NULL,
-    processed_at        DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (event_id),
-    CONSTRAINT uq_inbox_kafka_position UNIQUE (topic, kafka_partition, kafka_offset),
-    KEY idx_inbox_aggregate (aggregate_id, processed_at, event_id),
-    CONSTRAINT ck_inbox_partition CHECK (kafka_partition >= 0),
-    CONSTRAINT ck_inbox_offset CHECK (kafka_offset >= 0),
-    CONSTRAINT ck_inbox_event_version CHECK (event_version > 0)
-) ENGINE = InnoDB;
-
-CREATE TABLE judging_audit_event (
-    id                  BINARY(16) NOT NULL,
-    aggregate_type      VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    aggregate_id        BINARY(16) NOT NULL,
-    actor_user_id       BINARY(16) NULL,
-    action              VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    trace_id            VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    detail_json         JSON NULL,
-    created_at          DATETIME(6) NOT NULL,
-
-    PRIMARY KEY (id),
-    KEY idx_judging_audit_aggregate (aggregate_type, aggregate_id, created_at, id),
-    KEY idx_judging_audit_actor (actor_user_id, created_at, id),
-    CONSTRAINT ck_judging_audit_aggregate CHECK (
-        aggregate_type IN ('DEPLOYMENT', 'CALIBRATION', 'TASK')
-    ),
-    CONSTRAINT ck_judging_audit_detail CHECK (
-        detail_json IS NULL OR JSON_TYPE(detail_json) = 'OBJECT'
-    )
-) ENGINE = InnoDB;
-```
+[judging-service 的建库脚本](../apps/server/judging-service/src/main/resources/db/migration/V1__create_judging_tables.sql)定义节点、限制组、判题任务、尝试记录和消息收发。
 
 ### 6.4 ExecutionProfile 解析
 
@@ -1258,7 +675,7 @@ keyset pagination；管理后台确需跳页时才使用受限 offset pagination
 - 我的提交：`idx_submission_user_created(user_id, created_at, id)`。
 - 某题尝试历史/通过状态：`idx_submission_user_problem_created(user_id, problem_id, created_at, id)`；通过状态
   用是否存在 `verdict = 'AC'` 派生，规模增长后再根据 EXPLAIN 决定是否增加专用索引或投影表。
-  当前实现使用 [V3 迁移](../apps/server/submission-service/src/main/resources/db/migration/V3__index_submission_owner_problem.sql)
+  当前实现使用 [提交服务基线](../apps/server/submission-service/src/main/resources/db/migration/V1__create_formal_submissions.sql)
   的 `submission_owner_problem(user_id, problem_id)` 查询题库个人进度，按题聚合正式提交，只有已完成的 AC 计为通过。
 - 题目结果分布：`idx_submission_problem_created(problem_id, created_at, id)`。
 - 旧数据回收核查使用 `submission_problem_status(problem_id, status)` 缩小到该题未完成的提交，再核对 `judge_input.payload` 中的指纹。
@@ -1328,18 +745,14 @@ HTTP、Kafka 发布、对象存储传输和 Go judge 调用都不允许发生在
 
 ## 9. Flyway 落地方案
 
-每个服务独立维护 migration，不在父工程创建共享业务 migration：
+上线前每个服务独立维护一份 V1 空库基线。
 
 ```text
 apps/server/user-service/src/main/resources/db/migration/
   V1__create_user_identity_tables.sql
-  V2__use_fixed_absolute_login_sessions.sql
-  V3__rename_login_grant_to_session_id.sql
 
 apps/server/problem-service/src/main/resources/db/migration/
   V1__create_problem_tables.sql
-  V2__add_pypy_language.sql
-  V3__add_java_language.sql
 
 apps/server/submission-service/src/main/resources/db/migration/
   V1__create_formal_submissions.sql
@@ -1348,9 +761,9 @@ apps/server/judging-service/src/main/resources/db/migration/
   V1__create_judging_tables.sql
 ```
 
-新环境从空库执行所有 migration。合入主分支的 migration 保留原名和原内容，后续结构与数据变更追加新版本。
-[日常 CI](./git-workflow.md#43-ci-会检查什么) 校验这项规则。problem-service 另以 MySQL 8.4 验证从已部署的
-`31e60df0` 对应的 V2 升级到当前版本，保留既有语言配置。
+首次启动在空库执行 V1。同一基线再次启动时保留所有数据和管理员设置。
+不兼容的开发库使用新库重建，不对旧库执行 `repair` 或跳过校验。开发环境重建时同时隔离消息、会话和测试数据目录，
+避免旧任务或旧会话进入新环境。[日常 CI](./git-workflow.md#43-ci-会检查什么) 校验建库行为及打包结果。
 
 ### 9.1 Migration 规则
 
@@ -1440,7 +853,7 @@ submission-service 将 `effectiveLimits`、`languageCalibrationId`、`limitSourc
 
 ### 11.3 JudgeInput 与 JudgeRequest
 
-`judge_input.payload` 保存内部 contracts v2 所需的完整源码、限制与 `testDataDigest`，存量缺少指纹的记录不回填。judging-service 拉取后构造 Go JudgeRequest。
+`judge_input.payload` 保存内部 contracts v2 所需的完整源码、限制与 `testDataDigest`。judging-service 只为具有有效指纹的输入构造 Go JudgeRequest。
 
 - `completeSource` → `source`
 - `effectiveLimits` → `limits`
@@ -1482,7 +895,7 @@ submission-service 将 `effectiveLimits`、`languageCalibrationId`、`limitSourc
 ```
 
 不得跳过 migration/约束测试直接靠 Java 内存模型模拟数据库；也不得把本文 DDL 复制成一个所有服务共享
-的 schema。物理表一旦进入 Flyway 并被部署，后续演进必须追加 migration，而不是回改 V1。
+的 schema。正式上线后如需保留既有数据库，结构变更应追加迁移。
 
 ### 2026-10-07：去掉题目版本与测试数据版本
 

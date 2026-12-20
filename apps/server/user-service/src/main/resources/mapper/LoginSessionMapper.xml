@@ -26,7 +26,6 @@
             session_version,
             created_at,
             last_used_at,
-            idle_expires_at,
             absolute_expires_at,
             row_version
         ) VALUES (
@@ -36,7 +35,6 @@
             #{sessionVersion},
             #{now},
             #{now},
-            NULL,
             #{absoluteExpiresAt},
             0
         )

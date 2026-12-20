@@ -202,7 +202,7 @@ user_audit_event
 | `expectedOutputText` | 是 | 期望 stdout |
 | `explanationMarkdown` | 否 | 样例解释 |
 
-私有草稿可暂存未填写的样例。历史列 `intentionally_empty` 不再参与读写和公开检查。
+私有草稿可暂存未填写的样例。公开题每组样例的输入和输出至少有一侧非空，保留空格和换行。
 
 `(problemId, ordinal)` 唯一。ACM 与 CORE 都使用文本 stdin/stdout。
 

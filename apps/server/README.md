@@ -37,6 +37,11 @@ cd apps/server
 
 ## 启动一个服务
 
+上线前的四个业务服务各自从[空库基线](../../docs/database-design.md#9-flyway-落地方案)初始化。
+从旧开发版切换时先做一次 `./mvnw clean verify`，为四个服务使用新的空库和隔离的 Kafka、Redis、测试数据目录。
+旧库不能原地升级。正常重启不会清库。要验证完整流程，可从仓库根目录运行 `python3 scripts/e2e.py`，
+它会在独立环境创建账号、题目和测试数据，需先按下文准备开发判题镜像。
+
 首次按 [配置说明](./CONFIGURATION.md) 填写本地文件后，在 `apps/server` 目录中运行：
 
 ```bash
@@ -161,7 +166,7 @@ Judge 注册前核对进程内执行层的类型并逐门语言试运行。原�
 把地址交给节点，节点按[测试数据协议](../../docs/protocols/testdata.md)读取；节点要能读到该地址
 （本地路径需挂载同一路径，见 Compose 的 `CHERRY_TEST_DATA_ROOT`）。
 限制按「题目 × 限制组 × 语言」记录并绑定数据指纹。私有题换数据后需重新设置或标定。
-公开题换数据时管理员核对限制，一次切换到新组，历史标定只沿用数值。升级顺序见[运行限制协议](../../docs/protocols/limits.md)。
+公开题换数据时管理员核对限制，一次切换到新组，历史标定只沿用数值。详见[运行限制协议](../../docs/protocols/limits.md)。
 
 隔离端到端验证需要预先构建五个 JAR 和 judge 镜像，并准备 `compose.e2e-test.yaml` 指定的依赖镜像。
 运行 `python3 scripts/e2e.py` 会建立隔离的 MySQL、Redis、Kafka、五个 Java 服务和 devhost judge。
