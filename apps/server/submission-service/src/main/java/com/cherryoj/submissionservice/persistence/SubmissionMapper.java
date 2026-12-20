@@ -126,8 +126,9 @@ public interface SubmissionMapper {
             @Param("now") LocalDateTime now);
 
     @Select(
-            "SELECT event_id,message_key,payload,trace_parent,attempts FROM outbox_event WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=#{now} AND (lease_until IS NULL OR lease_until<=#{now}) ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
-    List<PendingOutbox> lockPending(@Param("now") LocalDateTime now, @Param("limit") int limit);
+            "SELECT event_id,message_key,payload,trace_parent,attempts FROM outbox_event WHERE published=FALSE AND dead_lettered=#{recovery} AND next_attempt_at<=#{now} AND (lease_until IS NULL OR lease_until<=#{now}) ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
+    List<PendingOutbox> lockPending(
+            @Param("now") LocalDateTime now, @Param("recovery") boolean recovery, @Param("limit") int limit);
 
     @Update("""
         <script>
@@ -141,24 +142,17 @@ public interface SubmissionMapper {
             @Param("leaseUntil") LocalDateTime leaseUntil);
 
     @Update(
-            "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
+            "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
     void markPublished(@Param("id") String id, @Param("token") String token);
 
     @Update(
-            "UPDATE outbox_event SET attempts=#{attempts},next_attempt_at=#{nextAttemptAt},lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
+            "UPDATE outbox_event SET attempts=#{attempts},dead_lettered=#{dead},next_attempt_at=#{nextAttemptAt},lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
     int retryOutbox(
             @Param("id") String id,
             @Param("token") String token,
             @Param("attempts") int attempts,
+            @Param("dead") boolean dead,
             @Param("nextAttemptAt") LocalDateTime nextAttemptAt,
-            @Param("error") String error);
-
-    @Update(
-            "UPDATE outbox_event SET attempts=#{attempts},dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
-    int deadLetterOutbox(
-            @Param("id") String id,
-            @Param("token") String token,
-            @Param("attempts") int attempts,
             @Param("error") String error);
 
     @Update("""

@@ -113,6 +113,47 @@ class SubmissionOutboxStoreTests {
     }
 
     @Test
+    void exhaustedRequestsRecoverWithTheOriginalEventAndNeverShareALease() {
+        String eventId = UUID.randomUUID().toString();
+        String id = UUID.randomUUID().toString();
+        mapper.putOutbox(
+                eventId,
+                id,
+                "{\"eventType\":\"JudgeRequested\"}",
+                null,
+                LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
+        var event = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        assertEquals(
+                Failure.DEAD_LETTERED,
+                store.recordPublishFailure(
+                        eventId, event.leaseToken(), OutboxStore.MAX_OUTBOX_ATTEMPTS - 1, "TimeoutException"));
+        clock.advance(OutboxStore.RECOVERY_DELAY.toSeconds() - 1);
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        clock.advance(1);
+        var retry = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        assertEquals(eventId, retry.id());
+        assertEquals(id, retry.key());
+        assertEquals(event.payload(), retry.payload());
+        assertEquals(OutboxStore.MAX_OUTBOX_ATTEMPTS, retry.attempts());
+        store.markPublished(eventId, event.leaseToken());
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        assertEquals(
+                Failure.DEAD_LETTERED,
+                store.recordPublishFailure(eventId, retry.leaseToken(), retry.attempts(), "TimeoutException"));
+        clock.advance(OutboxStore.RECOVERY_DELAY.toSeconds());
+        var success = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        store.markPublished(success.id(), success.leaseToken());
+        assertEquals(
+                Boolean.TRUE,
+                jdbc.queryForObject(
+                        "SELECT published AND NOT dead_lettered FROM outbox_event WHERE event_id=?",
+                        Boolean.class,
+                        eventId));
+        clock.advance(OutboxStore.RECOVERY_DELAY.toSeconds());
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+    }
+
+    @Test
     void outboxBackoffPreventsHeadOfLineBlockingAndDeadLettersPoisonEvent() {
         String poisonEvent = UUID.randomUUID().toString();
         String healthyEvent = UUID.randomUUID().toString();

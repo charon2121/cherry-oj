@@ -275,26 +275,29 @@ public class FormalTaskStore implements OutboxStore {
         return transaction.execute(status -> {
             LocalDateTime current = now();
             String leaseToken = ids.next().toString();
-            var rows = jdbc.query(
-                    """
+            var rows = OutboxStore.claimWithRecovery(
+                    limit,
+                    (recovery, size) -> jdbc.query(
+                            """
                     SELECT event_id,message_key,payload,trace_parent,attempts
                     FROM outbox_event
-                    WHERE published=FALSE AND dead_lettered=FALSE
+                    WHERE published=FALSE AND dead_lettered=?
                       AND next_attempt_at<=?
                       AND (lease_until IS NULL OR lease_until<=?)
                     ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC
                     LIMIT ? FOR UPDATE SKIP LOCKED
                     """,
-                    (rs, n) -> new ClaimedOutbox(
-                            rs.getString(1),
-                            rs.getString(2),
-                            rs.getString(3),
-                            rs.getString(4),
-                            rs.getInt(5),
-                            leaseToken),
-                    current,
-                    current,
-                    limit);
+                            (rs, n) -> new ClaimedOutbox(
+                                    rs.getString(1),
+                                    rs.getString(2),
+                                    rs.getString(3),
+                                    rs.getString(4),
+                                    rs.getInt(5),
+                                    leaseToken),
+                            recovery,
+                            current,
+                            current,
+                            size));
             if (rows.isEmpty()) return List.of();
             LocalDateTime leaseUntil = current.plus(lease);
             jdbc.batchUpdate(
@@ -313,7 +316,7 @@ public class FormalTaskStore implements OutboxStore {
     @Override
     public void markPublished(String id, String leaseToken) {
         jdbc.update(
-                "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
+                "UPDATE outbox_event SET published=TRUE,dead_lettered=FALSE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
                 id,
                 leaseToken);
     }
@@ -322,28 +325,14 @@ public class FormalTaskStore implements OutboxStore {
     public Failure recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary) {
         int nextAttempts = currentAttempts + 1;
         String truncated = OutboxStore.truncateError(errorSummary);
-        if (nextAttempts >= MAX_OUTBOX_ATTEMPTS) {
-            return jdbc.update(
-                                    "UPDATE outbox_event SET attempts=?,dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
-                                    nextAttempts,
-                                    truncated,
-                                    id,
-                                    leaseToken)
-                            == 1
-                    ? Failure.DEAD_LETTERED
-                    : Failure.LEASE_LOST;
-        }
-        LocalDateTime nextAttemptAt = now().plusSeconds(OutboxStore.backoffSeconds(currentAttempts));
-        return jdbc.update(
-                                "UPDATE outbox_event SET attempts=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
-                                nextAttempts,
-                                nextAttemptAt,
-                                truncated,
-                                id,
-                                leaseToken)
-                        == 1
-                ? Failure.RETRY
-                : Failure.LEASE_LOST;
+        boolean dead = nextAttempts >= MAX_OUTBOX_ATTEMPTS;
+        LocalDateTime nextAttemptAt = now().plus(OutboxStore.nextDelay(currentAttempts));
+        if (jdbc.update("""
+                        UPDATE outbox_event SET attempts=?,dead_lettered=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=?
+                        WHERE event_id=? AND lease_token=?
+                        """, nextAttempts, dead, nextAttemptAt, truncated, id, leaseToken) != 1)
+            return Failure.LEASE_LOST;
+        return dead ? Failure.DEAD_LETTERED : Failure.RETRY;
     }
 
     @Override

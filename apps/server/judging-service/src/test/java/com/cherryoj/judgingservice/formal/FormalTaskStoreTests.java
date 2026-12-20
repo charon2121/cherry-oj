@@ -508,6 +508,40 @@ class FormalTaskStoreTests {
     }
 
     @Test
+    void aDeadLetteredTerminalEventRecoversWithoutAnotherAttempt() {
+        String submission = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), submission, clock.instant(), "a".repeat(32), null);
+        var task = store.claim(Duration.ofSeconds(30));
+        var started = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        store.markPublished(started.id(), started.leaseToken());
+        assertTrue(store.finish(task, task.deadline(), Map.of("verdict", "AC"), "a".repeat(64), null, null));
+        var terminal = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        assertTrue(terminal.payload().contains("JudgeCompleted"));
+        assertEquals(
+                Failure.DEAD_LETTERED,
+                store.recordPublishFailure(
+                        terminal.id(), terminal.leaseToken(), OutboxStore.MAX_OUTBOX_ATTEMPTS - 1, "TimeoutException"));
+        clock.advance(OutboxStore.RECOVERY_DELAY.toSeconds() - 1);
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        clock.advance(1);
+        var retry = store.claimOutbox(1, Duration.ofSeconds(30)).getFirst();
+        assertEquals(terminal.id(), retry.id());
+        assertEquals(terminal.payload(), retry.payload());
+        assertEquals(terminal.key(), retry.key());
+        assertEquals(OutboxStore.MAX_OUTBOX_ATTEMPTS, retry.attempts());
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        store.markPublished(retry.id(), retry.leaseToken());
+        assertEquals(
+                Boolean.TRUE,
+                jdbc.queryForObject(
+                        "SELECT published AND NOT dead_lettered FROM outbox_event WHERE event_id=?",
+                        Boolean.class,
+                        retry.id()));
+        assertNull(store.claim(Duration.ofSeconds(30)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM judge_attempt", Integer.class));
+    }
+
+    @Test
     void outboxBackoffPreventsHeadOfLineBlockingAndDeadLettersPoisonEvent() {
         String poisonSubmission = UUID.randomUUID().toString();
         store.receive(UUID.randomUUID().toString(), poisonSubmission, clock.instant(), "a".repeat(32), null);

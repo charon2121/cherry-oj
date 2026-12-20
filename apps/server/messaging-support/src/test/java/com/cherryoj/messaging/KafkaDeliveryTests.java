@@ -75,6 +75,17 @@ class KafkaDeliveryTests {
     }
 
     @Test
+    void aRecoveryBatchPreservesRoomForHealthyEvents() {
+        var batch = OutboxStore.claimWithRecovery(5, (recovery, limit) -> {
+            assertEquals(recovery ? 1 : 4, limit);
+            return java.util.Collections.nCopies(limit, recovery);
+        });
+        assertEquals(List.of(false, false, false, false, true), batch);
+        assertEquals(Duration.ofMinutes(15), OutboxStore.nextDelay(19));
+        assertEquals(Duration.ofMinutes(15), OutboxStore.nextDelay(20));
+    }
+
+    @Test
     void deadLetterMustBeAcknowledgedAndNeverContainsUntrustedData() {
         when(kafka.send(eq("topic.dlt"), isNull(), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(new RuntimeException("private")));

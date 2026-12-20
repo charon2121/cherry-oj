@@ -51,24 +51,35 @@ public final class KafkaDelivery {
                 record.headers().add("traceparent", event.traceParent().getBytes(StandardCharsets.US_ASCII));
             kafka.send(record).get(ACK_SECONDS, TimeUnit.SECONDS);
             store.markPublished(event.id(), event.leaseToken());
+            if (event.attempts() >= OutboxStore.MAX_OUTBOX_ATTEMPTS)
+                log.info(
+                        "{}.outbox.recovered eventId={} submissionId={} attempts={}",
+                        service,
+                        event.id(),
+                        event.key(),
+                        event.attempts() + 1);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
         } catch (Exception error) {
             // 异常消息可能包含原始记录。只保存错误类型。
-            String summary = error.getClass().getSimpleName();
+            Throwable cause = error instanceof java.util.concurrent.ExecutionException && error.getCause() != null
+                    ? error.getCause()
+                    : error;
+            String summary = cause.getClass().getSimpleName();
             var failure = store.recordPublishFailure(event.id(), event.leaseToken(), event.attempts(), summary);
             if (failure == OutboxStore.Failure.LEASE_LOST) return false;
             boolean dead = failure == OutboxStore.Failure.DEAD_LETTERED;
             (dead ? log.atError() : log.atWarn())
                     .log(
-                            "{}.outbox.{} eventId={} submissionId={} attempts={} error={}",
+                            "{}.outbox.{} eventId={} submissionId={} attempts={} error={} nextDelaySeconds={}",
                             service,
                             dead ? "dead_lettered" : "publish.retry",
                             event.id(),
                             event.key(),
                             event.attempts() + 1,
-                            summary);
+                            summary,
+                            OutboxStore.nextDelay(event.attempts()).toSeconds());
         }
         return true;
     }

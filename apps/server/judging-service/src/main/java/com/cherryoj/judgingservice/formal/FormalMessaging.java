@@ -40,13 +40,18 @@ public class FormalMessaging {
         try {
             if (record.value() == null || record.value().getBytes(StandardCharsets.UTF_8).length > 1048576)
                 throw new IllegalArgumentException();
-            var event = json.readTree(record.value());
+            var event = json.reader()
+                    .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(record.value());
             if (!event.isObject()) throw new IllegalArgumentException();
             for (var entry : event.properties())
                 if (!Set.of("eventId", "eventType", "eventVersion", "occurredAt", "traceId", "aggregateId", "payload")
                         .contains(entry.getKey())) throw new IllegalArgumentException();
             if (!"JudgeRequested".equals(event.path("eventType").asString())
                     || !event.path("eventVersion").isIntegralNumber()
+                    || !event.path("eventVersion").canConvertToInt()
+                    || !event.path("traceId").isString()
                     || event.path("eventVersion").asInt() != 1) throw new IllegalArgumentException();
             String id = event.path("aggregateId").asString(),
                     eventId = event.path("eventId").asString(),
@@ -58,10 +63,13 @@ public class FormalMessaging {
             if (!payload.isObject()
                     || payload.size() != 2
                     || !id.equals(payload.path("submissionId").asString())
+                    || !payload.path("judgeInputContractVersion").isString()
                     || !"2".equals(payload.path("judgeInputContractVersion").asString()))
                 throw new IllegalArgumentException();
             var header = record.headers().lastHeader("traceparent");
-            String parent = header == null ? null : new String(header.value(), StandardCharsets.US_ASCII);
+            String parent = header == null || header.value() == null
+                    ? null
+                    : new String(header.value(), StandardCharsets.US_ASCII);
             if (parent != null && !parent.matches("00-[a-f0-9]{32}-[a-f0-9]{16}-0[01]")) parent = null;
             store.receive(eventId, id, Instant.parse(event.path("occurredAt").asString()), trace, parent);
         } catch (IllegalArgumentException | java.time.DateTimeException | tools.jackson.core.JacksonException invalid) {

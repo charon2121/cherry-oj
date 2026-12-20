@@ -1,11 +1,32 @@
 package com.cherryoj.messaging;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 
 /** 单批共用一个租约。每个服务在自己的事务内领取，所有后续写入均以租约令牌为前置条件。 */
 public interface OutboxStore {
     int MAX_OUTBOX_ATTEMPTS = 20;
+    Duration RECOVERY_DELAY = Duration.ofMinutes(15);
+
+    /** 每批最多试投一条已到期的发送死信，正常消息优先发送。消费端的隔离消息不进发件箱。 */
+    static <T> List<T> claimWithRecovery(int limit, BiFunction<Boolean, Integer, List<T>> lock) {
+        if (limit <= 0) return List.of();
+        var recovery = lock.apply(true, 1);
+        if (limit == recovery.size()) return recovery;
+        var rows = lock.apply(false, limit - recovery.size());
+        if (recovery.isEmpty()) return rows;
+        var batch = new ArrayList<T>(rows);
+        batch.addAll(recovery);
+        return batch;
+    }
+
+    static Duration nextDelay(int currentAttempts) {
+        return currentAttempts + 1 >= MAX_OUTBOX_ATTEMPTS
+                ? RECOVERY_DELAY
+                : Duration.ofSeconds(backoffSeconds(currentAttempts));
+    }
 
     record ClaimedOutbox(String id, String key, String payload, String traceParent, int attempts, String leaseToken) {
         @Override

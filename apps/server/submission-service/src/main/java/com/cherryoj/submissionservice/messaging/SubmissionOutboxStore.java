@@ -29,7 +29,8 @@ public class SubmissionOutboxStore implements OutboxStore {
         if (limit <= 0) return List.of();
         return transaction.execute(status -> {
             LocalDateTime current = now();
-            var rows = mapper.lockPending(current, limit);
+            var rows = OutboxStore.claimWithRecovery(
+                    limit, (recovery, size) -> mapper.lockPending(current, recovery, size));
             if (rows.isEmpty()) return List.of();
             String leaseToken = UUID.randomUUID().toString();
             mapper.claimOutbox(
@@ -57,15 +58,11 @@ public class SubmissionOutboxStore implements OutboxStore {
     public Failure recordPublishFailure(String eventId, String leaseToken, int currentAttempts, String errorSummary) {
         int nextAttempts = currentAttempts + 1;
         String truncated = OutboxStore.truncateError(errorSummary);
-        if (nextAttempts >= MAX_OUTBOX_ATTEMPTS) {
-            return mapper.deadLetterOutbox(eventId, leaseToken, nextAttempts, truncated) == 1
-                    ? Failure.DEAD_LETTERED
-                    : Failure.LEASE_LOST;
-        }
-        LocalDateTime nextAttemptAt = now().plusSeconds(OutboxStore.backoffSeconds(currentAttempts));
-        return mapper.retryOutbox(eventId, leaseToken, nextAttempts, nextAttemptAt, truncated) == 1
-                ? Failure.RETRY
-                : Failure.LEASE_LOST;
+        boolean dead = nextAttempts >= MAX_OUTBOX_ATTEMPTS;
+        LocalDateTime nextAttemptAt = now().plus(OutboxStore.nextDelay(currentAttempts));
+        if (mapper.retryOutbox(eventId, leaseToken, nextAttempts, dead, nextAttemptAt, truncated) != 1)
+            return Failure.LEASE_LOST;
+        return dead ? Failure.DEAD_LETTERED : Failure.RETRY;
     }
 
     @Override
