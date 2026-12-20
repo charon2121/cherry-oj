@@ -79,7 +79,7 @@ final class TrialResultMapper {
     }
 
     private static String diagnostic(String text, String solutionFile, Integer prefixLines) {
-        return clip(JudgeDiagnostics.forUser(text, solutionFile, prefixLines, JudgeDiagnostics.looksCut(text)), 8192);
+        return clip(JudgeDiagnostics.compiler(text, solutionFile, prefixLines), 8192);
     }
 
     private static Output stderr(Output raw, String solutionFile, Integer prefixLines) {

@@ -100,8 +100,9 @@ class JudgeDiagnosticsTests {
         assertThat(JudgeDiagnostics.forUser(cut, "solution.cpp", 2, true)).isEqualTo("solution.cpp:10:5: error: a\n");
         assertThat(JudgeDiagnostics.forUser("ends without newline", "solution.cpp", 2, false))
                 .isEqualTo("ends without newline");
-        assertThat(JudgeDiagnostics.looksCut("x\n")).isFalse();
-        assertThat(JudgeDiagnostics.looksCut("x")).isTrue();
+        assertThat(JudgeDiagnostics.compiler(cut, "solution.cpp", 2)).isEqualTo("solution.cpp:10:5: error: a\n");
+        String large = "solution.cpp:8: error\n" + "9".repeat(100) + " | solution.cpp:" + "8".repeat(100) + ": error";
+        assertThat(JudgeDiagnostics.compiler(large, "solution.cpp", 2)).isEqualTo(large.replace(":8:", ":6:"));
     }
 
     @Test

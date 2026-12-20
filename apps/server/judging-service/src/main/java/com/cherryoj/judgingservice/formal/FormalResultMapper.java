@@ -31,12 +31,14 @@ final class FormalResultMapper {
             // CORE：用户文件的行号按冻结的前缀行数换算成编辑器行号；路径只留文件名。
             LanguageFiles files =
                     judgeInput.solutionSource() == null ? null : languages.coreFiles(judgeInput.languageId());
-            String diagnostic = JudgeDiagnostics.forUser(
+            String diagnostic = JudgeDiagnostics.compiler(
                     result.message(),
                     files == null ? null : files.solutionFile(),
-                    files == null ? null : judgeInput.solutionPrefixLineCount(),
-                    JudgeDiagnostics.looksCut(result.message()));
-            safe.put("message", diagnostic.substring(0, Math.min(diagnostic.length(), 8192)));
+                    files == null ? null : judgeInput.solutionPrefixLineCount());
+            int end = Math.min(diagnostic.length(), 8192);
+            if (end > 0 && Character.isHighSurrogate(diagnostic.charAt(end - 1))) end--;
+            String message = diagnostic.substring(0, end);
+            if (!message.isBlank()) safe.put("message", message);
         }
         return safe;
     }

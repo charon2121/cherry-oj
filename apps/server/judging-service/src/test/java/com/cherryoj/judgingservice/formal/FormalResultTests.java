@@ -47,6 +47,25 @@ class FormalResultTests {
     }
 
     @Test
+    void compilerMessagesDoNotRequireANewlineOrLeakAnUnusableFragment() {
+        var ce = new JudgeGateway.JudgeResult("CE", null, null, 0, "/w/solution.cpp:7: error a/b and 2/3", null);
+        assertEquals(
+                "solution.cpp:5: error a/b and 2/3",
+                FormalResultMapper.toLifecycleResult(ce, 1, CORE, LANGUAGES).get("message"));
+        for (String raw : List.of("", "   ", "\u001b[31m", "/w/solution.cpp:1")) {
+            var empty = new JudgeGateway.JudgeResult("CE", null, null, 0, raw, null);
+            var safe = FormalResultMapper.toLifecycleResult(empty, 1, CORE, LANGUAGES);
+            assertEquals("CE", safe.get("verdict"));
+            assertFalse(safe.containsKey("message"));
+        }
+        String longMessage = "x".repeat(8191) + "\uD83D\uDC36";
+        var longCe = new JudgeGateway.JudgeResult("CE", null, null, 0, longMessage, null);
+        assertEquals(
+                "x".repeat(8191),
+                FormalResultMapper.toLifecycleResult(longCe, 1, CORE, LANGUAGES).get("message"));
+    }
+
+    @Test
     void coreInputsMustCarryTheSolutionItsHashAndThePrefixLineCountTogether() {
         assertTrue(JudgeInputValidator.validSolutionFile(CORE, LANGUAGES));
         assertTrue(JudgeInputValidator.validSolutionFile(ACM, LANGUAGES));

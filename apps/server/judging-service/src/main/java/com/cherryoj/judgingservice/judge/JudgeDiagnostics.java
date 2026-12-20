@@ -21,17 +21,23 @@ public final class JudgeDiagnostics {
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cntrl}&&[^\\n\\t]]");
     /** 目录部分：前面不能紧挨着字母数字或点（避免把 "2/3"、"a.b/c" 当路径），后面必须还有文件名（避免吃掉 " / "）。 */
     private static final Pattern DIRECTORIES = Pattern.compile(
-            "(?<![\\w.])(?:[A-Za-z]:)?(?:\\.{1,2})?[/\\\\](?:[^\\s/\\\\:\"'()\\[\\]]+[/\\\\])*(?=[^\\s/\\\\:\"'()\\[\\]])");
+            "(?<![\\w.])(?:[A-Za-z]:)?(?:\\.{1,2})?[/\\\\](?:[^\\s/\\\\:\"'()\\[\\]]+[/\\\\])*+(?=[^\\s/\\\\:\"'()\\[\\]])");
 
     private static final Pattern ANY_LOCATION =
-            Pattern.compile("[\\w.\\-]+\\.\\w+(?::\\d+|\\(\\d+,|\", line \\d+| on line \\d+)");
-    private static final Pattern GUTTER = Pattern.compile("^(\\s*)(\\d+)( \\|)");
+            Pattern.compile("(?<![\\w.\\-])[\\w.\\-]+\\.\\w+(?::\\d+|\\(\\d+,|\", line \\d+| on line \\d+)");
+    private static final Pattern GUTTER = Pattern.compile("^(\\s*)(\\d{1,18})(?!\\d)( \\|)");
 
     private JudgeDiagnostics() {}
 
-    /** 编译器的诊断总以换行结尾；judge 只给出截断后的片段、不给截断标记，最后没有换行就说明被切过。 */
-    public static boolean looksCut(String compilerOutput) {
-        return compilerOutput != null && !compilerOutput.isEmpty() && !compilerOutput.endsWith("\n");
+    /** 编译片段没有截断标记。仅丢弃末尾可能被截断的行号，不因缺少换行忽略整段诊断。 */
+    public static String compiler(String text, String solutionFile, Integer prefixLines) {
+        if (text == null || solutionFile == null || prefixLines == null || text.endsWith("\n")) {
+            return forUser(text, solutionFile, prefixLines, false);
+        }
+        String cleaned = forUser(text, null, null, false);
+        Pattern unfinished = Pattern.compile(
+                "(?<![\\w.\\-])" + Pattern.quote(solutionFile) + "(?::|\\(|\", line | on line )\\d+\\z");
+        return shiftSolutionLines(unfinished.matcher(cleaned).replaceFirst(""), solutionFile, prefixLines);
     }
 
     /**
@@ -62,10 +68,10 @@ public final class JudgeDiagnostics {
         String name = Pattern.quote(solutionFile);
         String guard = "(?<![\\w.\\-])(";
         List<Pattern> locations = List.of(
-                Pattern.compile(guard + name + ":)(\\d+)"),
-                Pattern.compile(guard + name + "\\()(\\d+)(?=,)"),
-                Pattern.compile(guard + name + "\", line )(\\d+)"),
-                Pattern.compile(guard + name + " on line )(\\d+)"));
+                Pattern.compile(guard + name + ":)(\\d{1,18})(?!\\d)"),
+                Pattern.compile(guard + name + "\\()(\\d{1,18})(?!\\d)(?=,)"),
+                Pattern.compile(guard + name + "\", line )(\\d{1,18})(?!\\d)"),
+                Pattern.compile(guard + name + " on line )(\\d{1,18})(?!\\d)"));
         StringBuilder out = new StringBuilder(text.length());
         boolean excerptBelongsToSolution = false;
         for (String line : text.split("\n", -1)) {

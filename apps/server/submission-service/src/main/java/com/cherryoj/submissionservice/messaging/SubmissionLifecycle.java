@@ -75,7 +75,8 @@ public class SubmissionLifecycle {
                     passed = Math.toIntExact(number(result, "passedTestcaseCount"));
                     total = Math.toIntExact(number(result, "testcaseCount"));
                 }
-                if ("CE".equals(verdict) && result.has("message")) message = diagnostic(text(result, "message"));
+                if ("CE".equals(verdict) && result.has("message"))
+                    message = diagnostic(result.path("message").asString());
                 if ("SE".equals(verdict)) message = "平台判题暂时失败，请稍后重新提交。";
             } else if (type.equals("JudgeFailed")) {
                 verdict = "SE";
@@ -117,7 +118,7 @@ public class SubmissionLifecycle {
         for (String field : ListHolder.NUMBERS) if (result.has(field)) number(result, field);
         for (String field : Set.of("passedTestcaseCount", "executedTestcaseCount", "testcaseCount"))
             if (result.has(field) && number(result, field) > 1000) throw invalid();
-        if (result.has("message") && text(result, "message").length() > 8192) throw invalid();
+        if (result.has("message")) validateMessage(result.path("message"));
         if (result.has("passedTestcaseCount") || result.has("executedTestcaseCount")) {
             Long passed = number(result, "passedTestcaseCount");
             Long executed = number(result, "executedTestcaseCount");
@@ -158,11 +159,19 @@ public class SubmissionLifecycle {
         return node.path(field).asString();
     }
 
+    private static void validateMessage(JsonNode message) {
+        if (!message.isString()) throw invalid();
+        String text = message.asString();
+        if (text.codePointCount(0, text.length()) > 8192) throw invalid();
+    }
+
     public static String diagnostic(String raw) {
         String safe = raw.replaceAll("\\u001B\\[[;\\d]*[ -/]*[@-~]", "")
                 .replaceAll("[\\p{Cntrl}&&[^\\n\\t]]", "")
-                .replaceAll("(?:[A-Za-z]:)?[/\\\\](?:[^\\s:]+[/\\\\])*[^\\s:]+", "<file>");
-        return safe.substring(0, Math.min(safe.length(), 8192));
+                .replaceAll(
+                        "(?<![\\w.])(?:[A-Za-z]:)?(?:\\.{1,2})?[/\\\\](?:[^\\s/\\\\:\"'()\\[\\]]+[/\\\\])*+(?=[^\\s/\\\\:\"'()\\[\\]])",
+                        "");
+        return safe.isBlank() ? null : safe;
     }
 
     private static IllegalArgumentException invalid() {

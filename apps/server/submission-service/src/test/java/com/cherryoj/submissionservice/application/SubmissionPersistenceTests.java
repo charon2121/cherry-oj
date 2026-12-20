@@ -401,6 +401,24 @@ class SubmissionPersistenceTests {
     }
 
     @Test
+    void emptyAndSingleLineDiagnosticsAllowCompilationFailureToFinish() {
+        for (String message :
+                List.of("", "\u001b[31m", "/workdir/solution.cpp:5: error a/b and 2/3", "x".repeat(8192))) {
+            String id = service.create(user, UUID.randomUUID().toString(), request("source"))
+                    .view()
+                    .id();
+            String task = UUID.randomUUID().toString();
+            lifecycle.apply(id, event(id, task, "JudgeCompleted", 1, Map.of("verdict", "CE", "message", message)));
+            var view = service.get(user, id);
+            assertEquals("DONE", view.status());
+            assertEquals("CE", view.verdict());
+            if (message.startsWith("/")) assertEquals("solution.cpp:5: error a/b and 2/3", view.message());
+            else if (message.length() == 8192) assertEquals(message, view.message());
+            else assertNull(view.message());
+        }
+    }
+
+    @Test
     void completedCanArriveBeforeStartedButHiddenFieldsAndStateRegressionCannot() {
         String id = service.create(user, UUID.randomUUID().toString(), request("source"))
                 .view()
