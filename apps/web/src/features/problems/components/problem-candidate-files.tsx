@@ -1,5 +1,6 @@
 import { Button, ListBox, Spinner } from '@heroui/react';
 import { FileInput, FileOutput } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
@@ -49,13 +50,32 @@ export function ProblemCandidateFiles({
   const { names, ordinal, pair, error, retry, select } = preview;
   const expired = error instanceof ApiError && error.status === 409;
   const name = pair?.names[ordinal - 1];
+  const showPoints = names && !expired;
+  const points = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = points.current;
+    if (!showPoints || !list) return;
+    // 分栏切换会改变列表高度。仅在尺寸变化时校正列表，避免打断手动浏览或滚动外层工作台。
+    const observer = new ResizeObserver(() => {
+      const selected = list.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected) return;
+      const top = selected.offsetTop;
+      const bottom = top + selected.offsetHeight;
+      if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) {
+        list.scrollTop = top - (list.clientHeight - selected.offsetHeight) / 2;
+      }
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [showPoints]);
   return (
     <section aria-label="候选测试数据" className="@container grid min-w-0 gap-2">
       <div className="grid min-w-0 grid-cols-1 items-start gap-3 @xl:grid-cols-[minmax(8rem,24%)_minmax(0,1fr)]">
-        {names && !expired && (
+        {showPoints && (
           <ListBox
+            ref={points}
             aria-label="候选测试点"
-            className="border-border max-h-32 min-w-0 scrollbar-thin overflow-auto rounded-lg border p-1 @xl:max-h-72"
+            className="border-border relative max-h-32 min-w-0 scrollbar-thin overflow-auto rounded-lg border p-1 @xl:max-h-72"
             selectionMode="single"
             selectionBehavior="replace"
             disallowEmptySelection

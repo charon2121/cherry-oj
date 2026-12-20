@@ -2726,6 +2726,14 @@ test('saved standard programs fill the answer editor without overwriting typing 
 test('an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
   page,
 }) => {
+  const cases = [
+    { name: '02', input: ' 2 3\r\n', output: '5\r\n' },
+    { name: '01', input: '', output: '' },
+    { name: '03', input: ' 4 5\n', output: '9\n' },
+    { name: '04', input: '1 0\n', output: '1\n' },
+    { name: '05', input: '2 0\n', output: '2\n' },
+    { name: '06', input: '3 0\n', output: '3\n' },
+  ];
   const state = {
     problem: adminProblem({ visibility: 'PRIVATE', testData: null, publishedAt: null }),
     requests: [] as { method: string; path: string; body: unknown }[],
@@ -2754,7 +2762,7 @@ test('an admin generates answers from input files, reviews, applies and reuses t
       status: 'SUCCEEDED',
       stage: 'EXPORT',
       testDataDigest: digest,
-      testcaseCount: 3,
+      testcaseCount: cases.length,
       languages: [{ languageId: 'cpp', verdict: 'RAN', status: 'NOT_RUN' }],
     },
   };
@@ -2785,10 +2793,10 @@ test('an admin generates answers from input files, reviews, applies and reuses t
     if (mismatch) invalid = false;
     return success(route, {
       testDataDigest: mismatch ? 'e'.repeat(64) : digest,
-      names: ['02', '01', '03'],
+      names: cases.map(({ name }) => name),
       ordinal,
-      input: [' 2 3\r\n', '', ' 4 5\n'][ordinal - 1],
-      output: ['5\r\n', '', '9\n'][ordinal - 1],
+      input: cases[ordinal - 1]?.input,
+      output: cases[ordinal - 1]?.output,
     });
   });
   await page.route(path + '/apply', (route) => {
@@ -2796,8 +2804,8 @@ test('an admin generates answers from input files, reviews, applies and reuses t
     job.appliedAt = time;
     const applied = {
       ...testData,
-      testcaseCount: 3,
-      manifest: { ...testData.manifest, testcaseCount: 3 },
+      testcaseCount: cases.length,
+      manifest: { ...testData.manifest, testcaseCount: cases.length },
     };
     state.problem = adminProblem({ visibility: 'PRIVATE', publishedAt: null, testData: applied });
     return success(route, applied);
@@ -2838,6 +2846,12 @@ test('an admin generates answers from input files, reviews, applies and reuses t
   await tool.getByRole('button', { name: '手填输入' }).click();
   await expect(tool.getByRole('textbox', { name: '输入内容' })).toBeFocused();
   await tool.getByLabel('输入内容').fill(' 4 5\n');
+  await files.setInputFiles(
+    cases
+      .slice(3)
+      .map(({ name, input }) => ({ ...file, name: name + '.in', buffer: Buffer.from(input) })),
+  );
+  await expect(tool.getByLabel('文件主名')).toHaveValue('04');
   await tool.getByRole('button', { name: '生成候选答案' }).click();
   await expect(tool.getByText('请填写或载入标准程序。')).toBeVisible();
   const solution = 'int main() {}';
@@ -2860,11 +2874,7 @@ test('an admin generates answers from input files, reviews, applies and reuses t
         languageId: 'cpp',
         referenceSource: solution,
         limits: { cpuNs: 1000000000, clockNs: 3000000000, memoryBytes: 268435456 },
-        cases: [
-          { name: '02', input: ' 2 3\r\n' },
-          { name: '01', input: '' },
-          { name: '03', input: ' 4 5\n' },
-        ],
+        cases: cases.map(({ name, input }) => ({ name, input })),
       },
     },
   ]);
@@ -2880,9 +2890,22 @@ test('an admin generates answers from input files, reviews, applies and reuses t
   await expect(apply).toBeDisabled();
   await preview.getByRole('button', { name: '重新读取候选' }).press('Enter');
   await expect(preview.getByLabel('01.out 原文')).toHaveText('空文件');
-  await points.getByRole('option').last().click();
+  await points.getByRole('option', { name: '03' }).click();
   await expect(preview.getByLabel('03.out 原文')).toHaveText('9');
   expect(await tool.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await points.getByRole('option').last().click();
+  await expect(preview.getByLabel('06.out 原文')).toHaveText('3');
+  await apply.focus();
+  for (const width of [360, 1280, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    await expect(points.getByRole('option', { name: '06', selected: true })).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(preview.getByLabel('06.in 原文')).toHaveText('3 0');
+    await expect(preview.getByLabel('06.out 原文')).toHaveText('3');
+    await expect(apply).toBeFocused();
+  }
   await apply.click();
   const confirmation = page.getByRole('dialog', { name: '应用标程生成的答案' });
   await confirmation.getByRole('button', { name: '取消' }).click();
