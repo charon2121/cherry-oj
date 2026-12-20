@@ -83,9 +83,10 @@ export async function withHistoryIdentity<T>(
 
 // 日期按浏览器本地日历解释。结束日的下一次午夜不一定相隔 24 小时。
 function midnight(day: string, next = false) {
-  const date = new Date(day + 'T00:00:00');
-  if (next) date.setDate(date.getDate() + 1);
-  return date.toISOString();
+  // 在本地转换前做日历加法。午夜跳到 01:00 时不能把这一小时带到次日。
+  const calendar = new Date(day + 'T00:00:00Z');
+  if (next) calendar.setUTCDate(calendar.getUTCDate() + 1);
+  return new Date(calendar.toISOString().slice(0, -1)).toISOString();
 }
 export function historyParams(problemId: string | undefined, search: HistorySearch) {
   const params = new URLSearchParams(problemId === undefined ? { scope: 'ALL' } : { problemId });

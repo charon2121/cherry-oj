@@ -767,6 +767,20 @@ for (const width of [320, 1280]) {
   });
 }
 
+test.describe('history calendar boundaries', () => {
+  test.use({ timezoneId: 'America/Sao_Paulo' });
+  test('a missing midnight does not shift the exclusive end into the next day', async ({
+    page,
+  }) => {
+    const { state } = await manyAttempts(page);
+    await page.goto('/submissions?historyFrom=2018-11-04&historyTo=2018-11-04');
+    await expect
+      .poll(() => state.queries.at(-1)?.get('createdBefore'))
+      .toBe('2018-11-05T02:00:00.000Z');
+    expect(state.queries.at(-1)?.get('createdFrom')).toBe('2018-11-04T03:00:00.000Z');
+  });
+});
+
 test('personal history uses the authenticated API and preserves search and ownership', async ({
   page,
 }) => {
