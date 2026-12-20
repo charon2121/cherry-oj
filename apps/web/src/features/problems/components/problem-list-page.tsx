@@ -12,6 +12,7 @@ import { ApiError } from '@/lib/api/api-client';
 import { listProblems, problemKeys, type ProblemSearch } from '../api/problems-api';
 import { codeModeLabels } from '../lib/code-mode';
 import { defaultProblemCatalogSearch } from '../lib/problem-catalog-search';
+import { formatTagFilter, parseTagFilter, validProblemTag } from '../lib/problem-tags';
 import { CatalogRows } from './catalog-rows';
 import { difficultyLabel } from './difficulty-icon';
 
@@ -42,20 +43,9 @@ function useFilterDraft(applied: string) {
   };
 }
 
-function parseTags(value: string) {
-  return [
-    ...new Set(
-      value
-        .split(/[,，]/u)
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ),
-  ].slice(0, 10);
-}
-
 export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   const appliedTags = search.tag ?? [];
-  const appliedTagText = appliedTags.join(', ');
+  const appliedTagText = formatTagFilter(appliedTags);
   const keyword = useFilterDraft(search.q ?? '');
   const tagText = useFilterDraft(appliedTagText);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
@@ -124,8 +114,14 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
     search.cursor !== undefined ||
     search.sort !== defaultProblemCatalogSearch.sort ||
     search.size !== defaultProblemCatalogSearch.size;
-  const draftTags = tagText.value === appliedTagText ? appliedTags : parseTags(tagText.value);
-  const hasTagDraft = draftTags.join(', ') !== appliedTagText;
+  const draftTags = tagText.value === appliedTagText ? appliedTags : parseTagFilter(tagText.value);
+  const tagError =
+    draftTags.length > 10
+      ? '最多筛选 10 个标签。'
+      : draftTags.every(validProblemTag)
+        ? undefined
+        : '每个标签不能超过 32 个字符。';
+  const hasTagDraft = formatTagFilter(draftTags) !== appliedTagText;
   const hasTextDraft = keyword.value.trim() !== (search.q ?? '') || hasTagDraft;
   const moreFilterCount =
     appliedTags.length + Number(Boolean(search.language)) + Number(Boolean(search.codeMode));
@@ -154,7 +150,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   };
 
   const applyTags = (tags: string[]) => {
-    tagText.keepDraftWhenAppliedChangesTo(tags.join(', '));
+    tagText.keepDraftWhenAppliedChangesTo(formatTagFilter(tags));
     changeFilters({ tag: tags.length ? tags : undefined });
   };
 
@@ -219,6 +215,10 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
         className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:gap-x-3 xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"
         onSubmit={(event) => {
           event.preventDefault();
+          if (tagError) {
+            setMoreFiltersOpen(true);
+            return;
+          }
           changeFilters({
             q: keyword.value.trim() || undefined,
             tag: draftTags.length ? draftTags : undefined,
@@ -356,8 +356,9 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                   <SearchInput
                     id={`${moreFiltersId}-tags`}
                     value={tagText.value}
-                    maxLength={200}
-                    placeholder="用逗号分隔多个标签"
+                    aria-invalid={!!tagError}
+                    aria-describedby={tagError ? `${moreFiltersId}-tag-error` : undefined}
+                    placeholder="多个标签用逗号分隔，名称中的逗号写作 \,"
                     containerClassName="flex-1"
                     onChange={(event) => tagText.setValue(event.target.value)}
                   />
@@ -371,6 +372,15 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
                     应用
                   </Button>
                 </div>
+                {tagError && (
+                  <p
+                    id={`${moreFiltersId}-tag-error`}
+                    role="status"
+                    className="text-danger-soft-foreground mt-1 text-sm"
+                  >
+                    {tagError}
+                  </p>
+                )}
               </div>
             </div>
             {suggestedTags.length > 0 ? (

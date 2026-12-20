@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.hibernate.validator.constraints.CodePointLength;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.CacheControl;
@@ -329,8 +330,8 @@ public class AdminProblemsController {
             @NotBlank @Pattern(regexp = "^(UNRATED|EASY|MEDIUM|HARD)$")
             String difficulty,
 
-            @NotNull @Size(max = 20) List<@NotBlank @Size(max = 32) String> tags,
-            @NotNull @Size(max = 100) List<@Valid SampleInput> samples,
+            @NotNull @Size(max = 20) List<@NotBlank @CodePointLength(max = 32) String> tags,
+            @NotNull @Size(max = 100) List<@NotNull @Valid SampleInput> samples,
             @NotNull @Size(max = 1_048_576) String starterCode,
             @Size(min = 1, max = 1_048_576) String judgeTemplate,
             @Min(0) long rowVersion) {}

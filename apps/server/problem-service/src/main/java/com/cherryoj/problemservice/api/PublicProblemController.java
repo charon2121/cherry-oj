@@ -8,7 +8,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.util.List;
+import org.springframework.util.MultiValueMap;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,13 +38,14 @@ public class PublicProblemController {
                     String problemId,
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) Difficulty difficulty,
-            @RequestParam(name = "tag", required = false) @Size(max = 10) List<@Size(min = 1, max = 32) String> tags,
+            @RequestParam MultiValueMap<String, String> query,
             @RequestParam(required = false) CodeMode codeMode,
             @RequestParam(required = false) @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String language,
             @RequestParam(defaultValue = "UPDATED_DESC") Sort sort,
             @RequestParam(required = false) @Size(min = 1, max = 2048) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
-        return problems.list(problemId, q, difficulty, tags, codeMode, language, sort, cursor, size);
+        // explode=true 的每个 tag 都是独立值。直接绑定 List 会把单个值里的逗号拆开。
+        return problems.list(problemId, q, difficulty, query.get("tag"), codeMode, language, sort, cursor, size);
     }
 
     @GetMapping("/problems/{slug}")

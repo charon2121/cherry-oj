@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.hibernate.validator.constraints.CodePointLength;
 import tools.jackson.databind.JsonNode;
 
 public final class AdminProblemDtos {
@@ -39,8 +40,8 @@ public final class AdminProblemDtos {
             @Size(max = 16_777_215) String constraintsMarkdown,
             @Size(max = 16_777_215) String hintMarkdown,
             @NotNull Difficulty difficulty,
-            @NotNull @Size(max = 20) List<@NotBlank @Size(max = 32) String> tags,
-            @NotNull @Size(max = 100) List<@Valid SampleInput> samples,
+            @NotNull @Size(max = 20) List<@NotBlank @CodePointLength(max = 32) String> tags,
+            @NotNull @Size(max = 100) List<@NotNull @Valid SampleInput> samples,
             @NotNull @Size(max = 1_048_576) String starterCode,
             // CORE 的驱动代码；省略表示不改。ACM 题目必须省略。代码模式不能通过更新修改。
             @Size(min = 1, max = 1_048_576) String judgeTemplate,

@@ -8,6 +8,7 @@ import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemLanguage;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemList;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemSample;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemSummary;
+import com.cherryoj.problemservice.domain.ProblemTag;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.PublicProblemMapper;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.LanguageRow;
@@ -197,8 +198,8 @@ public class PublicProblemService {
         }
         LinkedHashSet<String> normalized = new LinkedHashSet<>();
         for (String tag : requested) {
-            String value = tag == null ? "" : tag.trim();
-            if (value.isEmpty() || value.length() > 32) {
+            String value = ProblemTag.normalize(tag);
+            if (value == null) {
                 throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "标签长度必须在 1 到 32 之间。");
             }
             normalized.add(value);

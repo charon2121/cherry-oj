@@ -5,6 +5,22 @@ import { expect, test, vi } from 'vitest';
 
 import { ProblemTagProperty } from './problem-tag-property';
 
+test('commas are part of a tag and emoji count as one character each', async () => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(<ProblemTagProperty value={[]} onChange={onChange} />);
+  await user.click(screen.getByRole('button', { name: '添加标签' }));
+  const input = screen.getByRole('textbox', { name: '标签名' });
+  await user.type(input, 'a,b，c{Enter}');
+  expect(onChange).toHaveBeenCalledWith(['a,b，c']);
+  await user.paste('🍒'.repeat(32));
+  await user.keyboard('{Enter}');
+  expect(onChange).toHaveBeenCalledWith(['🍒'.repeat(32)]);
+  await user.paste('🍒'.repeat(33));
+  await user.keyboard('{Enter}');
+  expect(input).toHaveAccessibleDescription('每个标签不能超过 32 个字符。');
+});
+
 test('Escape discards a pending tag, while closing normally confirms it', async () => {
   const user = userEvent.setup();
   const onChange = vi.fn();

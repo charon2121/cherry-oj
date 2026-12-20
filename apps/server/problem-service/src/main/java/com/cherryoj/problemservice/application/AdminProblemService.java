@@ -13,6 +13,7 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos;
+import com.cherryoj.problemservice.domain.ProblemTag;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
@@ -422,8 +423,8 @@ public class AdminProblemService {
     private static List<String> normalizeTags(List<String> tags) {
         LinkedHashSet<String> values = new LinkedHashSet<>();
         for (String tag : tags) {
-            String value = tag.trim();
-            if (value.isEmpty() || value.length() > 32 || !values.add(value)) {
+            String value = ProblemTag.normalize(tag);
+            if (value == null || !values.add(value)) {
                 throw validation("标签必须非空、长度不超过 32 且不能重复。");
             }
         }

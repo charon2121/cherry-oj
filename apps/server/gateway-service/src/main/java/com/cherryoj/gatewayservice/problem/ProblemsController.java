@@ -7,7 +7,6 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -64,7 +63,6 @@ public class ProblemsController {
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemListData>>> list(
             @RequestParam(required = false) @Size(min = 1, max = 100) String q,
             @RequestParam(required = false) @Pattern(regexp = "^(UNRATED|EASY|MEDIUM|HARD)$") String difficulty,
-            @RequestParam(required = false) @Size(max = 10) List<@Size(min = 1, max = 32) String> tag,
             @RequestParam(required = false) @Pattern(regexp = "^(ACM|CORE)$") String codeMode,
             @RequestParam(required = false) @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String language,
             @RequestParam(defaultValue = "UPDATED_DESC") @Pattern(regexp = "^(UPDATED_DESC|UPDATED_ASC|TITLE_ASC)$")
@@ -74,6 +72,16 @@ public class ProblemsController {
             ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);
         var ids = exchange.getRequest().getQueryParams().get("problemId");
+        // 单个 tag 也要保留内部逗号，不能使用 Spring 的逗号分隔列表转换器。
+        var tag = exchange.getRequest().getQueryParams().get("tag");
+        if (tag != null
+                && (tag.size() > 10
+                        || tag.stream()
+                                .anyMatch(value -> value == null
+                                        || value.isBlank()
+                                        || value.codePointCount(0, value.length()) > 32))) {
+            return Mono.error(new ServerWebInputException("Invalid tag"));
+        }
         String problemId = ids == null ? null : ids.getFirst();
         if (ids != null
                 && (ids.size() != 1

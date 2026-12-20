@@ -2,6 +2,8 @@ import { Button, Chip, CloseButton, Input, Popover, Toolbar } from '@heroui/reac
 import { Plus, Tag } from 'lucide-react';
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
 
+import { validProblemTag } from '../lib/problem-tags';
+
 type ProblemTagPropertyProps = Readonly<{
   value: string[];
   onChange: (value: string[]) => void;
@@ -20,14 +22,13 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
   const [draft, setDraft] = useState('');
   const [showError, setShowError] = useState(false);
   const candidate = draft.trim();
-  const error =
-    candidate.length > 32
-      ? '每个标签不能超过 32 个字符。'
-      : value.includes(candidate)
-        ? '这个标签已经添加。'
-        : value.length >= 20
-          ? '最多添加 20 个标签。'
-          : undefined;
+  const error = !validProblemTag(candidate)
+    ? '每个标签不能超过 32 个字符。'
+    : value.includes(candidate)
+      ? '这个标签已经添加。'
+      : value.length >= 20
+        ? '最多添加 20 个标签。'
+        : undefined;
   const message = showError && error;
 
   const addDraft = () => {
@@ -51,7 +52,7 @@ export function ProblemTagProperty({ value, onChange, disabled = false }: Proble
       setOpen(false);
       return;
     }
-    if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+    if (event.key === 'Enter') {
       event.preventDefault();
       addDraft();
     } else if (event.key === 'Backspace' && !draft && value.length > 0) {

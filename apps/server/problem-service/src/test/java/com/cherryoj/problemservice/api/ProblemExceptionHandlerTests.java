@@ -365,6 +365,18 @@ class ProblemExceptionHandlerTests {
         assertThat(events.list).isEmpty();
     }
 
+    @Test
+    void rejectsNullSamplesButAllowsCommaAndSupplementaryCharacterTags() throws Exception {
+        var body = """
+                {"slug":"example","title":"Example","statementMarkdown":"","inputDescriptionMarkdown":"",
+                 "outputDescriptionMarkdown":"","difficulty":"EASY","tags":["%s","a,b"],"samples":[null],
+                 "starterCode":"","rowVersion":1}
+                """.formatted("🍒".repeat(17));
+        mvc.perform(adminPatch().content(body)).andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoInteractions(problems);
+        mvc.perform(adminPatch().content(body.replace("[null]", "[]"))).andExpect(status().isOk());
+    }
+
     private static MockHttpServletRequestBuilder adminPatch() {
         return patch("/internal/admin/problems/019c8e42-7f70-7000-8000-000000000101")
                 .with(authentication(new CallAuthentication(ServiceNames.GATEWAY, TestCallTokens.ADMIN)))

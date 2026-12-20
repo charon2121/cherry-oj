@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { validProblemTag } from './problem-tags';
+
 export const defaultProblemCatalogSearch = { sort: 'UPDATED_DESC', size: 20 } as const;
 
 export function problemCatalogRowAnchor(slug: string) {
@@ -14,7 +16,9 @@ export const problemCatalogSearchSchema = z.object({
     .optional()
     .catch(undefined)
     .transform((value) =>
-      value === undefined ? undefined : (Array.isArray(value) ? value : [value]).slice(0, 10),
+      value === undefined
+        ? undefined
+        : (Array.isArray(value) ? value : [value]).filter(validProblemTag).slice(0, 10),
     ),
   codeMode: z.enum(['ACM', 'CORE']).optional().catch(undefined),
   language: z

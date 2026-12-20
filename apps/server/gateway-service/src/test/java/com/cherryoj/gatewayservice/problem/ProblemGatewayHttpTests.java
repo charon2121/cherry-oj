@@ -16,6 +16,7 @@ import com.cherryoj.identity.token.testing.TestCallTokens;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -220,6 +221,28 @@ class ProblemGatewayHttpTests {
                 .valueEquals(HttpHeaders.CACHE_CONTROL, "no-store");
         assertThat(upstreamRequest.get().url().getRawQuery())
                 .isEqualTo("q=A%2BB%20%7B1%7D%26q%3Dvalue&visibility=PRIVATE&page=1&size=20");
+    }
+
+    @Test
+    void publicSearchTreatsSingleCommaTagsAndSupplementaryCharactersLiterally() {
+        browser.get()
+                .uri("/api/problems?tag={tag}", "a,b")
+                .exchange()
+                .expectStatus()
+                .isOk();
+        assertThat(upstreamRequest.get().url().getRawQuery()).contains("tag=a%2Cb&");
+        browser.get()
+                .uri("/api/problems?tag={tag}", "🍒".repeat(32))
+                .exchange()
+                .expectStatus()
+                .isOk();
+        for (var tag : List.of(" ", "🍒".repeat(33))) {
+            browser.get()
+                    .uri("/api/problems?tag={tag}", tag)
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest();
+        }
     }
 
     @Test

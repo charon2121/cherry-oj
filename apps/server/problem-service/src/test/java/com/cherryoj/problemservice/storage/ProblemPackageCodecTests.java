@@ -44,6 +44,7 @@ class ProblemPackageCodecTests {
     @Test
     void roundTripPreservesCaseOrderBytesAndExactIntegers() throws Exception {
         var pack = sample();
+        ((ObjectNode) pack.get("problem")).putArray("tags").add("🍒".repeat(17)).add("a,b");
         ((ObjectNode) pack.at("/problem/limitHints/0")).put("cpuNs", Long.MAX_VALUE);
         String input = "x".repeat(4095) + "🍒\r\n\t".repeat(150_000) + " ";
         var cases = JSON.createArrayNode();
