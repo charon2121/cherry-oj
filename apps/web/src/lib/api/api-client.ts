@@ -170,12 +170,15 @@ async function send(
   accept = 'application/json, application/problem+json',
 ) {
   const headers = new Headers({ ...options.testDataHeaders, Accept: accept });
-  let body: string | Blob | undefined;
+  let body: string | Blob | FormData | undefined;
 
   if (options.rawJson !== undefined) {
     if (options.body !== undefined) throw contractError('JSON 请求包含两份正文。');
     body = options.rawJson;
     headers.set('Content-Type', 'application/json');
+  } else if (options.body instanceof FormData) {
+    // 浏览器负责生成 multipart 边界，不能设置 JSON 的 Content-Type。
+    body = options.body;
   } else if (options.body !== undefined) {
     if (options.body === null || Array.isArray(options.body)) {
       throw contractError('JSON 请求 body 必须是 object。');
@@ -353,36 +356,9 @@ export async function requestMultipart<T>(
     method?: 'POST' | 'PUT';
   } = {},
 ): Promise<ApiJsonResponse<T>> {
-  const headers = new Headers({
-    ...options.testDataHeaders,
-    Accept: 'application/json, application/problem+json',
+  return requestJson(path, dataSchema, {
+    ...options,
+    method: options.method ?? 'POST',
+    body: formData,
   });
-  if (options.expectedUserId !== undefined)
-    headers.set('X-Expected-User-Id', options.expectedUserId);
-  if (options.csrfToken !== undefined) headers.set('X-CSRF-Token', options.csrfToken);
-  let response: Response;
-  try {
-    response = await fetch(path, {
-      method: options.method ?? 'POST',
-      credentials: 'include',
-      headers,
-      body: formData,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-    });
-  } catch (error) {
-    const kind = failureKind(error, options.signal);
-    throw new ApiError(failureMessage(kind), { kind });
-  }
-  if (!response.ok) return throwProblem(response);
-  const requestId = requireRequestId(response);
-  const body = await readJson(response, 'application/json');
-  const result = apiSuccessSchema(dataSchema).safeParse(body);
-  if (!result.success || result.data.meta.requestId !== requestId) {
-    throw contractError('Gateway 上传响应不符合 ApiSuccess 契约。', response);
-  }
-  const location = response.headers.get('location') ?? undefined;
-  if (response.status === 201 && location === undefined) {
-    throw contractError('201 响应必须提供 Location。', response);
-  }
-  return { ...(result.data as ApiSuccess<T>), status: response.status, location };
 }

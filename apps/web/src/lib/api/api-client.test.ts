@@ -4,7 +4,7 @@ import { z } from 'zod';
 
 import { server } from '@/test/mocks/server';
 
-import { ApiError, requestBytes, requestJson, requestVoid } from './api-client';
+import { ApiError, requestBytes, requestJson, requestMultipart, requestVoid } from './api-client';
 
 const requestId = 'req_01K37XZ3MFXBK92WMG67G4XFN0';
 const itemSchema = z.object({ id: z.string() }).loose();
@@ -284,4 +284,33 @@ test('preserves exact signed 64-bit limits in editable JSON documents', async ()
     { preserveIntegers: true },
   );
   expect(JSON.stringify(response.data.limits)).toEqual(`[{"cpuNs":${value}}]`);
+});
+
+test('multipart keeps write preconditions and checks the response request ID', async () => {
+  const path = '/api/test-upload';
+  const form = new FormData();
+  form.append('file', new File(['abc'], 'data.zip'));
+  let headers: Headers | undefined;
+  server.use(
+    http.put(path, ({ request }) => {
+      headers = request.headers;
+      return HttpResponse.json(
+        { data: { id: 'created' }, meta: { requestId } },
+        { headers: { 'X-Request-Id': requestId + 'x' } },
+      );
+    }),
+  );
+  await expect(
+    requestMultipart(path, form, itemSchema, {
+      method: 'PUT',
+      csrfToken: 'csrf',
+      expectedUserId: 'owner',
+      testDataHeaders: { 'X-Test-Data-Base': 'base', 'X-Reuse-Limits': 'confirmed' },
+    }),
+  ).rejects.toMatchObject({ kind: 'contract' });
+  expect(headers?.get('content-type')).toMatch(/^multipart\/form-data; boundary=/);
+  expect(headers?.get('x-expected-user-id')).toBe('owner');
+  expect(headers?.get('x-test-data-base')).toBe('base');
+  expect(headers?.get('x-reuse-limits')).toBe('confirmed');
+  expect(headers?.get('x-csrf-token')).toBe('csrf');
 });
