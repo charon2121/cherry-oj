@@ -651,6 +651,10 @@ CreateSubmissionRequest { problemId, languageId, source }
 8. 可重试故障在退避后仍有足够预算时进入 RETRY_WAITING。期限或重试次数耗尽、预算不足或不可重试时，任务置为 DONE 并发布 JudgeFailed。
 
 Worker 每轮独立检查到期任务，无须等待判题槽位。到期扫描与正常写回共用任务行锁，只能产生一次终态事件。
+节点在线但暂时满载或冷却时，当前尝试标记为 WAITING_NODE，任务进入 RETRY_WAITING。
+再次领取时更换租约并恢复原尝试编号，沿用同一条 JudgeStarted。尚未发起调用的等待不消耗执行重试次数。
+节点全部离线、实际派发返回过载或传输失败仍按原次数上限执行。预留节点后、派发前再次核对当前任务租约。
+
 RETRY_WAITING 再次领取时沿用已存预算与期限，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹，缺少指纹时拒绝执行。
 
 ### 8.3 自定义测试

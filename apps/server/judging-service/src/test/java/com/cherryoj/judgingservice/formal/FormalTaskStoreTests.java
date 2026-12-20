@@ -250,6 +250,138 @@ class FormalTaskStoreTests {
         assertNull(store.claim(Duration.ofSeconds(30)));
     }
 
+    private record Routing(
+            FormalAttemptRunner runner, JudgeGateway judge, JudgeNodeRepository nodes, JudgeNodeRepository.Node node) {}
+
+    private Routing routedTask() {
+        String id = UUID.randomUUID().toString();
+        String problem = UUID.randomUUID().toString();
+        String digest = "a".repeat(64);
+        store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
+        var judge = mock(JudgeGateway.class);
+        var inputs = mock(JudgeInputClient.class);
+        var data = mock(ProblemTestDataClient.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var node = new JudgeNodeRepository.Node("one", UUID.randomUUID().toString(), "http://judge.test", null);
+        when(inputs.get(id, null)).thenReturn(input(id, problem, digest));
+        when(data.byDigest(problem, digest, null)).thenReturn(new ProblemTestData("/data", digest, 1, 10, 0L, null));
+        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(node));
+        StubJudgeNodes.available(nodes, clock, "cpp", node);
+        var runner = new FormalAttemptRunner(
+                store,
+                inputs,
+                StubJudgeNodes.router(nodes, clock),
+                judge,
+                data,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+        return new Routing(runner, judge, nodes, node);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void capacityWaitsResumeTheSameAttemptAndNeverOutliveTheFrozenDeadline(boolean expires) throws Exception {
+        var route = routedTask();
+        doReturn(List.of(new JudgeNodeRepository.Candidate(route.node(), 1, 1, 2, 2, 0)))
+                .when(route.nodes())
+                .candidates(eq("cpp"), any());
+        FormalTaskStore.Task first = store.claim(Duration.ofSeconds(30));
+        route.runner().execute(first);
+        for (int wait = 0; wait < 5; wait++) {
+            assertNull(store.claim(Duration.ofSeconds(30)));
+            clock.advance(3);
+            var next = store.claim(Duration.ofSeconds(30));
+            assertEquals(1, next.attemptNo());
+            assertNotEquals(first.leaseToken(), next.leaseToken());
+            assertEquals(Duration.ofSeconds(31).plusNanos(3000), next.deadline().budget());
+            assertEquals(
+                    first.createdAt().toInstant(ZoneOffset.UTC).plusSeconds(300),
+                    next.deadline().expiresAt());
+            assertFalse(store.recordNode(first, "old"));
+            route.runner().execute(next);
+        }
+        verifyNoInteractions(route.judge());
+        if (expires) {
+            clock.advance(285);
+            store.expireDue();
+            verifyNoInteractions(route.judge());
+            assertTrue(pendingPayloads().stream().anyMatch(e -> e.contains(FormalDeadline.EXPIRED)));
+        } else {
+            doReturn(List.of(new JudgeNodeRepository.Candidate(route.node(), 1, 1, 0, 0, 0)))
+                    .when(route.nodes())
+                    .candidates(eq("cpp"), any());
+            when(route.judge().judge(any(), any(), any(), any()))
+                    .thenReturn(new JudgeGateway.JudgeResult("AC", 1L, 1L, 100, null, null, "a".repeat(64)));
+            clock.advance(3);
+            route.runner().execute(store.claim(Duration.ofSeconds(30)));
+            verify(route.judge()).judge(any(), any(), any(), any());
+            assertTrue(pendingPayloads().stream().anyMatch(e -> e.contains("JudgeCompleted")));
+        }
+        assertNull(store.claim(Duration.ofSeconds(30)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM judge_attempt", Integer.class));
+        assertEquals(2, pendingPayloads().size());
+        for (var event : pendingPayloads())
+            assertEquals(1, json.readTree(event).at("/payload/attemptNo").asInt());
+    }
+
+    @Test
+    void singleNodeRecoveryOutlastsTheNormalRetryBackoff() throws Exception {
+        var route = routedTask();
+        when(route.judge().judge(any(), any(), any(), any()))
+                .thenReturn(
+                        new JudgeGateway.JudgeResult("SE", null, null, null),
+                        new JudgeGateway.JudgeResult("AC", 1L, 1L, 100, null, null, "a".repeat(64)));
+        route.runner().execute(store.claim(Duration.ofSeconds(30)));
+        clock.advance(1);
+        for (int wait = 0; wait < 5; wait++) {
+            var task = store.claim(Duration.ofSeconds(30));
+            assertEquals(2, task.attemptNo());
+            route.runner().execute(task);
+            clock.advance(3);
+        }
+        route.runner().execute(store.claim(Duration.ofSeconds(30)));
+        verify(route.judge(), times(2)).judge(any(), any(), any(), any());
+        assertEquals(
+                2,
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeStarted"))
+                        .count());
+        assertTrue(pendingPayloads().stream().anyMatch(e -> e.contains("JudgeCompleted")));
+    }
+
+    @Test
+    void actualOverloadResponsesStillConsumeTheAttemptLimit() throws Exception {
+        var route = routedTask();
+        when(route.judge().judge(any(), any(), any(), any())).thenThrow(new JudgeGateway.JudgeCallException(503));
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            route.runner().execute(store.claim(Duration.ofSeconds(30)));
+            clock.advance(6);
+        }
+        assertNull(store.claim(Duration.ofSeconds(30)));
+        verify(route.judge(), times(3)).judge(any(), any(), any(), any());
+        assertTrue(pendingPayloads().stream().anyMatch(e -> e.contains("JUDGE_HTTP_503")));
+    }
+
+    @Test
+    void losingOwnershipWhileReservingANodePreventsDispatchAndReleasesTheReservation() {
+        var route = routedTask();
+        doAnswer(call -> {
+                    clock.advance(31);
+                    assertEquals(2, store.claim(Duration.ofSeconds(30)).attemptNo());
+                    return true;
+                })
+                .when(route.nodes())
+                .reserve(any());
+        route.runner().execute(store.claim(Duration.ofSeconds(30)));
+        verifyNoInteractions(route.judge());
+        verify(route.nodes()).release(any(), eq(Duration.ZERO));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(node_id) FROM judge_attempt", Integer.class));
+        assertEquals(
+                "ABANDONED", jdbc.queryForObject("SELECT status FROM judge_attempt WHERE attempt_no=1", String.class));
+        assertEquals(2, pendingPayloads().size());
+    }
+
     @Test
     void nodeFailureRetriesBoundedlyThenPublishesSe() {
         String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();

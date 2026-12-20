@@ -31,6 +31,7 @@ class FormalAttemptFailureTests {
     void retryAndHealthFollowTheFailure(String kind, int attempt, boolean retry, boolean cool, String code)
             throws Exception {
         var store = mock(FormalTaskStore.class);
+        when(store.recordNode(any(), any())).thenReturn(true);
         var inputs = mock(JudgeInputClient.class);
         var data = mock(ProblemTestDataClient.class);
         var router = mock(JudgeNodeRouter.class);

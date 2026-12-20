@@ -67,10 +67,15 @@ class FormalAttemptRunner {
             // 派发时选负载最低且健康的在线节点，重试时尽量避开本任务此前失败的节点。
             var lease = router.acquire(
                     judgeInput.languageId(), JudgeNodeRouter.Workload.FORMAL, store.failedNodeIds(task.id()));
-            if (lease == null) throw new FormalFailure("NO_MATCHING_JUDGE_NODE");
+            if (lease == null) {
+                if (!router.hasOnline(judgeInput.languageId())) throw new FormalFailure("NO_MATCHING_JUDGE_NODE");
+                store.awaitCapacity(task, deadline);
+                return;
+            }
             Map<String, Object> result;
             try (lease) {
-                store.recordNode(task, lease.node().nodeId());
+                if (!store.recordNode(task, lease.node().nodeId())
+                        || Thread.currentThread().isInterrupted()) return;
                 deadline.requireTime(clock.instant());
                 try {
                     var received = judge.judge(

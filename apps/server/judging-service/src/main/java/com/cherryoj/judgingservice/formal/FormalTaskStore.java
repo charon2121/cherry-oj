@@ -107,7 +107,14 @@ public class FormalTaskStore implements OutboxStore {
 
     private Task startAttempt(Task before, Duration lease) {
         String token = ids.next().toString();
-        int attempt = before.attemptNo() + 1;
+        // 等容量期间没有发起调用。换租约恢复同一尝试，不额外计次或重复发 JudgeStarted。
+        boolean resumed = before.leaseToken() == null
+                && before.attemptNo() > 0
+                && jdbc.update("""
+                UPDATE judge_attempt SET status='RUNNING',lease_token=?
+                WHERE task_id=? AND attempt_no=? AND status='WAITING_NODE' AND node_id IS NULL
+                """, token, before.id(), before.attemptNo()) == 1;
+        int attempt = resumed ? before.attemptNo() : before.attemptNo() + 1;
         if (before.leaseToken() != null)
             jdbc.update(
                     "UPDATE judge_attempt SET status='ABANDONED',error_code='LEASE_EXPIRED',finished_at=? WHERE task_id=? AND attempt_no=? AND status='RUNNING'",
@@ -120,12 +127,13 @@ public class FormalTaskStore implements OutboxStore {
                 token,
                 now().plus(lease),
                 before.id());
-        jdbc.update(
-                "INSERT INTO judge_attempt(task_id,attempt_no,lease_token,status,started_at) VALUES(?,?,?,'RUNNING',?)",
-                before.id(),
-                attempt,
-                token,
-                now());
+        if (!resumed)
+            jdbc.update(
+                    "INSERT INTO judge_attempt(task_id,attempt_no,lease_token,status,started_at) VALUES(?,?,?,'RUNNING',?)",
+                    before.id(),
+                    attempt,
+                    token,
+                    now());
         var task = new Task(
                 before.id(),
                 before.submissionId(),
@@ -135,7 +143,8 @@ public class FormalTaskStore implements OutboxStore {
                 before.traceId(),
                 before.traceParent(),
                 before.executionBudgetNs());
-        emit(task, "JudgeStarted", Map.of("startedAt", clock.instant().toString()));
+        if (!resumed)
+            emit(task, "JudgeStarted", Map.of("startedAt", clock.instant().toString()));
         return task;
     }
 
@@ -182,13 +191,54 @@ public class FormalTaskStore implements OutboxStore {
                 == 1;
     }
 
-    public void recordNode(Task task, String nodeId) {
-        jdbc.update(
-                "UPDATE judge_attempt SET node_id=? WHERE task_id=? AND attempt_no=? AND lease_token=?",
-                nodeId,
+    private Instant lockLeaseUntil(Task task) {
+        var rows = jdbc.queryForList(
+                "SELECT lease_until FROM judge_task WHERE id=? AND lease_token=? AND status='RUNNING' FOR UPDATE",
+                LocalDateTime.class,
                 task.id(),
-                task.attemptNo(),
                 task.leaseToken());
+        return rows.isEmpty() ? Instant.MIN : rows.getFirst().toInstant(ZoneOffset.UTC);
+    }
+
+    /** 节点预留可能等待其他调度实例。发出请求前再次核对任务租约，失去所有权时释放预留。 */
+    boolean recordNode(Task task, String nodeId) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            Instant until = lockLeaseUntil(task);
+            if (!clock.instant().isBefore(until)) return false;
+            int written = jdbc.update("""
+                    UPDATE judge_attempt SET node_id=?
+                    WHERE task_id=? AND attempt_no=? AND lease_token=? AND status='RUNNING' AND node_id IS NULL
+                    """, nodeId, task.id(), task.attemptNo(), task.leaseToken());
+            if (!clock.instant().isBefore(until)) {
+                status.setRollbackOnly();
+                return false;
+            }
+            return written == 1;
+        }));
+    }
+
+    /** 满载或冷却时交回工作线程，仍用原事件的期限和冻结的预算。 */
+    void awaitCapacity(Task task, FormalDeadline deadline) {
+        transaction.executeWithoutResult(status -> {
+            Instant until = lockLeaseUntil(task);
+            Instant current = clock.instant();
+            if (!current.isBefore(until)) return;
+            Instant lastDispatch = deadline.expiresAt().minus(deadline.budget());
+            if (!current.isBefore(lastDispatch)) {
+                finishLocked(task, deadline, current, null, null, "JUDGE_BUDGET_UNAVAILABLE", null);
+                return;
+            }
+            Instant retryAt = current.plusSeconds(3);
+            if (retryAt.isAfter(lastDispatch)) retryAt = lastDispatch;
+            if (jdbc.update("""
+                    UPDATE judge_attempt SET status='WAITING_NODE'
+                    WHERE task_id=? AND attempt_no=? AND lease_token=? AND status='RUNNING' AND node_id IS NULL
+                    """, task.id(), task.attemptNo(), task.leaseToken()) != 1) return;
+            jdbc.update("""
+                    UPDATE judge_task SET status='RETRY_WAITING',lease_token=NULL,lease_until=NULL,next_attempt_at=?
+                    WHERE id=?
+                    """, LocalDateTime.ofInstant(retryAt, ZoneOffset.UTC), task.id());
+        });
     }
 
     public Set<String> failedNodeIds(String taskId) {
@@ -206,15 +256,9 @@ public class FormalTaskStore implements OutboxStore {
             String errorCode,
             Duration retry) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
-            var rows = jdbc.queryForList(
-                    "SELECT lease_until FROM judge_task WHERE id=? AND lease_token=? AND status='RUNNING' FOR UPDATE",
-                    LocalDateTime.class,
-                    task.id(),
-                    task.leaseToken());
-            // 等行锁也可能耗尽期限。锁内以同一时刻核对租约、结果和退避后的剩余时间。
+            Instant until = lockLeaseUntil(task);
             Instant finished = clock.instant();
-            LocalDateTime now = LocalDateTime.ofInstant(finished, ZoneOffset.UTC);
-            if (rows.isEmpty() || !now.isBefore(rows.getFirst())) return false;
+            if (!finished.isBefore(until)) return false;
             finishLocked(task, deadline, finished, result, testDataDigest, errorCode, retry);
             return true;
         }));
