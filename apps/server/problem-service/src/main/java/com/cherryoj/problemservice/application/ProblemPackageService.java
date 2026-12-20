@@ -77,6 +77,7 @@ public class ProblemPackageService {
             long rowVersion,
             ProblemPackageMaterials.Snapshot materials,
             String location,
+            String limitSetId,
             TestDataStore.Info info,
             List<String> catalog) {}
 
@@ -194,6 +195,7 @@ public class ProblemPackageService {
                 json.writeValueAsString(p.get("tags")),
                 null,
                 null,
+                null,
                 now,
                 now,
                 null,
@@ -224,7 +226,7 @@ public class ProblemPackageService {
         assets.save(id, p, decoded.authoring());
         if (decoded.testData() != null) {
             try {
-                if (problems.updateTestData(id, store.seal(decoded.testData()), now) != 1) throw storageError();
+                if (problems.updateTestData(id, store.seal(decoded.testData()), null, now) != 1) throw storageError();
             } catch (AssetException error) {
                 throw storageError();
             }
@@ -312,7 +314,7 @@ public class ProblemPackageService {
                                 .map(LanguagePrefixRow::languageId)
                                 .toList()
                         : List.<String>of();
-                return new PackageSnapshot(row.rowVersion(), materials, location, info, catalog);
+                return new PackageSnapshot(row.rowVersion(), materials, location, row.limitSetId(), info, catalog);
             } catch (AssetException error) {
                 throw storageError();
             }
@@ -355,6 +357,7 @@ public class ProblemPackageService {
                         languages,
                         snapshot.info().digest(),
                         snapshot.info().maxTestcaseIoBytes(),
+                        snapshot.limitSetId(),
                         admin,
                         traceparent);
             } catch (ProblemApiException error) {

@@ -18,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
@@ -40,10 +42,31 @@ public final class HttpJudgingClient implements JudgingClient {
     }
 
     @Override
+    public void prepareLimits(JudgingDtos.PrepareLimitsRequest value, CallUser admin, String traceparent) {
+        send(
+                request("/internal/admin/limits/prepare", admin, traceparent)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
+                        .build(),
+                Void.class);
+    }
+
+    @Override
+    public boolean testDataInUse(String problemId, String testDataDigest) {
+        String path = "/internal/judging/test-data-in-use?problemId=" + encode(problemId) + "&testDataDigest="
+                + encode(testDataDigest);
+        var response = send(request(path, null, null).GET().build(), JsonNode.class);
+        if (response == null || response.size() != 1 || !response.path("inUse").isBoolean()) {
+            throw downstream("JUDGING_INVALID_RESPONSE", "无法核对测试数据引用。");
+        }
+        return response.path("inUse").asBoolean();
+    }
+
+    @Override
     public JudgingDtos.ProblemReadiness problemReadiness(
-            JudgingDtos.ProblemReadinessRequest value, String traceparent) {
+            JudgingDtos.ProblemReadinessRequest value, String limitSetId, String traceparent) {
         return send(
-                request("/internal/problems/readiness", null, traceparent)
+                request(withLimitSet("/internal/problems/readiness", limitSetId), null, traceparent)
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
                         .build(),
@@ -56,21 +79,23 @@ public final class HttpJudgingClient implements JudgingClient {
             List<String> languageIds,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            String limitSetId,
             CallUser admin,
             String traceparent) {
         String query = "?problemId=" + encode(problemId) + "&testDataDigest=" + encode(testDataDigest)
                 + "&maxTestcaseIoBytes=" + maxTestcaseIoBytes;
         for (String languageId : languageIds) query += "&languageIds=" + encode(languageId);
         return send(
-                request("/internal/admin/limits" + query, admin, traceparent)
+                request(withLimitSet("/internal/admin/limits" + query, limitSetId), admin, traceparent)
                         .GET()
                         .build(),
                 JudgingDtos.LanguageLimitsList.class);
     }
 
     @Override
-    public JudgingDtos.Calibration calibrate(JudgingDtos.CalibrationRequest value, CallUser admin, String traceparent) {
-        HttpRequest request = request("/internal/admin/calibrations", admin, traceparent)
+    public JudgingDtos.Calibration calibrate(
+            JudgingDtos.CalibrationRequest value, String limitSetId, CallUser admin, String traceparent) {
+        HttpRequest request = request(withLimitSet("/internal/admin/calibrations", limitSetId), admin, traceparent)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
                 .build();
@@ -78,9 +103,10 @@ public final class HttpJudgingClient implements JudgingClient {
     }
 
     @Override
-    public void setLimits(JudgingDtos.SetProblemLimitsRequest value, CallUser admin, String traceparent) {
+    public void setLimits(
+            JudgingDtos.SetProblemLimitsRequest value, String limitSetId, CallUser admin, String traceparent) {
         send(
-                request("/internal/admin/limits", admin, traceparent)
+                request(withLimitSet("/internal/admin/limits", limitSetId), admin, traceparent)
                         .header("Content-Type", "application/json")
                         .PUT(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
                         .build(),
@@ -88,12 +114,17 @@ public final class HttpJudgingClient implements JudgingClient {
     }
 
     @Override
-    public void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String traceparent) {
+    public void revokeOverride(
+            JudgingDtos.OverrideRemoval target, String limitSetId, CallUser admin, String traceparent) {
         String path = "/internal/admin/calibrations/overrides/" + encode(target.languageId())
                 + "?problemId=" + encode(target.problemId())
                 + "&calibrationId=" + encode(target.calibrationId())
                 + "&testDataDigest=" + encode(target.testDataDigest());
-        send(request(path, admin, traceparent).DELETE().build(), Void.class);
+        send(
+                request(withLimitSet(path, limitSetId), admin, traceparent)
+                        .DELETE()
+                        .build(),
+                Void.class);
     }
 
     @Override
@@ -102,6 +133,7 @@ public final class HttpJudgingClient implements JudgingClient {
             String languageId,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            String limitSetId,
             CallUser admin,
             String traceparent) {
         String query = "?problemId=" + encode(problemId)
@@ -109,7 +141,7 @@ public final class HttpJudgingClient implements JudgingClient {
                 + "&testDataDigest=" + encode(testDataDigest)
                 + "&maxTestcaseIoBytes=" + maxTestcaseIoBytes;
         return send(
-                request("/internal/admin/readiness" + query, admin, traceparent)
+                request(withLimitSet("/internal/admin/readiness" + query, limitSetId), admin, traceparent)
                         .GET()
                         .build(),
                 JudgingDtos.Readiness.class);
@@ -138,6 +170,13 @@ public final class HttpJudgingClient implements JudgingClient {
                     return null;
                 }
                 try {
+                    if (responseType == JsonNode.class) {
+                        if (response.statusCode() != 200) throw downstream("JUDGING_INVALID_RESPONSE", "无法核对测试数据引用。");
+                        return responseType.cast(json.reader()
+                                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                                .readTree(bytes));
+                    }
                     return json.readValue(bytes, responseType);
                 } catch (Exception error) {
                     throw downstream("JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
@@ -166,6 +205,10 @@ public final class HttpJudgingClient implements JudgingClient {
     private URI resolve(String path) {
         String base = properties.baseUrl().toString();
         return URI.create((base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + path);
+    }
+
+    private static String withLimitSet(String path, String id) {
+        return id == null ? path : path + (path.contains("?") ? "&" : "?") + "limitSetId=" + encode(id);
     }
 
     private static String encode(String value) {

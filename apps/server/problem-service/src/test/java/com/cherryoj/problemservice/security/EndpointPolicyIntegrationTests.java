@@ -224,12 +224,53 @@ class EndpointPolicyIntegrationTests {
                 .edit(
                         PROBLEM_ID,
                         new EditTestDataRequest(null, List.of(new EditedCase("01", null, "", ""))),
-                        ADMIN.id());
+                        ADMIN.id(),
+                        null);
         expect(
                 patch(path).contentType("application/json").content(new byte[(2 << 20) + 1]),
                 GATEWAY,
                 ADMIN,
                 rejected(413, "PAYLOAD_TOO_LARGE"));
+    }
+
+    @Test
+    void limitReuseRequiresASinglePairOfWellFormedHeaders() throws Exception {
+        String path = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
+        String digest = "b".repeat(64);
+        String body = """
+                {"baseDigest":"%s","testcases":[{"name":"01","input":"","output":""}]}
+                """.formatted(digest);
+        Supplier<MockHttpServletRequestBuilder> request =
+                () -> patch(path).contentType("application/json").content(body);
+        expect(request.get().header("X-Test-Data-Base", digest), GATEWAY, ADMIN, rejected(400, "VALIDATION_FAILED"));
+        expect(request.get().header("X-Reuse-Limits", PROBLEM_ID), GATEWAY, ADMIN, rejected(400, "VALIDATION_FAILED"));
+        for (String bad : List.of("bad-id", PROBLEM_ID + ",", PROBLEM_ID + "," + PROBLEM_ID, "A".repeat(36))) {
+            expect(
+                    request.get().header("X-Test-Data-Base", digest).header("X-Reuse-Limits", bad),
+                    GATEWAY,
+                    ADMIN,
+                    rejected(400, "VALIDATION_FAILED"));
+        }
+        expect(
+                request.get().header("X-Test-Data-Base", digest, digest).header("X-Reuse-Limits", PROBLEM_ID),
+                GATEWAY,
+                ADMIN,
+                rejected(400, "VALIDATION_FAILED"));
+        String trace = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+        expect(
+                request.get()
+                        .header("X-Test-Data-Base", digest)
+                        .header("X-Reuse-Limits", PROBLEM_ID)
+                        .header("traceparent", trace),
+                GATEWAY,
+                ADMIN,
+                status().isOk());
+        verify(testData)
+                .edit(
+                        PROBLEM_ID,
+                        new EditTestDataRequest(digest, List.of(new EditedCase("01", null, "", ""))),
+                        ADMIN.id(),
+                        new TestDataService.ReuseLimits(digest, List.of(PROBLEM_ID), ADMIN, trace));
     }
 
     @Test
@@ -243,6 +284,9 @@ class EndpointPolicyIntegrationTests {
 
         String testData = "/internal/judging/problems/" + PROBLEM_ID + "/test-data";
         expect(get(testData), JUDGING, null, status().isOk());
+        expect(get(testData).param("testDataDigest", "a".repeat(64)), JUDGING, null, status().isOk());
+        verify(this.testData).forJudging(PROBLEM_ID, "a".repeat(64));
+        expect(get(testData).param("testDataDigest", "bad"), JUDGING, null, rejected(400, "VALIDATION_FAILED"));
         expect(get(testData), SUBMISSION, null, rejected(403, "CALLER_FORBIDDEN"));
     }
 

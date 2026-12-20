@@ -75,6 +75,7 @@ public class ProblemPublicationService {
                             language.languageId(),
                             local.info().digest(),
                             local.info().maxTestcaseIoBytes(),
+                            local.problem().limitSetId(),
                             admin,
                             traceparent);
             var support = remote == null

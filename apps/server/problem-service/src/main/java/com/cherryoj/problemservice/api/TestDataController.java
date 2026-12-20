@@ -2,9 +2,11 @@ package com.cherryoj.problemservice.api;
 
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.application.TestDataService.ReuseLimits;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
 import java.io.IOException;
+import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -72,16 +74,43 @@ public class TestDataController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(testData.edit(
-                        problemId, readEdit(request), CurrentCall.requireUser().id()));
+                        problemId, readEdit(request), CurrentCall.requireUser().id(), confirmation(request)));
     }
 
     /** 上传即替换：题目只有一份测试数据。 */
     @PutMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<TestDataDtos.TestData> upload(
-            @PathVariable @Pattern(regexp = ID) String problemId, @RequestPart("file") MultipartFile file) {
+            @PathVariable @Pattern(regexp = ID) String problemId,
+            @RequestPart("file") MultipartFile file,
+            HttpServletRequest request) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(testData.upload(problemId, file, CurrentCall.requireUser().id()));
+                .body(testData.upload(problemId, file, CurrentCall.requireUser().id(), confirmation(request)));
+    }
+
+    private static ReuseLimits confirmation(HttpServletRequest request) {
+        String base = singleHeader(request, "X-Test-Data-Base");
+        String reuse = singleHeader(request, "X-Reuse-Limits");
+        if (base == null && reuse == null) return null;
+        if (base == null || !base.matches(TestDataDtos.DIGEST_PATTERN) || reuse == null || reuse.length() > 1183)
+            throw invalidConfirmation();
+        List<String> ids = List.of(reuse.split(",", -1));
+        if (ids.size() > 32
+                || ids.stream().anyMatch(id -> !id.matches(ID))
+                || ids.stream().distinct().count() != ids.size()) throw invalidConfirmation();
+        return new ReuseLimits(base, ids, CurrentCall.requireUser(), request.getHeader("traceparent"));
+    }
+
+    private static String singleHeader(HttpServletRequest request, String name) {
+        var values = request.getHeaders(name);
+        if (!values.hasMoreElements()) return null;
+        String value = values.nextElement();
+        if (values.hasMoreElements()) throw invalidConfirmation();
+        return value;
+    }
+
+    private static ProblemApiException invalidConfirmation() {
+        return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请同时提供数据指纹与不重复的运行限制记录编号。");
     }
 
     private TestDataDtos.EditTestDataRequest readEdit(HttpServletRequest request) {

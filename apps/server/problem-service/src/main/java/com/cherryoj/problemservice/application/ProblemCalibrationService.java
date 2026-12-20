@@ -25,91 +25,104 @@ public class ProblemCalibrationService {
     private final ProblemReadinessChecks readiness;
     private final JudgingClient judging;
     private final ProblemAuditWriter audit;
+    private final LimitWrites writes;
     private final TransactionTemplate transactions;
 
     ProblemCalibrationService(
             ProblemReadinessChecks readiness,
             JudgingClient judging,
             ProblemAuditWriter audit,
+            LimitWrites writes,
             PlatformTransactionManager transactionManager) {
         this.readiness = readiness;
         this.judging = judging;
         this.audit = audit;
+        this.writes = writes;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
     public AdminProblemDtos.LanguageCalibration calibrate(
             String problemId, CalibrateProblemRequest request, CallUser admin, String traceparent, String actorUserId) {
-        PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
-        requireActive(local.problem());
-        if (localChecks(local).stream().anyMatch(value -> !value.passed())) {
-            throw state("题面、样例、语言或测试数据尚未就绪。");
+        try (var lease = writes.claim(problemId)) {
+            PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
+            requireActive(local.problem());
+            if (localChecks(local).stream().anyMatch(value -> !value.passed())) {
+                throw state("题面、样例、语言或测试数据尚未就绪。");
+            }
+            if (local.languages().stream()
+                    .noneMatch(language -> request.languageId().equals(language.languageId()))) {
+                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
+            }
+            LanguageRow selected = selected(local, request.languageId());
+            if (languageProblem(local, selected) != null) throw state(languageProblem(local, selected));
+            JudgingDtos.Calibration result = judging.calibrate(
+                    calibrationRequest(problemId, request, local),
+                    local.problem().limitSetId(),
+                    admin,
+                    traceparent);
+            lease.verify();
+            CalibrationStatus remoteStatus = calibrationStatus(result.status());
+            if (!problemId.equals(result.problemId())
+                    || !request.languageId().equals(result.languageId())
+                    || !request.kind().equals(result.kind())
+                    || (remoteStatus != CalibrationStatus.VALID && remoteStatus != CalibrationStatus.FAILED)) {
+                throw invalidResponse();
+            }
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("calibrationId", result.id());
+            detail.put("status", remoteStatus.name());
+            detail.put("languageId", request.languageId());
+            detail.put("kind", request.kind());
+            detail.put("testDataDigest", local.info().digest());
+            if (result.benchmarkSummary() != null) {
+                detail.put("sourceSha256", result.benchmarkSummary().sourceSha256());
+                detail.put("verdict", result.benchmarkSummary().verdict());
+            }
+            transactions.executeWithoutResult(status -> audit.append(
+                    problemId,
+                    actorUserId,
+                    remoteStatus == CalibrationStatus.VALID ? "PROBLEM_CALIBRATED" : "PROBLEM_CALIBRATION_FAILED",
+                    detail));
+            return calibration(result);
         }
-        if (local.languages().stream()
-                .noneMatch(language -> request.languageId().equals(language.languageId()))) {
-            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
-        }
-        LanguageRow selected = selected(local, request.languageId());
-        if (languageProblem(local, selected) != null) throw state(languageProblem(local, selected));
-        JudgingDtos.Calibration result =
-                judging.calibrate(calibrationRequest(problemId, request, local), admin, traceparent);
-        CalibrationStatus remoteStatus = calibrationStatus(result.status());
-        if (!problemId.equals(result.problemId())
-                || !request.languageId().equals(result.languageId())
-                || !request.kind().equals(result.kind())
-                || (remoteStatus != CalibrationStatus.VALID && remoteStatus != CalibrationStatus.FAILED)) {
-            throw invalidResponse();
-        }
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("calibrationId", result.id());
-        detail.put("status", remoteStatus.name());
-        detail.put("languageId", request.languageId());
-        detail.put("kind", request.kind());
-        detail.put("testDataDigest", local.info().digest());
-        if (result.benchmarkSummary() != null) {
-            detail.put("sourceSha256", result.benchmarkSummary().sourceSha256());
-            detail.put("verdict", result.benchmarkSummary().verdict());
-        }
-        transactions.executeWithoutResult(status -> audit.append(
-                problemId,
-                actorUserId,
-                remoteStatus == CalibrationStatus.VALID ? "PROBLEM_CALIBRATED" : "PROBLEM_CALIBRATION_FAILED",
-                detail));
-        return calibration(result);
     }
 
     public void setLimits(
             String problemId, AdminProblemDtos.SetProblemLimitsRequest request, CallUser admin, String traceparent) {
-        var info = readiness.requireLimitTarget(problemId, request.languageId(), request.testDataDigest());
-        var target = new JudgingDtos.SetProblemLimitsRequest(
-                problemId,
-                request.languageId(),
-                request.kind(),
-                request.cpuNs(),
-                request.memoryBytes(),
-                request.clockNs(),
-                info.digest(),
-                info.maxTestcaseIoBytes(),
-                request.expectedCalibrationId());
-        judging.setLimits(target, admin, traceparent);
+        try (var lease = writes.claim(problemId)) {
+            var current = readiness.requireLimitTarget(problemId, request.languageId(), request.testDataDigest());
+            var info = current.info();
+            var target = new JudgingDtos.SetProblemLimitsRequest(
+                    problemId,
+                    request.languageId(),
+                    request.kind(),
+                    request.cpuNs(),
+                    request.memoryBytes(),
+                    request.clockNs(),
+                    info.digest(),
+                    info.maxTestcaseIoBytes(),
+                    request.expectedCalibrationId());
+            judging.setLimits(target, current.limitSetId(), admin, traceparent);
+            lease.verify();
 
-        // 判题服务已提交。即使题目在调用期间变化，也要先提交本地审计，再向管理员报告冲突。
-        ProblemApiException conflict = transactions.execute(status -> {
-            var changed = recheckSavedLimits(target);
-            Map<String, Object> detail = new LinkedHashMap<>();
-            detail.put("method", "MANUAL");
-            detail.put("languageId", request.languageId());
-            detail.put("kind", request.kind());
-            detail.put("testDataDigest", info.digest());
-            detail.put("expectedCalibrationId", request.expectedCalibrationId());
-            detail.put("cpuNs", request.cpuNs());
-            detail.put("memoryBytes", request.memoryBytes());
-            detail.put("clockNs", request.clockNs());
-            if (changed != null) detail.put("recheckCode", changed.code());
-            audit.append(problemId, admin.id(), "PROBLEM_LIMITS_SET", detail);
-            return changed;
-        });
-        if (conflict != null) throw conflict;
+            // 判题服务已提交。即使题目在调用期间变化，也要先提交本地审计，再向管理员报告冲突。
+            ProblemApiException conflict = transactions.execute(status -> {
+                var changed = recheckSavedLimits(target);
+                Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("method", "MANUAL");
+                detail.put("languageId", request.languageId());
+                detail.put("kind", request.kind());
+                detail.put("testDataDigest", info.digest());
+                detail.put("expectedCalibrationId", request.expectedCalibrationId());
+                detail.put("cpuNs", request.cpuNs());
+                detail.put("memoryBytes", request.memoryBytes());
+                detail.put("clockNs", request.clockNs());
+                if (changed != null) detail.put("recheckCode", changed.code());
+                audit.append(problemId, admin.id(), "PROBLEM_LIMITS_SET", detail);
+                return changed;
+            });
+            if (conflict != null) throw conflict;
+        }
     }
 
     private ProblemApiException recheckSavedLimits(JudgingDtos.SetProblemLimitsRequest target) {
@@ -127,18 +140,22 @@ public class ProblemCalibrationService {
     }
 
     public void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String traceparent) {
-        readiness.requireLimitTarget(target.problemId(), target.languageId(), target.testDataDigest());
+        try (var lease = writes.claim(target.problemId())) {
+            var current =
+                    readiness.requireLimitTarget(target.problemId(), target.languageId(), target.testDataDigest());
 
-        // 不持有本地事务等待远端。判题服务只撤销该指纹下指定的覆盖，撤销与审计原子提交。
-        judging.revokeOverride(target, admin, traceparent);
-        transactions.executeWithoutResult(status -> audit.append(
-                target.problemId(),
-                admin.id(),
-                "PROBLEM_CALIBRATION_OVERRIDE_REVOKED",
-                Map.of(
-                        "calibrationId", target.calibrationId(),
-                        "languageId", target.languageId(),
-                        "testDataDigest", target.testDataDigest())));
+            // 不持有本地事务等待远端。判题服务只撤销该指纹下指定的覆盖，撤销与审计原子提交。
+            judging.revokeOverride(target, current.limitSetId(), admin, traceparent);
+            lease.verify();
+            transactions.executeWithoutResult(status -> audit.append(
+                    target.problemId(),
+                    admin.id(),
+                    "PROBLEM_CALIBRATION_OVERRIDE_REVOKED",
+                    Map.of(
+                            "calibrationId", target.calibrationId(),
+                            "languageId", target.languageId(),
+                            "testDataDigest", target.testDataDigest())));
+        }
     }
 
     public JudgingDtos.LanguageLimitsList limits(String problemId, CallUser admin, String traceparent) {
@@ -147,7 +164,13 @@ public class ProblemCalibrationService {
             throw new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", local.dataProblem());
         var ids = local.languages().stream().map(LanguageRow::languageId).toList();
         var response = judging.limits(
-                problemId, ids, local.info().digest(), local.info().maxTestcaseIoBytes(), admin, traceparent);
+                problemId,
+                ids,
+                local.info().digest(),
+                local.info().maxTestcaseIoBytes(),
+                local.problem().limitSetId(),
+                admin,
+                traceparent);
         if (response == null
                 || response.languages() == null
                 || !response.languages().stream()

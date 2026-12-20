@@ -1,13 +1,19 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
+import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos;
 import com.cherryoj.problemservice.application.AuthoringService.ApplyMode;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.integration.judging.JudgingClient;
+import com.cherryoj.problemservice.integration.judging.JudgingDtos;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.RetiredData;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
@@ -47,6 +53,10 @@ public class TestDataService {
 
     private static final Logger LOG = LoggerFactory.getLogger(TestDataService.class);
 
+    public record ReuseLimits(String baseDigest, List<String> calibrationIds, CallUser admin, String traceparent) {}
+
+    private final JudgingClient judging;
+    private final LimitWrites writes;
     private final AdminProblemMapper problems;
     private final TestDataStore store;
     private final UuidV7 ids;
@@ -62,7 +72,11 @@ public class TestDataService {
             Clock clock,
             ObjectMapper json,
             TestDataStorageProperties storageProperties,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            JudgingClient judging,
+            LimitWrites writes) {
+        this.judging = judging;
+        this.writes = writes;
         this.problems = problems;
         this.store = store;
         this.ids = ids;
@@ -89,6 +103,11 @@ public class TestDataService {
     }
 
     public TestDataDtos.TestData edit(String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId) {
+        return edit(problemId, request, actorUserId, null);
+    }
+
+    public TestDataDtos.TestData edit(
+            String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId, ReuseLimits reuse) {
         var problem = requireProblem(problemId, false);
         requireActive(problem);
         var original = describeEditable(problem);
@@ -99,19 +118,7 @@ public class TestDataService {
         } catch (AssetException error) {
             throw assetProblem(error);
         }
-        return publishPrepared(
-                problemId,
-                prepared,
-                actorUserId,
-                locked -> {
-                    requireActive(locked);
-                    var current = describeEditable(locked);
-                    requireDigest(request.baseDigest(), current);
-                    return current != null && prepared.info().digest().equals(current.digest())
-                            ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
-                            : null;
-                },
-                result -> {});
+        return save(problem, prepared, actorUserId, reuse, request);
     }
 
     private Info describeEditable(ProblemRow problem) {
@@ -131,6 +138,10 @@ public class TestDataService {
 
     /** ZIP 在事务外准备。题目行锁串行化目录交付与发布，提交事务才让新地址生效。 */
     public TestDataDtos.TestData upload(String problemId, MultipartFile file, String actorUserId) {
+        return upload(problemId, file, actorUserId, null);
+    }
+
+    public TestDataDtos.TestData upload(String problemId, MultipartFile file, String actorUserId, ReuseLimits reuse) {
         if (file == null || file.isEmpty()) {
             throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "TEST_DATA_EMPTY", "测试数据 ZIP 不能为空。");
         }
@@ -140,14 +151,103 @@ public class TestDataService {
                     "PAYLOAD_TOO_LARGE",
                     "ZIP 超过 " + TestDataStorageProperties.readable(storageProperties.maxArchiveSize()) + " 的上传上限。");
         }
-        requireActive(requireProblem(problemId, false));
+        var problem = requireProblem(problemId, false);
+        requireActive(problem);
 
         try (InputStream source = file.getInputStream()) {
-            return publishPrepared(problemId, prepare(problemId, source), actorUserId, row -> null, result -> {});
+            return save(problem, prepare(problemId, source), actorUserId, reuse, null);
         } catch (java.io.IOException error) {
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时无法保存。");
         }
+    }
+
+    private TestDataDtos.TestData save(
+            ProblemRow original,
+            Prepared prepared,
+            String actor,
+            ReuseLimits reuse,
+            TestDataDtos.EditTestDataRequest edit) {
+        String id = original.id();
+        try {
+            if (original.visibility() == Visibility.PRIVATE) {
+                if (reuse != null) throw changed();
+                return commitPrepared(
+                        id,
+                        prepared,
+                        actor,
+                        null,
+                        locked -> {
+                            if (locked.visibility() != Visibility.PRIVATE) throw changed();
+                            if (edit == null) return null;
+                            var current = describeEditable(locked);
+                            requireDigest(edit.baseDigest(), current);
+                            return current != null && prepared.info().digest().equals(current.digest())
+                                    ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
+                                    : null;
+                        },
+                        result -> {});
+            }
+
+            Info current = describe(original);
+            if (reuse != null) requireDigest(reuse.baseDigest(), current);
+            if (prepared.info().digest().equals(current.digest())) {
+                // ZIP 是整套独立文件，清单相同也可能是在恢复丢失或损坏的原文件。逐字节校验放在行锁外。
+                boolean repair = edit == null && needsRepair(original, current);
+                return commitPrepared(
+                        id,
+                        prepared,
+                        actor,
+                        null,
+                        locked -> {
+                            if (!locked.equals(original)) throw changed();
+                            requireDigest(current.digest(), describe(locked));
+                            return repair ? null : TestDataDtos.TestData.from(current, locked.testDataUpdatedAt());
+                        },
+                        result -> {});
+            }
+            if (reuse == null) throw changed();
+
+            // 新组只为候选指纹准备。远端完成前，题目行仍指向完整的旧数据与限制组。
+            try (var lease = writes.claim(id)) {
+                if (!original.equals(requireProblem(id, false))) throw changed();
+                var languages = problems.findLanguages(id);
+                var next = prepared.info();
+                String limitSetId = ids.next().toString();
+                judging.prepareLimits(
+                        new JudgingDtos.PrepareLimitsRequest(
+                                id,
+                                limitSetId,
+                                original.limitSetId(),
+                                current.digest(),
+                                next.digest(),
+                                next.testcaseCount(),
+                                next.maxTestcaseIoBytes(),
+                                languages.stream().map(LanguageRow::languageId).toList(),
+                                reuse.calibrationIds()),
+                        reuse.admin(),
+                        reuse.traceparent());
+                return commitPrepared(
+                        id,
+                        prepared,
+                        actor,
+                        limitSetId,
+                        locked -> {
+                            lease.verify();
+                            if (!locked.equals(original) || !languages.equals(problems.findLanguages(id)))
+                                throw changed();
+                            requireDigest(current.digest(), describe(locked));
+                            return null;
+                        },
+                        result -> {});
+            }
+        } finally {
+            store.discard(prepared);
+        }
+    }
+
+    private static ProblemApiException changed() {
+        return new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "请刷新题目并核对当前测试数据和运行限制后重试。");
     }
 
     TestDataDtos.TestData applyAuthoring(
@@ -233,12 +333,28 @@ public class TestDataService {
     /** 文件恢复、人工改动或损坏均不能只凭清单上的指纹判为已复现。 */
     Info baseline(ProblemRow row, boolean verifyBytes) {
         var info = describeEditable(row);
-        if (info == null || !verifyBytes) return info;
+        if (info != null && verifyBytes) verifyFiles(row, info);
+        return info;
+    }
+
+    private boolean needsRepair(ProblemRow row, Info current) {
+        try {
+            verifyFiles(row, current);
+            return false;
+        } catch (ProblemApiException error) {
+            // 此时当前清单和 ZIP 各自已校验且指纹相同。即使原文件读不到，也只允许交付相同的一份。
+            if (!"TEST_DATA_CHANGED".equals(error.code()) && !"TEST_DATA_STORAGE_UNAVAILABLE".equals(error.code()))
+                throw error;
+            LOG.warn("testdata.upload.repair_needed problemId={} code={}", row.id(), error.code());
+            return true;
+        }
+    }
+
+    private void verifyFiles(ProblemRow row, Info info) {
         for (var item : info.testcases()) {
             verifyFile(row, info, item.name() + ".in", item.input().sha256());
             verifyFile(row, info, item.name() + ".out", item.output().sha256());
         }
-        return info;
     }
 
     private void verifyFile(ProblemRow row, Info info, String name, String expectedHash) {
@@ -274,6 +390,20 @@ public class TestDataService {
             String actorUserId,
             Function<ProblemRow, TestDataDtos.TestData> verify,
             Consumer<TestDataDtos.TestData> record) {
+        try {
+            return commitPrepared(problemId, prepared, actorUserId, null, verify, record);
+        } finally {
+            store.discard(prepared);
+        }
+    }
+
+    private TestDataDtos.TestData commitPrepared(
+            String problemId,
+            Prepared prepared,
+            String actorUserId,
+            String newLimitSetId,
+            Function<ProblemRow, TestDataDtos.TestData> verify,
+            Consumer<TestDataDtos.TestData> record) {
         String auditId = ids.next().toString();
         try {
             return transactions.execute(status -> {
@@ -281,6 +411,14 @@ public class TestDataService {
                 var replay = verify.apply(problem);
                 if (replay != null) return replay;
                 requireActive(problem);
+                // 曾公开的题目转私有后也可能仍有未完成的提交，保留旧指纹到目录的映射。
+                if (problem.publishedAt() != null && problem.testDataLocation() != null) {
+                    var old = describe(problem);
+                    if (!old.digest().equals(prepared.info().digest())) {
+                        problems.retainTestData(new RetiredData(
+                                problem.id(), old.digest(), problem.testDataLocation(), problem.limitSetId()));
+                    }
+                }
                 String location;
                 try {
                     location = store.seal(prepared);
@@ -288,7 +426,8 @@ public class TestDataService {
                     throw new AssetRuntimeException(error);
                 }
                 LocalDateTime now = now();
-                if (problems.updateTestData(problemId, location, now) != 1) {
+                String group = newLimitSetId == null ? problem.limitSetId() : newLimitSetId;
+                if (problems.updateTestData(problemId, location, group, now) != 1) {
                     throw state("题目状态已改变。");
                 }
                 audit(
@@ -312,21 +451,51 @@ public class TestDataService {
             if (committedAt != null) return TestDataDtos.TestData.from(prepared.info(), committedAt);
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时无法保存。");
-        } finally {
-            store.discard(prepared);
         }
     }
 
-    /** judging-service 判题与标定前来取题目当前的测试数据地址；每次都读 testdata.json，拿到的就是最新的。 */
     public TestDataDtos.ProblemTestData forJudging(String problemId) {
-        ProblemRow problem = requireProblem(problemId, false);
-        Info info = describe(problem);
+        return forJudging(problemId, null);
+    }
+
+    /** 新提交读取当前配对。已冻结指纹的判题与重试只接受对应目录，不回退到新数据。 */
+    public TestDataDtos.ProblemTestData forJudging(String problemId, String digest) {
+        ProblemRow row = requireProblem(problemId, false);
+        // 相同内容可能再次发布；当前地址优先，不能返回第一次发布时的旧限制组。
+        ProblemApiException unavailable;
+        try {
+            Info current = describe(row);
+            if (digest == null || digest.equals(current.digest())) {
+                return judgingData(row.testDataLocation(), current, row.limitSetId());
+            }
+            unavailable = missingData();
+        } catch (ProblemApiException failure) {
+            if (digest == null) throw failure;
+            unavailable = failure;
+        }
+        RetiredData retired = problems.findRetiredTestData(problemId, digest);
+        if (retired == null) throw unavailable;
+        try {
+            var info = store.describe(retired.location());
+            if (!digest.equals(info.digest())) throw missingData();
+            return judgingData(retired.location(), info, retired.limitSetId());
+        } catch (AssetException error) {
+            throw assetProblem(error);
+        }
+    }
+
+    private static ProblemApiException missingData() {
+        return new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "找不到指定指纹的测试数据。");
+    }
+
+    private static TestDataDtos.ProblemTestData judgingData(String location, Info info, String limitSetId) {
         return new TestDataDtos.ProblemTestData(
-                problem.testDataLocation(),
+                location,
                 info.digest(),
                 info.testcaseCount(),
                 info.totalBytes(),
-                info.maxTestcaseIoBytes());
+                info.maxTestcaseIoBytes(),
+                limitSetId);
     }
 
     private Info describe(ProblemRow problem) {

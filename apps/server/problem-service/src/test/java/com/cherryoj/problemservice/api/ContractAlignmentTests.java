@@ -55,7 +55,16 @@ class ContractAlignmentTests {
         assertThat(decoded.testcaseCount()).isEqualTo(2);
         assertThat(decoded.totalBytes()).isEqualTo(16);
         assertThat(fieldNames(schema.get("properties"))).isEqualTo(components(TestDataDtos.ProblemTestData.class));
-        assertThat(required(schema)).isEqualTo(components(TestDataDtos.ProblemTestData.class));
+        assertThat(decoded.limitSetId()).matches(AdminProblemDtos.UUID_PATTERN);
+        assertThat(required(schema))
+                .containsExactlyInAnyOrder("location", "digest", "testcaseCount", "totalBytes", "maxTestcaseIoBytes");
+        var prepare = schema("calibration.schema.json").at("/definitions/PrepareLimitsRequest");
+        assertThat(components(JudgingDtos.PrepareLimitsRequest.class)).isEqualTo(fieldNames(prepare.get("properties")));
+        var request = JSON.treeToValue(prepare.at("/examples/0"), JudgingDtos.PrepareLimitsRequest.class);
+        assertThat(request.previousLimitSetId()).isNull();
+        assertThat(request.testcaseCount()).isEqualTo(2);
+        assertThat(request.maxTestcaseIoBytes()).isEqualTo(9);
+        assertThat(JSON.valueToTree(request).has("previousLimitSetId")).isFalse();
     }
 
     @Test

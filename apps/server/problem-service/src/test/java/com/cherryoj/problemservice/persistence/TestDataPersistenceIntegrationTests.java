@@ -10,10 +10,12 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
+import com.cherryoj.problemservice.application.LimitWrites;
 import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayOutputStream;
@@ -82,6 +84,12 @@ class TestDataPersistenceIntegrationTests {
 
     @Autowired
     TestDataService testData;
+
+    @Autowired
+    JudgingClient judging;
+
+    @Autowired
+    LimitWrites writes;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -259,7 +267,8 @@ class TestDataPersistenceIntegrationTests {
                 transactionManager.rollback(status);
             }
         };
-        var service = new TestDataService(mapper, store, ids, clock, json, properties, ambiguousCommit);
+        var service =
+                new TestDataService(mapper, store, ids, clock, json, properties, ambiguousCommit, judging, writes);
         var uploaded = service.upload(problem.id(), multipart(goldenZip()), ACTOR);
 
         assertThat(testData.get(problem.id())).isEqualTo(uploaded);

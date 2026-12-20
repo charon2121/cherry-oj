@@ -52,7 +52,9 @@ class ProblemReadinessChecks {
     }
 
     /** 当前题目、语言和数据在同一条查询中取出。设置限制无需读取题面、样例和各门语言的代码。 */
-    TestDataStore.Info requireLimitTarget(String problemId, String languageId, String testDataDigest) {
+    record VerifiedLimitTarget(TestDataStore.Info info, String limitSetId) {}
+
+    VerifiedLimitTarget requireLimitTarget(String problemId, String languageId, String testDataDigest) {
         var target = problems.findLimitTarget(problemId, languageId);
         if (target == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
         if (target.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("题目已归档，请刷新题目。");
@@ -63,7 +65,7 @@ class ProblemReadinessChecks {
             if (!testDataDigest.equals(info.digest())) {
                 throw new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
             }
-            return info;
+            return new VerifiedLimitTarget(info, target.limitSetId());
         } catch (TestDataStore.AssetException error) {
             throw state("测试数据无法读取或已损坏，请重新检查测试数据。");
         }

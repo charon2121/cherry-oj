@@ -15,12 +15,15 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
+import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -76,7 +79,7 @@ class ProblemPublicationIntegrationTests {
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
         registry.add("cherry.problem.test-data.root", () -> STORAGE_ROOT.toString());
-        registry.add("cherry.problem.test-data.recovery-enabled", () -> "false");
+        registry.add("cherry.problem.test-data.recovery-enabled", () -> "true");
     }
 
     @Autowired
@@ -96,6 +99,12 @@ class ProblemPublicationIntegrationTests {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    TestDataRecovery recovery;
+
+    @Autowired
+    AdminProblemMapper mapper;
 
     @Autowired
     com.cherryoj.problemservice.application.ProblemLanguagesService languageAvailability;
@@ -262,6 +271,255 @@ class ProblemPublicationIntegrationTests {
                         ProblemApiException.class,
                         error -> assertThat(error.status().value()).isEqualTo(409));
         assertThat(judging.savedLimits).isNull();
+    }
+
+    private static TestDataService.ReuseLimits reuse(String digest) {
+        return new TestDataService.ReuseLimits(
+                digest,
+                List.of("019c8e42-7f70-7000-8000-000000000010"),
+                TestCallTokens.ADMIN,
+                "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01");
+    }
+
+    @Test
+    void publicDataAndLimitsSwitchTogetherAndFrozenInputsSurviveUnpublishAndRecovery() throws Exception {
+        var before = fixture("switch");
+        var id = before.problemId();
+        var published = publication.publish(id, before.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var original = testData.forJudging(id);
+        var edit = new EditTestDataRequest(before.digest(), List.of(new EditedCase("1", null, "8 9", "17")));
+        assertThatThrownBy(() -> testData.edit(id, edit, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
+        assertThatThrownBy(() -> testData.edit(id, edit, ACTOR, reuse("b".repeat(64))))
+                .isInstanceOf(ProblemApiException.class);
+        assertThat(judging.prepared).isNull();
+
+        judging.onPrepare = () -> {
+            assertThat(testData.forJudging(id)).isEqualTo(original);
+            var request =
+                    new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, before.digest(), null);
+            assertThatThrownBy(() -> calibration.setLimits(id, request, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_STATE_CONFLICT"));
+            assertThatThrownBy(() -> calibration.revokeOverride(
+                            new JudgingDtos.OverrideRemoval(id, "cpp", ACTOR, before.digest()),
+                            TestCallTokens.ADMIN,
+                            null))
+                    .isInstanceOf(ProblemApiException.class);
+            assertThatThrownBy(() -> calibration.calibrate(
+                            id,
+                            new CalibrateProblemRequest("cpp", 1, 2, null, "source"),
+                            TestCallTokens.ADMIN,
+                            null,
+                            ACTOR))
+                    .isInstanceOf(ProblemApiException.class);
+            assertThat(judging.savedLimits).isNull();
+            assertThat(judging.revoked).isNull();
+            assertThat(judging.calibration).isNull();
+        };
+        var saved = testData.edit(id, edit, ACTOR, reuse(before.digest()));
+        var active = testData.forJudging(id);
+        assertThat(active.limitSetId()).matches(AdminProblemDtos.UUID_PATTERN);
+        assertThat(active.digest()).isEqualTo(saved.digest());
+        assertThat(judging.prepared)
+                .isEqualTo(new JudgingDtos.PrepareLimitsRequest(
+                        id,
+                        active.limitSetId(),
+                        null,
+                        before.digest(),
+                        saved.digest(),
+                        1,
+                        5,
+                        List.of("cpp"),
+                        reuse(before.digest()).calibrationIds()));
+        assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
+        assertThat(judging.traceparent).startsWith("00-");
+        assertThat(testData.forJudging(id, before.digest())).isEqualTo(original);
+        assertThatThrownBy(() -> testData.forJudging(id, "a".repeat(64)))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        calibration.limits(id, TestCallTokens.ADMIN, null);
+        assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
+        judging.lastLimitSetId = null;
+        languageAvailability.ready(published.slug(), null);
+        assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
+        judging.lastLimitSetId = null;
+        publication.publishCheck(id, TestCallTokens.ADMIN, null);
+        assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
+        judging.lastLimitSetId = null;
+        calibration.setLimits(
+                id,
+                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, saved.digest(), null),
+                TestCallTokens.ADMIN,
+                null);
+        assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
+
+        var zip = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("2 4"), "1.out", bytes("6"))));
+        judging.onPrepare = null;
+        var replaced = testData.upload(id, zip, ACTOR, reuse(saved.digest()));
+        assertThat(judging.prepared.previousLimitSetId()).isEqualTo(active.limitSetId());
+        assertThat(testData.forJudging(id).limitSetId()).isNotEqualTo(active.limitSetId());
+        var prepared = judging.prepared;
+        testData.upload(id, zip, ACTOR);
+        assertThat(judging.prepared).isSameAs(prepared);
+        assertThat(testData.forJudging(id, saved.digest())).isEqualTo(active);
+        publication.unpublish(id, published.rowVersion(), ACTOR);
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, reuse(replaced.digest())))
+                .isInstanceOf(ProblemApiException.class);
+
+        // 转私有后再次保存，之前已受理的提交仍能读到转私有前的那一份。
+        var lastPublic = testData.forJudging(id);
+        var restored = testData.edit(
+                id,
+                new EditTestDataRequest(replaced.digest(), List.of(new EditedCase("1", null, "1 2\n", "3\n"))),
+                ACTOR);
+        assertThat(restored.digest()).isEqualTo(before.digest());
+        assertThat(testData.forJudging(id, replaced.digest())).isEqualTo(lastPublic);
+        assertThat(testData.forJudging(id, restored.digest())).isEqualTo(testData.forJudging(id));
+        assertThat(testData.forJudging(id).limitSetId()).isEqualTo(lastPublic.limitSetId());
+
+        jdbc.update(
+                "UPDATE problem_retired_test_data SET retired_at = UTC_TIMESTAMP(6) - INTERVAL 2 DAY WHERE problem_id = UUID_TO_BIN(?)",
+                id);
+        judging.usageFailure = new IllegalStateException("downstream unavailable");
+        recovery.recover();
+        assertThat(testData.forJudging(id, saved.digest())).isEqualTo(active);
+        judging.usageFailure = null;
+        judging.inUse = true;
+        recovery.recover();
+        assertThat(testData.forJudging(id, saved.digest())).isEqualTo(active);
+        judging.inUse = false;
+        recovery.recover();
+        assertThatThrownBy(() -> testData.forJudging(id, saved.digest())).isInstanceOf(ProblemApiException.class);
+        assertThat(Path.of(active.location())).isDirectory();
+    }
+
+    @Test
+    void sameDigestZipRepairsDamagedFilesWithoutRewritingTheCurrentLimitSet() throws Exception {
+        var original = fixture("replace-corrupt");
+        String id = original.problemId();
+        publication.publish(id, original.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var file = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("2 4\n"), "1.out", bytes("6\n"))));
+        testData.upload(id, file, ACTOR, reuse(original.digest()));
+        var active = testData.forJudging(id);
+        var old = Path.of(active.location());
+        assertThat(active.limitSetId()).isNotNull();
+        judging.prepared = null;
+
+        // 同一大小的错误内容不会被纯清单或长度检查发现。
+        Files.writeString(old.resolve("1.out"), "9\n");
+        testData.upload(id, file, ACTOR);
+        var repaired = testData.forJudging(id, active.digest());
+        assertThat(repaired.location()).isNotEqualTo(active.location());
+        assertThat(repaired.limitSetId()).isEqualTo(active.limitSetId());
+        assertThat(Files.readString(Path.of(repaired.location()).resolve("1.out")))
+                .isEqualTo("6\n");
+        assertThat(Files.readString(old.resolve("1.out"))).isEqualTo("9\n");
+
+        Files.delete(Path.of(repaired.location()).resolve("1.in"));
+        testData.upload(id, file, ACTOR);
+        var complete = testData.forJudging(id);
+        assertThat(complete.limitSetId()).isEqualTo(active.limitSetId());
+        assertThat(Files.readString(Path.of(complete.location()).resolve("1.in")))
+                .isEqualTo("2 4\n");
+        testData.upload(id, file, ACTOR);
+        assertThat(testData.forJudging(id)).isEqualTo(complete);
+        assertThat(judging.prepared).isNull();
+        assertThat(count(id, "TEST_DATA_UPLOADED")).isEqualTo(4);
+    }
+
+    @Test
+    void invalidMetadataCannotAuthorizePublicReplacementOrLoseAPreviouslyPublishedDirectory() throws Exception {
+        var original = fixture("invalid-manifest");
+        String id = original.problemId();
+        var published = publication.publish(id, original.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var file = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("2 4\n"), "1.out", bytes("6\n"))));
+        Path manifest = Path.of(original.location()).resolve("testdata.json");
+        var intact = Files.readString(manifest);
+        Files.writeString(manifest, intact.replace(original.digest(), "a".repeat(64)));
+        assertThatThrownBy(() -> testData.upload(id, file, ACTOR, reuse("a".repeat(64))))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
+        assertThat(judging.prepared).isNull();
+        Files.writeString(manifest, intact);
+        publication.unpublish(id, published.rowVersion(), ACTOR);
+
+        Files.writeString(manifest, "null");
+        assertThatThrownBy(() -> testData.upload(id, file, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
+        recovery.recover();
+        assertThat(mapper.findProblem(id).testDataLocation()).isEqualTo(original.location());
+        assertThat(manifest).exists();
+        assertThat(count(id, "TEST_DATA_UPLOADED")).isOne();
+        Files.writeString(manifest, intact);
+        testData.upload(id, file, ACTOR);
+        assertThat(testData.forJudging(id, original.digest()).location()).isEqualTo(original.location());
+    }
+
+    @Test
+    void expiredPreparationCannotCommitOrReleaseItsSuccessorsLease() throws Exception {
+        var original = fixture("prepare-expired");
+        String id = original.problemId();
+        publication.publish(id, original.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var before = testData.forJudging(id);
+        var edit = new EditTestDataRequest(before.digest(), List.of(new EditedCase("1", null, "9 9", "18")));
+        var successor = UUID.randomUUID().toString();
+        judging.onPrepare = () -> {
+            jdbc.update(
+                    "UPDATE problem SET limit_write_until = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE id = UUID_TO_BIN(?)",
+                    id);
+            assertThat(mapper.claimLimitWrite(id, successor, 180)).isOne();
+        };
+        assertThatThrownBy(() -> testData.edit(id, edit, ACTOR, reuse(before.digest())))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("JUDGING_STATE_CONFLICT"));
+        assertThat(testData.forJudging(id)).isEqualTo(before);
+        assertThat(mapper.ownsLimitWrite(id, successor)).isTrue();
+        assertThat(mapper.releaseLimitWrite(id, successor)).isOne();
+    }
+
+    @Test
+    void failedOrStalePreparationLeavesTheOldDataAndLimitsTogether() throws Exception {
+        var original = fixture("prepare-failed");
+        String id = original.problemId();
+        var published = publication.publish(id, original.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        var before = testData.forJudging(id);
+        var zip = new MockMultipartFile(
+                "file", "data.zip", "application/zip", zip(Map.of("2.in", bytes("12"), "2.out", bytes("34"))));
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
+        judging.onPrepare = () -> {
+            throw new ProblemApiException(HttpStatus.CONFLICT, "JUDGING_STATE_CONFLICT", "限制已变化");
+        };
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, reuse(before.digest())))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("JUDGING_STATE_CONFLICT"));
+        assertThat(testData.forJudging(id)).isEqualTo(before);
+        judging.onPrepare = () -> admin.replaceLanguages(
+                id,
+                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                        published.rowVersion(), List.of(new AdminProblemDtos.ProblemLanguageInput("c", "", null))),
+                ACTOR);
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, reuse(before.digest())))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
+        assertThat(testData.forJudging(id)).isEqualTo(before);
+        assertThat(count(id, "TEST_DATA_UPLOADED")).isOne();
     }
 
     @Test
@@ -1021,6 +1279,29 @@ class ProblemPublicationIntegrationTests {
 
     static final class FakeJudgingClient implements JudgingClient {
         final Map<String, JudgingDtos.Readiness> perLanguage = new java.util.HashMap<>();
+        volatile JudgingDtos.PrepareLimitsRequest prepared;
+        volatile Runnable onPrepare;
+        volatile String lastLimitSetId;
+        volatile boolean inUse;
+        volatile RuntimeException usageFailure;
+
+        @Override
+        public void prepareLimits(JudgingDtos.PrepareLimitsRequest request, CallUser admin, String traceparent) {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            prepared = request;
+            this.admin = admin;
+            this.traceparent = traceparent;
+            if (onPrepare != null) onPrepare.run();
+        }
+
+        @Override
+        public boolean testDataInUse(String problemId, String digest) {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            if (usageFailure != null) throw usageFailure;
+            return inUse;
+        }
 
         @Override
         public JudgingDtos.LanguageLimitsList limits(
@@ -1028,8 +1309,10 @@ class ProblemPublicationIntegrationTests {
                 List<String> languageIds,
                 String digest,
                 long io,
+                String limitSetId,
                 CallUser admin,
                 String traceparent) {
+            lastLimitSetId = limitSetId;
             return new JudgingDtos.LanguageLimitsList(languageIds.stream()
                     .map(languageId -> new JudgingDtos.LanguageLimits(
                             languageId,
@@ -1048,7 +1331,7 @@ class ProblemPublicationIntegrationTests {
 
         @Override
         public JudgingDtos.ProblemReadiness problemReadiness(
-                JudgingDtos.ProblemReadinessRequest request, String traceparent) {
+                JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent) {
             return new JudgingDtos.ProblemReadiness(request.languageIds().stream()
                     .map(languageId -> {
                         var value = readiness(
@@ -1056,6 +1339,7 @@ class ProblemPublicationIntegrationTests {
                                 languageId,
                                 request.testDataDigest(),
                                 request.maxTestcaseIoBytes(),
+                                limitSetId,
                                 null,
                                 traceparent);
                         return new JudgingDtos.ProblemLanguageReadiness(languageId, value.ready(), value.checks());
@@ -1082,6 +1366,11 @@ class ProblemPublicationIntegrationTests {
 
         void reset() {
             perLanguage.clear();
+            prepared = null;
+            onPrepare = null;
+            inUse = false;
+            usageFailure = null;
+            lastLimitSetId = null;
             admin = null;
             traceparent = null;
             calibration = null;
@@ -1101,9 +1390,11 @@ class ProblemPublicationIntegrationTests {
         }
 
         @Override
-        public void setLimits(JudgingDtos.SetProblemLimitsRequest target, CallUser admin, String trace) {
+        public void setLimits(
+                JudgingDtos.SetProblemLimitsRequest target, String limitSetId, CallUser admin, String trace) {
             transactionObserved.set(TransactionSynchronizationManager.isActualTransactionActive());
             if (calibrationFailure != null) throw calibrationFailure;
+            lastLimitSetId = limitSetId;
             savedLimits = target;
             this.admin = admin;
             traceparent = trace;
@@ -1111,19 +1402,23 @@ class ProblemPublicationIntegrationTests {
         }
 
         @Override
-        public void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String trace) {
+        public void revokeOverride(
+                JudgingDtos.OverrideRemoval target, String limitSetId, CallUser admin, String trace) {
             transactionObserved.set(TransactionSynchronizationManager.isActualTransactionActive());
             if (calibrationFailure != null) throw calibrationFailure;
+            lastLimitSetId = limitSetId;
             revoked = target;
             this.admin = admin;
             traceparent = trace;
         }
 
         @Override
-        public JudgingDtos.Calibration calibrate(JudgingDtos.CalibrationRequest request, CallUser admin, String trace) {
+        public JudgingDtos.Calibration calibrate(
+                JudgingDtos.CalibrationRequest request, String limitSetId, CallUser admin, String trace) {
             calibrateCalls.incrementAndGet();
             if (TransactionSynchronizationManager.isActualTransactionActive()) transactionObserved.set(true);
             if (calibrationFailure != null) throw calibrationFailure;
+            lastLimitSetId = limitSetId;
             calibration = request;
             this.admin = admin;
             traceparent = trace;
@@ -1152,8 +1447,10 @@ class ProblemPublicationIntegrationTests {
                 String languageId,
                 String testDataDigest,
                 long maxTestcaseIoBytes,
+                String limitSetId,
                 CallUser admin,
                 String trace) {
+            lastLimitSetId = limitSetId;
             readinessCalls.incrementAndGet();
             if (TransactionSynchronizationManager.isActualTransactionActive()) transactionObserved.set(true);
             readinessDigest = testDataDigest;

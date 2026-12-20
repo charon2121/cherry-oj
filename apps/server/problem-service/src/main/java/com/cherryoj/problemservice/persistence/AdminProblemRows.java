@@ -25,13 +25,17 @@ public final class AdminProblemRows {
             Difficulty difficulty,
             String tagsJson,
             String testDataLocation,
+            String limitSetId,
             LocalDateTime testDataUpdatedAt,
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             LocalDateTime publishedAt,
             long rowVersion) {}
 
-    public record LimitTarget(ProblemStatus status, String testDataLocation, boolean languageEnabled) {}
+    public record LimitTarget(
+            ProblemStatus status, String testDataLocation, String limitSetId, boolean languageEnabled) {}
+
+    public record RetiredData(String problemId, String digest, String location, String limitSetId) {}
 
     public record SampleRow(int ordinal, String inputText, String expectedOutputText, String explanationMarkdown) {}
 

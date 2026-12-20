@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.api;
 import com.cherryoj.problemservice.storage.TestDataMetadata;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -98,6 +99,12 @@ public final class TestDataDtos {
     }
 
     /** problem-service 到 judging-service 的内部读取模型，契约见 contracts/problem-test-data.schema.json。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ProblemTestData(
-            String location, String digest, int testcaseCount, long totalBytes, long maxTestcaseIoBytes) {}
+            String location,
+            String digest,
+            int testcaseCount,
+            long totalBytes,
+            long maxTestcaseIoBytes,
+            String limitSetId) {}
 }

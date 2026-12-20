@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.bootstrap;
 
+import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.cherryoj.problemservice.storage.TestDataStore.StoredDirectory;
@@ -26,10 +27,13 @@ public class TestDataRecovery implements ApplicationRunner {
 
     private static final Logger LOG = LoggerFactory.getLogger(TestDataRecovery.class);
     private final TestDataStore store;
+    private final JudgingClient judging;
     private final AdminProblemMapper problems;
     private final TransactionTemplate transactions;
 
-    public TestDataRecovery(TestDataStore store, AdminProblemMapper problems, TransactionTemplate transactions) {
+    public TestDataRecovery(
+            TestDataStore store, AdminProblemMapper problems, TransactionTemplate transactions, JudgingClient judging) {
+        this.judging = judging;
         this.store = store;
         this.problems = problems;
         this.transactions = transactions;
@@ -37,12 +41,28 @@ public class TestDataRecovery implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        recover();
+        // 启动时只核对本地引用，不依赖另外两个服务已经就绪。
+        store.recover();
+        reclaimDirectories();
     }
 
     @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1H")
     public void recover() {
         store.recover();
+        // 在行锁外确认冻结输入的引用。接口不可用或响应异常时，保留索引和目录，下一轮再检查。
+        for (var retired : problems.expiredTestData()) {
+            try {
+                if (judging.testDataInUse(retired.problemId(), retired.digest())) continue;
+                problems.forgetTestData(retired);
+            } catch (RuntimeException error) {
+                LOG.warn("testdata.cleanup.usage_check_failed problemId={}", retired.problemId());
+                break;
+            }
+        }
+        reclaimDirectories();
+    }
+
+    private void reclaimDirectories() {
         var byProblem = store.storedDirectories().stream().collect(Collectors.groupingBy(StoredDirectory::problemId));
         byProblem.forEach((problemId, directories) -> {
             try {

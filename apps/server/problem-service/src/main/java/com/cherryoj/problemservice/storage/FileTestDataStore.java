@@ -615,7 +615,7 @@ public final class FileTestDataStore implements TestDataStore {
         } catch (RuntimeException error) {
             throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID", error);
         }
-        if (document.problem() != null) {
+        if (document == null || document.problem() != null) {
             throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID");
         }
         return info(document);

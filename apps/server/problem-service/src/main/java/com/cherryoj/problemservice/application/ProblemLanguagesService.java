@@ -48,6 +48,7 @@ public class ProblemLanguagesService {
         var ids = languages.stream().map(language -> language.languageId()).toList();
         var response = judging.problemReadiness(
                 new JudgingDtos.ProblemReadinessRequest(problem.id(), info.digest(), info.maxTestcaseIoBytes(), ids),
+                problem.limitSetId(),
                 traceparent);
         if (response == null
                 || response.languages() == null

@@ -6,21 +6,28 @@ import java.util.List;
 /** 代表管理员调用 judging-service：admin 原样转发到调用令牌的 user。 */
 public interface JudgingClient {
 
-    JudgingDtos.ProblemReadiness problemReadiness(JudgingDtos.ProblemReadinessRequest request, String traceparent);
+    void prepareLimits(JudgingDtos.PrepareLimitsRequest request, CallUser admin, String traceparent);
+
+    boolean testDataInUse(String problemId, String testDataDigest);
+
+    JudgingDtos.ProblemReadiness problemReadiness(
+            JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent);
 
     JudgingDtos.LanguageLimitsList limits(
             String problemId,
             List<String> languageIds,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            String limitSetId,
             CallUser admin,
             String traceparent);
 
-    JudgingDtos.Calibration calibrate(JudgingDtos.CalibrationRequest request, CallUser admin, String traceparent);
+    JudgingDtos.Calibration calibrate(
+            JudgingDtos.CalibrationRequest request, String limitSetId, CallUser admin, String traceparent);
 
-    void setLimits(JudgingDtos.SetProblemLimitsRequest request, CallUser admin, String traceparent);
+    void setLimits(JudgingDtos.SetProblemLimitsRequest request, String limitSetId, CallUser admin, String traceparent);
 
-    void revokeOverride(JudgingDtos.OverrideRemoval target, CallUser admin, String traceparent);
+    void revokeOverride(JudgingDtos.OverrideRemoval target, String limitSetId, CallUser admin, String traceparent);
 
     /**
      * testDataDigest 是题目当前测试数据的指纹：标定记录的指纹对不上就视为过期。maxTestcaseIoBytes 是当前数据里单个测试点
@@ -31,6 +38,7 @@ public interface JudgingClient {
             String languageId,
             String testDataDigest,
             long maxTestcaseIoBytes,
+            String limitSetId,
             CallUser admin,
             String traceparent);
 }

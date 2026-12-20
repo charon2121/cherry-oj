@@ -212,6 +212,7 @@ class ProblemPackagePersistenceIntegrationTests {
                         anyList(),
                         eq(envelope.at("/testData/digest").asString()),
                         eq(9L),
+                        eq(null),
                         eq(actor),
                         eq(null)))
                 .thenAnswer(call -> {

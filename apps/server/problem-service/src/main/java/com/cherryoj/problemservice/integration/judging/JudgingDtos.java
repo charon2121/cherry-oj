@@ -8,6 +8,18 @@ import tools.jackson.databind.JsonNode;
 public final class JudgingDtos {
     private JudgingDtos() {}
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PrepareLimitsRequest(
+            String problemId,
+            String limitSetId,
+            String previousLimitSetId,
+            String baseDigest,
+            String testDataDigest,
+            int testcaseCount,
+            long maxTestcaseIoBytes,
+            List<String> languageIds,
+            List<String> calibrationIds) {}
+
     public record SetProblemLimitsRequest(
             String problemId,
             String languageId,

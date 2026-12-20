@@ -6,6 +6,7 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRo
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LimitTarget;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.RetiredData;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -93,7 +94,24 @@ public interface AdminProblemMapper {
 
     /** 测试数据另有自己的指纹，不改乐观锁计数，免得上传数据让正在编辑题面的人白白冲突。 */
     int updateTestData(
-            @Param("id") String id, @Param("location") String location, @Param("updatedAt") LocalDateTime updatedAt);
+            @Param("id") String id,
+            @Param("location") String location,
+            @Param("limitSetId") String limitSetId,
+            @Param("updatedAt") LocalDateTime updatedAt);
+
+    int claimLimitWrite(@Param("id") String problemId, @Param("token") String token, @Param("seconds") long seconds);
+
+    boolean ownsLimitWrite(@Param("id") String problemId, @Param("token") String token);
+
+    int releaseLimitWrite(@Param("id") String problemId, @Param("token") String token);
+
+    void retainTestData(RetiredData data);
+
+    RetiredData findRetiredTestData(@Param("problemId") String problemId, @Param("digest") String digest);
+
+    List<RetiredData> expiredTestData();
+
+    void forgetTestData(RetiredData data);
 
     LocalDateTime findTestDataUploadAt(@Param("auditId") String auditId);
 

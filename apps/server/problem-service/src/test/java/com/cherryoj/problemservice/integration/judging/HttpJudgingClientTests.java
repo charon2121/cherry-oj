@@ -68,7 +68,7 @@ class HttpJudgingClientTests {
                 null);
 
         var response = client.calibrate(
-                request, TestCallTokens.ADMIN, "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01");
+                request, null, TestCallTokens.ADMIN, "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01");
 
         assertThat(response.status()).isEqualTo("VALID");
         assertThat(response.testDataDigest()).isEqualTo("a".repeat(64));
@@ -85,6 +85,70 @@ class HttpJudgingClientTests {
         assertThat(new String(requestBody.get(), StandardCharsets.UTF_8))
                 .contains("\"testDataLocation\":\"/srv/problem/p\"", "\"testDataDigest\":\"" + "a".repeat(64) + "\"")
                 .doesNotContain("Bearer", "ersion");
+    }
+
+    @Test
+    void preparingLimitsRequiresAnAdminButCleanupUsesOnlyTheServiceIdentity() throws Exception {
+        String id = "019c8e42-7f70-7000-8000-000000000010";
+        var group = "019c8e42-7f70-7000-8000-000000000012";
+        var path = new AtomicReference<String>();
+        var auth = new AtomicReference<String>();
+        var body = new AtomicReference<byte[]>();
+        var usage = new AtomicReference<String>("{\"inUse\":true}");
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/", exchange -> {
+            path.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            body.set(exchange.getRequestBody().readAllBytes());
+            if (exchange.getRequestMethod().equals("GET")) respond(exchange, 200, usage.get());
+            else {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+            }
+        });
+        server.start();
+        var client = client(Duration.ofSeconds(5));
+        var keys = PublicKeyDirectory.load("classpath:test-service-identity");
+        var request = new JudgingDtos.PrepareLimitsRequest(
+                id,
+                group,
+                null,
+                "a".repeat(64),
+                "b".repeat(64),
+                3,
+                9,
+                List.of("cpp"),
+                List.of("019c8e42-7f70-7000-8000-000000000014"));
+        client.prepareLimits(request, TestCallTokens.ADMIN, null);
+        assertThat(path.get()).isEqualTo("POST /internal/admin/limits/prepare");
+        assertThat(CallToken.verify(auth.get().substring(7), keys, ServiceNames.JUDGING, Instant.now())
+                        .user())
+                .contains(TestCallTokens.ADMIN);
+        var sent = JsonMapper.builder().build().readTree(body.get());
+        assertThat(sent.has("previousLimitSetId")).isFalse();
+        assertThat(sent.required("limitSetId").asString()).isEqualTo(group);
+        client.setLimits(
+                new JudgingDtos.SetProblemLimitsRequest(id, "cpp", "BASE", 1, 2, null, "a".repeat(64), 9, null),
+                group,
+                TestCallTokens.ADMIN,
+                null);
+        assertThat(path.get()).isEqualTo("PUT /internal/admin/limits?limitSetId=" + group);
+        assertThat(client.testDataInUse(id, request.baseDigest())).isTrue();
+        assertThat(path.get())
+                .isEqualTo("GET /internal/judging/test-data-in-use?problemId=" + id + "&testDataDigest="
+                        + request.baseDigest());
+        assertThat(CallToken.verify(auth.get().substring(7), keys, ServiceNames.JUDGING, Instant.now())
+                        .user())
+                .isEmpty();
+        usage.set("{\"inUse\":false}");
+        assertThat(client.testDataInUse(id, request.baseDigest())).isFalse();
+        for (String invalid : List.of(
+                "{}", "{\"inUse\":\"false\"}", "{\"inUse\":false,\"extra\":0}", "{\"inUse\":true,\"inUse\":false}")) {
+            usage.set(invalid);
+            assertThatThrownBy(() -> client.testDataInUse(id, request.baseDigest()))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+        }
     }
 
     @Test
@@ -110,7 +174,7 @@ class HttpJudgingClientTests {
         });
         server.start();
         var client = client(Duration.ofSeconds(2));
-        client.setLimits(target, TestCallTokens.ADMIN, null);
+        client.setLimits(target, null, TestCallTokens.ADMIN, null);
         assertThat(request.get()).isEqualTo("PUT /internal/admin/limits");
         var bytes = JsonMapper.builder().build().readTree(body.get());
         assertThat(bytes.size()).isEqualTo(9);
@@ -126,19 +190,19 @@ class HttpJudgingClientTests {
         assertThat(call.caller()).isEqualTo(ServiceNames.PROBLEM);
         assertThat(call.user()).contains(TestCallTokens.ADMIN);
         status.set(409);
-        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+        assertThatThrownBy(() -> client.setLimits(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("JUDGING_STATE_CONFLICT");
                     assertThat(error.getMessage()).contains("刷新").doesNotContain("private");
                 });
         status.set(400);
-        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+        assertThatThrownBy(() -> client.setLimits(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.status().value()).isEqualTo(422);
                     assertThat(error.getMessage()).contains("平台上限").doesNotContain("private");
                 });
         status.set(200);
-        assertThatThrownBy(() -> client.setLimits(target, TestCallTokens.ADMIN, null))
+        assertThatThrownBy(() -> client.setLimits(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
@@ -162,7 +226,7 @@ class HttpJudgingClientTests {
         });
         server.start();
         var client = client(Duration.ofSeconds(2));
-        client.revokeOverride(target, TestCallTokens.ADMIN, null);
+        client.revokeOverride(target, null, TestCallTokens.ADMIN, null);
         assertThat(request.get())
                 .isEqualTo("DELETE /internal/admin/calibrations/overrides/c?problemId=" + target.problemId()
                         + "&calibrationId=" + target.calibrationId() + "&testDataDigest=" + target.testDataDigest());
@@ -174,12 +238,12 @@ class HttpJudgingClientTests {
         assertThat(call.caller()).isEqualTo(ServiceNames.PROBLEM);
         assertThat(call.user()).contains(TestCallTokens.ADMIN);
         status.set(409);
-        assertThatThrownBy(() -> client.revokeOverride(target, TestCallTokens.ADMIN, null))
+        assertThatThrownBy(() -> client.revokeOverride(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.status().value()).isEqualTo(409));
         status.set(200);
-        assertThatThrownBy(() -> client.revokeOverride(target, TestCallTokens.ADMIN, null))
+        assertThatThrownBy(() -> client.revokeOverride(target, null, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
@@ -197,7 +261,13 @@ class HttpJudgingClientTests {
 
         var readiness = client(Duration.ofSeconds(2))
                 .readiness(
-                        "019c8e42-7f70-7000-8000-000000000010", "cpp", "b".repeat(64), 10, TestCallTokens.ADMIN, null);
+                        "019c8e42-7f70-7000-8000-000000000010",
+                        "cpp",
+                        "b".repeat(64),
+                        10,
+                        null,
+                        TestCallTokens.ADMIN,
+                        null);
 
         assertThat(readiness.ready()).isFalse();
         assertThat(query.get())
@@ -218,6 +288,7 @@ class HttpJudgingClientTests {
                                 "cpp",
                                 "a".repeat(64),
                                 0,
+                                null,
                                 TestCallTokens.ADMIN,
                                 null))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
@@ -238,7 +309,7 @@ class HttpJudgingClientTests {
         for (String value : List.of("NO_ONLINE_JUDGE_NODE", "JUDGE_NODE_UNREACHABLE", "UNKNOWN")) {
             code.set(value);
             assertThatThrownBy(() -> client(Duration.ofSeconds(2))
-                            .readiness("problem", "cpp", "hash", 0, TestCallTokens.ADMIN, null))
+                            .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
                     .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                         assertThat(error.code()).isEqualTo(value.equals("UNKNOWN") ? "JUDGING_UNAVAILABLE" : value);
                         assertThat(error.getMessage()).doesNotContain("private", "token", "path");
