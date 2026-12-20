@@ -20,6 +20,10 @@ function readPorts(): Record<string, string> {
 }
 const ports = readPorts();
 
+function monacoGroup(name: string, path: string) {
+  return { name: 'monaco-' + name, test: new RegExp('/monaco-editor/esm/vs/' + path) };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -69,6 +73,39 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // 先归组入口的静态依赖，避免共享的预加载助手随 Monaco 分包被首屏引入。
+            {
+              name: 'framework',
+              tags: ['$initial'],
+              test: /\/node_modules\/(?:react-dom|@tanstack)\//,
+            },
+            {
+              name: 'aria',
+              tags: ['$initial'],
+              test: /\/node_modules\/(?:react-aria|react-stately|react-aria-components)\//,
+            },
+            { name: 'bootstrap', tags: ['$initial'] },
+            { name: 'codemirror', test: /\/node_modules\/codemirror\// },
+            { name: 'tiptap', test: /\/node_modules\/(?:prosemirror-|@tiptap\/core\/)/ },
+            // 分组默认包含传递依赖。先匹配 Monaco 底层模块，避免分包之间循环初始化。
+            monacoGroup('common', 'base/common/'),
+            monacoGroup('browser', 'base/browser/'),
+            monacoGroup('platform', 'platform/'),
+            monacoGroup('model', 'editor/common/model/'),
+            monacoGroup('editor', 'editor/common/'),
+            monacoGroup('view', 'editor/browser/view'),
+            monacoGroup('widget', 'editor/browser/'),
+            monacoGroup('actions', 'editor/contrib/'),
+          ],
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

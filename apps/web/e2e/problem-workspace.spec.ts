@@ -7,6 +7,8 @@ const userId = 'd0e35399-6487-4ac8-8138-8d5bd60eb003';
 const secondUserId = 'c8fa9ec9-0709-445c-9e72-185c690e2eba';
 const starterCode = 'int main() { return 0; }';
 const draftPrefix = 'cherry-oj.code-draft.v2:';
+const monacoAsset =
+  /\/assets\/(?:monaco|code-editor-runtime|editor\.worker|cpp)-[^/]+\.(?:js|css)$/;
 
 async function success(route: Route, data: object, meta: object = {}) {
   await route.fulfill({
@@ -477,6 +479,10 @@ test('a touch phone uses the lightweight editor and keeps its draft between pane
     await mockProblem(context);
     await context.route('**/api/auth/session', (route) => success(route, session()));
     const page = await context.newPage();
+    const monacoRequests: string[] = [];
+    page.on('request', (request) => {
+      if (monacoAsset.test(new URL(request.url()).pathname)) monacoRequests.push(request.url());
+    });
     await page.goto('/problems/workspace-sum');
     await page.getByRole('tab', { name: '代码', exact: true }).click();
     await expect(page.locator('.cm-editor').filter({ has: editor(page) })).toBeVisible();
@@ -490,6 +496,7 @@ test('a touch phone uses the lightweight editor and keeps its draft between pane
     await page.reload();
     await page.getByRole('tab', { name: '代码', exact: true }).click();
     await expect(editor(page)).toHaveText(source);
+    expect(monacoRequests).toEqual([]);
   } finally {
     await context.close();
   }
@@ -660,17 +667,15 @@ test('storage failure leaves code available and protects navigation until it is 
   await expect(page.getByRole('menuitem', { name: '下载代码', exact: true })).toBeVisible();
 });
 
-test('the public library does not request Monaco before opening a coding workspace', async ({
-  page,
-}) => {
+test('the public library loads editors only when opening a coding workspace', async ({ page }) => {
   const editorRequests: string[] = [];
   page.on('request', (request) => {
-    if (
-      /\/(?:code-editor-runtime|editor\.worker|cpp)-[^/]+\.(?:js|css)(?:\?.*)?$/.test(request.url())
-    ) {
-      editorRequests.push(request.url());
+    const path = new URL(request.url()).pathname;
+    if (monacoAsset.test(path) || /\/assets\/(?:text-editor|codemirror|tiptap)-/.test(path)) {
+      editorRequests.push(path);
     }
   });
+  await mockProblem(page);
   await page.route('**/api/auth/session', (route) => success(route, session()));
   await page.route('**/api/problems?**', (route) =>
     success(
@@ -684,6 +689,11 @@ test('the public library does not request Monaco before opening a coding workspa
   await page.goto('/problems?sort=UPDATED_DESC&size=20');
   await expect(page.getByText('题库还没有公开题目')).toBeVisible();
   expect(editorRequests).toEqual([]);
+
+  await page.goto('/problems/workspace-sum');
+  await expect(editor(page)).toBeEditable();
+  expect(editorRequests.some((path) => path.startsWith('/assets/monaco-'))).toBe(true);
+  expect(editorRequests.some((path) => path.startsWith('/assets/tiptap-'))).toBe(false);
 });
 
 test('a 200-percent equivalent desktop viewport keeps editing and lower controls reachable', async ({

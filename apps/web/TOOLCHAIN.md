@@ -78,7 +78,7 @@ ProseMirror；`@tiptap/markdown` 负责 Markdown 与文档之间的双向转换�
 用户端照旧用 `react-markdown` 渲染。往返只规范化写法（表格补齐空格、列表符号统一），不支持的语法按原文
 保留为文字；下划线扩展被关闭，因为 Markdown 无法表达它。
 
-全部 3.31.4 精确锁定（发布超过两周的版本）。只在管理端题目工作台的路由 chunk 中加载，用户端不会下载；
+全部 3.31.4 精确锁定（发布超过两周的版本）。仅随管理端题目工作台的路由按需加载，用户端不会下载；
 正文排版放在独立的 `components/editors/markdown-prose.ts`，用户端共用它而不引入编辑器。
 
 ### `react-markdown`、`remark-gfm` 与 `rehype-sanitize`
@@ -133,6 +133,10 @@ HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria �
 ### `vite`
 
 开发时按 `ports.env` 的端口启动、提供快速刷新并代理 `/api`；构建时把源码、样式和资源打包进 `dist/`。配置入口是 `vite.config.ts`。它不承担生产服务端业务。
+
+生产构建先按 `$initial` 归组入口的静态依赖，再拆分编辑器模块。这样首屏使用的预加载代码不会把 Monaco 带入题库。
+升级编辑器或调整分包后，运行 `npm run build` 检查分包大小，再运行 `npm run test:e2e -- e2e/problem-workspace.spec.ts`
+核对题库、桌面作答、触屏作答的资源请求及加载失败后的草稿恢复。
 
 ### `@vitejs/plugin-react`
 
