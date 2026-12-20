@@ -15,7 +15,7 @@ Maven Wrapper 启动固定版本的 Maven
         │
 compile → test → package → verify
         │
-各模块 target/ 中的可执行 Spring Boot JAR
+各服务 target/ 中的可执行 Spring Boot JAR
 ```
 
 业务功能由 Java 代码和配置决定；Maven 与插件负责把它稳定地检查、测试和打包。产品负责人通常审核 API 与故障行为，技术负责人审核版本管理和构建链路。
@@ -36,7 +36,7 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
 
 根 POM 的 `packaging` 是 `pom`，它本身不生成业务服务，主要承担四件事：
 
-- 聚合五个服务与 `logging-support`、`identity-token-support`、`identity-resource-support`、`http-support`、`persistence-support`、`messaging-support` 六个基础库，让一条命令能构建全部服务。
+- 聚合五个服务与 `logging-support`、`identity-token-support`、`identity-resource-support`、`http-support`、`persistence-support`、`messaging-support` 六个基础库，以及仅参与测试的 `message-contract-tests` 模块。
 - 继承 Spring Boot Parent 的通用版本和 Maven 默认配置。
 - 用 Spring Cloud BOM 统一 Cloud 组件版本。
 - 统一 Java 版本和 Spring Boot 打包插件。
@@ -156,6 +156,10 @@ application-local.example.yaml 提供填写示例，application.yaml 保留公�
 下游 HTTP 读取在接收字节时检查上限，超时覆盖响应头与正文。两个自测入口分别持有并发额度，
 执行结束归还额度后才通知调用方。取消已开始的任务时，等待工作线程真正退出再归还。
 
+`ContractDefinition` 通过可选的 `networknt/json-schema-validator` 加载本地 Draft-07 定义。
+提交与判题服务显式引入校验器，分别将 `contracts/execution-profile.schema.json` 打入 classpath，
+在冻结与接收推导限制时核对原始字段。校验无需网络或运行时语言目录，缺少打包资源或推导依据不完整时拒绝继续。
+
 ### `persistence-support`
 
 四个有数据库的服务显式导入 `PersistenceConfiguration`，复用 UTC 时钟、UUIDv7 生成器和 Flyway 初始化。
@@ -165,6 +169,12 @@ application-local.example.yaml 提供填写示例，application.yaml 保留公�
 
 提交与判题服务复用 Kafka 发送、退避、租约交还和死信摘要。两端分别维护自己的事件结构、消费者、
 收件箱去重和发件箱存储。发送超时仍可能送达，消费端必须按事件编号幂等处理。
+
+发送连续失败 20 次后记录 `outbox.dead_lettered` 错误。此后每隔 15 分钟可重投一次，每批至多一条，
+成功记录 `outbox.recovered`。消费时发现格式不合法的消息只向 DLT 写安全摘要。
+提交服务每分钟核对超过 10 分钟仍未完成的提交，每批最多重投 32 条已确认送达的原请求。
+若判题任务已经完成，判题服务只补投原终态事件，并对重复请求保留一分钟的发送间隔。
+可按提交编号关联 `submission.reconcile.request` 与 `judging.reconcile.terminal` 日志。
 
 ### `spring-boot-starter-actuator`
 
@@ -178,7 +188,15 @@ application-local.example.yaml 提供填写示例，application.yaml 保留公�
 
 提供 Spring Boot 测试、JUnit 和常用断言、Mock 能力。它的 `scope` 是 `test`，只在测试编译与执行时可用，不会进入生产运行 classpath。
 
-当前每个模块只有应用上下文启动测试。后续业务实现应补 Controller、领域规则、持久化和契约测试，不能把“上下文能启动”当成完整质量证据。
+### `message-contract-tests`
+
+测试模块以 test 作用域依赖提交服务和判题服务。两端分别使用临时 MySQL 8.4 的独立数据库。
+测试传递真实发件箱事件和冻结输入，覆盖编译错误、矛盾判定、重复与乱序消息、非法消息隔离和丢失结果补投。
+Kafka 传输和执行节点由测试替代，两个服务各自的 Kafka 集成测试另用真实 broker。
+
+从聚合目录运行 `./mvnw -pl message-contract-tests -am -Dtest=MessageContractTests -Dsurefire.failIfNoSpecifiedTests=false verify`。
+模块将两个服务的原始编译产物和数据库建表脚本放入测试类路径，以便在 Spring Boot 已重新打包后测试。
+生产服务之间没有增加运行时依赖。
 
 ### Spotless Maven Plugin 与 Palantir Java Format
 

@@ -30,6 +30,7 @@
         <module>problem-service</module>
         <module>submission-service</module>
         <module>judging-service</module>
+        <module>message-contract-tests</module>
     </modules>
 
     <properties>
