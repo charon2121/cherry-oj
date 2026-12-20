@@ -283,6 +283,50 @@ class AdminProblemsControllerTests {
     }
 
     @Test
+    void onlyThePairedConfirmationHeadersArePassedToTheTestDataClient() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.patch(TEST_DATA_PATH)
+                .header("X-Test-Data-Base", DIGEST)
+                .header("X-Reuse-Limits", PROBLEM_ID)
+                .header(HttpHeaders.AUTHORIZATION, "ignored")
+                .body("{}"));
+        var actor = identity(requestId(exchange));
+        when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(actor));
+        var confirmation = new HttpHeaders();
+        confirmation.set("X-Test-Data-Base", DIGEST);
+        confirmation.set("X-Reuse-Limits", PROBLEM_ID);
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+        when(service.editTestData(actor, PROBLEM_ID, body, confirmation)).thenReturn(Mono.empty());
+        new AdminProblemsController(access, service)
+                .editTestData(PROBLEM_ID, exchange)
+                .block();
+        verify(service).editTestData(actor, PROBLEM_ID, body, confirmation);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "invalid", PROBLEM_ID + ",", PROBLEM_ID + "," + PROBLEM_ID})
+    void invalidLimitIdsFailBeforeEitherUploadIsSent(String ids) {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.patch(TEST_DATA_PATH)
+                .header("X-Test-Data-Base", DIGEST)
+                .header("X-Reuse-Limits", ids)
+                .body("{}"));
+        when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(identity(requestId(exchange))));
+        var controller = new AdminProblemsController(access, service);
+        for (var result : List.of(
+                controller.editTestData(PROBLEM_ID, exchange),
+                controller.replaceTestData(PROBLEM_ID, Flux.empty(), exchange))) {
+            assertThatThrownBy(result::block)
+                    .isInstanceOfSatisfying(
+                            ApiProblemException.class,
+                            error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void fileEditRejectsOversizedChunkedBodiesBeforeContactingProblemService() {
         var adminAccess = mock(AdminGatewayAccess.class);
         var problemService = mock(ProblemServiceClient.class);

@@ -64,7 +64,13 @@ class SecurityConfig {
                 HttpMethod.DELETE.name(),
                 HttpMethod.OPTIONS.name()));
         configuration.setAllowedHeaders(List.of(
-                HttpHeaders.CONTENT_TYPE, "X-CSRF-Token", "X-Request-Id", "Idempotency-Key", "X-Expected-User-Id"));
+                HttpHeaders.CONTENT_TYPE,
+                "X-CSRF-Token",
+                "X-Request-Id",
+                "Idempotency-Key",
+                "X-Expected-User-Id",
+                "X-Test-Data-Base",
+                "X-Reuse-Limits"));
         configuration.setExposedHeaders(List.of(
                 "X-Request-Id",
                 HttpHeaders.LOCATION,

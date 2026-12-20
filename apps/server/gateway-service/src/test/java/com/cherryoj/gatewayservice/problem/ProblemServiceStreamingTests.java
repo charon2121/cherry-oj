@@ -39,6 +39,13 @@ class ProblemServiceStreamingTests {
     private static final String PROBLEM_ID = "019c8e42-7f70-7000-8000-000000000101";
     private static final String TEST_DATA_PATH = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
 
+    private static HttpHeaders confirmation() {
+        var headers = new HttpHeaders();
+        headers.set("X-Test-Data-Base", "a".repeat(64));
+        headers.set("X-Reuse-Limits", PROBLEM_ID + ",019c8e42-7f70-7000-8000-000000000102");
+        return headers;
+    }
+
     @Test
     void multipartUploadConsumesFilePublisherWithoutJoiningItInGatewayCode() throws IOException {
         AtomicInteger subscriptions = new AtomicInteger();
@@ -67,12 +74,14 @@ class ProblemServiceStreamingTests {
                     BUFFERS.wrap(java.util.Arrays.copyOfRange(zip, zip.length / 2, zip.length)));
         });
 
-        ProblemDtos.TestData result = client.replaceTestData(
-                        identity(), "019c8e42-7f70-7000-8000-000000000101", content)
+        ProblemDtos.TestData result = client.replaceTestData(identity(), PROBLEM_ID, content, confirmation())
                 .block();
 
         assertThat(result).isNotNull();
         assertThat(subscriptions).hasValue(1);
+        confirmation()
+                .forEach((name, values) ->
+                        assertThat(outgoingRequest.get().headers().get(name)).isEqualTo(values));
         var call = TestCalls.verify(
                 outgoingRequest.get().headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
         assertThat(call.user()).contains(TestCallTokens.ADMIN);
@@ -147,11 +156,14 @@ class ProblemServiceStreamingTests {
                 """;
 
         var result = new ProblemServiceClient(builder, properties(), TestCalls.SIGNER)
-                .editTestData(identity(), PROBLEM_ID, body.getBytes(StandardCharsets.UTF_8))
+                .editTestData(identity(), PROBLEM_ID, body.getBytes(StandardCharsets.UTF_8), confirmation())
                 .block(Duration.ofSeconds(5));
 
         assertThat(result).isNotNull();
         assertThat(outgoing.get().method()).isEqualTo(HttpMethod.PATCH);
+        confirmation()
+                .forEach((name, values) ->
+                        assertThat(outgoing.get().headers().get(name)).isEqualTo(values));
         assertThat(outgoing.get().url().getPath()).isEqualTo(TEST_DATA_PATH);
         assertThat(outgoing.get().headers().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
         assertThat(bodyText).hasValue(body);

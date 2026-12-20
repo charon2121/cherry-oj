@@ -11,6 +11,7 @@ import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.core.codec.DecodingException;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -344,22 +345,26 @@ final class ProblemServiceClient {
         });
     }
 
-    Mono<ProblemDtos.TestData> editTestData(ActingUser identity, String problemId, byte[] body) {
+    Mono<ProblemDtos.TestData> editTestData(
+            ActingUser identity, String problemId, byte[] body, HttpHeaders confirmation) {
         return streamingJson(
                 requests.authenticated(
                                 client.patch().uri("/internal/admin/problems/{problemId}/test-data", problemId),
                                 identity)
+                        .headers(headers -> headers.addAll(confirmation))
                         .contentType(MediaType.APPLICATION_JSON)
                         .bodyValue(body),
                 ProblemDtos.TestData.class);
     }
 
-    Mono<ProblemDtos.TestData> replaceTestData(ActingUser identity, String problemId, Flux<DataBuffer> content) {
+    Mono<ProblemDtos.TestData> replaceTestData(
+            ActingUser identity, String problemId, Flux<DataBuffer> content, HttpHeaders confirmation) {
         Flux<PartEvent> parts = FilePartEvent.create("file", "test-data.zip", APPLICATION_ZIP, content)
                 .cast(PartEvent.class);
         return streamingJson(
                 requests.authenticated(
                                 client.put().uri("/internal/admin/problems/{problemId}/test-data", problemId), identity)
+                        .headers(headers -> headers.addAll(confirmation))
                         .contentType(MediaType.MULTIPART_FORM_DATA)
                         .body(parts, PartEvent.class),
                 ProblemDtos.TestData.class);
