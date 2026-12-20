@@ -20,7 +20,12 @@ public final class HttpJudgeGateway implements JudgeGateway {
 
     public HttpJudgeGateway(HttpClient client, ObjectMapper json, JudgingProperties properties) {
         this.client = client;
-        this.json = json;
+        this.json = json.rebuild()
+                .disable(tools.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .build();
         this.properties = properties;
     }
 
@@ -45,7 +50,7 @@ public final class HttpJudgeGateway implements JudgeGateway {
                             json.writeValueAsString(request), StandardCharsets.UTF_8));
             if (traceParent != null && !traceParent.isBlank()) builder.header("traceparent", traceParent);
             var response = LimitedHttpBody.send(client, builder.build(), MAX_RESULT_BYTES, budget);
-            if (response.statusCode() != 200) throw new JudgeCallException("JUDGE_HTTP_" + response.statusCode());
+            if (response.statusCode() != 200) throw new JudgeCallException(response.statusCode());
             JudgeResult result = json.readValue(response.body(), JudgeResult.class);
             if (result.verdict() == null) throw new JudgeCallException("JUDGE_RESPONSE_INVALID");
             return result;

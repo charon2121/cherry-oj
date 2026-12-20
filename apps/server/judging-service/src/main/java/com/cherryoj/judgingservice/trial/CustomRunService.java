@@ -8,6 +8,7 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.formal.FormalProperties;
+import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.judge.LanguageFiles;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
@@ -142,20 +143,25 @@ class CustomRunService {
                 builder.header("traceparent", trace);
             try {
                 var received = LimitedHttpBody.send(http, builder.build(), 2 * 1024 * 1024, wait);
-                if (received.statusCode() != 200) {
-                    lease.markFailed();
-                    org.slf4j.LoggerFactory.getLogger(getClass())
-                            .warn("custom.run.failed stage=judge httpStatus={}", received.statusCode());
-                    throw unavailable();
-                }
-                Result result = TrialResultMapper.fromJudge(
-                        json.readTree(received.body()), effective, solutionFile, prefixLines);
+                if (received.statusCode() != 200) throw new JudgeGateway.JudgeCallException(received.statusCode());
+                var tree = json.reader()
+                        .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                        .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(received.body());
+                Result result = TrialResultMapper.fromJudge(tree, effective, solutionFile, prefixLines);
+                if (Thread.currentThread().isInterrupted()) throw timeout();
                 lease.markSucceeded();
                 return result;
+            } catch (JudgeGateway.JudgeCallException e) {
+                if (!Thread.currentThread().isInterrupted() && e.fault() == JudgeGateway.Fault.NODE) lease.markFailed();
+                org.slf4j.LoggerFactory.getLogger(getClass())
+                        .warn("custom.run.failed stage=judge code={}", e.getMessage());
+                throw unavailable();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw timeout();
-            } catch (java.io.IOException e) {
+            } catch (java.io.IOException | RuntimeException e) {
+                if (Thread.currentThread().isInterrupted()) throw timeout();
                 lease.markFailed();
                 if (e instanceof HttpTimeoutException) throw timeout();
                 throw unavailable();

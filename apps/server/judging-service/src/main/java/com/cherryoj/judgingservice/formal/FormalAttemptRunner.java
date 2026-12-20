@@ -10,7 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.Set;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -68,12 +68,12 @@ class FormalAttemptRunner {
             var lease = router.acquire(
                     judgeInput.languageId(), JudgeNodeRouter.Workload.FORMAL, store.failedNodeIds(task.id()));
             if (lease == null) throw new FormalFailure("NO_MATCHING_JUDGE_NODE");
-            JudgeGateway.JudgeResult result;
+            Map<String, Object> result;
             try (lease) {
                 store.recordNode(task, lease.node().nodeId());
                 deadline.requireTime(clock.instant());
                 try {
-                    result = judge.judge(
+                    var received = judge.judge(
                             lease.node().endpoint(),
                             new JudgeGateway.JudgeRequest(
                                     judgeInput.submissionId(),
@@ -86,35 +86,41 @@ class FormalAttemptRunner {
                                     "submit"),
                             task.traceParent(),
                             deadline.budget());
-                } catch (Exception error) {
-                    // 线程中断多来自租约丢失或进程停机，不应把健康判题节点误标为故障。
+                    if (Thread.currentThread().isInterrupted()) return;
+                    if (received == null) throw new FormalFailure("INVALID_JUDGE_RESULT");
+                    if ("SE".equals(received.verdict())) throw new FormalFailure("JUDGE_SYSTEM_ERROR");
+                    if (!judgeInput.testDataDigest().equals(received.testDataDigest()))
+                        throw new FormalFailure("TEST_DATA_INVALID");
+                    result =
+                            FormalResultMapper.toLifecycleResult(received, data.testcaseCount(), judgeInput, languages);
+                } catch (JudgeGateway.JudgeCallException error) {
+                    if (Thread.currentThread().isInterrupted() || error.fault() == JudgeGateway.Fault.CANCELLED) return;
+                    if (error.fault() == JudgeGateway.Fault.NODE) lease.markFailed();
+                    throw error;
+                } catch (RuntimeException error) {
                     if (!Thread.currentThread().isInterrupted()) lease.markFailed();
                     throw error;
                 }
-                if ("SE".equals(result.verdict())) {
-                    lease.markFailed();
-                    throw new FormalFailure("JUDGE_SYSTEM_ERROR");
-                }
-                if (!judgeInput.testDataDigest().equals(result.testDataDigest())) {
-                    lease.markFailed();
-                    throw new FormalFailure("TEST_DATA_INVALID");
-                }
+                if (Thread.currentThread().isInterrupted()) return;
                 lease.markSucceeded();
             }
             if (Thread.currentThread().isInterrupted()) return;
-            store.finish(
-                    task,
-                    deadline,
-                    FormalResultMapper.toLifecycleResult(result, data.testcaseCount(), judgeInput, languages),
-                    result.testDataDigest(),
-                    null,
-                    null);
+            store.finish(task, deadline, result, judgeInput.testDataDigest(), null, null);
         } catch (Exception error) {
             if (Thread.currentThread().isInterrupted()) return;
-            String code = error instanceof FormalFailure ? error.getMessage() : "JUDGE_EXECUTION_FAILED";
-            boolean retry = task.attemptNo() < properties.maxAttempts()
-                    && !Set.of("INVALID_JUDGE_INPUT", "JUDGE_BUDGET_UNAVAILABLE")
-                            .contains(code);
+            String code = "JUDGE_EXECUTION_FAILED";
+            boolean retry = task.attemptNo() < properties.maxAttempts();
+            if (error instanceof JudgeGateway.JudgeCallException call) {
+                if (call.fault() != JudgeGateway.Fault.NODE) code = call.getMessage();
+                if (call.fault() == JudgeGateway.Fault.REQUEST) retry = false;
+            } else if (error instanceof FormalFailure failure) {
+                code = failure.getMessage();
+                retry = retry
+                        && switch (code) {
+                            case "INVALID_JUDGE_INPUT", "JUDGE_BUDGET_UNAVAILABLE", FormalDeadline.EXPIRED -> false;
+                            default -> true;
+                        };
+            }
             store.finish(
                     task, deadline, null, null, code, retry ? Duration.ofSeconds(task.attemptNo() == 1 ? 1 : 5) : null);
         }

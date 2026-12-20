@@ -13,8 +13,15 @@ final class TrialResultMapper {
     private TrialResultMapper() {}
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
+        if (tree == null || !tree.path("verdict").isString()) throw unavailable();
         String verdict = tree.path("verdict").asString();
-        if ("CE".equals(verdict))
+        var testcases = tree.path("testcaseResults");
+        if (nonnegative(tree, "score") != 0) throw unavailable();
+        nonnegative(tree, "cpuNs");
+        nonnegative(tree, "memoryBytes");
+        if ("CE".equals(verdict)) {
+            if (tree.has("message") && !tree.get("message").isString()) throw unavailable();
+            if (!testcases.isMissingNode() && (!testcases.isArray() || !testcases.isEmpty())) throw unavailable();
             return new Result(
                     "COMPILE_ERROR",
                     null,
@@ -23,6 +30,7 @@ final class TrialResultMapper {
                     null,
                     diagnostic(tree.path("message").asString(""), solutionFile, prefixLines),
                     effective);
+        }
         String status = switch (verdict) {
             case "RAN" -> "COMPLETED";
             case "RE" -> "RUNTIME_ERROR";
@@ -31,10 +39,9 @@ final class TrialResultMapper {
             case "OLE" -> "OUTPUT_LIMIT_EXCEEDED";
             default -> throw unavailable();
         };
-        var testcases = tree.path("testcaseResults");
         if (!testcases.isArray() || testcases.size() != 1) throw unavailable();
         var c = testcases.get(0);
-        if (!verdict.equals(c.path("verdict").asString()) || c.path("idx").asInt() != 1) throw unavailable();
+        if (!verdict.equals(c.path("verdict").asString()) || nonnegative(c, "idx") != 1) throw unavailable();
         // Missing streams indicate an old judge binary; never pretend stderr was
         // empty.
         // 标准输出是程序自己打印的，原样返回；stderr 里的运行错误位置同样换算。
@@ -57,6 +64,7 @@ final class TrialResultMapper {
 
     private static Output output(JsonNode n) {
         if (!n.isObject() || !n.path("excerpt").isString() || !n.path("bytes").isIntegralNumber()) throw unavailable();
+        if (n.has("truncated") && !n.get("truncated").isBoolean()) throw unavailable();
         String text = n.path("excerpt").asString();
         long bytes = nonnegative(n, "bytes");
         if (bytes < text.getBytes(StandardCharsets.UTF_8).length) throw unavailable();

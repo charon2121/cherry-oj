@@ -91,13 +91,41 @@ public interface JudgeGateway {
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     record TestcaseResult(int idx, String verdict, Long cpuNs, Long memoryBytes) {}
 
+    /** 请求有误、节点繁忙、节点故障和调用方取消分别处理，避免用 HTTP 文本判断是否冷却。 */
+    enum Fault {
+        REQUEST,
+        BUSY,
+        NODE,
+        CANCELLED;
+
+        public static Fault http(int status) {
+            return switch (status) {
+                case 400, 413 -> REQUEST;
+                case 503 -> BUSY;
+                default -> NODE;
+            };
+        }
+    }
+
     final class JudgeCallException extends Exception {
+        private final Fault fault;
+
+        public JudgeCallException(int status) {
+            super("JUDGE_HTTP_" + status);
+            fault = Fault.http(status);
+        }
+
         public JudgeCallException(String message) {
-            super(message);
+            this(message, null);
         }
 
         public JudgeCallException(String message, Throwable cause) {
             super(message, cause);
+            fault = cause instanceof InterruptedException ? Fault.CANCELLED : Fault.NODE;
+        }
+
+        public Fault fault() {
+            return fault;
         }
     }
 }

@@ -28,14 +28,16 @@ record CalibrationBenchmark(BenchmarkSummary summary, String failureCode) {
         try {
             result = judge.judge(lease.node().endpoint(), input, traceId);
         } catch (JudgeCallException error) {
-            lease.markFailed();
+            if (!Thread.currentThread().isInterrupted() && error.fault() == JudgeGateway.Fault.NODE) lease.markFailed();
             return new CalibrationBenchmark(
                     new BenchmarkSummary(sourceSha, "SE", null, null, null),
                     error.getMessage() == null ? "UNKNOWN_FAILURE" : error.getMessage());
         }
         boolean valid = result != null && result.consistentProgramResult(request.testcaseCount());
-        if (valid) lease.markSucceeded();
-        else lease.markFailed();
+        if (Thread.currentThread().isInterrupted())
+            return new CalibrationBenchmark(
+                    new BenchmarkSummary(sourceSha, "SE", null, null, null), "JUDGE_CALL_INTERRUPTED");
+        if (!valid) lease.markFailed();
         String verdict = valid ? result.verdict() : "SE";
         var summary = new BenchmarkSummary(
                 sourceSha,
@@ -43,10 +45,10 @@ record CalibrationBenchmark(BenchmarkSummary summary, String failureCode) {
                 result == null ? null : nonNegative(result.cpuNs()),
                 result == null ? null : nonNegative(result.memoryBytes()),
                 null);
-        if (!"AC".equals(verdict)) return new CalibrationBenchmark(summary, "REFERENCE_" + verdict);
-        if (!request.testDataDigest().equals(result.testDataDigest()))
+        if ("AC".equals(verdict) && !request.testDataDigest().equals(result.testDataDigest()))
             return new CalibrationBenchmark(summary, "TEST_DATA_CHANGED");
-        return new CalibrationBenchmark(summary, null);
+        if (valid) lease.markSucceeded();
+        return new CalibrationBenchmark(summary, "AC".equals(verdict) ? null : "REFERENCE_" + verdict);
     }
 
     private static Long nonNegative(Long value) {
