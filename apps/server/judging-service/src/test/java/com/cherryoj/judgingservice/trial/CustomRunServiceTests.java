@@ -35,14 +35,14 @@ class CustomRunServiceTests {
         var json = new ObjectMapper();
         server.createContext("/judge", exchange -> {
             var request = json.readTree(exchange.getRequestBody().readAllBytes());
-            assertEquals("trial", request.path("mode").asText());
+            assertEquals("trial", request.path("mode").asString());
             // 自测不读测试数据：请求里没有地址，也没有任何版本字段
             assertFalse(request.has("testDataLocation"));
             assertFalse(request.has("problemVersionId"));
             assertFalse(request.has("testDataVersionId"));
             assertEquals(1, request.path("testcases").size());
             assertFalse(request.path("testcases").get(0).has("expected"));
-            assertEquals("", request.path("testcases").get(0).path("input").asText());
+            assertEquals("", request.path("testcases").get(0).path("input").asString());
             byte[] bytes = payload.get().getBytes();
             exchange.sendResponseHeaders(200, bytes.length);
             try (var out = exchange.getResponseBody()) {
@@ -147,7 +147,7 @@ class CustomRunServiceTests {
             var run = service.run(request, null);
             assertEquals(
                     "#include <bits/stdc++.h>\nusing namespace std;\nclass Solution {};\n",
-                    received.get().path("solutionSource").asText());
+                    received.get().path("solutionSource").asString());
             assertEquals("RUNTIME_ERROR", run.status());
             assertEquals("solution.cpp:7:3: runtime error\n", run.stderr().text());
             assertEquals("solution.cpp:9\n", run.stdout().text());

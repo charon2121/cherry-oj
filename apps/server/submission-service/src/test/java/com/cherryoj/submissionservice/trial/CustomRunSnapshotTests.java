@@ -50,7 +50,7 @@ class CustomRunSnapshotTests {
         mvc.perform(post("/api/custom-runs")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(atLimit + " "))
-                .andExpect(status().isPayloadTooLarge())
+                .andExpect(status().isContentTooLarge())
                 .andExpect(jsonPath("$.code").value("RUN_INPUT_TOO_LARGE"));
         verifyNoInteractions(prerequisites);
         var mvcResult = mvc.perform(post("/api/custom-runs")
@@ -125,8 +125,8 @@ class CustomRunSnapshotTests {
             next.get(5, TimeUnit.SECONDS);
             var response = first.join();
             assertEquals(outer, captured.get().path("deadlineEpochMs").asLong());
-            assertEquals("COMPLETED", response.getBody().path("status").asText());
-            assertEquals(id.toString(), response.getBody().path("problemId").asText());
+            assertEquals("COMPLETED", response.getBody().path("status").asString());
+            assertEquals(id.toString(), response.getBody().path("problemId").asString());
             assertFalse(response.getBody().has("problemVersionId"));
             assertEquals("no-store", response.getHeaders().getFirst("Cache-Control"));
             // 自测不代表用户调用 judging-service：令牌由本服务签发，aud 是 judging-service，不带 user
@@ -137,11 +137,11 @@ class CustomRunSnapshotTests {
                     Instant.now());
             assertEquals(ServiceNames.SUBMISSION, call.caller());
             assertTrue(call.user().isEmpty());
-            assertEquals(id.toString(), captured.get().path("problemId").asText());
+            assertEquals(id.toString(), captured.get().path("problemId").asString());
             assertFalse(captured.get().has("testDataVersionId"));
             assertFalse(captured.get().has("problemVersionId"));
-            assertEquals("", captured.get().path("inputText").asText());
-            assertEquals("int main(){}", captured.get().path("source").asText());
+            assertEquals("", captured.get().path("inputText").asString());
+            assertEquals("int main(){}", captured.get().path("source").asString());
             assertFalse(captured.get().has("solutionSource"));
             verify(prerequisite, never()).resolveExecutionProfile(any());
         } finally {
@@ -189,10 +189,10 @@ class CustomRunSnapshotTests {
                     .join();
             assertEquals(
                     "#include \"solution.cpp\"\nint main(){}\n",
-                    captured.get().path("source").asText());
+                    captured.get().path("source").asString());
             assertEquals(
                     "#include <bits/stdc++.h>\nusing namespace std;\nclass Solution {};\n",
-                    captured.get().path("solutionSource").asText());
+                    captured.get().path("solutionSource").asString());
             assertEquals(2, captured.get().path("solutionPrefixLineCount").asInt());
         } finally {
             server.stop(0);

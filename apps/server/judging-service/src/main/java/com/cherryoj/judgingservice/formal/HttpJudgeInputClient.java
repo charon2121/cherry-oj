@@ -1,15 +1,15 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos;
-import com.cherryoj.judgingservice.http.LimitedHttpBody;
 import java.net.URI;
-import java.net.http.*;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.UUID;
-import java.util.concurrent.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.DeserializationFeature;
@@ -18,10 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 public class HttpJudgeInputClient implements JudgeInputClient {
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    private final HttpClient http = LimitedHttpBody.newClient(Duration.ofSeconds(2));
     private final FormalProperties properties;
     private final ObjectMapper json;
     private final CallTokenSigner calls;
@@ -75,9 +72,8 @@ public class HttpJudgeInputClient implements JudgeInputClient {
                 .header("Authorization", calls.authorization(ServiceNames.SUBMISSION, null))
                 .GET();
         if (traceParent != null) builder.header("traceparent", traceParent);
-        var future = http.sendAsync(builder.build(), ignored -> new LimitedHttpBody(maxBytes));
         try {
-            var response = future.get(6, TimeUnit.SECONDS);
+            var response = LimitedHttpBody.send(http, builder.build(), maxBytes, Duration.ofSeconds(6));
             if (response.statusCode() != 200) throw new FormalFailure("JUDGE_INPUT_UNAVAILABLE");
             return json.reader()
                     .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
@@ -88,8 +84,6 @@ public class HttpJudgeInputClient implements JudgeInputClient {
             throw new FormalFailure("JUDGE_INPUT_INTERRUPTED");
         } catch (Exception error) {
             throw new FormalFailure("JUDGE_INPUT_UNAVAILABLE");
-        } finally {
-            if (!future.isDone()) future.cancel(true);
         }
     }
 }

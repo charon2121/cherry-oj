@@ -27,6 +27,6 @@ public class RunBodyLimit extends RequestBodyAdviceAdapter {
         return LimitedRequestBody.read(
                 input,
                 MAX_BODY_BYTES,
-                () -> new SubmissionException(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "请求正文过大。"));
+                () -> new SubmissionException(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "请求正文过大。"));
     }
 }

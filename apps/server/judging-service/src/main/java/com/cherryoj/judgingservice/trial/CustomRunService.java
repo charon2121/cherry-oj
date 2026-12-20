@@ -2,11 +2,12 @@ package com.cherryoj.judgingservice.trial;
 
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.*;
 
+import com.cherryoj.http.BoundedTasks;
+import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.formal.FormalProperties;
-import com.cherryoj.judgingservice.http.LimitedHttpBody;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.judge.LanguageFiles;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
@@ -26,15 +27,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -47,8 +40,7 @@ class CustomRunService {
     private final ObjectMapper json;
     private final HttpClient http;
     private final LanguageCatalog languages;
-    private final Semaphore slots;
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    private final BoundedTasks tasks;
 
     CustomRunService(
             ExecutionProfileService profiles,
@@ -61,7 +53,7 @@ class CustomRunService {
         this.profiles = profiles;
         this.router = router;
         this.budgets = budgets;
-        this.slots = new Semaphore(customRunProperties.maxConcurrency());
+        this.tasks = new BoundedTasks(customRunProperties.maxConcurrency());
         this.json = json;
         this.http = http;
         this.languages = languages;
@@ -86,61 +78,26 @@ class CustomRunService {
                 || (request.solutionSource() != null
                         && request.solutionSource().getBytes(StandardCharsets.UTF_8).length > 327680)
                 || request.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
-            throw error(HttpStatus.PAYLOAD_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "代码或输入过大。");
+            throw error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "代码或输入过大。");
         if ((request.solutionSource() == null) != (request.solutionPrefixLineCount() == null))
             throw error(HttpStatus.BAD_REQUEST, "INVALID_RUN_REQUEST", "用户文件与前缀行数必须同时给出。");
         long deadline = Math.min(
                 request.deadlineEpochMs(), System.currentTimeMillis() + CustomRunProperties.DEADLINE.toMillis());
         long waitMs = remaining(deadline);
-        if (!slots.tryAcquire()) throw error(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "运行服务繁忙，请稍后重试。");
-        // 0=未开始，1=工作线程持有槽位，2=启动前取消；取消与启动竞态只能释放一次。
-        var started = new AtomicInteger();
-        var released = new AtomicBoolean();
-        Runnable release = () -> {
-            if (released.compareAndSet(false, true)) slots.release();
-        };
-        var resultFuture = new CompletableFuture<Result>();
-        Future<?> task;
-        try {
-            task = executor.submit(() -> {
-                if (!started.compareAndSet(0, 1)) return;
-                try {
-                    Result result;
-                    try {
-                        result = execute(request, trace, deadline);
-                    } finally {
-                        // 完成通知会唤醒等待者，也可能同步执行下一次自测的回调。先归还槽位。
-                        release.run();
-                    }
-                    resultFuture.complete(result);
-                } catch (ExecutionProfileService.Rejected rejected) {
-                    resultFuture.completeExceptionally(JudgingApiException.from(rejected));
-                } catch (JudgingApiException known) {
-                    org.slf4j.LoggerFactory.getLogger(getClass())
-                            .warn("custom.run.failed stage=execution code={}", known.code());
-                    resultFuture.completeExceptionally(known);
-                } catch (Throwable error) {
-                    org.slf4j.LoggerFactory.getLogger(getClass())
-                            .warn("custom.run.failed stage=execution code=UNEXPECTED_FAILURE");
-                    resultFuture.completeExceptionally(unavailable());
-                }
-            });
-        } catch (RejectedExecutionException stopped) {
-            release.run();
-            throw unavailable();
-        }
-        Runnable cancelRunning = () -> {
-            task.cancel(true);
-            if (started.compareAndSet(0, 2)) release.run();
-        };
-        CompletableFuture.delayedExecutor(Math.max(1, waitMs), TimeUnit.MILLISECONDS)
-                .execute(() -> {
-                    if (resultFuture.completeExceptionally(timeout())) cancelRunning.run();
-                });
-        resultFuture.whenComplete((ignored, error) -> {
-            if (resultFuture.isCancelled()) cancelRunning.run();
-        });
-        return resultFuture;
+        return tasks.submit(
+                waitMs,
+                () -> execute(request, trace, deadline),
+                () -> error(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "运行服务繁忙，请稍后重试。"),
+                CustomRunErrors::timeout,
+                this::failureForTask);
+    }
+
+    private JudgingApiException failureForTask(Throwable error) {
+        if (error instanceof ExecutionProfileService.Rejected rejected) return JudgingApiException.from(rejected);
+        var known = error instanceof JudgingApiException api ? api : null;
+        org.slf4j.LoggerFactory.getLogger(getClass())
+                .warn("custom.run.failed stage=execution code={}", known != null ? known.code() : "UNEXPECTED_FAILURE");
+        return known != null ? known : unavailable();
     }
 
     private Result execute(Request r, String trace, long deadline) {
@@ -183,9 +140,8 @@ class CustomRunService {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
             if (trace != null && trace.matches("[a-f0-9]{2}-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}"))
                 builder.header("traceparent", trace);
-            var response = http.sendAsync(builder.build(), ignored -> new LimitedHttpBody(2 * 1024 * 1024));
             try {
-                var received = response.get(wait.toNanos(), TimeUnit.NANOSECONDS);
+                var received = LimitedHttpBody.send(http, builder.build(), 2 * 1024 * 1024, wait);
                 if (received.statusCode() != 200) {
                     lease.markFailed();
                     org.slf4j.LoggerFactory.getLogger(getClass())
@@ -199,15 +155,10 @@ class CustomRunService {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw timeout();
-            } catch (TimeoutException e) {
+            } catch (java.io.IOException e) {
                 lease.markFailed();
-                throw timeout();
-            } catch (ExecutionException e) {
-                lease.markFailed();
-                if (e.getCause() instanceof HttpTimeoutException) throw timeout();
+                if (e instanceof HttpTimeoutException) throw timeout();
                 throw unavailable();
-            } finally {
-                if (!response.isDone()) response.cancel(true);
             }
         }
     }
@@ -221,12 +172,12 @@ class CustomRunService {
     /** CORE 自测要用该语言的用户文件名；不支持核心代码模式的语言没有这个名字，直接拒绝而不是送出一个编不过的程序。 */
     private String solutionFile(String languageId) {
         LanguageFiles files = languages.coreFiles(languageId);
-        if (files == null) throw error(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "该语言不支持核心代码模式。");
+        if (files == null) throw error(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "该语言不支持核心代码模式。");
         return files.solutionFile();
     }
 
     @PreDestroy
     public void close() {
-        executor.shutdownNow();
+        tasks.close();
     }
 }

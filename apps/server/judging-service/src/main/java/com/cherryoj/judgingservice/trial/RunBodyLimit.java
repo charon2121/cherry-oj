@@ -25,6 +25,6 @@ public class RunBodyLimit extends RequestBodyAdviceAdapter {
             HttpInputMessage input, MethodParameter p, Type t, Class<? extends HttpMessageConverter<?>> c)
             throws IOException {
         return LimitedRequestBody.read(
-                input, MAX_BODY_BYTES, () -> new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE));
+                input, MAX_BODY_BYTES, () -> new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE));
     }
 }

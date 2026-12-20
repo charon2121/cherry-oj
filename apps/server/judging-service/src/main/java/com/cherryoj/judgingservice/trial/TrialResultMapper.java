@@ -13,7 +13,7 @@ final class TrialResultMapper {
     private TrialResultMapper() {}
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
-        String verdict = tree.path("verdict").asText();
+        String verdict = tree.path("verdict").asString();
         if ("CE".equals(verdict))
             return new Result(
                     "COMPILE_ERROR",
@@ -21,7 +21,7 @@ final class TrialResultMapper {
                     null,
                     null,
                     null,
-                    diagnostic(tree.path("message").asText(""), solutionFile, prefixLines),
+                    diagnostic(tree.path("message").asString(""), solutionFile, prefixLines),
                     effective);
         String status = switch (verdict) {
             case "RAN" -> "COMPLETED";
@@ -34,7 +34,7 @@ final class TrialResultMapper {
         var testcases = tree.path("testcaseResults");
         if (!testcases.isArray() || testcases.size() != 1) throw unavailable();
         var c = testcases.get(0);
-        if (!verdict.equals(c.path("verdict").asText()) || c.path("idx").asInt() != 1) throw unavailable();
+        if (!verdict.equals(c.path("verdict").asString()) || c.path("idx").asInt() != 1) throw unavailable();
         // Missing streams indicate an old judge binary; never pretend stderr was
         // empty.
         // 标准输出是程序自己打印的，原样返回；stderr 里的运行错误位置同样换算。
@@ -57,7 +57,7 @@ final class TrialResultMapper {
 
     private static Output output(JsonNode n) {
         if (!n.isObject() || !n.path("excerpt").isString() || !n.path("bytes").isIntegralNumber()) throw unavailable();
-        String text = n.path("excerpt").asText();
+        String text = n.path("excerpt").asString();
         long bytes = nonnegative(n, "bytes");
         if (bytes < text.getBytes(StandardCharsets.UTF_8).length) throw unavailable();
         return new Output(
