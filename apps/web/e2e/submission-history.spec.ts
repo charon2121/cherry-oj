@@ -407,7 +407,20 @@ test('unavailable problems keep history and saved result links readable on mobil
   await expect(page.getByText('计算两个数的和。')).toBeVisible();
   expect(state.sourceRequests).toBe(0);
   const link = page.getByRole('link', { name: '查看本次提交' });
-  await expect(link).toBeInViewport({ ratio: 1 });
+  const refresh = page.getByRole('button', { name: '刷新可用语言' });
+  const status = page.getByText('暂时无法作答，正在自动检查');
+  const centerY = (element: Element) => {
+    const { top, height } = element.getBoundingClientRect();
+    return top + height / 2;
+  };
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expect(refresh).toBeInViewport({ ratio: 1 });
+    const row = await status.evaluate(centerY);
+    expect(await link.evaluate(centerY)).toBeCloseTo(row, 0);
+    expect(await refresh.evaluate(centerY)).toBeCloseTo(row, 0);
+  }
   await link.press('Enter');
   await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText(
     'historical attempt',

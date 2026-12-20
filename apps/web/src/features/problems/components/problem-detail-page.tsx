@@ -233,8 +233,8 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   }
   const availability =
     !language && !unavailable && !viewingHistory ? (
-      <div className="border-separator bg-surface-secondary text-surface-secondary-foreground flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-2 sm:px-6">
-        <Typography type="body-sm" role="status" className="flex-auto">
+      <div className="border-separator bg-surface-secondary text-surface-secondary-foreground flex shrink-0 items-center gap-1 border-t px-3 py-2 sm:gap-2 sm:px-6">
+        <Typography type="body-sm" role="status" className="flex-1 text-balance">
           {languages.isPending
             ? '正在检查可用语言…'
             : languages.isError
