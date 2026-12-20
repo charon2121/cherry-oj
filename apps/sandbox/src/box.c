@@ -92,7 +92,7 @@ int box_open(const struct config *c, int index, struct box *b, char *err, size_t
     int fd = openat2_strict(b->dir, "stdin", O_RDONLY | O_NOFOLLOW | O_NONBLOCK, 0, RESOLVE_STRICT);
     struct stat st;
     if (fd < 0 || !owned_by_service(fd, c, S_IFREG) || fstat(fd, &st) != 0 || st.st_nlink != 1 ||
-        (size = st.st_size) > MAX_INPUT_BYTES) {
+        (size = st.st_size) > MAX_STDIN_BYTES) {
         if (fd >= 0)
             close(fd);
         set_error(err, errlen, "box %d stdin missing or not a bounded regular file", index);

@@ -114,7 +114,11 @@ public class ProblemPublicationService {
 
     private List<JudgingDtos.AdminLanguageReadiness> readinessBatch(
             PublicationSnapshot local, CallUser admin, String traceparent) {
-        if (local.info() == null || local.languages().isEmpty()) return List.of();
+        if (local.info() == null
+                || local.info().executionProblem() != null
+                || local.languages().isEmpty()) {
+            return List.of();
+        }
         var ids = local.languages().stream().map(LanguageRow::languageId).toList();
         var request = new JudgingDtos.ProblemReadinessRequest(
                 local.problem().id(),

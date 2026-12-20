@@ -168,6 +168,8 @@ public class TestDataService {
                         result -> {});
             }
 
+            String issue = prepared.info().executionProblem();
+            if (issue != null) throw ProblemReadinessChecks.state(issue);
             Info current = describe(original);
             if (reuse != null) requireDigest(reuse.baseDigest(), current);
             if (prepared.info().digest().equals(current.digest())) {

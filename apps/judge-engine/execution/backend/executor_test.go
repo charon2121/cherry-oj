@@ -53,6 +53,41 @@ func testJob() Job {
 		Limits: contract.Limits{CPUNs: 1, ClockNs: 2, MemoryBytes: 3, MaxProcesses: 4, StdoutMaxBytes: 1024, StderrMaxBytes: 1024}}
 }
 
+type zeroStream struct{}
+
+func (zeroStream) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestWriteRequestSeparatesStdinAndWorkspaceBudgets(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		files, stdin int64
+		wantError    bool
+	}{
+		{"both at limit", MaxInputBytes, MaxStdinBytes, false},
+		{"stdin over limit", 1, MaxStdinBytes + 1, true},
+		{"files over limit", MaxInputBytes + 1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := t.TempDir()
+			if err := os.Mkdir(filepath.Join(box, "in"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			job := testJob()
+			job.Inputs = []NamedSource{
+				{Name: "Main", Source: Source{Reader: strings.NewReader("x"), Executable: true}},
+				{Name: "extra", Source: Source{Reader: io.LimitReader(zeroStream{}, tc.files-1)}},
+			}
+			job.Stdin = &Source{Reader: io.LimitReader(zeroStream{}, tc.stdin)}
+			if err := writeRequest(box, job); (err != nil) != tc.wantError {
+				t.Fatalf("writeRequest error = %v, wantError = %v", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestExecutorDeliversFactsStreamsAndArtifacts(t *testing.T) {
 	e, box := fakeExecutor(t, `
 cp "$d/spec" "$d/../captured-spec"

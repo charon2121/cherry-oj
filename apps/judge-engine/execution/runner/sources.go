@@ -13,9 +13,6 @@ import (
 	"cherry-oj/judge-engine/internal/contract"
 )
 
-// MaxInputBytes 是一次请求内所有输入文件和 stdin 共享的字节预算。
-const MaxInputBytes int64 = 64 << 20
-
 // sources 持有本次执行的全部输入句柄，直到 Execute 返回。
 // 关闭必须能解除取消后仍阻塞的读取，因此只接受本地文件或内存流。
 type sources struct {
@@ -27,11 +24,11 @@ type sources struct {
 	err    error
 }
 
-// openSources 解析 store 引用与内联文本，并让全部输入共享一份总量预算。
+// openSources 解析 store 引用与内联文本。stdin 独立计量，避免编译产物挤占测试点预算。
 // 超限返回错误而不是伪装成 EOF，防止接受被截断的源码或输入。
 func openSources(ctx context.Context, st store.Store, spec contract.RunSpec) (*sources, error) {
 	s := &sources{}
-	budget := &budget{remaining: MaxInputBytes}
+	files := &budget{remaining: backend.MaxInputBytes}
 	for name, src := range spec.Inputs {
 		rc, err := resolve(st, src)
 		if err != nil {
@@ -41,7 +38,7 @@ func openSources(ctx context.Context, st store.Store, spec contract.RunSpec) (*s
 		// 输入统一按可执行写入：判题把编译产物作为输入送回执行那一步。
 		s.inputs = append(s.inputs, backend.NamedSource{
 			Name:   name,
-			Source: backend.Source{Reader: &budgetReader{r: rc, budget: budget}, Executable: true},
+			Source: backend.Source{Reader: &budgetReader{r: rc, budget: files}, Executable: true},
 		})
 	}
 	if spec.Stdin != nil {
@@ -50,7 +47,7 @@ func openSources(ctx context.Context, st store.Store, spec contract.RunSpec) (*s
 			return s, errors.Join(err, s.close())
 		}
 		s.track(rc)
-		s.stdin = &backend.Source{Reader: &budgetReader{r: rc, budget: budget}}
+		s.stdin = &backend.Source{Reader: &budgetReader{r: rc, budget: &budget{remaining: backend.MaxStdinBytes}}}
 	}
 	// 取消后关闭句柄，解除仍阻塞的读取；close 时撤销回调，避免在收尾后重复触发。
 	s.stop = context.AfterFunc(ctx, func() { s.closeResources() })

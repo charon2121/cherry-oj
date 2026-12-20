@@ -413,6 +413,50 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
+    void oversizedExpectedOutputCanBeFixedInPrivateButNeverReplacesPublicData() throws Exception {
+        var fixture = fixture("answer-limit");
+        String id = fixture.problemId();
+        byte[] oversized = new byte[(1 << 20) + 1];
+        new java.util.Random(123).nextBytes(oversized);
+        for (int index = 0; index < oversized.length; index++) {
+            oversized[index] = (byte) ('a' + (oversized[index] & 15));
+        }
+        var large = new MockMultipartFile(
+                "file", "cases.zip", "application/zip", zip(Map.of("case.in", bytes("2 3\n"), "case.out", oversized)));
+        var stored = testData.upload(id, large, ACTOR);
+        var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
+        assertThat(check.ready()).isFalse();
+        assertThat(check.checks())
+                .anyMatch(item -> item.code() == AdminProblemDtos.PublishCheckCode.TEST_DATA
+                        && !item.passed()
+                        && item.message().contains("case.out")
+                        && item.message().contains("1 MiB"));
+        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("case.out");
+        assertThat(judging.readinessCalls.get()).isZero();
+        // 在线编辑输入仍会复用过大的原输出，不能丢掉阻断原因。
+        testData.edit(
+                id,
+                new EditTestDataRequest(stored.digest(), List.of(new EditedCase("case", "case", "3 2\n", null))),
+                ACTOR);
+        assertThat(publication.publishCheck(id, TestCallTokens.ADMIN, null).ready())
+                .isFalse();
+        var exact = new MockMultipartFile(
+                "file",
+                "cases.zip",
+                "application/zip",
+                zip(Map.of("case.in", bytes("2 3\n"), "case.out", java.util.Arrays.copyOf(oversized, 1 << 20))));
+        var fixed = testData.upload(id, exact, ACTOR);
+        publication.publish(id, fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        assertThatThrownBy(() -> testData.upload(id, large, ACTOR, reuse(fixed.digest())))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("case.out");
+        assertThat(testData.get(id).digest()).isEqualTo(fixed.digest());
+        assertThat(judging.prepared).isNull();
+    }
+
+    @Test
     void sameDigestZipRepairsDamagedFilesWithoutRewritingTheCurrentLimitSet() throws Exception {
         var original = fixture("replace-corrupt");
         String id = original.problemId();

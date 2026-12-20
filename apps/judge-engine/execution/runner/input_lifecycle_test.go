@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,39 @@ type closingInput struct {
 }
 
 func (r *closingInput) Close() error { r.closed.Add(1); return r.err }
+
+func TestMaxStdinStillFitsWithProgram(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := file.Truncate(backend.MaxStdinBytes); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openSources(t.Context(), &inputStore{input: &closingInput{Reader: file}}, contract.RunSpec{
+		Inputs: map[string]contract.FileSource{"Main": {Text: "x"}},
+		Stdin:  &contract.FileSource{Ref: "stdin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := s.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if n, err := io.Copy(io.Discard, s.inputs[0].Reader); n != 1 || err != nil {
+		t.Fatalf("program = %d, %v", n, err)
+	}
+	if n, err := io.Copy(io.Discard, s.stdin.Reader); n != backend.MaxStdinBytes || err != nil {
+		t.Fatalf("stdin = %d, %v", n, err)
+	}
+}
 
 type inputStore struct {
 	input         *closingInput

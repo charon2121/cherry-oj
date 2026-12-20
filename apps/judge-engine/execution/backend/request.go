@@ -63,7 +63,7 @@ func writeRequest(dir string, j Job) error {
 	if j.Stdin != nil {
 		stdin = j.Stdin.Reader
 	}
-	if _, err := spool(filepath.Join(dir, "stdin"), stdin, MaxInputBytes-total); err != nil {
+	if _, err := spool(filepath.Join(dir, "stdin"), stdin, MaxStdinBytes); err != nil {
 		return err
 	}
 	for _, o := range j.Outputs {

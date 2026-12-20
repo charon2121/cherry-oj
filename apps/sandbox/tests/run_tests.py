@@ -240,6 +240,15 @@ class ExecutorTest(unittest.TestCase):
         for _ in range(200):
             self.assertEqual(self.box.facts(["probe", "exit", "0"])["exitCode"], 0)
 
+    def test_stdin_and_named_inputs_have_independent_budgets(self) -> None:
+        limit = 64 << 20
+        # 不按页对齐，确保两侧都用满时不会因各文件占用的页数向上取整而失败。
+        inputs = [("one", b"x", False), ("two", bytes(limit - 1), False)]
+        facts = self.box.facts(["probe", "exit", "0"], inputs=inputs, stdin=bytes(limit))
+        self.assertEqual((facts["exitCode"], facts["error"]), (0, ""))
+        code, _, _ = self.box.run(["probe", "exit", "0"], stdin=bytes(limit + 1))
+        self.assertEqual(code, 1)
+
     def test_unaligned_memory_limit_and_large_input_do_not_pollute_cgroup(self) -> None:
         # 非 4096 页对齐内存限额经向上页对齐后应正常执行，不再因内核读回不等而报 EINVAL。
         f = self.box.facts(["probe", "exit", "0"], memory_bytes=(64 << 20) + 123)

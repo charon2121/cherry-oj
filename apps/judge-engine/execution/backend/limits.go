@@ -9,8 +9,9 @@ import (
 // 这些取值与 C 执行器（apps/sandbox/src/sandbox.h）的硬界一一对应。执行器自己也会校验，
 // 这里提前拒绝，是为了在写 box 之前就给出明确的错误，而不是让一次注定被拒的请求落盘。
 const (
-	// MaxInputBytes 是输入文件与 stdin 的合计上限。
+	// MaxInputBytes 由全部具名输入文件共享，stdin 单独计量。
 	MaxInputBytes int64 = 64 << 20
+	MaxStdinBytes int64 = 64 << 20
 	// MaxArtifactBytes 是一次执行交付的产物合计上限。
 	MaxArtifactBytes int64 = 64 << 20
 	// MaxCPUNs、MaxMemoryBytes 和 MaxStreamBytes 分别限制 CPU、内存和单路输出。

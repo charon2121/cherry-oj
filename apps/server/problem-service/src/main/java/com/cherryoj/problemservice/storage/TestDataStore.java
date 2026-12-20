@@ -56,7 +56,16 @@ public interface TestDataStore {
             int testcaseCount,
             long totalBytes,
             long maxTestcaseIoBytes,
-            List<TestDataMetadata.TestcaseEntry> testcases) {}
+            List<TestDataMetadata.TestcaseEntry> testcases) {
+        /** 存储容量与执行容量独立，私有题可先保存材料再修正。 */
+        public String executionProblem() {
+            for (var item : testcases) {
+                if (item.input().sizeBytes() > (64L << 20)) return "测试数据「" + item.name() + ".in」超过标准输入上限 64 MiB。";
+                if (item.output().sizeBytes() > (1L << 20)) return "标准答案「" + item.name() + ".out」超过标准输出上限 1 MiB。";
+            }
+            return null;
+        }
+    }
 
     record Prepared(String problemId, String generation, Info info) {}
 

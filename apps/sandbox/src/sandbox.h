@@ -29,7 +29,8 @@ enum { EXIT_FACTS = 0, EXIT_REFUSED = 1, EXIT_UNRECLAIMED = 2 };
 #define MAX_INPUTS 128
 #define MAX_OUTPUTS 128
 #define MAX_STRING_BYTES (32 << 10) // argv 与 env 合计，含结尾 NUL
-#define MAX_INPUT_BYTES (64LL << 20) // 输入文件与 stdin 合计
+#define MAX_INPUT_BYTES (64LL << 20) // 全部具名输入文件合计
+#define MAX_STDIN_BYTES (64LL << 20)
 #define MAX_ARTIFACT_BYTES (64LL << 20)
 #define MAX_PATH_SEGMENTS 8
 #define MAX_SPEC_BYTES (256 << 10)

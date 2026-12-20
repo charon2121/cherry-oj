@@ -42,6 +42,25 @@ class ProblemPackageCodecTests {
     }
 
     @Test
+    void oversizedPrivateAnswerSurvivesPackageImportWithAnActionablePublicationBlocker() throws Exception {
+        var pack = sample();
+        String answer = "x".repeat((1 << 20) + 1);
+        var cases = JSON.createArrayNode();
+        cases.addObject().put("name", "a").put("input", "").put("output", answer);
+        var data = pack.putObject("testData");
+        data.set("testcases", cases);
+        data.put(
+                "digest",
+                TestDataMetadata.digestOf(List.of(new TestDataMetadata.TestcaseEntry("a", file(""), file(answer)))));
+        var restored = read(pack);
+        try {
+            assertThat(restored.testData().info().executionProblem()).contains("a.out", "1 MiB");
+        } finally {
+            store.discard(restored.testData());
+        }
+    }
+
+    @Test
     void roundTripPreservesCaseOrderBytesAndExactIntegers() throws Exception {
         var pack = sample();
         ((ObjectNode) pack.get("problem")).putArray("tags").add("🍒".repeat(17)).add("a,b");

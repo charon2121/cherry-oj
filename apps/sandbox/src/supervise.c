@@ -127,20 +127,27 @@ static int load_inputs(const struct config *c, const struct spec *s, const struc
             return -1;
     }
     struct stat st;
-    if (fstat(b->stdin_file, &st) != 0 || st.st_size > budget)
+    if (fstat(b->stdin_file, &st) != 0 || st.st_size > MAX_STDIN_BYTES)
         return errno = EFBIG, -1;
-    int w = openat2_beneath(workspace, ".stdin", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    // 两份预算同时用满时，逐文件页对齐可能超过工作区容量。大输入在独立的匿名挂载中
+    // 暂存，只把已解除链接的只读文件交给子进程，工作区的容量和挂载权限保持不变。
+    int temp = st.st_size > budget ? make_workspace(0, 0) : workspace;
+    if (temp < 0)
+        return -1;
+    int w = openat2_beneath(temp, ".stdin", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     int rc = w < 0 ? -1 : copy_exact(b->stdin_file, w, st.st_size);
     if (w >= 0 && close(w) != 0)
         rc = -1;
-    *stdin_fd = rc == 0 ? openat2_beneath(workspace, ".stdin", O_RDONLY, 0) : -1;
-    if (*stdin_fd < 0 || unlinkat(workspace, ".stdin", 0) != 0) {
+    *stdin_fd = rc == 0 ? openat2_beneath(temp, ".stdin", O_RDONLY, 0) : -1;
+    if (*stdin_fd < 0 || unlinkat(temp, ".stdin", 0) != 0) {
         if (*stdin_fd >= 0) {
             close(*stdin_fd);
             *stdin_fd = -1;
         }
         rc = -1;
     }
+    if (temp != workspace)
+        close(temp);
     return rc;
 }
 
