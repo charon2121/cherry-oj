@@ -52,8 +52,8 @@ class FormalAttemptRunner {
             if (task.attemptNo() > properties.maxAttempts()) throw new FormalFailure("JUDGE_ATTEMPTS_EXHAUSTED");
             JudgeInput judgeInput = judgeInputs.get(task.submissionId(), task.traceParent());
             JudgeInputValidator.validate(judgeInput, task.submissionId(), languages);
-            // 地址不在提交时冻结：判题时向 problem-service 取题目此刻的测试数据，预算按当前测试点数重算。
-            var data = currentTestData(judgeInput.problemId(), task.traceParent());
+            // 只有旧输入缺少指纹时才使用当前数据。包括重试在内，预算始终按本次解析到的目录重算。
+            var data = resolveTestData(judgeInput, task.traceParent());
             Duration budget;
             try {
                 budget = properties.executionBudget(
@@ -98,6 +98,11 @@ class FormalAttemptRunner {
                     lease.markFailed();
                     throw new FormalFailure("JUDGE_SYSTEM_ERROR");
                 }
+                if (judgeInput.testDataDigest() != null
+                        && !judgeInput.testDataDigest().equals(result.testDataDigest())) {
+                    lease.markFailed();
+                    throw new FormalFailure("TEST_DATA_INVALID");
+                }
                 lease.markSucceeded();
             }
             if (Thread.currentThread().isInterrupted()) return;
@@ -118,9 +123,12 @@ class FormalAttemptRunner {
         }
     }
 
-    private ProblemTestData currentTestData(String problemId, String trace) {
+    private ProblemTestData resolveTestData(JudgeInput input, String trace) {
         try {
-            return testData.current(problemId, trace);
+            if (input.testDataDigest() == null) return testData.current(input.problemId(), trace);
+            var data = testData.byDigest(input.problemId(), input.testDataDigest(), trace);
+            if (!input.testDataDigest().equals(data.digest())) throw new FormalFailure("TEST_DATA_INVALID");
+            return data;
         } catch (ProblemTestDataException error) {
             throw new FormalFailure(error.code());
         }

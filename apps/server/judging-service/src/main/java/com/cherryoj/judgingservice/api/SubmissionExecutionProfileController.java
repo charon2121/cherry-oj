@@ -4,6 +4,7 @@ import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeLimits;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -39,7 +40,8 @@ public class SubmissionExecutionProfileController {
                 new JudgeLimits(limits.cpuNs(), limits.memoryBytes(), limits.clockNs()),
                 limits.limitSource(),
                 limits.limitDerivation(),
-                profile.executionBudgetNs());
+                profile.executionBudgetNs(),
+                profile.testDataDigest());
     }
 
     public record Request(
@@ -58,5 +60,7 @@ public class SubmissionExecutionProfileController {
             JudgeLimits effectiveLimits,
             String limitSource,
             ResolvedLanguageLimits.Derivation limitDerivation,
-            long executionBudgetNs) {}
+            long executionBudgetNs,
+
+            @JsonInclude(JsonInclude.Include.NON_NULL) String testDataDigest) {}
 }

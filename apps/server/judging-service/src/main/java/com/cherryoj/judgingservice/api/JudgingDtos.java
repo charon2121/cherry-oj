@@ -3,11 +3,14 @@ package com.cherryoj.judgingservice.api;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import tools.jackson.databind.JsonNode;
 
@@ -32,6 +35,50 @@ public final class JudgingDtos {
     public static final String KIND_PATTERN = "^(BASE|OVERRIDE)$";
 
     public record OverrideRemoval(String problemId, String languageId, String calibrationId, String testDataDigest) {}
+
+    public record PrepareLimitsRequest(
+            @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
+            @NotBlank @Pattern(regexp = UUID_PATTERN) String limitSetId,
+            @Pattern(regexp = UUID_PATTERN) String previousLimitSetId,
+            @NotBlank @Pattern(regexp = SHA_PATTERN) String baseDigest,
+            @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
+            @Min(1) @Max(1000) int testcaseCount,
+            @Min(0) long maxTestcaseIoBytes,
+            List<@NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String> languageIds,
+            List<@NotBlank @Pattern(regexp = UUID_PATTERN) String> calibrationIds) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static PrepareLimitsRequest fromJson(JsonNode body) {
+            boolean previous = body.has("previousLimitSetId");
+            if (!body.isObject() || body.size() != (previous ? 9 : 8))
+                throw new IllegalArgumentException("Invalid limit preparation");
+            return new PrepareLimitsRequest(
+                    text(body.required("problemId")),
+                    text(body.required("limitSetId")),
+                    previous ? text(body.required("previousLimitSetId")) : null,
+                    text(body.required("baseDigest")),
+                    text(body.required("testDataDigest")),
+                    Math.toIntExact(integer(body.required("testcaseCount"))),
+                    integer(body.required("maxTestcaseIoBytes")),
+                    uniqueValues(body.required("languageIds")),
+                    uniqueValues(body.required("calibrationIds")));
+        }
+
+        private static String text(JsonNode node) {
+            if (!node.isString()) throw new IllegalArgumentException("Expected a string");
+            return node.stringValue();
+        }
+
+        private static List<String> uniqueValues(JsonNode array) {
+            if (!array.isArray() || array.size() < 1 || array.size() > 32)
+                throw new IllegalArgumentException("Expected 1 to 32 values");
+            var values = new ArrayList<String>();
+            for (var node : array) values.add(text(node));
+            if (new HashSet<>(values).size() != values.size()) throw new IllegalArgumentException("Duplicate value");
+            return List.copyOf(values);
+        }
+    }
+
+    public record TestDataUsage(boolean inUse) {}
 
     public record SetProblemLimitsRequest(
             @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
@@ -63,12 +110,12 @@ public final class JudgingDtos {
                     body.required("testDataDigest").stringValue(),
                     expected.isNull() ? null : expected.stringValue());
         }
+    }
 
-        private static long integer(JsonNode value) {
-            if (!value.isIntegralNumber() || !value.canConvertToLong())
-                throw new IllegalArgumentException("Expected a 64-bit integer");
-            return value.longValue();
-        }
+    private static long integer(JsonNode value) {
+        if (!value.isIntegralNumber() || !value.canConvertToLong())
+            throw new IllegalArgumentException("Expected a 64-bit integer");
+        return value.longValue();
     }
 
     /**

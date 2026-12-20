@@ -51,14 +51,24 @@ public class JudgingReadinessService {
      * @param maxTestcaseIoBytes 题目当前测试数据里单个测试点输入加输出的最大字节数，推导限制的 IO 项要用
      */
     public Readiness readiness(String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes) {
+        return readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, null);
+    }
+
+    public Readiness readiness(
+            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
         return readTransactions.execute(
-                status -> resolveReadiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes));
+                status -> resolveReadiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId));
     }
 
     public ResolvedLanguageLimits readyLimits(
             String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes) {
-        Readiness readiness = readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes);
+        return readyLimits(problemId, languageId, testDataDigest, maxTestcaseIoBytes, null);
+    }
+
+    public ResolvedLanguageLimits readyLimits(
+            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
+        Readiness readiness = readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId);
         return readiness.ready() ? readiness.executionProfile() : null;
     }
 
@@ -67,14 +77,14 @@ public class JudgingReadinessService {
      * 限制按 docs/protocols/limits.md 第 2 节取第一个可用的：该语言的覆盖标定 → 基础标定本身 → 由基础标定推导。
      */
     private Readiness resolveReadiness(
-            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes) {
+            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
         ArrayList<ReadinessCheck> checks = new ArrayList<>();
         boolean online = !nodes.online(now()).isEmpty();
         checks.add(check("ONLINE_JUDGE_NODE", online, online ? "在线判题节点可用。" : "当前没有在线判题节点，请启动节点并等待注册。"));
         boolean language = !nodes.online(languageId, now()).isEmpty();
         checks.add(check("LANGUAGE", language, language ? "有在线节点支持该语言。" : "没有在线节点支持该语言。"));
 
-        Resolution r = inspect(problemId, languageId, testDataDigest, false);
+        Resolution r = inspect(problemId, languageId, testDataDigest, limitSetId, false);
         checks.add(check(
                 "CALIBRATION",
                 r.calibrated(),
@@ -104,11 +114,20 @@ public class JudgingReadinessService {
      */
     public LanguageLimitsList limits(
             String problemId, List<String> languageIds, String testDataDigest, long maxTestcaseIoBytes) {
+        return limits(problemId, languageIds, testDataDigest, maxTestcaseIoBytes, null);
+    }
+
+    public LanguageLimitsList limits(
+            String problemId,
+            List<String> languageIds,
+            String testDataDigest,
+            long maxTestcaseIoBytes,
+            String limitSetId) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
         return readTransactions.execute(status -> new LanguageLimitsList(languageIds.stream()
                 .map(languageId -> languageLimits(
                         languageId,
-                        inspect(problemId, languageId, testDataDigest, false),
+                        inspect(problemId, languageId, testDataDigest, limitSetId, false),
                         maxTestcaseIoBytes,
                         testDataDigest))
                 .toList()));
@@ -143,9 +162,9 @@ public class JudgingReadinessService {
     }
 
     /** 解析一门语言的限制所需的全部事实；对应旧数据的标定一律按过期处理。 */
-    Resolution inspect(String problemId, String languageId, String testDataDigest, boolean lock) {
-        CalibrationRow base = repository.findValidBase(problemId, lock);
-        CalibrationRow own = repository.findValid(problemId, languageId, lock);
+    Resolution inspect(String problemId, String languageId, String testDataDigest, String limitSetId, boolean lock) {
+        CalibrationRow base = repository.findValidBase(problemId, limitSetId, lock);
+        CalibrationRow own = repository.findValid(problemId, languageId, limitSetId, lock);
         CalibrationRow override =
                 own != null && "OVERRIDE".equals(own.kind()) && testDataDigest.equals(own.testDataDigest())
                         ? own
@@ -153,11 +172,11 @@ public class JudgingReadinessService {
         boolean baseCurrent = base != null && testDataDigest.equals(base.testDataDigest());
         LimitModel baseModel = base == null ? null : languages.limitModel(base.languageId());
         return new Resolution(
-                own, override, base, baseCurrent, languageId, languages.limitModel(languageId), baseModel);
+                own, override, base, baseCurrent, languageId, limitSetId, languages.limitModel(languageId), baseModel);
     }
 
     /** 调用前要求 calibrated() 与 modelPassed() 都成立。 */
-    private ResolvedLanguageLimits resolveLimits(Resolution r, long io) {
+    ResolvedLanguageLimits resolveLimits(Resolution r, long io) {
         if (r.override() != null) return calibrated(r.override());
         if (r.isBaseLanguage()) return calibrated(r.base());
         return derived(r.base(), r.baseModel(), r.target(), io);
@@ -169,6 +188,7 @@ public class JudgingReadinessService {
             CalibrationRow base,
             boolean baseCurrent,
             String languageId,
+            String limitSetId,
             LimitModel target,
             LimitModel baseModel) {
         CalibrationRow effective() {

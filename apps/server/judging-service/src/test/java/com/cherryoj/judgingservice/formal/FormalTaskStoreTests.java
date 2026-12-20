@@ -102,7 +102,7 @@ class FormalTaskStoreTests {
         var input = input(id, problem);
         when(judgeInputs.get(id, null)).thenReturn(input);
         when(testData.current(eq(problem), any()))
-                .thenReturn(new ProblemTestData("/data/p", "a".repeat(64), 1, 10, 0L));
+                .thenReturn(new ProblemTestData("/data/p", "a".repeat(64), 1, 10, 0L, null));
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
@@ -127,6 +127,55 @@ class FormalTaskStoreTests {
     }
 
     @Test
+    void retriesUseTheFrozenDigestAndNeverAcceptADifferentDataset() throws Exception {
+        String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
+        var judgeInputs = mock(JudgeInputClient.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var judge = mock(JudgeGateway.class);
+        var testData = mock(ProblemTestDataClient.class);
+        String digest = "a".repeat(64), other = "b".repeat(64);
+        var input = input(id, problem, digest);
+        when(judgeInputs.get(id, null)).thenReturn(input);
+        when(testData.byDigest(problem, digest, null))
+                .thenReturn(
+                        new ProblemTestData("/data/wrong", other, 1, 10, 0L, null),
+                        new ProblemTestData("/data/frozen", digest, 1, 10, 0L, null));
+        when(nodes.online(eq("cpp"), any()))
+                .thenReturn(List.of(
+                        new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), "http://judge.test", null)));
+        var passed = List.of(new JudgeGateway.TestcaseResult(1, "AC", 10L, 100L));
+        var request = new JudgeGateway.JudgeRequest(
+                id, problem, "/data/frozen", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
+        when(judge.judge(eq("http://judge.test"), eq(request), isNull(), any()))
+                .thenReturn(
+                        new JudgeGateway.JudgeResult("AC", 10L, 100L, 100, null, passed, other),
+                        new JudgeGateway.JudgeResult("AC", 10L, 100L, 100, null, passed, digest));
+        var runner = new FormalAttemptRunner(
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+        runner.execute(store.claim(Duration.ofSeconds(30)));
+        verifyNoInteractions(judge);
+        clock.advance(2);
+        runner.execute(store.claim(Duration.ofSeconds(30)));
+        assertTrue(store.pending().stream().noneMatch(event -> event.payload().contains("JudgeCompleted")));
+        clock.advance(12);
+        runner.execute(store.claim(Duration.ofSeconds(30)));
+        verify(testData, times(3)).byDigest(problem, digest, null);
+        verify(testData, never()).current(anyString(), any());
+        assertEquals(
+                digest,
+                jdbc.queryForObject("SELECT test_data_digest FROM judge_attempt WHERE attempt_no=3", String.class));
+        assertTrue(store.pending().stream().anyMatch(event -> event.payload().contains("JudgeCompleted")));
+    }
+
+    @Test
     void retryKeepsFrozenSourceAndLimitsAndUsesTheCurrentTestData() throws Exception {
         String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
         store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
@@ -141,8 +190,8 @@ class FormalTaskStoreTests {
         when(judgeInputs.get(id, null)).thenReturn(input);
         when(testData.current(problem, null))
                 .thenReturn(
-                        new ProblemTestData("/data/first", oldDigest, 1, 10, 5L),
-                        new ProblemTestData("/data/current", currentDigest, 2, 20, 10L));
+                        new ProblemTestData("/data/first", oldDigest, 1, 10, 5L, null),
+                        new ProblemTestData("/data/current", currentDigest, 2, 20, 10L, null));
         when(nodes.online(eq("cpp"), any()))
                 .thenReturn(List.of(
                         new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), endpoint, null)));
@@ -201,7 +250,7 @@ class FormalTaskStoreTests {
         var input = input(id, problem);
         String digest = "c".repeat(64);
         when(judgeInputs.get(id, null)).thenReturn(input);
-        when(testData.current(problem, null)).thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L));
+        when(testData.current(problem, null)).thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L, null));
         var nodeA = new JudgeNodeRepository.Node("node-a", UUID.randomUUID().toString(), "http://node-a.test", null);
         var nodeB = new JudgeNodeRepository.Node("node-b", UUID.randomUUID().toString(), "http://node-b.test", null);
         when(nodes.online(eq("cpp"), any())).thenReturn(List.of(nodeA, nodeB));
@@ -342,6 +391,10 @@ class FormalTaskStoreTests {
     }
 
     private JudgeInput input(String id, String problem) {
+        return input(id, problem, null);
+    }
+
+    private JudgeInput input(String id, String problem, String digest) {
         return new JudgeInput(
                 id,
                 "2",
@@ -356,7 +409,8 @@ class FormalTaskStoreTests {
                 new JudgeGateway.JudgeLimits(1000, 2000, 3000L),
                 "BASE",
                 null,
-                clock.instant());
+                clock.instant(),
+                digest);
     }
 
     static class MutableClock extends Clock {

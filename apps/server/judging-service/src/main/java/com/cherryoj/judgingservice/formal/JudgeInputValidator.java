@@ -16,6 +16,8 @@ final class JudgeInputValidator {
         if (judgeInput == null
                 || !expectedSubmissionId.equals(judgeInput.submissionId())
                 || !"2".equals(judgeInput.contractVersion())
+                || (judgeInput.testDataDigest() != null
+                        && !judgeInput.testDataDigest().matches(JudgingDtos.SHA_PATTERN))
                 || judgeInput.languageId() == null
                 || !judgeInput.languageId().matches(JudgingDtos.LANGUAGE_PATTERN)
                 || judgeInput.completeSource() == null

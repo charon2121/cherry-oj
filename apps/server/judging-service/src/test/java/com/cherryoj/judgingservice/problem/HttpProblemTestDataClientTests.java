@@ -34,7 +34,7 @@ class HttpProblemTestDataClientTests {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-            path.set(exchange.getRequestURI().getPath());
+            path.set(exchange.getRequestURI().toString());
             byte[] bytes = body.getBytes();
             exchange.sendResponseHeaders(status, bytes.length);
             try (var out = exchange.getResponseBody()) {
@@ -77,6 +77,24 @@ class HttpProblemTestDataClientTests {
                 Instant.now());
         assertThat(call.caller()).isEqualTo(ServiceNames.JUDGING);
         assertThat(call.user()).isEmpty();
+    }
+
+    @Test
+    void requestsTheExactFrozenDigestAndNeverFallsBack() {
+        body = body.replace("}", ",\"limitSetId\":\"" + PROBLEM + "\"}");
+        var client = client();
+        assertThat(client.byDigest(PROBLEM, DIGEST, null).limitSetId()).isEqualTo(PROBLEM);
+        assertThat(path.get()).endsWith("/test-data?testDataDigest=" + DIGEST);
+        assertThatThrownBy(() -> client.byDigest(PROBLEM, "a".repeat(64), null)).hasMessage("TEST_DATA_INVALID");
+        status = 404;
+        assertThatThrownBy(() -> client.byDigest(PROBLEM, DIGEST, null)).hasMessage("TEST_DATA_MISSING");
+        assertThat(path.get()).endsWith("/test-data?testDataDigest=" + DIGEST);
+    }
+
+    @Test
+    void invalidGroupCannotSelectTheLegacyLimits() {
+        body = body.replace("}", ",\"limitSetId\":null}");
+        assertThatThrownBy(() -> client().current(PROBLEM, null)).hasMessage("TEST_DATA_INVALID");
     }
 
     @Test

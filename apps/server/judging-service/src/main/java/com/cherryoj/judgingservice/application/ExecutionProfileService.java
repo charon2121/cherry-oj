@@ -36,27 +36,25 @@ public class ExecutionProfileService {
 
     public ExecutionProfile resolve(String problemId, String languageId, Purpose purpose, String trace) {
         ProblemTestData data = currentTestData(problemId, trace);
-        ResolvedLanguageLimits limits =
-                readiness.readyLimits(problemId, languageId, data.digest(), data.maxTestcaseIoBytes());
+        ResolvedLanguageLimits limits = readiness.readyLimits(
+                problemId, languageId, data.digest(), data.maxTestcaseIoBytes(), data.limitSetId());
         if (limits == null) throw new Rejected(Reason.NOT_READY);
 
         boolean trial = purpose == Purpose.TRIAL;
         long budget;
         try {
-            budget = budgets.executionBudget(
-                            languages.requiresCompilation(languageId),
-                            limits.cpuNs(),
-                            limits.clockNs(),
-                            trial ? 1 : data.testcaseCount())
-                    .toNanos();
+            boolean compile = languages.requiresCompilation(languageId);
+            budget = trial
+                    ? budgets.executionBudget(compile, limits.cpuNs(), limits.clockNs(), 1)
+                            .toNanos()
+                    : budgets.formalBudgetNs(compile, limits.cpuNs(), limits.clockNs(), data.testcaseCount());
         } catch (ArithmeticException | IllegalArgumentException invalid) {
             throw new Rejected(Reason.NOT_READY);
         }
         if (trial && budget > customRun.maxExecutionBudget().toNanos()) {
             throw new Rejected(Reason.TRIAL_BUDGET_EXCEEDED);
         }
-        if (!trial && budget >= budgets.deadline().toNanos()) throw new Rejected(Reason.NOT_READY);
-        return new ExecutionProfile(limits, budget);
+        return new ExecutionProfile(limits, budget, trial ? null : data.digest());
     }
 
     private ProblemTestData currentTestData(String problemId, String trace) {
@@ -72,7 +70,7 @@ public class ExecutionProfileService {
         }
     }
 
-    public record ExecutionProfile(ResolvedLanguageLimits limits, long executionBudgetNs) {}
+    public record ExecutionProfile(ResolvedLanguageLimits limits, long executionBudgetNs, String testDataDigest) {}
 
     public enum Purpose {
         FORMAL,

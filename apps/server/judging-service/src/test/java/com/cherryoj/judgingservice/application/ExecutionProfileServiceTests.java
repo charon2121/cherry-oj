@@ -33,10 +33,11 @@ class ExecutionProfileServiceTests {
         assertEquals(Reason.NOT_READY, error.reason());
 
         var limits = new ResolvedLanguageLimits("cal", 1000, 2000, 3000L, "BASE", null, null);
-        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L)).thenReturn(limits);
+        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L, null)).thenReturn(limits);
         var profile = service.resolve(PROBLEM, "cpp", Purpose.FORMAL, "trace");
 
         assertEquals(limits, profile.limits());
+        assertEquals(DIGEST, profile.testDataDigest());
         // 预算 = 编译预算 + 每个测试点 (墙钟 + 开销) × 当前测试点数。
         assertEquals(
                 Duration.ofSeconds(30).plusNanos(3 * (3000L + 1_000_000_000L)).toNanos(), profile.executionBudgetNs());
@@ -44,9 +45,20 @@ class ExecutionProfileServiceTests {
     }
 
     @Test
+    void executionUsesTheGroupAndDigestFromTheSameProblemSnapshot() {
+        String group = "019c8e42-7f70-7000-8000-000000000011";
+        when(testData.current(PROBLEM, null)).thenReturn(new ProblemTestData("/data/new", DIGEST, 1, 9, 9L, group));
+        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 9, group))
+                .thenReturn(new ResolvedLanguageLimits("new", 1000, 2000, 3000L, "BASE", null, null));
+        var result = service(TRIAL_CAP).resolve(PROBLEM, "cpp", Purpose.FORMAL, null);
+        assertEquals("new", result.limits().calibrationId());
+        assertEquals(DIGEST, result.testDataDigest());
+    }
+
+    @Test
     void budgetFollowsTheCurrentTestcaseCountAndTrialUsesOneCase() {
         var service = service(TRIAL_CAP);
-        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L))
+        when(readiness.readyLimits(PROBLEM, "cpp", DIGEST, 0L, null))
                 .thenReturn(new ResolvedLanguageLimits("cal", 1000, 2000, 3000L, "BASE", null, null));
         when(testData.current(PROBLEM, null)).thenReturn(data(10), data(20), data(20));
 
@@ -73,7 +85,7 @@ class ExecutionProfileServiceTests {
     void twoSecondCompiledTrialIsAdmittedWithoutChangingLimitsAndCapIsInclusive() {
         when(testData.current(PROBLEM, null)).thenReturn(data(4));
         var limits = new ResolvedLanguageLimits("cal", 2_000_000_000L, 128L << 20, null, "OVERRIDE", null, null);
-        when(readiness.readyLimits(PROBLEM, "c", DIGEST, 0L)).thenReturn(limits);
+        when(readiness.readyLimits(PROBLEM, "c", DIGEST, 0L, null)).thenReturn(limits);
 
         var accepted = service(Duration.ofSeconds(51)).resolve(PROBLEM, "c", Purpose.TRIAL, null);
         assertEquals(51_000_000_000L, accepted.executionBudgetNs());
@@ -105,6 +117,6 @@ class ExecutionProfileServiceTests {
     }
 
     private static ProblemTestData data(int count) {
-        return new ProblemTestData("/data/p", DIGEST, count, 100, 0L);
+        return new ProblemTestData("/data/p", DIGEST, count, 100, 0L, null);
     }
 }

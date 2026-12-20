@@ -57,7 +57,8 @@ class CustomRunServiceTests {
                 .thenReturn(new ExecutionProfileService.ExecutionProfile(
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
-                        3000000000L));
+                        3000000000L,
+                        null));
         var node = mock(JudgeNodeRepository.Node.class);
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
@@ -119,7 +120,8 @@ class CustomRunServiceTests {
                 .thenReturn(new ExecutionProfileService.ExecutionProfile(
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
-                        3000000000L));
+                        3000000000L,
+                        null));
         var node = mock(JudgeNodeRepository.Node.class);
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
@@ -178,7 +180,8 @@ class CustomRunServiceTests {
                 problem, "c", "int main(void){}", null, null, "", System.currentTimeMillis() + 180_000);
         var accepted = new ExecutionProfileService.ExecutionProfile(
                 new ResolvedLanguageLimits("cal", 2_000_000_000L, 128L << 20, null, "BASE", null, null),
-                51_000_000_000L);
+                51_000_000_000L,
+                null);
         var rejected = mock(ExecutionProfileService.Rejected.class);
         when(rejected.reason()).thenReturn(Reason.TRIAL_BUDGET_EXCEEDED);
         when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
@@ -226,7 +229,7 @@ class CustomRunServiceTests {
             verify(http, times(2))
                     .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
             when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
-                    .thenReturn(new ExecutionProfileService.ExecutionProfile(accepted.limits(), 20_000_000L));
+                    .thenReturn(new ExecutionProfileService.ExecutionProfile(accepted.limits(), 20_000_000L, null));
             var future = new CompletableFuture<java.net.http.HttpResponse<byte[]>>();
             pending.set(future);
             var expired = assertThrows(JudgingApiException.class, () -> service.run(request, null));
@@ -270,7 +273,8 @@ class CustomRunServiceTests {
                 .thenReturn(new ExecutionProfileService.ExecutionProfile(
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
-                        3000000000L));
+                        3000000000L,
+                        null));
         var badNode = new JudgeNodeRepository.Node(
                 "node-a",
                 UUID.randomUUID().toString(),

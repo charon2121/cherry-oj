@@ -50,8 +50,9 @@ public class AdminJudgingController {
     @PostMapping("/calibrations")
     ResponseEntity<JudgingDtos.Calibration> calibrate(
             @Valid @RequestBody JudgingDtos.CalibrationRequest request,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestHeader(name = "traceparent", required = false) String traceId) {
-        return noStore(calibrations.calibrate(request, CurrentCall.requireUser().id(), traceId));
+        return noStore(calibrations.calibrate(request, CurrentCall.requireUser().id(), traceId, limitSetId));
     }
 
     @DeleteMapping("/calibrations/overrides/{languageId}")
@@ -60,11 +61,13 @@ public class AdminJudgingController {
             @RequestParam @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
             @RequestParam @Pattern(regexp = JudgingDtos.UUID_PATTERN) String calibrationId,
             @RequestParam @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestHeader(name = "traceparent", required = false) String traceparent) {
         calibrations.revokeOverride(
                 new JudgingDtos.OverrideRemoval(problemId, languageId, calibrationId, testDataDigest),
                 CurrentCall.requireUser().id(),
-                traceparent);
+                traceparent,
+                limitSetId);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -73,15 +76,25 @@ public class AdminJudgingController {
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) String languageId,
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestParam @Min(0) long maxTestcaseIoBytes) {
-        return noStore(readiness.readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes));
+        return noStore(readiness.readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId));
+    }
+
+    @PostMapping("/limits/prepare")
+    ResponseEntity<Void> prepareLimits(
+            @Valid @RequestBody JudgingDtos.PrepareLimitsRequest request,
+            @RequestHeader(name = "traceparent", required = false) String traceparent) {
+        calibrations.prepareLimits(request, CurrentCall.requireUser().id(), traceparent);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PutMapping("/limits")
     ResponseEntity<Void> setLimits(
             @Valid @RequestBody JudgingDtos.SetProblemLimitsRequest request,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestHeader(name = "traceparent", required = false) String traceparent) {
-        calibrations.setLimits(request, CurrentCall.requireUser().id(), traceparent);
+        calibrations.setLimits(request, CurrentCall.requireUser().id(), traceparent, limitSetId);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
@@ -90,13 +103,14 @@ public class AdminJudgingController {
     ResponseEntity<JudgingDtos.LanguageLimitsList> limits(
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.UUID_PATTERN) String problemId,
             @RequestParam @NotBlank @Pattern(regexp = JudgingDtos.SHA_PATTERN) String testDataDigest,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId,
             @RequestParam @Min(0) long maxTestcaseIoBytes,
             @RequestParam @Size(min = 1, max = 32)
                     List<@NotBlank @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) String> languageIds) {
         if (new HashSet<>(languageIds).size() != languageIds.size()) {
             throw new JudgingApiException(HttpStatus.BAD_REQUEST, "DUPLICATE_LANGUAGE", "语言列表里有重复项。");
         }
-        return noStore(readiness.limits(problemId, languageIds, testDataDigest, maxTestcaseIoBytes));
+        return noStore(readiness.limits(problemId, languageIds, testDataDigest, maxTestcaseIoBytes, limitSetId));
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

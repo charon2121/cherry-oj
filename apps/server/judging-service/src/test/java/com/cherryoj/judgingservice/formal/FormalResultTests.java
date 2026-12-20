@@ -26,7 +26,8 @@ class FormalResultTests {
             new JudgeGateway.JudgeLimits(1, 1, null),
             "BASE",
             null,
-            java.time.Instant.EPOCH);
+            java.time.Instant.EPOCH,
+            null);
 
     @Test
     void coreCompileErrorsShowEditorLineNumbers() {
@@ -61,7 +62,8 @@ class FormalResultTests {
                         new JudgeGateway.JudgeLimits(1, 1, null),
                         "BASE",
                         null,
-                        java.time.Instant.EPOCH),
+                        java.time.Instant.EPOCH,
+                        null),
                 LANGUAGES));
         assertFalse(JudgeInputValidator.validSolutionFile(
                 new JudgeInput(
@@ -78,7 +80,8 @@ class FormalResultTests {
                         new JudgeGateway.JudgeLimits(1, 1, null),
                         "BASE",
                         null,
-                        java.time.Instant.EPOCH),
+                        java.time.Instant.EPOCH,
+                        null),
                 LANGUAGES));
         assertFalse(JudgeInputValidator.validSolutionFile(
                 new JudgeInput(
@@ -95,7 +98,8 @@ class FormalResultTests {
                         new JudgeGateway.JudgeLimits(1, 1, null),
                         "BASE",
                         null,
-                        java.time.Instant.EPOCH),
+                        java.time.Instant.EPOCH,
+                        null),
                 LANGUAGES));
     }
 
@@ -113,7 +117,8 @@ class FormalResultTests {
             new JudgeGateway.JudgeLimits(1, 1, null),
             "BASE",
             null,
-            java.time.Instant.EPOCH);
+            java.time.Instant.EPOCH,
+            null);
 
     @Test
     void runtimeOutputIsDiscardedBeforeLifecycleProjection() {

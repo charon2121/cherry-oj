@@ -35,6 +35,13 @@ public record FormalProperties(
                 || testcaseOverhead.isZero()) throw new IllegalArgumentException("invalid formal judging budgets");
     }
 
+    public long formalBudgetNs(boolean requiresCompilation, long cpuNs, Long clockNs, int testcaseCount) {
+        long budget = executionBudget(requiresCompilation, cpuNs, clockNs, testcaseCount)
+                .toNanos();
+        if (budget >= deadline.toNanos()) throw new IllegalArgumentException("formal budget exceeds deadline");
+        return budget;
+    }
+
     public Duration executionBudget(boolean requiresCompilation, long cpuNs, Long clockNs, int testcaseCount) {
         if (testcaseCount < 1 || testcaseCount > 1000) throw new IllegalArgumentException("invalid case count");
         if (cpuNs <= 0 || (clockNs != null && clockNs <= 0))

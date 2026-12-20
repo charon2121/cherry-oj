@@ -18,6 +18,12 @@ class JudgeInputContractTests {
 
         JudgeInput judgeInput = json.treeToValue(example, JudgeInput.class);
 
+        var formal = json.readTree(Files.readString(Path.of("../../../contracts/judge-input.schema.json")))
+                .get("examples")
+                .get(0);
+        assertThat(json.treeToValue(formal, JudgeInput.class).testDataDigest())
+                .isEqualTo(formal.get("testDataDigest").asString());
+        assertThat(judgeInput.testDataDigest()).isNull();
         assertThat(judgeInput.completeSource())
                 .isEqualTo(example.path("completeSource").asText());
         assertThat(judgeInput.sourceSha256())

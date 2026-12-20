@@ -87,11 +87,12 @@ class FormalKafkaTests {
                 new JudgeGateway.JudgeLimits(1000, 2000, 3000L),
                 "BASE",
                 null,
-                Instant.now());
+                Instant.now(),
+                "a".repeat(64));
         when(judgeInputs.get(eq(id), nullable(String.class))).thenReturn(input);
-        when(testData.current(eq(problem), nullable(String.class)))
-                .thenReturn(
-                        new com.cherryoj.judgingservice.problem.ProblemTestData("/data/p", "a".repeat(64), 1, 10, 0L));
+        when(testData.byDigest(eq(problem), eq(input.testDataDigest()), nullable(String.class)))
+                .thenReturn(new com.cherryoj.judgingservice.problem.ProblemTestData(
+                        "/data/p", "a".repeat(64), 1, 10, 0L, null));
         when(nodes.online(eq("cpp"), any()))
                 .thenReturn(List.of(new JudgeNodeRepository.Node(
                         "node",
@@ -105,7 +106,8 @@ class FormalKafkaTests {
                         2L,
                         0,
                         "must not expose runtime text",
-                        List.of(new JudgeGateway.TestcaseResult(1, "WA", 1L, 2L))));
+                        List.of(new JudgeGateway.TestcaseResult(1, "WA", 1L, 2L)),
+                        input.testDataDigest()));
         String event = json.writeValueAsString(Map.of(
                 "eventId",
                 UUID.randomUUID().toString(),

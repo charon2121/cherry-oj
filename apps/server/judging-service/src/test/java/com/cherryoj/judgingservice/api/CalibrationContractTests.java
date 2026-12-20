@@ -23,6 +23,16 @@ class CalibrationContractTests {
                 .readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")))
                 .get("definitions");
 
+        assertThat(components(JudgingDtos.PrepareLimitsRequest.class))
+                .isEqualTo(properties(definitions, "PrepareLimitsRequest"));
+        var prepared = JsonMapper.builder()
+                .build()
+                .treeToValue(
+                        definitions.get("PrepareLimitsRequest").get("examples").get(0),
+                        JudgingDtos.PrepareLimitsRequest.class);
+        assertThat(prepared.languageIds()).containsExactly("cpp", "c");
+        assertThat(prepared.testcaseCount()).isEqualTo(2);
+        assertThat(prepared.previousLimitSetId()).isNull();
         assertThat(components(JudgingDtos.CalibrationRequest.class))
                 .isEqualTo(properties(definitions, "CalibrationRequest"));
         assertThat(components(JudgingDtos.Calibration.class)).isEqualTo(properties(definitions, "Calibration"));

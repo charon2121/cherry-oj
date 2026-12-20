@@ -3,6 +3,8 @@ package com.cherryoj.judgingservice.security;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -22,6 +24,7 @@ import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
+import com.cherryoj.judgingservice.api.JudgingDtos.PrepareLimitsRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.CalibrationService;
@@ -30,6 +33,7 @@ import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Reason;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Rejected;
 import com.cherryoj.judgingservice.application.JudgingReadinessService;
+import com.cherryoj.judgingservice.formal.JudgeInputClient;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +59,9 @@ class AdminJudgingSecurityIntegrationTests {
     JudgingReadinessService service;
 
     @MockitoBean
+    JudgeInputClient inputs;
+
+    @MockitoBean
     CalibrationService calibrations;
 
     @MockitoBean
@@ -71,8 +78,80 @@ class AdminJudgingSecurityIntegrationTests {
     }
 
     @Test
+    void preparationRequiresAdminAndOnlyAcceptsExplicitDistinctLists() throws Exception {
+        String problem = "019c8e42-7f70-7000-8000-000000000010";
+        String group = "019c8e42-7f70-7000-8000-000000000011";
+        String path = "/internal/admin/limits/prepare";
+        String body = """
+            {"problemId":"%s","limitSetId":"%s","baseDigest":"%s","testDataDigest":"%s",
+             "testcaseCount":2,"maxTestcaseIoBytes":0,"languageIds":["cpp","c"],"calibrationIds":["%s"]}
+            """.formatted(problem, group, "a".repeat(64), "b".repeat(64), problem);
+        String admin = problemService(TestCallTokens.ADMIN);
+        mvc.perform(post(path).header("Authorization", problemService(null))).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", problemService(TestCallTokens.USER)))
+                .andExpect(status().isForbidden());
+        for (String invalid : List.of(
+                body.replace("\"cpp\"", "\"c\""),
+                body.replace("\"cpp\"", "\"C\""),
+                body.replace("\"testcaseCount\":2", "\"testcaseCount\":1.5"),
+                body.replace("\"maxTestcaseIoBytes\":0,", ""),
+                body.replace("\"calibrationIds\":[", "\"calibrationIds\":[\"" + problem + "\","),
+                body.replace("}", ",\"unknown\":null}"))) {
+            mvc.perform(post(path)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .header("Authorization", admin)
+                            .content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(calibrations);
+        mvc.perform(post(path)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", admin)
+                        .content(body))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        verify(calibrations)
+                .prepareLimits(
+                        new PrepareLimitsRequest(
+                                problem,
+                                group,
+                                null,
+                                "a".repeat(64),
+                                "b".repeat(64),
+                                2,
+                                0,
+                                List.of("cpp", "c"),
+                                List.of(problem)),
+                        TestCallTokens.ADMIN.id(),
+                        null);
+    }
+
+    @Test
+    void testDataUsageIsRestrictedToProblemServiceWithoutDelegation() throws Exception {
+        String problem = "019c8e42-7f70-7000-8000-000000000010";
+        String digest = "b".repeat(64);
+        String path = "/internal/judging/test-data-in-use?problemId=" + problem + "&testDataDigest=" + digest;
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header("Authorization", gateway(null))).andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", gateway(TestCallTokens.ADMIN)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path + "&testDataDigest=" + digest).header("Authorization", problemService(null)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path + "0").header("Authorization", problemService(null)))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(inputs);
+        when(inputs.testDataInUse(problem, digest, null)).thenReturn(true);
+        mvc.perform(get(path).header("Authorization", problemService(null)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.inUse").value(true));
+    }
+
+    @Test
     void publicLanguageReadinessAcceptsOnlyProblemServiceAndNeedsNoUser() throws Exception {
-        when(service.readiness(anyString(), anyString(), anyString(), anyLong()))
+        when(service.readiness(anyString(), anyString(), anyString(), anyLong(), isNull()))
                 .thenReturn(new Readiness(false, List.of(), null));
         String body = "{\"problemId\":\"019c8e42-7f70-7000-8000-000000000010\",\"testDataDigest\":\"" + "0".repeat(64)
                 + "\",\"maxTestcaseIoBytes\":0,\"languageIds\":[\"cpp\",\"c\"]}";
@@ -108,7 +187,7 @@ class AdminJudgingSecurityIntegrationTests {
     void readinessRejectsAnonymousAndUserButAllowsAdminWithoutCaching() throws Exception {
         String path = "/internal/admin/readiness?problemId=019c8e42-7f70-7000-8000-000000000010"
                 + "&languageId=cpp&testDataDigest=" + "0".repeat(64) + "&maxTestcaseIoBytes=0";
-        when(service.readiness(anyString(), anyString(), anyString(), anyLong()))
+        when(service.readiness(anyString(), anyString(), anyString(), anyLong(), isNull()))
                 .thenReturn(new Readiness(false, List.of(), null));
 
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
@@ -145,7 +224,10 @@ class AdminJudgingSecurityIntegrationTests {
                 .andExpect(header().string("Cache-Control", "no-store"));
         verify(calibrations)
                 .revokeOverride(
-                        new OverrideRemoval(problemId, "c", calibrationId, digest), TestCallTokens.ADMIN.id(), null);
+                        new OverrideRemoval(problemId, "c", calibrationId, digest),
+                        TestCallTokens.ADMIN.id(),
+                        null,
+                        null);
     }
 
     @Test
@@ -194,6 +276,7 @@ class AdminJudgingSecurityIntegrationTests {
                         new SetProblemLimitsRequest(
                                 problem, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, digest, null),
                         TestCallTokens.ADMIN.id(),
+                        null,
                         null);
     }
 
@@ -201,7 +284,7 @@ class AdminJudgingSecurityIntegrationTests {
     void limitsAllowOnlyProblemServiceForAnAdminAndRejectDuplicateLanguages() throws Exception {
         String path = "/internal/admin/limits?problemId=019c8e42-7f70-7000-8000-000000000010" + "&testDataDigest="
                 + "0".repeat(64) + "&maxTestcaseIoBytes=0&languageIds=cpp";
-        when(service.limits(anyString(), any(), anyString(), anyLong()))
+        when(service.limits(anyString(), any(), anyString(), anyLong(), isNull()))
                 .thenReturn(new com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimitsList(List.of()));
 
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
@@ -212,6 +295,12 @@ class AdminJudgingSecurityIntegrationTests {
         mvc.perform(get(path).header("Authorization", problemService(TestCallTokens.ADMIN)))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
+        String group = "019c8e42-7f70-7000-8000-000000000011";
+        mvc.perform(get(path + "&limitSetId=" + group).header("Authorization", problemService(TestCallTokens.ADMIN)))
+                .andExpect(status().isOk());
+        verify(service).limits(anyString(), any(), anyString(), anyLong(), eq(group));
+        mvc.perform(get(path + "&limitSetId=bad").header("Authorization", problemService(TestCallTokens.ADMIN)))
+                .andExpect(status().isBadRequest());
         mvc.perform(get(path + "&languageIds=cpp").header("Authorization", problemService(TestCallTokens.ADMIN)))
                 .andExpect(status().isBadRequest());
     }

@@ -18,6 +18,7 @@ public class JudgingRepository {
     public void insertManualLimits(
             String id,
             String problemId,
+            String limitSetId,
             String languageId,
             String kind,
             String testDataDigest,
@@ -30,14 +31,15 @@ public class JudgingRepository {
         jdbc.update(
                 """
                 INSERT INTO language_calibration
-                  (id, problem_id, language_id, kind, test_data_digest, status, source_type,
+                  (id, problem_id, limit_set_id, language_id, kind, test_data_digest, status, source_type,
                    cpu_ns, memory_bytes, clock_ns, approved_by, approved_at, supersedes_id,
                    created_at, updated_at)
-                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), ?, ?, ?, 'VALID', 'MANUAL',
+                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), COALESCE(UUID_TO_BIN(?), X''), ?, ?, ?, 'VALID', 'MANUAL',
                         ?, ?, ?, UUID_TO_BIN(?), ?, UUID_TO_BIN(?), ?, ?)
                 """,
                 id,
                 problemId,
+                limitSetId,
                 languageId,
                 kind,
                 testDataDigest,
@@ -54,6 +56,7 @@ public class JudgingRepository {
     public void insertCalibration(
             String id,
             String problemId,
+            String limitSetId,
             String languageId,
             String kind,
             String testDataDigest,
@@ -61,14 +64,26 @@ public class JudgingRepository {
             long memoryBytes,
             Long clockNs,
             LocalDateTime now) {
-        jdbc.update("""
+        jdbc.update(
+                """
                 INSERT INTO language_calibration
-                  (id, problem_id, language_id, kind, test_data_digest, status, source_type,
+                  (id, problem_id, limit_set_id, language_id, kind, test_data_digest, status, source_type,
                    cpu_ns, memory_bytes, clock_ns, benchmark_summary_json, approved_by, approved_at,
                    supersedes_id, error_message, created_at, updated_at, row_version)
-                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), ?, ?, ?, 'RUNNING', 'BENCHMARK',
+                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), COALESCE(UUID_TO_BIN(?), X''), ?, ?, ?, 'RUNNING', 'BENCHMARK',
                         ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, 0)
-                """, id, problemId, languageId, kind, testDataDigest, cpuNs, memoryBytes, clockNs, now, now);
+                """,
+                id,
+                problemId,
+                limitSetId,
+                languageId,
+                kind,
+                testDataDigest,
+                cpuNs,
+                memoryBytes,
+                clockNs,
+                now,
+                now);
     }
 
     public CalibrationRow findCalibration(String id) {
@@ -77,24 +92,46 @@ public class JudgingRepository {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    public CalibrationRow findValid(String problemId, String languageId, boolean lock) {
+    public CalibrationRow findValid(String problemId, String languageId, String limitSetId, boolean lock) {
         List<CalibrationRow> rows = jdbc.query(
                 calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND language_id = ? AND valid_slot = 1
+                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
+                   AND language_id = ? AND valid_slot = 1
                 """ + (lock ? " FOR UPDATE" : ""),
                 JudgingRepository::calibration,
                 problemId,
+                limitSetId,
                 languageId);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
     /** 题目当前有效的基础标定（不管对应哪份测试数据），没有则为 null。 */
-    public CalibrationRow findValidBase(String problemId, boolean lock) {
+    public CalibrationRow findValidBase(String problemId, String limitSetId, boolean lock) {
         List<CalibrationRow> rows = jdbc.query(
                 calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND base_valid_slot = 1
-                """ + (lock ? " FOR UPDATE" : ""), JudgingRepository::calibration, problemId);
+                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
+                   AND base_valid_slot = 1
+                """ + (lock ? " FOR UPDATE" : ""),
+                JudgingRepository::calibration,
+                problemId,
+                limitSetId);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public List<CalibrationRow> lockRunningCalibrations(String problemId, String limitSetId, String digest) {
+        return jdbc.query(calibrationSelect() + """
+                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
+                   AND test_data_digest = ? AND status = 'RUNNING'
+                 FOR UPDATE
+                """, JudgingRepository::calibration, problemId, limitSetId, digest);
+    }
+
+    // 即使某组的所有覆盖均已撤销，也不能把该组号重新用于另一份数据。
+    public boolean limitSetExists(String problemId, String limitSetId) {
+        return !jdbc.queryForList("""
+                SELECT id FROM language_calibration
+                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = UUID_TO_BIN(?) LIMIT 1 FOR UPDATE
+                """, problemId, limitSetId).isEmpty();
     }
 
     public int supersede(String id, LocalDateTime now, long rowVersion) {

@@ -20,7 +20,7 @@ class SubmissionExecutionProfileControllerTests {
     void defaultPurposeReturnsContractFieldsAndOmitsUnsetWallLimit() {
         var limits = new ResolvedLanguageLimits("cal", 1000, 2000, null, "BASE", null, null);
         when(profiles.resolve(PROBLEM, "cpp", Purpose.FORMAL, "trace"))
-                .thenReturn(new ExecutionProfileService.ExecutionProfile(limits, 3000));
+                .thenReturn(new ExecutionProfileService.ExecutionProfile(limits, 3000, "a".repeat(64)));
         var result =
                 controller.resolve(new SubmissionExecutionProfileController.Request(PROBLEM, "cpp", null), "trace");
         var json = new ObjectMapper().valueToTree(result);
@@ -33,6 +33,7 @@ class SubmissionExecutionProfileControllerTests {
         assertEquals("BASE", json.path("limitSource").asText());
         assertTrue(json.path("limitDerivation").isNull());
         assertEquals(3000, json.path("executionBudgetNs").asLong());
+        assertEquals("a".repeat(64), json.path("testDataDigest").asText());
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.problem;
 
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
+import com.cherryoj.judgingservice.api.JudgingDtos;
 import com.cherryoj.judgingservice.http.LimitedHttpBody;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -10,6 +11,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
@@ -30,9 +32,21 @@ public class HttpProblemTestDataClient implements ProblemTestDataClient {
 
     @Override
     public ProblemTestData current(String problemId, String traceParent) {
+        return fetch(problemId, null, traceParent);
+    }
+
+    @Override
+    public ProblemTestData byDigest(String problemId, String digest, String traceParent) {
+        if (digest == null || !digest.matches(JudgingDtos.SHA_PATTERN))
+            throw new ProblemTestDataException("TEST_DATA_INVALID");
+        return fetch(problemId, digest, traceParent);
+    }
+
+    private ProblemTestData fetch(String problemId, String digest, String traceParent) {
         UUID.fromString(problemId);
-        var builder = HttpRequest.newBuilder(URI.create(properties.url().replaceAll("/$", "")
-                        + "/internal/judging/problems/" + problemId + "/test-data"))
+        var builder = HttpRequest.newBuilder(
+                        URI.create(properties.url().replaceAll("/$", "") + "/internal/judging/problems/" + problemId
+                                + "/test-data" + (digest == null ? "" : "?testDataDigest=" + digest)))
                 .timeout(Duration.ofSeconds(5))
                 .header("Authorization", calls.authorization(ServiceNames.PROBLEM, null))
                 .GET();
@@ -47,11 +61,19 @@ public class HttpProblemTestDataClient implements ProblemTestDataClient {
                 throw new ProblemTestDataException("CALL_REJECTED");
             }
             if (response.statusCode() != 200) throw new ProblemTestDataException("TEST_DATA_UNAVAILABLE");
-            var data = json.readValue(response.body(), ProblemTestData.class);
+            var payload = json.reader()
+                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(response.body());
+            if (payload.has("limitSetId") && !payload.get("limitSetId").isString())
+                throw new ProblemTestDataException("TEST_DATA_INVALID");
+            var data = json.treeToValue(payload, ProblemTestData.class);
             if (data.location() == null
                     || data.location().isBlank()
                     || data.digest() == null
-                    || !data.digest().matches("[a-f0-9]{64}")
+                    || !data.digest().matches(JudgingDtos.SHA_PATTERN)
+                    || (digest != null && !digest.equals(data.digest()))
+                    || (data.limitSetId() != null && !data.limitSetId().matches(JudgingDtos.UUID_PATTERN))
                     || data.testcaseCount() < 1
                     || data.testcaseCount() > 1000
                     || data.maxTestcaseIoBytes() == null
