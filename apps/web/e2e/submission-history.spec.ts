@@ -957,3 +957,28 @@ test('comparing the history does not replace the draft or submit it', async ({ p
   await expect.poll(() => code(page)).toBe('// keep my draft');
   expect(state.creates).toBe(0);
 });
+
+test('one language going offline keeps the unsaved draft until an explicit switch', async ({
+  page,
+}) => {
+  const state = await setup(page);
+  state.readyLanguages = [cpp, c];
+  await failDraftWrites(page);
+  await page.goto('/problems/history-sum');
+  await replace(page, '// C++ only');
+  await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible();
+  state.readyLanguages = [c];
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText('C++ 暂不可用，草稿已保留')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(运行|提交)$/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /切换作答语言/ }).click();
+  await page.getByRole('option', { name: 'C', exact: true }).click();
+  const prompt = page.getByRole('dialog', { name: '代码还未保存到本机' });
+  await expect(prompt).toContainText('C++ 草稿还未保存');
+  await prompt.getByRole('button', { name: '返回编辑' }).click();
+  state.readyLanguages = [c, cpp];
+  await page.getByRole('button', { name: '刷新可用语言' }).click();
+  await expect(editor(page)).toBeVisible();
+  await expect.poll(() => code(page)).toBe('// C++ only');
+  expect(state.creates).toBe(0);
+});

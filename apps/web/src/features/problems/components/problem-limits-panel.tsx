@@ -39,6 +39,7 @@ import { SavedReference } from './saved-reference';
 type Limits = ReturnType<typeof useProblemCalibration>;
 type Props = {
   problem: AdminProblem;
+  readyCount: number | undefined;
   calibration: Limits;
   triggerRef: RefObject<HTMLButtonElement | null>;
   editable: boolean;
@@ -497,7 +498,8 @@ export function ProblemLimitsPanel(props: Props) {
                 class: 'mr-auto',
               })}
             >
-              作答语言 · {problem.allowedLanguages.length}
+              已配置 {problem.allowedLanguages.length} 门
+              {props.readyCount !== undefined && ` · 可作答 ${props.readyCount} 门`}
             </h2>
             {editable && !blockedReason && !isRunning && problem.codeMode === 'ACM' && (
               <AddLanguages {...props} />

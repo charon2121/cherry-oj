@@ -4,7 +4,7 @@ import { OptionFilter } from '@/components/option-filter';
 
 type AnswerLanguagePickerProps = {
   languages: readonly { id: string; displayName: string }[];
-  value: string;
+  value: string | null;
   onChange: (id: string) => void;
   isDisabled?: boolean;
   label?: string;
@@ -49,7 +49,7 @@ export function AnswerLanguagePicker({
       <Label className="sr-only">{label}</Label>
       <Select.Trigger className="w-full min-w-0">
         <Select.Value className="min-w-0 truncate">
-          {({ selectedText }) => <span title={selectedText}>{selectedText}</span>}
+          {({ selectedText }) => <span title={selectedText}>{selectedText || label}</span>}
         </Select.Value>
         <Select.Indicator />
       </Select.Trigger>

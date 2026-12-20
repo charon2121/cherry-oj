@@ -138,7 +138,7 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const paneId = useId();
   const [focusEditing, setFocusEditing] = useState(false);
-  const [selectedLanguageId, setSelectedLanguageId] = useState(historySearch.answerLanguage);
+  const [selectedLanguageId, setSelectedLanguageId] = useState<string>();
   const [previewStarter, setPreviewStarter] = useState(false);
   const wide = useWorkbenchMedia('(min-width: 1024px)');
   const codePane = useRef<HTMLDivElement>(null);
@@ -160,9 +160,12 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   }
   const languages = useQuery(readyLanguagesQuery(data.slug));
   const readyLanguages = languages.isError ? undefined : languages.data;
+  // 首次打开才允许回退。轮询发现当前语言下线时暂停草稿，切换必须经过保存检查。
+  const preferred = selectedLanguageId ?? historySearch.answerLanguage;
   const language =
-    readyLanguages?.find((item) => item.id === selectedLanguageId) ?? readyLanguages?.[0];
-  // 恢复时即使配置顺序有变，也优先回到最初打开的那门语言和它的草稿。
+    readyLanguages?.find((item) => item.id === preferred) ??
+    (!selectedLanguageId || guest ? readyLanguages?.[0] : undefined);
+  const paused = data.allowedLanguages.find((item) => item.id === selectedLanguageId);
   if (!selectedLanguageId && language) setSelectedLanguageId(language.id);
   const selectLanguage = (languageId: string) => {
     const next = readyLanguages?.find((item) => item.id === languageId);
@@ -239,10 +242,20 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
             ? '正在检查可用语言…'
             : languages.isError
               ? '无法获取可用语言'
-              : '暂时无法作答，正在自动检查'}
+              : paused && readyLanguages?.length
+                ? paused.displayName + ' 暂不可用，草稿已保留'
+                : '暂时无法作答，正在自动检查'}
         </Typography>
         {!languages.isPending && (
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1 sm:gap-2">
+            {activeAccount && !!readyLanguages?.length && (
+              <AnswerLanguagePicker
+                languages={readyLanguages}
+                value={null}
+                label="切换作答语言"
+                onChange={requestLanguage}
+              />
+            )}
             {activeAccount && historySearch.submissionId && (
               <Link
                 to="/problems/$slug"
@@ -760,6 +773,7 @@ function ProblemCode({
       starterCode={language.starterCode}
       readOnly={disabled}
       ref={draftRef}
+      canSwitchLanguage={!session.isError && !unavailable && languages.length > 0}
       onSelectLanguage={onSelectLanguage}
       onShowCode={() => {
         panel.showCode();

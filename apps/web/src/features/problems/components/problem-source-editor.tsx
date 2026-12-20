@@ -132,6 +132,7 @@ function editorFocusTarget(host: HTMLDivElement | null) {
 
 type DraftEditorProps = {
   ref?: Ref<DraftEditorHandle>;
+  canSwitchLanguage?: boolean;
   onSelectLanguage?: (languageId: string) => void;
   onShowCode?: () => void;
 
@@ -157,6 +158,7 @@ export function DraftEditor({
   onUnsavedChange,
   renderSubmission,
   ref,
+  canSwitchLanguage = !readOnly,
   onSelectLanguage,
   onShowCode,
   toolbarStart,
@@ -231,7 +233,7 @@ export function DraftEditor({
   const [conflictOpen, setConflictOpen] = useState(false);
   if (readOnly && resetOpen) setResetOpen(false);
   if (readOnly && conflictOpen) setConflictOpen(false);
-  if (readOnly && pendingLanguageId) setPendingLanguageId(undefined);
+  if (!canSwitchLanguage && pendingLanguageId) setPendingLanguageId(undefined);
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => current.pathname !== next.pathname && !draft.flush(),
     enableBeforeUnload: false,

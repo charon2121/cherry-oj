@@ -1373,6 +1373,9 @@ function WorkbenchEditor({
       />
       {stage === 'calibration' && (
         <ProblemLimitsPanel
+          readyCount={
+            publication.checkError ? undefined : check?.languages?.filter((row) => row.ready).length
+          }
           problem={problem}
           calibration={calibration}
           triggerRef={calibrationLanguage}
