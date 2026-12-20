@@ -1,7 +1,10 @@
 import '@/styles/workspace.css';
 import '@/styles/authoring.css';
 
-import { Outlet } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Link, Outlet } from '@tanstack/react-router';
+
+import { sessionQueryOptions } from '@/features/auth/api/session-query';
 
 import { AccountMenu } from '../account-menu';
 import { AppBrand } from '../app-brand';
@@ -22,6 +25,14 @@ function Utilities({ mobile = false }: { mobile?: boolean }) {
 }
 
 export function Console() {
+  const { data } = useQuery(sessionQueryOptions());
+  const admin =
+    data?.authenticated &&
+    data.user.role === 'ADMIN' &&
+    data.user.status === 'ACTIVE' &&
+    !data.user.passwordChangeRequired
+      ? data.user
+      : undefined;
   return (
     <div className="console">
       <a
@@ -60,7 +71,7 @@ export function Console() {
         className="relative min-h-0 min-w-0 overflow-auto outline-none"
       >
         <div className="mx-auto w-full max-w-7xl px-4 sm:px-8">
-          <Outlet />
+          {admin ? <Outlet key={admin.id} /> : <Link to="/">登录状态已变化，返回首页</Link>}
         </div>
       </main>
     </div>

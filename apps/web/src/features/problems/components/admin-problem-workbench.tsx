@@ -172,9 +172,9 @@ export function AdminProblemWorkbench({
     );
   }
 
-  // 公开题写入后的临时读错不能销毁同一工作台里的限制草稿和标程。权限或资源失效时不保留。
+  // 临时读错保留当前账号的编辑现场。权限或资源失效时卸载编辑器。
   const keepEditor =
-    problem.data?.visibility === 'PUBLIC' &&
+    !!problem.data &&
     problem.error instanceof ApiError &&
     (problem.error.kind === 'network' ||
       problem.error.kind === 'timeout' ||
@@ -402,6 +402,7 @@ function WorkbenchEditor({
       hasPendingInputs ||
       calibration.hasLimitsDraft,
     !readFailed && (basic || configuring),
+    readFailed,
   );
   const currentCheck = publication.isChecking || savingData ? undefined : publication.check;
   const check = getEffectivePublishCheck(currentCheck, draftIssues);

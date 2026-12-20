@@ -2293,6 +2293,63 @@ test('an expired base and override remain proposals across reloads and require s
   });
 });
 
+test('private limits and reference survive a failed write and read until permission expires', async ({
+  page,
+}) => {
+  await backend(page, 'ADMIN');
+  let writes = 0;
+  let status = 200;
+  const problemError = (route: Route, status: number) =>
+    route.fulfill({
+      status,
+      contentType: 'application/problem+json',
+      headers: { 'X-Request-Id': requestId },
+      json: {
+        type: 'about:blank',
+        title: '请求失败',
+        status,
+        code: status === 403 ? 'FORBIDDEN' : 'SERVICE_UNAVAILABLE',
+        meta: { requestId },
+      },
+    });
+  await page.route(`**/api/admin/problems/${problemId}`, (route) =>
+    status === 200 ? route.fallback() : problemError(route, status),
+  );
+  await page.route('**/api/admin/problems/*/limits', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes++;
+    status = writes === 1 ? 503 : 403;
+    return problemError(route, 503);
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=calibration');
+  const cpu = page.getByLabel('CPU 时间');
+  await cpu.fill('1500');
+  const benchmark = page.getByRole('button', { name: '用标程标定' });
+  const reference = page.getByRole('textbox', { name: 'C++ 参考程序编辑器' });
+  await benchmark.click();
+  await reference.fill('int private_draft;');
+  await page.getByRole('button', { name: '手动设置' }).click();
+  const save = page.getByRole('button', { name: '保存限制', exact: true });
+  await save.click();
+  await expect(page.getByText('暂时无法核对最新题目')).toBeVisible();
+  status = 200;
+  const retry = page.getByRole('button', { name: '重新加载', exact: true });
+  await retry.click();
+  await expect(cpu).toHaveValue('1500');
+  await benchmark.click();
+  await expect(reference).toHaveText('int private_draft;');
+  expect(writes).toBe(1);
+  await page.getByRole('button', { name: '手动设置' }).click();
+  await save.click();
+  await expect(page.getByText('工作台无法加载')).toBeVisible();
+  status = 200;
+  await retry.click();
+  await expect(cpu).toHaveValue('1000');
+  await benchmark.click();
+  await expect(reference).toHaveText('');
+  expect(writes).toBe(2);
+});
+
 test('a stale manual edit cannot overwrite newer limits and public changes require confirmation', async ({
   page,
 }) => {

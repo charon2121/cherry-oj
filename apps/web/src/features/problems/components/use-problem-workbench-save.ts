@@ -145,6 +145,7 @@ export function useProblemWorkbenchSave(
   hasReferenceSource: boolean,
   hasToolDraft: boolean,
   editingProblem: boolean,
+  readFailed = false,
 ) {
   const queryClient = useQueryClient();
   const [composing, setComposing] = useState(false);
@@ -181,7 +182,7 @@ export function useProblemWorkbenchSave(
     ...initial,
     onSubmit: async ({ value }) => {
       // 标题为空时不保存；提示就在标题下方，不打断输入。
-      if (!editable || composing || !value.title.trim() || conflict || newer) return;
+      if (readFailed || !editable || composing || !value.title.trim() || conflict || newer) return;
       if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
       // 合并时最新版本可能已公开。先等工作台切换到新的保存方式，避免沿用旧的自动保存。
       if (base.status !== 'ACTIVE' || base.visibility !== problem.visibility) return;
@@ -302,7 +303,13 @@ export function useProblemWorkbenchSave(
   // 只自动处理可安全落库的私有草稿，其他未提交内容仍由用户决定。
   const leaving = blocker.status === 'blocked';
   const canAutosave =
-    autosave && !composing && !titleMissing && !conflict && !saveError && !languageSaveFailure;
+    autosave &&
+    !readFailed &&
+    !composing &&
+    !titleMissing &&
+    !conflict &&
+    !saveError &&
+    !languageSaveFailure;
   const flushOnLeave = leaving && !otherDraft && canAutosave;
   const confirmLeave =
     leaving && hasUnsavedContent && !flushOnLeave && (!isSubmitting || otherDraft);
@@ -436,7 +443,7 @@ export function useProblemWorkbenchSave(
     languageProblem: problem.rowVersion === base.rowVersion ? problem : base,
     setComposing,
     composing,
-    blockLanguageSave: isDirty || isSubmitting || leaving || !!saveError,
+    blockLanguageSave: readFailed || isDirty || isSubmitting || leaving || !!saveError,
     setLanguagesDirty,
     blocker,
     allocateSampleEditorId,
