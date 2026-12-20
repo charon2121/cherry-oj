@@ -1,13 +1,11 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.messaging.KafkaDelivery;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,7 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 public class FormalMessaging {
     private static final Logger log = LoggerFactory.getLogger(FormalMessaging.class);
     private final FormalTaskStore store;
-    private final KafkaTemplate<String, String> kafka;
+    private final KafkaDelivery delivery;
     private final FormalProperties properties;
     private final ObjectMapper json;
 
@@ -32,7 +30,7 @@ public class FormalMessaging {
             FormalProperties properties,
             ObjectMapper json) {
         this.store = store;
-        this.kafka = kafka;
+        this.delivery = new KafkaDelivery(kafka, json);
         this.properties = properties;
         this.json = json;
     }
@@ -67,67 +65,12 @@ public class FormalMessaging {
             if (parent != null && !parent.matches("00-[a-f0-9]{32}-[a-f0-9]{16}-0[01]")) parent = null;
             store.receive(eventId, id, Instant.parse(event.path("occurredAt").asString()), trace, parent);
         } catch (IllegalArgumentException | java.time.DateTimeException | tools.jackson.core.JacksonException invalid) {
-            String summary = json.writeValueAsString(java.util.Map.of(
-                    "code",
-                    "INVALID_JUDGE_REQUEST",
-                    "topic",
-                    record.topic(),
-                    "partition",
-                    record.partition(),
-                    "offset",
-                    record.offset()));
-            try {
-                kafka.send(properties.requestsTopic() + ".dlt", null, summary).get(10, TimeUnit.SECONDS);
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("dead letter interrupted");
-            } catch (Exception error) {
-                throw new IllegalStateException("dead letter unavailable");
-            }
+            delivery.deadLetter(properties.requestsTopic() + ".dlt", "INVALID_JUDGE_REQUEST", record);
         }
     }
 
     @Scheduled(fixedDelay = 1000, scheduler = "formalTaskScheduler")
     public void publish() {
-        List<FormalTaskStore.ClaimedOutbox> batch =
-                store.claimOutbox(FormalTaskStore.OUTBOX_BATCH_SIZE, FormalTaskStore.OUTBOX_LEASE);
-        for (int i = 0; i < batch.size(); i++) {
-            var event = batch.get(i);
-            try {
-                var record =
-                        new ProducerRecord<String, String>(properties.lifecycleTopic(), event.key(), event.payload());
-                if (event.traceParent() != null)
-                    record.headers().add("traceparent", event.traceParent().getBytes(StandardCharsets.US_ASCII));
-                kafka.send(record).get(10, TimeUnit.SECONDS);
-                store.markPublished(event.id(), event.leaseToken());
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                List<String> remaining = batch.subList(i, batch.size()).stream()
-                        .map(FormalTaskStore.ClaimedOutbox::id)
-                        .toList();
-                store.releaseOutboxLease(remaining, event.leaseToken());
-                return;
-            } catch (Exception error) {
-                String summary = error.getClass().getSimpleName()
-                        + (error.getMessage() == null ? "" : ": " + error.getMessage());
-                boolean deadLettered =
-                        store.recordPublishFailure(event.id(), event.leaseToken(), event.attempts(), summary);
-                if (deadLettered) {
-                    log.error(
-                            "judging.outbox.dead_lettered eventId={} submissionId={} attempts={} error={}",
-                            event.id(),
-                            event.key(),
-                            event.attempts() + 1,
-                            summary);
-                } else {
-                    log.warn(
-                            "judging.outbox.publish.retry eventId={} submissionId={} attempts={} error={}",
-                            event.id(),
-                            event.key(),
-                            event.attempts() + 1,
-                            summary);
-                }
-            }
-        }
+        delivery.publish(store, properties.lifecycleTopic(), log, "judging");
     }
 }

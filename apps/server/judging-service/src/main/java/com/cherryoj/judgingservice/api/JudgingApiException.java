@@ -1,6 +1,8 @@
 package com.cherryoj.judgingservice.api;
 
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
+import java.util.HashSet;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 
 public final class JudgingApiException extends RuntimeException {
@@ -18,7 +20,7 @@ public final class JudgingApiException extends RuntimeException {
             case NOT_READY ->
                 new JudgingApiException(HttpStatus.SERVICE_UNAVAILABLE, "JUDGING_NOT_READY", "当前题目暂时无法判题。");
             case TRIAL_BUDGET_EXCEEDED ->
-                new JudgingApiException(HttpStatus.UNPROCESSABLE_ENTITY, "RUN_LIMIT_UNSUPPORTED", "此题目的执行预算超过自测期限。");
+                new JudgingApiException(HttpStatus.UNPROCESSABLE_CONTENT, "RUN_LIMIT_UNSUPPORTED", "此题目的执行预算超过自测期限。");
         };
     }
 
@@ -28,5 +30,10 @@ public final class JudgingApiException extends RuntimeException {
 
     public String code() {
         return code;
+    }
+
+    static void requireDistinctLanguages(List<String> languageIds) {
+        if (new HashSet<>(languageIds).size() != languageIds.size())
+            throw new JudgingApiException(HttpStatus.BAD_REQUEST, "DUPLICATE_LANGUAGE", "语言列表里有重复项。");
     }
 }

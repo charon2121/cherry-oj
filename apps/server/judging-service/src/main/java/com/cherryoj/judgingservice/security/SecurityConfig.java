@@ -27,7 +27,11 @@ class SecurityConfig {
                 .endpoint(HttpMethod.GET, "/internal/judging/test-data-in-use")
                 .callers(ServiceNames.PROBLEM)
                 .withoutUser()
-                .endpoint(HttpMethod.POST, "/internal/admin/calibrations", "/internal/admin/limits/prepare")
+                .endpoint(
+                        HttpMethod.POST,
+                        "/internal/admin/calibrations",
+                        "/internal/admin/limits/prepare",
+                        "/internal/admin/readiness/batch")
                 .callers(ServiceNames.PROBLEM)
                 .admin()
                 .endpoint(HttpMethod.DELETE, "/internal/admin/calibrations/overrides/*")

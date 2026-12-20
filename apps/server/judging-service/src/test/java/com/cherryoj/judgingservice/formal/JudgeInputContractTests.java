@@ -25,13 +25,13 @@ class JudgeInputContractTests {
                 .isEqualTo(formal.get("testDataDigest").asString());
         assertThat(judgeInput.testDataDigest()).isNull();
         assertThat(judgeInput.completeSource())
-                .isEqualTo(example.path("completeSource").asText());
+                .isEqualTo(example.path("completeSource").asString());
         assertThat(judgeInput.sourceSha256())
-                .isEqualTo(example.path("sourceSha256").asText());
+                .isEqualTo(example.path("sourceSha256").asString());
         assertThat(judgeInput.solutionSource())
-                .isEqualTo(example.path("solutionSource").asText());
+                .isEqualTo(example.path("solutionSource").asString());
         assertThat(judgeInput.solutionSha256())
-                .isEqualTo(example.path("solutionSha256").asText());
+                .isEqualTo(example.path("solutionSha256").asString());
         assertThat(judgeInput.solutionPrefixLineCount()).isEqualTo(2);
         assertThat(judgeInput.effectiveLimits().clockNs()).isNull();
     }

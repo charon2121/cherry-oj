@@ -1,6 +1,7 @@
 package com.cherryoj.judgingservice.formal;
 
-import com.cherryoj.judgingservice.domain.UuidV7;
+import com.cherryoj.messaging.OutboxStore;
+import com.cherryoj.persistence.UuidV7;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,7 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Repository
-public class FormalTaskStore {
+public class FormalTaskStore implements OutboxStore {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final UuidV7 ids;
@@ -34,17 +35,6 @@ public class FormalTaskStore {
             LocalDateTime createdAt,
             String traceId,
             String traceParent) {}
-
-    static final int OUTBOX_BATCH_SIZE = 50;
-    static final Duration OUTBOX_LEASE = Duration.ofSeconds(30);
-    static final int MAX_OUTBOX_ATTEMPTS = 20;
-    private static final long OUTBOX_BASE_BACKOFF_SECONDS = 5L;
-    private static final long OUTBOX_MAX_BACKOFF_SECONDS = 300L;
-
-    public record Outbox(String id, String key, String payload, String traceParent) {}
-
-    public record ClaimedOutbox(
-            String id, String key, String payload, String traceParent, int attempts, String leaseToken) {}
 
     public void receive(String eventId, String submissionId, Instant occurredAt, String traceId, String traceParent) {
         transaction.executeWithoutResult(status -> {
@@ -219,16 +209,7 @@ public class FormalTaskStore {
                 now());
     }
 
-    public List<Outbox> pending() {
-        return jdbc.query(
-                """
-                SELECT event_id,message_key,payload,trace_parent
-                FROM outbox_event
-                WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=?
-                ORDER BY created_at ASC,event_id ASC LIMIT 50
-                """, (rs, n) -> new Outbox(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)), now());
-    }
-
+    @Override
     public List<ClaimedOutbox> claimOutbox(int limit, Duration lease) {
         if (limit <= 0) return List.of();
         return transaction.execute(status -> {
@@ -269,6 +250,7 @@ public class FormalTaskStore {
         });
     }
 
+    @Override
     public void markPublished(String id, String leaseToken) {
         jdbc.update(
                 "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=? AND lease_token=?",
@@ -276,29 +258,35 @@ public class FormalTaskStore {
                 leaseToken);
     }
 
-    public boolean recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary) {
+    @Override
+    public Failure recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary) {
         int nextAttempts = currentAttempts + 1;
-        String truncated = truncateError(errorSummary);
+        String truncated = OutboxStore.truncateError(errorSummary);
         if (nextAttempts >= MAX_OUTBOX_ATTEMPTS) {
-            jdbc.update(
-                    "UPDATE outbox_event SET attempts=?,dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
-                    nextAttempts,
-                    truncated,
-                    id,
-                    leaseToken);
-            return true;
+            return jdbc.update(
+                                    "UPDATE outbox_event SET attempts=?,dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
+                                    nextAttempts,
+                                    truncated,
+                                    id,
+                                    leaseToken)
+                            == 1
+                    ? Failure.DEAD_LETTERED
+                    : Failure.LEASE_LOST;
         }
-        LocalDateTime nextAttemptAt = now().plusSeconds(outboxBackoffSeconds(currentAttempts));
-        jdbc.update(
-                "UPDATE outbox_event SET attempts=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
-                nextAttempts,
-                nextAttemptAt,
-                truncated,
-                id,
-                leaseToken);
-        return false;
+        LocalDateTime nextAttemptAt = now().plusSeconds(OutboxStore.backoffSeconds(currentAttempts));
+        return jdbc.update(
+                                "UPDATE outbox_event SET attempts=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=? WHERE event_id=? AND lease_token=?",
+                                nextAttempts,
+                                nextAttemptAt,
+                                truncated,
+                                id,
+                                leaseToken)
+                        == 1
+                ? Failure.RETRY
+                : Failure.LEASE_LOST;
     }
 
+    @Override
     public void releaseOutboxLease(List<String> idsToRelease, String leaseToken) {
         if (idsToRelease.isEmpty()) return;
         jdbc.batchUpdate(
@@ -309,16 +297,6 @@ public class FormalTaskStore {
                     ps.setString(1, id);
                     ps.setString(2, leaseToken);
                 });
-    }
-
-    static long outboxBackoffSeconds(int currentAttempts) {
-        int shift = Math.min(Math.max(currentAttempts, 0), 6);
-        return Math.min(OUTBOX_MAX_BACKOFF_SECONDS, OUTBOX_BASE_BACKOFF_SECONDS << shift);
-    }
-
-    private static String truncateError(String error) {
-        if (error == null || error.isBlank()) return "publish failed";
-        return error.length() <= 255 ? error : error.substring(0, 255);
     }
 
     private LocalDateTime now() {

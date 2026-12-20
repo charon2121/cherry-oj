@@ -34,6 +34,14 @@ public interface JudgeGateway {
             String message,
             java.util.List<TestcaseResult> testcaseResults,
             String testDataDigest) {
+        /** 正式判题和标定都使用 submit 模式。程序失败仍是正常返回，SE、自测状态和未知值不能作为程序结论。 */
+        public static boolean isProgramVerdict(String verdict) {
+            return switch (verdict) {
+                case "AC", "WA", "PE", "TLE", "MLE", "OLE", "RE", "CE" -> true;
+                case null, default -> false;
+            };
+        }
+
         public JudgeResult(String verdict, Long cpuNs, Long memoryBytes, Integer score) {
             this(verdict, cpuNs, memoryBytes, score, null, null, null);
         }

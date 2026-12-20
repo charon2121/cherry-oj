@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.persistence;
 
+import com.cherryoj.judgingservice.limits.LimitSetting;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -17,15 +18,26 @@ public class JudgingRepository {
 
     public void insertManualLimits(
             String id,
-            String problemId,
             String limitSetId,
-            String languageId,
-            String kind,
-            String testDataDigest,
-            long cpuNs,
-            long memoryBytes,
-            Long clockNs,
+            LimitSetting setting,
             String actorId,
+            String supersedesId,
+            LocalDateTime now) {
+        insertCalibration(id, limitSetId, setting, "VALID", "MANUAL", actorId, now, supersedesId, now);
+    }
+
+    public void insertRunningCalibration(String id, String limitSetId, LimitSetting setting, LocalDateTime now) {
+        insertCalibration(id, limitSetId, setting, "RUNNING", "BENCHMARK", null, null, null, now);
+    }
+
+    private void insertCalibration(
+            String id,
+            String limitSetId,
+            LimitSetting setting,
+            String status,
+            String source,
+            String actorId,
+            LocalDateTime approvedAt,
             String supersedesId,
             LocalDateTime now) {
         jdbc.update(
@@ -34,54 +46,23 @@ public class JudgingRepository {
                   (id, problem_id, limit_set_id, language_id, kind, test_data_digest, status, source_type,
                    cpu_ns, memory_bytes, clock_ns, approved_by, approved_at, supersedes_id,
                    created_at, updated_at)
-                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), COALESCE(UUID_TO_BIN(?), X''), ?, ?, ?, 'VALID', 'MANUAL',
+                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), COALESCE(UUID_TO_BIN(?), X''), ?, ?, ?, ?, ?,
                         ?, ?, ?, UUID_TO_BIN(?), ?, UUID_TO_BIN(?), ?, ?)
                 """,
                 id,
-                problemId,
+                setting.problemId(),
                 limitSetId,
-                languageId,
-                kind,
-                testDataDigest,
-                cpuNs,
-                memoryBytes,
-                clockNs,
+                setting.languageId(),
+                setting.kind(),
+                setting.testDataDigest(),
+                status,
+                source,
+                setting.cpuNs(),
+                setting.memoryBytes(),
+                setting.clockNs(),
                 actorId,
-                now,
+                approvedAt,
                 supersedesId,
-                now,
-                now);
-    }
-
-    public void insertCalibration(
-            String id,
-            String problemId,
-            String limitSetId,
-            String languageId,
-            String kind,
-            String testDataDigest,
-            long cpuNs,
-            long memoryBytes,
-            Long clockNs,
-            LocalDateTime now) {
-        jdbc.update(
-                """
-                INSERT INTO language_calibration
-                  (id, problem_id, limit_set_id, language_id, kind, test_data_digest, status, source_type,
-                   cpu_ns, memory_bytes, clock_ns, benchmark_summary_json, approved_by, approved_at,
-                   supersedes_id, error_message, created_at, updated_at, row_version)
-                VALUES (UUID_TO_BIN(?), UUID_TO_BIN(?), COALESCE(UUID_TO_BIN(?), X''), ?, ?, ?, 'RUNNING', 'BENCHMARK',
-                        ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, 0)
-                """,
-                id,
-                problemId,
-                limitSetId,
-                languageId,
-                kind,
-                testDataDigest,
-                cpuNs,
-                memoryBytes,
-                clockNs,
                 now,
                 now);
     }
@@ -90,6 +71,14 @@ public class JudgingRepository {
         List<CalibrationRow> rows =
                 jdbc.query(calibrationSelect() + " WHERE id = UUID_TO_BIN(?)", JudgingRepository::calibration, id);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    /** 保留已停用语言的基准和旧指纹的直接限制，分别用于推导和核对。 */
+    public List<CalibrationRow> findAllValid(String problemId, String limitSetId) {
+        return jdbc.query(calibrationSelect() + """
+                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
+                   AND valid_slot = 1
+                """, JudgingRepository::calibration, problemId, limitSetId);
     }
 
     public CalibrationRow findValid(String problemId, String languageId, String limitSetId, boolean lock) {

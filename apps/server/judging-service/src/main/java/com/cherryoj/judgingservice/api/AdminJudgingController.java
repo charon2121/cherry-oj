@@ -9,10 +9,8 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.util.HashSet;
 import java.util.List;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -81,6 +79,14 @@ public class AdminJudgingController {
         return noStore(readiness.readiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId));
     }
 
+    @PostMapping("/readiness/batch")
+    ResponseEntity<JudgingDtos.AdminReadinessBatch> readinessBatch(
+            @Valid @RequestBody JudgingDtos.ProblemReadinessRequest request,
+            @RequestParam(required = false) @Pattern(regexp = JudgingDtos.UUID_PATTERN) String limitSetId) {
+        JudgingApiException.requireDistinctLanguages(request.languageIds());
+        return noStore(readiness.readinessBatch(request, limitSetId));
+    }
+
     @PostMapping("/limits/prepare")
     ResponseEntity<Void> prepareLimits(
             @Valid @RequestBody JudgingDtos.PrepareLimitsRequest request,
@@ -107,9 +113,7 @@ public class AdminJudgingController {
             @RequestParam @Min(0) long maxTestcaseIoBytes,
             @RequestParam @Size(min = 1, max = 32)
                     List<@NotBlank @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) String> languageIds) {
-        if (new HashSet<>(languageIds).size() != languageIds.size()) {
-            throw new JudgingApiException(HttpStatus.BAD_REQUEST, "DUPLICATE_LANGUAGE", "语言列表里有重复项。");
-        }
+        JudgingApiException.requireDistinctLanguages(languageIds);
         return noStore(readiness.limits(problemId, languageIds, testDataDigest, maxTestcaseIoBytes, limitSetId));
     }
 

@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.persistence;
 import com.cherryoj.judgingservice.api.JudgeNodeDtos.Registration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -41,9 +42,16 @@ public class JudgeNodeRepository {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    public List<Node> online(LocalDateTime now) {
-        return jdbc.query(SELECT + " WHERE n.lease_expires_at>? ORDER BY n.node_id", JudgeNodeRepository::row, now);
+    /** 注册时每个节点至少声明一门语言，集合为空也就没有在线节点。 */
+    public Set<String> onlineLanguages(LocalDateTime now) {
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT DISTINCT lang.language_id
+                FROM judge_node n
+                CROSS JOIN JSON_TABLE(n.languages_json, '$[*]' COLUMNS(language_id VARCHAR(32) PATH '$')) lang
+                WHERE n.lease_expires_at > ?
+                """, String.class, now));
     }
+
     /** 在线且声明了该语言的节点。 */
     public List<Node> online(String languageId, LocalDateTime now) {
         return jdbc.query(

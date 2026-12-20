@@ -1,0 +1,55 @@
+package com.cherryoj.judgingservice.application;
+
+import com.cherryoj.judgingservice.api.JudgingDtos.BenchmarkSummary;
+import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
+import com.cherryoj.judgingservice.judge.JudgeGateway;
+import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeCallException;
+import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeResult;
+
+/** 在事务外执行标程。节点健康、标程通过、测试数据仍一致是三项独立的判断。 */
+record CalibrationBenchmark(BenchmarkSummary summary, String failureCode) {
+    static CalibrationBenchmark run(
+            JudgeGateway judge,
+            JudgeNodeRouter.Lease lease,
+            CalibrationRequest request,
+            String id,
+            String sourceSha,
+            String traceId) {
+        var input = new JudgeGateway.JudgeRequest(
+                id,
+                request.problemId(),
+                request.testDataLocation(),
+                request.languageId(),
+                request.referenceSource(),
+                request.referenceSolutionSource(),
+                new JudgeGateway.JudgeLimits(request.cpuNs(), request.memoryBytes(), request.clockNs()),
+                "submit");
+        JudgeResult result;
+        try {
+            result = judge.judge(lease.node().endpoint(), input, traceId);
+        } catch (JudgeCallException error) {
+            lease.markFailed();
+            return new CalibrationBenchmark(
+                    new BenchmarkSummary(sourceSha, "SE", null, null, null),
+                    error.getMessage() == null ? "UNKNOWN_FAILURE" : error.getMessage());
+        }
+        boolean valid = result != null && JudgeResult.isProgramVerdict(result.verdict());
+        if (valid) lease.markSucceeded();
+        else lease.markFailed();
+        String verdict = valid ? result.verdict() : "SE";
+        var summary = new BenchmarkSummary(
+                sourceSha,
+                verdict,
+                result == null ? null : nonNegative(result.cpuNs()),
+                result == null ? null : nonNegative(result.memoryBytes()),
+                null);
+        if (!"AC".equals(verdict)) return new CalibrationBenchmark(summary, "REFERENCE_" + verdict);
+        if (!request.testDataDigest().equals(result.testDataDigest()))
+            return new CalibrationBenchmark(summary, "TEST_DATA_CHANGED");
+        return new CalibrationBenchmark(summary, null);
+    }
+
+    private static Long nonNegative(Long value) {
+        return value == null || value < 0 ? null : value;
+    }
+}

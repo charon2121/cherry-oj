@@ -4,11 +4,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.cherryoj.judgingservice.application.JudgeNodeRouter;
-import com.cherryoj.judgingservice.domain.UuidV7;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.cherryoj.judgingservice.problem.*;
+import com.cherryoj.messaging.OutboxStore;
+import com.cherryoj.messaging.OutboxStore.Failure;
+import com.cherryoj.persistence.UuidV7;
 import java.security.SecureRandom;
 import java.time.*;
 import java.util.*;
@@ -19,9 +21,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 @org.springframework.test.context.ActiveProfiles("test")
@@ -29,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 @Testcontainers
 class FormalTaskStoreTests {
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4").withDatabaseName("judging");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withDatabaseName("judging");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -49,6 +51,14 @@ class FormalTaskStoreTests {
 
     MutableClock clock;
     FormalTaskStore store;
+
+    private List<String> pendingPayloads() {
+        return jdbc.queryForList("""
+                SELECT payload FROM outbox_event
+                WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=?
+                ORDER BY created_at ASC,event_id ASC LIMIT 50
+                """, String.class, LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
+    }
 
     @BeforeEach
     void setup() {
@@ -78,8 +88,8 @@ class FormalTaskStoreTests {
         assertFalse(store.finish(current, Map.of("verdict", "AC"), null, null, null));
         assertEquals(
                 1,
-                store.pending().stream()
-                        .filter(e -> e.payload().contains("JudgeCompleted"))
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeCompleted"))
                         .count());
         assertEquals(
                 "ABANDONED", jdbc.queryForObject("SELECT status FROM judge_attempt WHERE attempt_no=1", String.class));
@@ -119,8 +129,8 @@ class FormalTaskStoreTests {
         assertNull(store.claim(Duration.ofSeconds(30)));
         assertEquals(
                 1,
-                store.pending().stream()
-                        .filter(e -> e.payload().contains("JudgeFailed"))
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeFailed"))
                         .count());
         verify(nodes, times(3)).online(eq("cpp"), any());
         verifyNoInteractions(judge);
@@ -164,7 +174,7 @@ class FormalTaskStoreTests {
         verifyNoInteractions(judge);
         clock.advance(2);
         runner.execute(store.claim(Duration.ofSeconds(30)));
-        assertTrue(store.pending().stream().noneMatch(event -> event.payload().contains("JudgeCompleted")));
+        assertTrue(pendingPayloads().stream().noneMatch(event -> event.contains("JudgeCompleted")));
         clock.advance(12);
         runner.execute(store.claim(Duration.ofSeconds(30)));
         verify(testData, times(3)).byDigest(problem, digest, null);
@@ -172,7 +182,7 @@ class FormalTaskStoreTests {
         assertEquals(
                 digest,
                 jdbc.queryForObject("SELECT test_data_digest FROM judge_attempt WHERE attempt_no=3", String.class));
-        assertTrue(store.pending().stream().anyMatch(event -> event.payload().contains("JudgeCompleted")));
+        assertTrue(pendingPayloads().stream().anyMatch(event -> event.contains("JudgeCompleted")));
     }
 
     @Test
@@ -227,8 +237,8 @@ class FormalTaskStoreTests {
         assertEquals(
                 currentDigest,
                 jdbc.queryForObject("SELECT test_data_digest FROM judge_attempt WHERE attempt_no=2", String.class));
-        var completion = store.pending().stream()
-                .map(event -> json.readTree(event.payload()))
+        var completion = pendingPayloads().stream()
+                .map(event -> json.readTree(event))
                 .filter(event -> event.path("eventType").asString().equals("JudgeCompleted"))
                 .findFirst()
                 .orElseThrow();
@@ -298,8 +308,8 @@ class FormalTaskStoreTests {
         verify(judge, times(1)).judge(eq("http://node-b.test"), any(), any(), any());
         assertEquals(
                 1,
-                store.pending().stream()
-                        .filter(e -> e.payload().contains("JudgeCompleted"))
+                pendingPayloads().stream()
+                        .filter(e -> e.contains("JudgeCompleted"))
                         .count());
     }
 
@@ -328,6 +338,15 @@ class FormalTaskStoreTests {
         var recovered = store.claimOutbox(10, Duration.ofSeconds(30));
         assertEquals(1, recovered.size());
         assertEquals(batchB.getFirst().id(), recovered.getFirst().id());
+        var stale = batchB.getFirst();
+        for (int attempts : new int[] {0, OutboxStore.MAX_OUTBOX_ATTEMPTS - 1})
+            assertEquals(
+                    Failure.LEASE_LOST, store.recordPublishFailure(stale.id(), stale.leaseToken(), attempts, "late"));
+        store.markPublished(stale.id(), stale.leaseToken());
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        assertEquals(
+                Failure.RETRY,
+                store.recordPublishFailure(stale.id(), recovered.getFirst().leaseToken(), 0, "retry"));
     }
 
     @Test
@@ -341,7 +360,9 @@ class FormalTaskStoreTests {
         String poisonEventId = claimed.getFirst().id();
 
         // 首次失败退避 5 秒；此时立刻入队的新事件应优先被认领，不受坏消息队头阻塞。
-        assertFalse(store.recordPublishFailure(poisonEventId, claimed.getFirst().leaseToken(), 0, "broker rejected"));
+        assertEquals(
+                Failure.RETRY,
+                store.recordPublishFailure(poisonEventId, claimed.getFirst().leaseToken(), 0, "broker rejected"));
         String healthySubmission = UUID.randomUUID().toString();
         store.receive(UUID.randomUUID().toString(), healthySubmission, clock.instant(), "b".repeat(32), null);
         store.claim(Duration.ofSeconds(30));
@@ -355,20 +376,21 @@ class FormalTaskStoreTests {
         clock.advance(4);
         assertTrue(store.claimOutbox(10, Duration.ofSeconds(30)).isEmpty());
 
-        for (int attempt = 1; attempt < FormalTaskStore.MAX_OUTBOX_ATTEMPTS; attempt++) {
-            clock.advance(FormalTaskStore.outboxBackoffSeconds(attempt - 1));
+        for (int attempt = 1; attempt < OutboxStore.MAX_OUTBOX_ATTEMPTS; attempt++) {
+            clock.advance(OutboxStore.backoffSeconds(attempt - 1));
             var retryBatch = store.claimOutbox(10, Duration.ofSeconds(30));
             assertEquals(1, retryBatch.size());
             assertEquals(poisonEventId, retryBatch.getFirst().id());
             assertEquals(attempt, retryBatch.getFirst().attempts());
-            boolean dead = store.recordPublishFailure(
+            var failure = store.recordPublishFailure(
                     poisonEventId, retryBatch.getFirst().leaseToken(), attempt, "record too large");
-            assertEquals(attempt + 1 == FormalTaskStore.MAX_OUTBOX_ATTEMPTS, dead);
+            assertEquals(
+                    attempt + 1 == OutboxStore.MAX_OUTBOX_ATTEMPTS ? Failure.DEAD_LETTERED : Failure.RETRY, failure);
         }
 
         clock.advance(600);
         assertTrue(store.claimOutbox(10, Duration.ofSeconds(30)).isEmpty());
-        assertTrue(store.pending().isEmpty());
+        assertTrue(pendingPayloads().isEmpty());
         assertEquals(
                 Boolean.TRUE,
                 jdbc.queryForObject(

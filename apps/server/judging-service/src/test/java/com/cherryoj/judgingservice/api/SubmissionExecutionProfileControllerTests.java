@@ -24,16 +24,16 @@ class SubmissionExecutionProfileControllerTests {
         var result =
                 controller.resolve(new SubmissionExecutionProfileController.Request(PROBLEM, "cpp", null), "trace");
         var json = new ObjectMapper().valueToTree(result);
-        assertEquals(PROBLEM, json.path("problemId").asText());
-        assertEquals("cpp", json.path("languageId").asText());
-        assertEquals("cal", json.path("languageCalibrationId").asText());
+        assertEquals(PROBLEM, json.path("problemId").asString());
+        assertEquals("cpp", json.path("languageId").asString());
+        assertEquals("cal", json.path("languageCalibrationId").asString());
         assertEquals(1000, json.path("effectiveLimits").path("cpuNs").asLong());
         assertEquals(2000, json.path("effectiveLimits").path("memoryBytes").asLong());
         assertFalse(json.path("effectiveLimits").has("clockNs"));
-        assertEquals("BASE", json.path("limitSource").asText());
+        assertEquals("BASE", json.path("limitSource").asString());
         assertTrue(json.path("limitDerivation").isNull());
         assertEquals(3000, json.path("executionBudgetNs").asLong());
-        assertEquals("a".repeat(64), json.path("testDataDigest").asText());
+        assertEquals("a".repeat(64), json.path("testDataDigest").asString());
     }
 
     @Test

@@ -17,9 +17,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 @org.springframework.test.context.ActiveProfiles("test")
@@ -27,7 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 @Testcontainers(disabledWithoutDocker = true)
 class JudgeNodeRegistryIntegrationTests {
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
@@ -106,14 +106,14 @@ class JudgeNodeRegistryIntegrationTests {
         var lease = registry.register(fixture);
         assertThat(lease.leaseDurationNs()).isEqualTo(35_000_000_000L);
         var beforeExpiry = LocalDateTime.of(2026, 9, 6, 0, 0, 34);
-        assertThat(nodes.online(beforeExpiry)).hasSize(2);
+        assertThat(nodes.onlineLanguages(beforeExpiry)).containsExactlyInAnyOrderElementsOf(fixture.languages());
         assertThat(nodes.online("cpp", beforeExpiry)).hasSize(2);
         assertThat(nodes.online("python", beforeExpiry)).isEmpty();
         var atExpiry = beforeExpiry.plusSeconds(1);
-        assertThat(nodes.online(atExpiry)).isEmpty();
+        assertThat(nodes.onlineLanguages(atExpiry)).isEmpty();
         when(clock.instant()).thenReturn(atExpiry.toInstant(ZoneOffset.UTC));
         registry.heartbeat(new Heartbeat(fixture.nodeId(), fixture.sessionId()));
-        assertThat(nodes.online(atExpiry)).hasSize(1);
+        assertThat(nodes.online("cpp", atExpiry)).hasSize(1);
         // 管理端总览：两个节点都列出，只有续约过的在线；不暴露访问地址。
         var status = registry.status().items();
         assertThat(status).extracting(s -> s.nodeId()).containsExactlyInAnyOrder(fixture.nodeId(), "second");
@@ -143,7 +143,7 @@ class JudgeNodeRegistryIntegrationTests {
             assertThat(h1.get().nodeId()).isEqualTo(fixture.nodeId());
             assertThat(h2.get().nodeId()).isEqualTo("second");
         }
-        assertThat(nodes.online(atExpiry)).hasSize(2);
+        assertThat(nodes.online("cpp", atExpiry)).hasSize(2);
     }
 
     private Registration copy(Registration r, String id, String session) {

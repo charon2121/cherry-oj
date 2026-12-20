@@ -6,6 +6,8 @@ import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -139,15 +141,16 @@ class FormalResultTests {
         assertFalse(safe.containsKey("message"));
     }
 
-    @Test
-    void presentationErrorRemainsAProgramResult() {
+    @ParameterizedTest
+    @ValueSource(strings = {"PE", "OLE"})
+    void presentationAndOutputErrorsRemainProgramResults(String verdict) {
         var safe = FormalResultMapper.toLifecycleResult(
                 new JudgeGateway.JudgeResult(
-                        "PE", 1L, 1L, null, null, List.of(new JudgeGateway.TestcaseResult(1, "PE", 1L, 1L))),
+                        verdict, 1L, 1L, null, null, List.of(new JudgeGateway.TestcaseResult(1, verdict, 1L, 1L))),
                 1,
                 ACM,
                 LANGUAGES);
-        assertEquals("PE", safe.get("verdict"));
+        assertEquals(verdict, safe.get("verdict"));
         assertEquals(0, safe.get("passedTestcaseCount"));
     }
 

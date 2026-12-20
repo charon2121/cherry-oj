@@ -12,9 +12,11 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos.CalibrationRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.OverrideRemoval;
 import com.cherryoj.judgingservice.api.JudgingDtos.PrepareLimitsRequest;
+import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.CalibrationService;
 import com.cherryoj.judgingservice.application.JudgeNodeRegistry;
+import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.application.JudgingReadinessService;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -23,14 +25,18 @@ import com.cherryoj.judgingservice.problem.ProblemTestData;
 import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
 import com.cherryoj.judgingservice.problem.ProblemTestDataException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,9 +45,10 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.testcontainers.containers.MySQLContainer;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 
 /** 标定与就绪判定：标定按「题目 × 语言」记录并带测试数据指纹，判题结果由模拟网关给出。 */
 @SpringBootTest
@@ -53,7 +60,7 @@ class JudgingReadinessIntegrationTests {
     private static final String LOCATION = "/data/problems/p";
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -70,6 +77,9 @@ class JudgingReadinessIntegrationTests {
 
     @Autowired
     JudgeNodeRegistry registry;
+
+    @Autowired
+    JudgeNodeRouter router;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -92,6 +102,71 @@ class JudgingReadinessIntegrationTests {
         jdbc.update("UPDATE language_calibration SET supersedes_id = NULL");
         jdbc.update("DELETE FROM language_calibration");
         registry.register(new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp")));
+    }
+
+    @Test
+    @Transactional
+    void readingOneOrThirtyTwoLanguagesUsesOneLimitsQueryAndOneAdditionalNodeQuery() {
+        String problem = UUID.randomUUID().toString();
+        calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
+        registry.register(new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("java")));
+        var languages = new ArrayList<>(List.of("java", "c"));
+        for (int i = 2; i < 32; i++) languages.add("lang-" + i);
+        // cpp 基准不在开放语言中，java 仍可推导；c 有推导值但没节点。
+        for (var ids : List.of(List.of("java"), languages)) {
+            long before = selects();
+            var limits = service.limits(problem, ids, DIGEST, 0).languages();
+            assertThat(selects() - before).isEqualTo(1);
+            assertThat(limits).extracting(row -> row.languageId()).containsExactlyElementsOf(ids);
+            assertThat(limits.getFirst().limitSource()).isEqualTo("DERIVED");
+
+            before = selects();
+            var batch = service.readinessBatch(new ProblemReadinessRequest(problem, DIGEST, 0L, ids), null)
+                    .languages();
+            assertThat(selects() - before).isEqualTo(2);
+            assertThat(batch).extracting(row -> row.languageId()).containsExactlyElementsOf(ids);
+            assertThat(batch.getFirst().readiness()).isEqualTo(service.readiness(problem, "java", DIGEST, 0));
+            assertThat(batch.getFirst().readiness().ready()).isTrue();
+            if (ids.size() > 1) {
+                var offline = batch.get(1).readiness();
+                assertThat(offline.ready()).isFalse();
+                assertThat(offline.checks())
+                        .extracting(check -> check.passed())
+                        .containsExactly(true, false, true, true);
+            }
+        }
+    }
+
+    // 测试事务固定一条连接，按当前 MySQL 会话计数，避免将后台任务的查询算入。
+    private long selects() {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, ignored) -> rs.getLong(2));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PE,PE", "OLE,OLE", "SE,SE", "RAN,SE", "UNKNOWN,SE"})
+    @Transactional
+    void onlySystemFailuresCoolDownTheNodeDuringCalibration(String returned, String expected) throws Exception {
+        String problem = UUID.randomUUID().toString();
+        for (int i = 0; i < 2; i++) {
+            registry.register(new Registration(
+                    "node-" + UUID.randomUUID(),
+                    UUID.randomUUID().toString(),
+                    "http://127.0.0.1:1505" + (i + 2),
+                    List.of("c")));
+        }
+        when(judge.judge(anyString(), any(), any())).thenReturn(new JudgeGateway.JudgeResult(returned, 1L, 2L, 0));
+        var failed = calibrations.calibrate(
+                request(problem, "c", "OVERRIDE", DIGEST, 1_000_000_000L, 256L << 20), ACTOR, null);
+        assertThat(failed.status()).isEqualTo("FAILED");
+        assertThat(failed.benchmarkSummary().verdict()).isEqualTo(expected);
+        assertThat(failed.errorMessage()).isEqualTo("REFERENCE_" + expected);
+        var selected = new HashSet<String>();
+        for (int i = 0; i < 2; i++) {
+            try (var lease = router.acquire("c", JudgeNodeRouter.Workload.FORMAL)) {
+                selected.add(lease.node().nodeId());
+            }
+        }
+        assertThat(selected).hasSize(expected.equals("SE") ? 1 : 2);
     }
 
     @Test
@@ -391,22 +466,14 @@ class JudgingReadinessIntegrationTests {
                 .isEqualTo("FAILED");
     }
 
-    @Test
-    void simultaneousFirstEditsChooseOnlyOneBase() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"cpp", "java"})
+    void simultaneousFirstEditsChooseOnlyOneBase(String competingLanguage) throws Exception {
         String problem = UUID.randomUUID().toString();
         var barrier = new CyclicBarrier(2);
-        Callable<Integer> edit = () -> {
-            barrier.await(10, TimeUnit.SECONDS);
-            try {
-                calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
-                return 204;
-            } catch (JudgingApiException error) {
-                return error.status().value();
-            }
-        };
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = executor.submit(edit);
-            var second = executor.submit(edit);
+            var first = executor.submit(() -> firstEdit(barrier, problem, "cpp"));
+            var second = executor.submit(() -> firstEdit(barrier, problem, competingLanguage));
             assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(204, 409);
         }
@@ -414,6 +481,19 @@ class JudgingReadinessIntegrationTests {
                 .isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM judging_audit_event", Integer.class))
                 .isOne();
+        var limits = service.limits(problem, List.of("cpp", "java"), DIGEST, 0).languages();
+        assertThat(limits).extracting(row -> row.limitSource()).containsExactlyInAnyOrder("BASE", "DERIVED");
+        assertThat(limits.getFirst().calibrationId()).isEqualTo(limits.getLast().calibrationId());
+    }
+
+    private int firstEdit(CyclicBarrier barrier, String problem, String language) throws Exception {
+        barrier.await(10, TimeUnit.SECONDS);
+        try {
+            calibrations.setLimits(manual(problem, language, "BASE", DIGEST, null), ACTOR, null);
+            return 204;
+        } catch (JudgingApiException error) {
+            return error.status().value();
+        }
     }
 
     @Test

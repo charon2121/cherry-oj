@@ -1,8 +1,11 @@
 package com.cherryoj.judgingservice.application;
 
+import com.cherryoj.judgingservice.api.JudgingDtos.AdminLanguageReadiness;
+import com.cherryoj.judgingservice.api.JudgingDtos.AdminReadinessBatch;
 import com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimitsList;
 import com.cherryoj.judgingservice.api.JudgingDtos.PreviousLanguageLimits;
+import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCheck;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -17,7 +20,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -57,8 +63,23 @@ public class JudgingReadinessService {
     public Readiness readiness(
             String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
-        return readTransactions.execute(
-                status -> resolveReadiness(problemId, languageId, testDataDigest, maxTestcaseIoBytes, limitSetId));
+        return readTransactions.execute(status -> resolveReadiness(
+                inspect(problemId, languageId, testDataDigest, limitSetId, false),
+                nodes.onlineLanguages(now()),
+                maxTestcaseIoBytes));
+    }
+
+    public AdminReadinessBatch readinessBatch(ProblemReadinessRequest request, String limitSetId) {
+        if (request.maxTestcaseIoBytes() < 0)
+            throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
+        return readTransactions.execute(status -> {
+            var online = nodes.onlineLanguages(now());
+            return new AdminReadinessBatch(inspectAll(
+                            request.problemId(), request.languageIds(), request.testDataDigest(), limitSetId)
+                    .map(r -> new AdminLanguageReadiness(
+                            r.languageId(), resolveReadiness(r, online, request.maxTestcaseIoBytes())))
+                    .toList());
+        });
     }
 
     public ResolvedLanguageLimits readyLimits(
@@ -76,15 +97,13 @@ public class JudgingReadinessService {
      * 题目当前的测试数据指纹 = 标定时的指纹，旧标定才算数；数据一换，标定即过期。
      * 限制按 docs/protocols/limits.md 第 2 节取第一个可用的：该语言的覆盖标定 → 基础标定本身 → 由基础标定推导。
      */
-    private Readiness resolveReadiness(
-            String problemId, String languageId, String testDataDigest, long maxTestcaseIoBytes, String limitSetId) {
+    private Readiness resolveReadiness(Resolution r, Set<String> onlineLanguages, long maxTestcaseIoBytes) {
         ArrayList<ReadinessCheck> checks = new ArrayList<>();
-        boolean online = !nodes.online(now()).isEmpty();
+        boolean online = !onlineLanguages.isEmpty();
         checks.add(check("ONLINE_JUDGE_NODE", online, online ? "在线判题节点可用。" : "当前没有在线判题节点，请启动节点并等待注册。"));
-        boolean language = !nodes.online(languageId, now()).isEmpty();
+        boolean language = onlineLanguages.contains(r.languageId());
         checks.add(check("LANGUAGE", language, language ? "有在线节点支持该语言。" : "没有在线节点支持该语言。"));
 
-        Resolution r = inspect(problemId, languageId, testDataDigest, limitSetId, false);
         checks.add(check(
                 "CALIBRATION",
                 r.calibrated(),
@@ -110,7 +129,7 @@ public class JudgingReadinessService {
 
     /**
      * 管理端运行限制页用：每门语言的限制及其来源，顺序与 languageIds 一致。不看在线节点，只回答"限制是多少、从哪来"，
-     * 规则与就绪判定共用 {@link #inspect}。languageIds 是 problem-service 给出的题目开放语言。
+     * 规则与就绪判定共用 {@link #resolve}。languageIds 是 problem-service 给出的题目开放语言。
      */
     public LanguageLimitsList limits(
             String problemId, List<String> languageIds, String testDataDigest, long maxTestcaseIoBytes) {
@@ -124,16 +143,14 @@ public class JudgingReadinessService {
             long maxTestcaseIoBytes,
             String limitSetId) {
         if (maxTestcaseIoBytes < 0) throw new IllegalArgumentException("maxTestcaseIoBytes must not be negative");
-        return readTransactions.execute(status -> new LanguageLimitsList(languageIds.stream()
-                .map(languageId -> languageLimits(
-                        languageId,
-                        inspect(problemId, languageId, testDataDigest, limitSetId, false),
-                        maxTestcaseIoBytes,
-                        testDataDigest))
-                .toList()));
+        return readTransactions.execute(
+                status -> new LanguageLimitsList(inspectAll(problemId, languageIds, testDataDigest, limitSetId)
+                        .map(r -> languageLimits(r, maxTestcaseIoBytes, testDataDigest))
+                        .toList()));
     }
 
-    private LanguageLimits languageLimits(String languageId, Resolution r, long io, String testDataDigest) {
+    private LanguageLimits languageLimits(Resolution r, long io, String testDataDigest) {
+        String languageId = r.languageId();
         // 仅管理端可核对旧值。新基准可能已经提供推导值，旧覆盖仍属于另一份测试数据。
         var own = r.own();
         var previous = own != null && !testDataDigest.equals(own.testDataDigest())
@@ -161,10 +178,27 @@ public class JudgingReadinessService {
                 previous);
     }
 
-    /** 解析一门语言的限制所需的全部事实；对应旧数据的标定一律按过期处理。 */
+    private Stream<Resolution> inspectAll(
+            String problemId, List<String> languageIds, String testDataDigest, String limitSetId) {
+        var rows = repository.findAllValid(problemId, limitSetId);
+        var byLanguage = new HashMap<String, CalibrationRow>();
+        for (var row : rows) byLanguage.put(row.languageId(), row);
+        var base = rows.stream()
+                .filter(row -> "BASE".equals(row.kind()))
+                .findFirst()
+                .orElse(null);
+        return languageIds.stream().map(id -> resolve(id, testDataDigest, limitSetId, base, byLanguage.get(id)));
+    }
+
+    /** 修改时先锁基准，再锁目标语言，避免不同语言并发写入时交叉持锁。 */
     Resolution inspect(String problemId, String languageId, String testDataDigest, String limitSetId, boolean lock) {
         CalibrationRow base = repository.findValidBase(problemId, limitSetId, lock);
         CalibrationRow own = repository.findValid(problemId, languageId, limitSetId, lock);
+        return resolve(languageId, testDataDigest, limitSetId, base, own);
+    }
+
+    private Resolution resolve(
+            String languageId, String testDataDigest, String limitSetId, CalibrationRow base, CalibrationRow own) {
         CalibrationRow override =
                 own != null && "OVERRIDE".equals(own.kind()) && testDataDigest.equals(own.testDataDigest())
                         ? own

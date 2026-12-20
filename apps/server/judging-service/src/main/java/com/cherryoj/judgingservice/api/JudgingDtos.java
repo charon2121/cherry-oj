@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.judgingservice.limits.LimitSetting;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -21,7 +22,30 @@ public final class JudgingDtos {
             @jakarta.validation.constraints.NotNull @Min(0) Long maxTestcaseIoBytes,
 
             @jakarta.validation.constraints.NotNull @Size(min = 1, max = 32)
-            List<@NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String> languageIds) {}
+            List<@NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String> languageIds) {
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static ProblemReadinessRequest fromJson(JsonNode body) {
+            if (!body.isObject() || body.size() != 4) throw new IllegalArgumentException("Invalid readiness request");
+            return new ProblemReadinessRequest(
+                    text(body.required("problemId")),
+                    text(body.required("testDataDigest")),
+                    integer(body.required("maxTestcaseIoBytes")),
+                    stringValues(body.required("languageIds")));
+        }
+    }
+
+    public record AdminLanguageReadiness(String languageId, Readiness readiness) {}
+
+    public record AdminReadinessBatch(List<AdminLanguageReadiness> languages) {
+        ProblemReadiness publicView() {
+            return new ProblemReadiness(languages.stream()
+                    .map(row -> new ProblemLanguageReadiness(
+                            row.languageId(),
+                            row.readiness().ready(),
+                            row.readiness().checks()))
+                    .toList());
+        }
+    }
 
     public record ProblemLanguageReadiness(String languageId, boolean ready, List<ReadinessCheck> checks) {}
 
@@ -63,18 +87,10 @@ public final class JudgingDtos {
                     uniqueValues(body.required("calibrationIds")));
         }
 
-        private static String text(JsonNode node) {
-            if (!node.isString()) throw new IllegalArgumentException("Expected a string");
-            return node.stringValue();
-        }
-
         private static List<String> uniqueValues(JsonNode array) {
-            if (!array.isArray() || array.size() < 1 || array.size() > 32)
-                throw new IllegalArgumentException("Expected 1 to 32 values");
-            var values = new ArrayList<String>();
-            for (var node : array) values.add(text(node));
+            var values = stringValues(array);
             if (new HashSet<>(values).size() != values.size()) throw new IllegalArgumentException("Duplicate value");
-            return List.copyOf(values);
+            return values;
         }
     }
 
@@ -90,6 +106,10 @@ public final class JudgingDtos {
             @Min(1) Long clockNs,
             @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
             @Pattern(regexp = UUID_PATTERN) String expectedCalibrationId) {
+
+        public LimitSetting setting() {
+            return new LimitSetting(problemId, languageId, kind, testDataDigest, cpuNs, memoryBytes, clockNs);
+        }
 
         // 拒绝缺失的前置条件、附带的参考程序以及会被 Jackson 截断的小数。
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -110,6 +130,19 @@ public final class JudgingDtos {
                     body.required("testDataDigest").stringValue(),
                     expected.isNull() ? null : expected.stringValue());
         }
+    }
+
+    private static String text(JsonNode node) {
+        if (!node.isString()) throw new IllegalArgumentException("Expected a string");
+        return node.stringValue();
+    }
+
+    private static List<String> stringValues(JsonNode array) {
+        if (!array.isArray() || array.size() < 1 || array.size() > 32)
+            throw new IllegalArgumentException("Expected 1 to 32 values");
+        var values = new ArrayList<String>();
+        for (var node : array) values.add(text(node));
+        return List.copyOf(values);
     }
 
     private static long integer(JsonNode value) {
@@ -134,7 +167,11 @@ public final class JudgingDtos {
             @Min(1) Long clockNs,
             @NotBlank @Size(max = 1048576) String referenceSource,
             @Size(min = 1, max = 327680) String referenceSolutionSource,
-            @Min(0) Integer solutionPrefixLineCount) {}
+            @Min(0) Integer solutionPrefixLineCount) {
+        public LimitSetting setting() {
+            return new LimitSetting(problemId, languageId, kind, testDataDigest, cpuNs, memoryBytes, clockNs);
+        }
+    }
 
     public record BenchmarkSummary(
             String sourceSha256, String verdict, Long maxCpuNs, Long maxMemoryBytes, Long maxClockNs) {}
