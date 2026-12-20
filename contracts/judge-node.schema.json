@@ -25,7 +25,10 @@
         "nodeId",
         "sessionId",
         "endpoint",
-        "languages"
+        "languages",
+        "parallelism",
+        "queueSize",
+        "clockRatio"
       ],
       "properties": {
         "nodeId": {
@@ -40,6 +43,23 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "parallelism": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "description": "节点配置的同时执行数。控制面按当前会话预留请求，预留数不超过 parallelism + queueSize，自测最多占其一半（向下取整）。"
+        },
+        "queueSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "执行层的排队容量。节点仍独立执行最终准入检查。"
+        },
+        "clockRatio": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "未显式给定墙钟时的 CPU 倍率，须与 judging-service 的 cherry.formal.wall-ratio 相同。三个配置项缺失、非法或倍率不匹配时注册返回 400。"
         },
         "languages": {
           "type": "array",
@@ -58,6 +78,9 @@
           "nodeId": "judge-local-1",
           "sessionId": "019c8e42-7f70-7000-8000-000000000001",
           "endpoint": "http://127.0.0.1:5051",
+          "parallelism": 1,
+          "queueSize": 8,
+          "clockRatio": 10,
           "languages": [
             "cpp"
           ]

@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.application;
 import com.cherryoj.judgingservice.api.JudgeNodeDtos.*;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.config.JudgeNodeProperties;
+import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import java.net.URI;
 import java.time.Clock;
@@ -19,10 +20,16 @@ public class JudgeNodeRegistry {
     private final JudgeNodeRepository nodes;
     private final JudgeNodeProperties properties;
     private final Clock clock;
+    private final long wallRatio;
     private final ObjectMapper json;
 
     public JudgeNodeRegistry(
-            JudgeNodeRepository nodes, JudgeNodeProperties properties, Clock clock, ObjectMapper json) {
+            JudgeNodeRepository nodes,
+            JudgeNodeProperties properties,
+            Clock clock,
+            ObjectMapper json,
+            FormalProperties formal) {
+        this.wallRatio = formal.wallRatio();
         this.nodes = nodes;
         this.properties = properties;
         this.clock = clock;
@@ -32,6 +39,9 @@ public class JudgeNodeRegistry {
     @Transactional
     public Lease register(Registration request) {
         validateEndpoint(request.endpoint());
+        if (request.clockRatio() != wallRatio) {
+            throw new JudgingApiException(HttpStatus.BAD_REQUEST, "NODE_INVALID_REQUEST", "Node clock ratio mismatch");
+        }
         if (request.languages().stream().distinct().count()
                 != request.languages().size()) {
             throw problem("NODE_METADATA_INVALID");
@@ -59,7 +69,9 @@ public class JudgeNodeRegistry {
         var now = now();
         if (!node.leaseExpiresAt().isAfter(now))
             LoggerFactory.getLogger(getClass()).info("judge.node.recovered nodeId={}", node.nodeId());
-        nodes.heartbeat(node.nodeId(), now, now.plus(properties.leaseDuration()));
+        if (!nodes.heartbeat(node.nodeId(), now, now.plus(properties.leaseDuration()))) {
+            throw new JudgingApiException(HttpStatus.BAD_REQUEST, "NODE_INVALID_REQUEST", "Node clock ratio mismatch");
+        }
         return new Lease(node.nodeId(), properties.leaseDuration().toNanos());
     }
     /** 租约未过期即在线；最近一次心跳（或注册）时间即 lastSeenAt。 */
@@ -70,7 +82,7 @@ public class JudgeNodeRegistry {
                 .map(node -> new NodeStatus(
                         node.nodeId(),
                         java.util.List.of(json.readValue(node.languagesJson(), String[].class)),
-                        node.leaseExpiresAt().isAfter(now),
+                        node.clockRatio() == wallRatio && node.leaseExpiresAt().isAfter(now),
                         node.lastSeenAt().toInstant(ZoneOffset.UTC)))
                 .toList());
     }

@@ -151,8 +151,9 @@ Maven 版本、BOM 或构建插件属于技术审核范围；只有它们改变�
 启动前将 `CHERRY_TEST_DATA_ROOT` 设为 problem-service 写入数据的绝对路径，使应用和判题节点使用相同地址。
 五个 Java 服务启动后，从仓库根运行 `scripts/dev-judge.sh` 启动供可信代码联调用的 devhost 判题节点。
 原生隔离节点见 [Linux 安装说明](../../deploy/sandbox-linux/install/README.md)。
-Judge 自动注册并续租，注册只带节点身份：`JUDGE_NODE_ID`、每次启动新生成的会话号、访问地址和
-能判的语言，不上报机器信息，也没有「判题环境」分组。两端使用相同的
+Judge 自动注册并续租。注册携带 `JUDGE_NODE_ID`、每次启动新生成的会话号、访问地址、
+能判的语言、执行并发数、队列容量和墙钟倍率。`judge.clockRatio` 必须等于 Java 的 `cherry.formal.wall-ratio`。
+两端使用相同的
 `CHERRY_JUDGE_CONTROL_TOKEN`。根 Compose 默认使用 `local-judge-control-token`，judging-service 需配置对应值。
 部署环境使用单独配置的控制令牌。
 Compose 的 `judge-testdata` 卷用于节点的临时测试数据副本。
@@ -161,7 +162,7 @@ Compose 的 `judge-testdata` 卷用于节点的临时测试数据副本。
 Judge 注册前核对进程内执行层的类型并逐门语言试运行。原生 Linux 部署还会核对部署清单及发布文件摘要。
 自检失败会拒绝节点上线。
 
-判题与标定不再绑定节点：任何在线、声明了该语言的节点都行。judging-service 向 problem-service 按冻结指纹取正式判题数据，标定时取当前
+判题、自测与标定按[可用容量](../../docs/data-model.md#53-可用节点)选择在线节点。judging-service 向 problem-service 按冻结指纹取正式判题数据，标定时取当前
 测试数据地址与指纹（使用[服务身份调用令牌](../../docs/protocols/service-identity.md)），
 把地址交给节点，节点按[测试数据协议](../../docs/protocols/testdata.md)读取；节点要能读到该地址
 （本地路径需挂载同一路径，见 Compose 的 `CHERRY_TEST_DATA_ROOT`）。

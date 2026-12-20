@@ -181,7 +181,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) (result error) {
 			logger.Error("judge.node.language.smoke.failed", "error", err)
 			return err
 		}
-		judgeNode, err = node.New(cfg.Judge, declaredLanguages, logger)
+		judgeNode, err = node.New(cfg, declaredLanguages, logger)
 		if err != nil {
 			logger.Error("judge.node.init.failed", "error", err)
 			return err

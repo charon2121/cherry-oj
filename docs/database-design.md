@@ -460,9 +460,10 @@ submission-service 和 judging-service 各自创建同名 Outbox/Inbox 表；它
 ### 6.1 表关系
 
 ```text
-judge_node_registry_lock   串行化注册与心跳
+judge_node_registry_lock   串行化注册
 judge_node
   └─ judge_node_session
+       └─ judge_node_dispatch
 
 language_calibration        基准或覆盖限制，带设置时的测试数据指纹，不关联节点
 
@@ -474,7 +475,7 @@ inbox_event      消费 JudgeRequested
 judging_audit_event
 ```
 
-`ExecutionProfile` 按需解析，不建表。判题节点只带身份，按请求里的地址读取数据。
+`ExecutionProfile` 按需解析，不建表。判题节点声明身份与运行容量，按请求里的地址读取数据。
 `language_calibration` 同时存手动设置与标程标定的显式限制。推导值不单独存表。
 [现行 V1 迁移](../apps/server/judging-service/src/main/resources/db/migration/V1__create_judging_tables.sql)
 定义 `kind`、`source_type` 和生成列，并将限制组号纳入唯一约束。
@@ -492,7 +493,11 @@ judging_audit_event
 | `session_id` | `BINARY(16)` | 否 | 当前进程的会话 UUID；进程每次启动都会换新。 |
 | `endpoint` | `VARCHAR(512)` | 否 | 节点的 HTTP(S) 源地址；禁止包含凭证、路径、查询或片段。 |
 | `languages_json` | `JSON` | 否 | 节点声明能判的语言数组，例如 `["cpp"]`。 |
-| `lease_expires_at` | `DATETIME(6)` | 否 | 租约到期时间；在线状态由它派生。 |
+| `parallelism` | `SMALLINT UNSIGNED` | 否 | 同时执行数，1–256。 |
+| `queue_size` | `SMALLINT UNSIGNED` | 否 | 排队容量，1–1024。 |
+| `clock_ratio` | `BIGINT` | 否 | 墙钟倍率，必须与判题服务一致。 |
+| `cooldown_until` | `DATETIME(6)` | 是 | 当前会话在此之前不接收新请求。 |
+| `lease_expires_at` | `DATETIME(6)` | 否 | 心跳租约到期时间，倍率一致且未过期时在线。 |
 | `created_at` | `DATETIME(6)` | 否 | 首次注册时间，使用 UTC。 |
 | `updated_at` | `DATETIME(6)` | 否 | 最近一次注册或心跳时间，使用 UTC。 |
 
@@ -503,6 +508,16 @@ judging_audit_event
 | `node_id` | `VARCHAR(64)` | 否 | 所属节点。 |
 | `session_id` | `BINARY(16)` | 否 | 曾被接受的会话；已被接替的会话不能再夺回 nodeId。 |
 | `registered_at` | `DATETIME(6)` | 否 | 该会话首次注册时间，使用 UTC。 |
+
+#### `judge_node_dispatch`
+
+| 字段 | MySQL 类型 | 可空 | 功能 |
+|---|---|---:|---|
+| `token` | `BINARY(16)` | 否 | 单次派发的唯一租约 UUID，主键。 |
+| `node_id` | `VARCHAR(64)` | 否 | 目标节点，与会话号一起引用已登记会话。 |
+| `session_id` | `BINARY(16)` | 否 | 派发时的进程会话，重启后不占用新会话容量。 |
+| `workload` | `VARCHAR(16)` | 否 | 正式判题 `FORMAL`、自测 `TRIAL` 或标定 `CALIBRATION`。 |
+| `expires_at` | `DATETIME(6)` | 否 | 租约到期时刻，过期自动释放容量。 |
 
 #### `language_calibration`
 

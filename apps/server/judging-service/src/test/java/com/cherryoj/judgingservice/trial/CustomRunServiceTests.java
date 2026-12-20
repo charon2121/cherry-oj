@@ -7,11 +7,11 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Reason;
-import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
+import com.cherryoj.judgingservice.persistence.StubJudgeNodes;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
@@ -65,10 +65,10 @@ class CustomRunServiceTests {
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
                 .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(node));
+        StubJudgeNodes.available(nodes, Clock.systemUTC(), "cpp", node);
         var service = new CustomRunService(
                 profiles,
-                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                StubJudgeNodes.router(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
                 new CustomRunProperties(Duration.ofSeconds(180)),
                 json,
@@ -81,14 +81,15 @@ class CustomRunServiceTests {
             assertEquals("COMPLETED", result.status());
             assertEquals("debug", result.stderr().text());
             assertEquals("", result.stdout().text());
-            payload.set("{\"verdict\":\"RAN\"}");
-            var invalid = assertThrows(JudgingApiException.class, () -> service.run(request, null));
-            assertEquals("CUSTOM_RUN_UNAVAILABLE", invalid.code());
             payload.set("{\"verdict\":\"CE\",\"message\":\"/private/build/main.cpp: broken\"}");
             var ce = service.run(request, null);
             assertEquals("COMPILE_ERROR", ce.status());
             assertNull(ce.cpuNs());
             assertFalse(ce.compileDiagnostic().contains("/private"));
+            // 节点返回非法报文后进入冷却，最后验证故障路径。
+            payload.set("{\"verdict\":\"RAN\"}");
+            var invalid = assertThrows(JudgingApiException.class, () -> service.run(request, null));
+            assertEquals("CUSTOM_RUN_UNAVAILABLE", invalid.code());
             var expired = new CustomRunDtos.Request(problem, "cpp", "int main(){}", null, null, "", 1);
             assertThrows(JudgingApiException.class, () -> service.run(expired, null));
         } finally {
@@ -128,10 +129,10 @@ class CustomRunServiceTests {
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
                 .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(node));
+        StubJudgeNodes.available(nodes, Clock.systemUTC(), "cpp", node);
         var service = new CustomRunService(
                 profiles,
-                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                StubJudgeNodes.router(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
                 new CustomRunProperties(Duration.ofSeconds(180)),
                 json,
@@ -175,7 +176,10 @@ class CustomRunServiceTests {
         var node = mock(JudgeNodeRepository.Node.class);
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint()).thenReturn("http://unused.invalid");
-        when(nodes.online(eq("c"), any())).thenReturn(List.of(node));
+        // 超时后的请求仍能立刻复用服务槽位，并由另一台健康节点承接。
+        var backup =
+                new JudgeNodeRepository.Node("node-2", UUID.randomUUID().toString(), "http://backup.invalid", null);
+        StubJudgeNodes.available(nodes, Clock.systemUTC(), "c", node, backup);
         var budgets = mock(FormalProperties.class);
         when(budgets.wallRatio()).thenReturn(10L);
         var request = new CustomRunDtos.Request(
@@ -202,7 +206,7 @@ class CustomRunServiceTests {
                 .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
         var service = new CustomRunService(
                 profiles,
-                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                StubJudgeNodes.router(nodes, Clock.systemUTC()),
                 budgets,
                 new CustomRunProperties(Duration.ofSeconds(180)),
                 new ObjectMapper(),
@@ -287,11 +291,11 @@ class CustomRunServiceTests {
                 UUID.randomUUID().toString(),
                 "http://127.0.0.1:" + goodServer.getAddress().getPort(),
                 null);
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(badNode, goodNode));
+        StubJudgeNodes.available(nodes, Clock.systemUTC(), "cpp", badNode, goodNode);
         var json = new ObjectMapper();
         var service = new CustomRunService(
                 profiles,
-                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                StubJudgeNodes.router(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
                 new CustomRunProperties(Duration.ofSeconds(180), 2),
                 json,
@@ -330,7 +334,7 @@ class CustomRunServiceTests {
         var json = new ObjectMapper();
         var service = new CustomRunService(
                 profiles,
-                new JudgeNodeRouter(nodes, Clock.systemUTC()),
+                StubJudgeNodes.router(nodes, Clock.systemUTC()),
                 mock(FormalProperties.class),
                 new CustomRunProperties(Duration.ofSeconds(180), 1),
                 json,

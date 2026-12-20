@@ -3,10 +3,10 @@ package com.cherryoj.judgingservice.formal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.cherryoj.judgingservice.application.JudgeNodeRouter;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
+import com.cherryoj.judgingservice.persistence.StubJudgeNodes;
 import com.cherryoj.judgingservice.problem.*;
 import com.cherryoj.messaging.OutboxStore;
 import com.cherryoj.messaging.OutboxStore.Failure;
@@ -116,7 +116,7 @@ class FormalTaskStoreTests {
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),
@@ -154,7 +154,7 @@ class FormalTaskStoreTests {
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),
@@ -167,7 +167,7 @@ class FormalTaskStoreTests {
         var retry = store.claim(Duration.ofSeconds(30));
         if (retry != null) runner.execute(retry);
         verify(judgeInputs, times(fetches)).get(id, null);
-        verify(nodes, times(routes)).online(eq("cpp"), any());
+        verify(nodes, times(routes)).candidates(eq("cpp"), any());
         verifyNoInteractions(judge);
         var terminal = pendingPayloads().stream()
                 .map(json::readTree)
@@ -265,7 +265,7 @@ class FormalTaskStoreTests {
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),
@@ -281,7 +281,7 @@ class FormalTaskStoreTests {
                 pendingPayloads().stream()
                         .filter(e -> e.contains("JudgeFailed"))
                         .count());
-        verify(nodes, times(3)).online(eq("cpp"), any());
+        verify(nodes, times(3)).candidates(eq("cpp"), any());
         verifyNoInteractions(judge);
     }
 
@@ -300,9 +300,11 @@ class FormalTaskStoreTests {
                 .thenReturn(
                         new ProblemTestData("/data/wrong", other, 1, 10, 0L, null),
                         new ProblemTestData("/data/frozen", digest, 1, 10, 0L, null));
-        when(nodes.online(eq("cpp"), any()))
-                .thenReturn(List.of(
-                        new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), "http://judge.test", null)));
+        StubJudgeNodes.available(
+                nodes,
+                clock,
+                "cpp",
+                new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), "http://judge.test", null));
         var passed = List.of(new JudgeGateway.TestcaseResult(1, "AC", 10L, 100L));
         var request = new JudgeGateway.JudgeRequest(
                 id, problem, "/data/frozen", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
@@ -313,7 +315,7 @@ class FormalTaskStoreTests {
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),
@@ -324,7 +326,7 @@ class FormalTaskStoreTests {
         clock.advance(2);
         runner.execute(store.claim(Duration.ofSeconds(30)));
         assertTrue(pendingPayloads().stream().noneMatch(event -> event.contains("JudgeCompleted")));
-        clock.advance(12);
+        clock.advance(16);
         runner.execute(store.claim(Duration.ofSeconds(30)));
         verify(testData, times(3)).byDigest(problem, digest, null);
         verify(testData, never()).current(anyString(), any());
@@ -351,9 +353,11 @@ class FormalTaskStoreTests {
                 .thenReturn(
                         new ProblemTestData("/data/first", digest, 2, 20, 10L, null),
                         new ProblemTestData("/data/restored", digest, 2, 20, 10L, null));
-        when(nodes.online(eq("cpp"), any()))
-                .thenReturn(List.of(
-                        new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), endpoint, null)));
+        StubJudgeNodes.available(
+                nodes,
+                clock,
+                "cpp",
+                new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), endpoint, null));
         var firstRequest = new JudgeGateway.JudgeRequest(
                 id, problem, "/data/first", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
         var retryRequest = new JudgeGateway.JudgeRequest(
@@ -370,7 +374,7 @@ class FormalTaskStoreTests {
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties,
@@ -379,7 +383,7 @@ class FormalTaskStoreTests {
         runner.execute(store.claim(Duration.ofSeconds(30)));
         assertEquals("TEST_DATA_INVALID", jdbc.queryForObject("SELECT error_code FROM judge_attempt", String.class));
         assertTrue(pendingPayloads().stream().noneMatch(event -> event.contains("JudgeCompleted")));
-        clock.advance(2);
+        clock.advance(16);
         runner.execute(store.claim(Duration.ofSeconds(30)));
 
         verify(judgeInputs, times(2)).get(id, null);
@@ -417,7 +421,7 @@ class FormalTaskStoreTests {
                 .thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L, null));
         var nodeA = new JudgeNodeRepository.Node("node-a", UUID.randomUUID().toString(), "http://node-a.test", null);
         var nodeB = new JudgeNodeRepository.Node("node-b", UUID.randomUUID().toString(), "http://node-b.test", null);
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(nodeA, nodeB));
+        StubJudgeNodes.available(nodes, clock, "cpp", nodeA, nodeB);
         when(judge.judge(eq("http://node-a.test"), any(), any(), any()))
                 .thenReturn(new JudgeGateway.JudgeResult("SE", null, null, null));
         when(judge.judge(eq("http://node-b.test"), any(), any(), any()))
@@ -433,7 +437,7 @@ class FormalTaskStoreTests {
         var firstRunner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),
@@ -443,12 +447,12 @@ class FormalTaskStoreTests {
         assertEquals(
                 "node-a", jdbc.queryForObject("SELECT node_id FROM judge_attempt WHERE attempt_no=1", String.class));
 
-        // 模拟跨实例重试：全新路由器内存不含冷却状态，仍能凭 judge_attempt.node_id 避开 node-a 切到 node-b。
+        // 第二个路由器共享节点冷却状态，并优先选择本任务未尝试的节点。
         clock.advance(2);
         var secondRunner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
-                new JudgeNodeRouter(nodes, clock),
+                StubJudgeNodes.router(nodes, clock),
                 judge,
                 testData,
                 properties(),

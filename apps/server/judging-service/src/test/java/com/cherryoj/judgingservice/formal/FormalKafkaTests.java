@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
+import com.cherryoj.judgingservice.persistence.StubJudgeNodes;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -93,12 +94,15 @@ class FormalKafkaTests {
         when(testData.byDigest(eq(problem), eq(input.testDataDigest()), nullable(String.class)))
                 .thenReturn(new com.cherryoj.judgingservice.problem.ProblemTestData(
                         "/data/p", "a".repeat(64), 1, 10, 0L, null));
-        when(nodes.online(eq("cpp"), any()))
-                .thenReturn(List.of(new JudgeNodeRepository.Node(
+        StubJudgeNodes.available(
+                nodes,
+                java.time.Clock.systemUTC(),
+                "cpp",
+                new JudgeNodeRepository.Node(
                         "node",
                         UUID.randomUUID().toString(),
                         "http://test-node",
-                        LocalDateTime.now().plusMinutes(1))));
+                        LocalDateTime.now().plusMinutes(1)));
         when(judge.judge(anyString(), any(), nullable(String.class), any()))
                 .thenReturn(new JudgeGateway.JudgeResult(
                         "WA",

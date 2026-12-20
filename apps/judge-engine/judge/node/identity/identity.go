@@ -32,7 +32,7 @@ func (i Identity) Registration() contract.NodeRegistration {
 //
 // languages 是启动时确定并逐门实测通过的语言（见 preflight.Check 与 judge 的启动冒烟），
 // 这里只负责把它们写进身份；控制面按声明把判题路由给节点，所以不能声明没有实测过的语言。
-func New(s config.Settings, languages []string) (Identity, error) {
+func New(s config.Config, languages []string) (Identity, error) {
 	if len(languages) == 0 {
 		return Identity{}, fmt.Errorf("node identity needs at least one language")
 	}
@@ -41,10 +41,13 @@ func New(s config.Settings, languages []string) (Identity, error) {
 		return Identity{}, err
 	}
 	return Identity{registration: contract.NodeRegistration{
-		NodeID:    s.Node.ID,
-		SessionID: session,
-		Endpoint:  strings.TrimRight(s.Node.AdvertiseURL, "/"),
-		Languages: append([]string(nil), languages...),
+		NodeID:      s.Judge.Node.ID,
+		SessionID:   session,
+		Endpoint:    strings.TrimRight(s.Judge.Node.AdvertiseURL, "/"),
+		Languages:   append([]string(nil), languages...),
+		Parallelism: s.Execution.Parallelism,
+		QueueSize:   s.Execution.QueueSize,
+		ClockRatio:  s.Judge.ClockRatio,
 	}}, nil
 }
 

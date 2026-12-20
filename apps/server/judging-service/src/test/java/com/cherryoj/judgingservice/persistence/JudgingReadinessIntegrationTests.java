@@ -102,10 +102,12 @@ class JudgingReadinessIntegrationTests {
     void onlineNode() {
         // 测试用的无模型语言没有登记在真实语言目录，显式声明其编译策略。
         doReturn(false).when(languages).requiresCompilation("python");
+        jdbc.update("UPDATE judge_node SET cooldown_until=NULL");
         jdbc.update("DELETE FROM judging_audit_event");
         jdbc.update("UPDATE language_calibration SET supersedes_id = NULL");
         jdbc.update("DELETE FROM language_calibration");
-        registry.register(new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp")));
+        registry.register(
+                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp"), 1, 8, 10));
     }
 
     @Test
@@ -113,7 +115,8 @@ class JudgingReadinessIntegrationTests {
     void readingOneOrThirtyTwoLanguagesUsesOneLimitsQueryAndOneAdditionalNodeQuery() {
         String problem = UUID.randomUUID().toString();
         calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
-        registry.register(new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("java")));
+        registry.register(
+                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("java"), 1, 8, 10));
         var languages = new ArrayList<>(List.of("java", "c"));
         for (int i = 2; i < 32; i++) languages.add("lang-" + i);
         // cpp 基准不在开放语言中，java 仍可推导；c 有推导值但没节点。
@@ -156,7 +159,10 @@ class JudgingReadinessIntegrationTests {
                     "node-" + UUID.randomUUID(),
                     UUID.randomUUID().toString(),
                     "http://127.0.0.1:1505" + (i + 2),
-                    List.of("c")));
+                    List.of("c"),
+                    1,
+                    8,
+                    10));
         }
         when(judge.judge(anyString(), any(), any())).thenReturn(new JudgeGateway.JudgeResult(returned, 1L, 2L, 0));
         var failed = calibrations.calibrate(
@@ -282,8 +288,8 @@ class JudgingReadinessIntegrationTests {
     @Test
     void checksTheWholeDatasetPerLanguageBeforePublication() {
         String problem = UUID.randomUUID().toString();
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "java")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "java"), 1, 8, 10));
         calibrations.setLimits(
                 new SetProblemLimitsRequest(
                         problem, 5, 0, "cpp", "BASE", 1_000_000_000L, 256L << 20, null, DIGEST, null),
@@ -855,8 +861,8 @@ class JudgingReadinessIntegrationTests {
     @Test
     void onlyBaseEligibleLanguagesCanBeTheBase() {
         // python 没有限制参数，只能靠覆盖标定开放，不能做基础语言
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         String problem = UUID.randomUUID().toString();
         assertThatThrownBy(() -> calibrations.calibrate(
                         request(problem, "python", "BASE", DIGEST, 1_000_000_000L, 268_435_456L), ACTOR, null))
@@ -900,8 +906,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void aNewBaseReplacesTheOverrideOfItsOwnLanguageButKeepsOtherOverrides() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         var python = calibrations.calibrate(
@@ -937,8 +943,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void otherLanguagesAreDerivedFromTheBaseAndCarryTheirInputs() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
@@ -970,8 +976,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void derivedValuesAbovePlatformLimitsAreCappedAndTheLanguageStaysReady() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
@@ -989,8 +995,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void aLanguageWithoutParametersNeedsAnOverrideWhichThenWins() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
         calibrations.calibrate(calibration(problem, DIGEST, "// base"), ACTOR, null);
@@ -1013,8 +1019,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void revocationIsConditionalPreservesHistoryAndImmediatelyRestoresDerivedLimits() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));
@@ -1072,8 +1078,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void anOverrideForOldDataFallsBackToDerivation() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
         String problem = UUID.randomUUID().toString();
         String newDigest = "b".repeat(64);
@@ -1092,8 +1098,8 @@ class JudgingReadinessIntegrationTests {
 
     @Test
     void limitsListEveryRequestedLanguageWithItsSourceInRequestOrder() throws Exception {
-        registry.register(
-                new Registration("node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python")));
+        registry.register(new Registration(
+                "node-readiness", SESSION, "http://127.0.0.1:15051", List.of("cpp", "python"), 1, 8, 10));
         when(languages.limitModel("python")).thenReturn(JAVA_LIKE);
         String problem = UUID.randomUUID().toString();
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(DIGEST));

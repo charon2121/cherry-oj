@@ -326,8 +326,9 @@ Java/Go 已接入统一 JSON 日志和 HTTP W3C Trace 传播，Kafka 正式判�
 
 ## 节点生命周期与测试数据读取
 
-节点控制协议以 `contracts/judge-node.schema.json` 为准。Judge 注册只带节点身份：稳定的 nodeId、
-每次进程启动新生成的 sessionId、访问地址和能判的语言；不上报机器信息，也没有「判题环境」分组。
+节点控制协议以 `contracts/judge-node.schema.json` 为准。Judge 注册时声明稳定的 nodeId、
+每次进程启动新生成的 sessionId、访问地址、支持语言、执行并发数、排队容量和墙钟倍率。
+判题服务按[当前会话的可用容量](./data-model.md#53-可用节点)派发。
 注册前先核对进程内执行层并逐门语言试运行，原生部署还要核对部署清单。后台心跳失败时
 重试且不关闭健康入口；控制面租约过期后停止路由。
 

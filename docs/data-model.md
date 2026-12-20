@@ -21,7 +21,7 @@
 - C++ 优先。
 - 题目**没有版本**：题面、样例、语言、测试数据都直接属于 Problem，改了就是改了；只有 PRIVATE/PUBLIC 与 ACTIVE/ARCHIVED 两组状态。
 - 每题可选一门语言设置基准限制，其他语言可按模型推导或单独覆盖。手动设置和标程标定都绑定当前测试数据指纹。
-  判题节点只带身份，不归并成「判题环境」。详见[运行限制协议](./protocols/limits.md)。
+  判题节点声明身份与运行容量，不归并成「判题环境」。详见[运行限制协议](./protocols/limits.md)。
 - 正式提交通过 Kafka 异步判题；web 轮询 Submission。
 - Kafka 至少一次投递；Outbox、Inbox、条件更新和租约负责幂等。
 - 每个服务独立 MySQL schema；不跨库 JOIN，不共享 Mapper，不建立跨服务数据库外键。
@@ -294,7 +294,7 @@ problem_package_import
 
 ### 5.1 JudgeNode
 
-判题节点只带身份，不记录机器事实，也不归并成「判题环境」。
+判题节点声明身份与运行容量，不记录机器事实，也不归并成「判题环境」。
 
 | 字段 | 必填 | 含义 |
 |---|---:|---|
@@ -302,7 +302,10 @@ problem_package_import
 | `sessionId` | 是 | 节点进程每次启动新生成；新会话注册即接替旧进程 |
 | `endpoint` | 是 | 节点对控制面的 HTTP(S) 源地址，不含凭证 |
 | `languages` | 是 | 节点能判的语言，如 `["cpp"]` |
-| `leaseExpiresAt` | 是 | 租约到期时间；在线状态由它派生 |
+| `parallelism` / `queueSize` | 是 | 执行并发数 1–256 和排队容量 1–1024 |
+| `clockRatio` | 是 | 与判题服务一致的正整数墙钟倍率 |
+| `cooldownUntil` | 否 | 当前会话故障冷却截止时间 |
+| `leaseExpiresAt` | 是 | 心跳租约到期时间，倍率一致且未过期时在线 |
 | `createdAt` / `updatedAt` | 是 | 首次注册与最近注册/心跳时间 |
 
 已接受过的会话记在 `judge_node_session`，已被接替的旧会话不能再夺回 nodeId。
@@ -338,8 +341,14 @@ problem_package_import
 
 ### 5.3 可用节点
 
-标程标定、自测和正式判题都路由给「可用节点」：租约未过期、声明了该语言。节点不持有数据，按请求里的地址自己读取。
-任务不绑定某台机器，派发时再选节点。
+正式判题、自测和标定只选择在线、声明了该语言、未冷却且有容量的节点。
+各实例按节点与当前会话统计未过期的请求租约。总数不得超过执行并发数加排队容量，自测最多占总容量的一半，向下取整。
+调度优先选择此前未尝试、每个执行槽位平均在途请求较少的节点，自测优先避开已有正式任务的节点。
+锁定节点行后复核条件并写入租约，提交事务后再发请求。无可用节点时不派发。
+
+请求结束按唯一令牌释放。异常退出时，租约在对应调用的最长等待时间加 15 秒后失效，后续派发可清理。
+节点故障使当前会话冷却 15 秒。重新注册同一会话保留冷却，旧会话的迟到响应不影响当前会话。
+短时满载或冷却不改变在线状态。节点独立执行最后的请求准入。
 
 ### 5.4 ExecutionProfile
 
@@ -409,7 +418,7 @@ Worker 记录 STALE 或直接丢弃，不能发布完成事件。
 
 ### 5.7 judging-service 表
 
-节点与运行限制互相独立。`judge_node` 以稳定 nodeId 记录节点身份、语言与租约，已接受会话由 `judge_node_session` 留存，
+节点与运行限制互相独立。`judge_node` 以稳定 nodeId 记录节点身份、语言、容量、倍率与心跳租约，已接受会话由 `judge_node_session` 留存，
 拒绝旧进程抢回身份。`language_calibration` 按题目 × 限制组 × 语言保存显式限制与数据指纹。
 
 
@@ -417,6 +426,7 @@ Worker 记录 STALE 或直接丢弃，不能发布完成事件。
 judge_node_registry_lock
 judge_node
 judge_node_session
+judge_node_dispatch
 language_calibration
 judge_task
 judge_attempt
@@ -786,6 +796,8 @@ inbox_event(event_id) unique
 ```text
 judge_node(node_id) primary key
 judge_node_session(node_id, session_id) primary key
+judge_node_dispatch(token) primary key
+judge_node_dispatch(node_id, session_id, expires_at, workload)
 language_calibration(problem_id, language_id, valid_slot) unique
 language_calibration(problem_id, base_valid_slot) unique
 judge_task(submission_id) unique

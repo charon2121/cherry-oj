@@ -2,18 +2,23 @@
 CREATE TABLE judge_node_registry_lock (id TINYINT NOT NULL PRIMARY KEY);
 INSERT INTO judge_node_registry_lock (id) VALUES (1);
 
--- 节点只带身份（nodeId + 会话）、访问地址和能判的语言。
+-- 每次注册都以当前进程的实际容量和墙钟倍率为准。
 CREATE TABLE judge_node (
     node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
     session_id BINARY(16) NOT NULL,
     endpoint VARCHAR(512) COLLATE utf8mb4_bin NOT NULL,
     languages_json JSON NOT NULL,
+    parallelism SMALLINT UNSIGNED NOT NULL,
+    queue_size SMALLINT UNSIGNED NOT NULL,
+    clock_ratio BIGINT NOT NULL,
+    cooldown_until DATETIME(6) NULL,
     lease_expires_at DATETIME(6) NOT NULL,
     created_at DATETIME(6) NOT NULL,
     updated_at DATETIME(6) NOT NULL,
     KEY idx_node_online (lease_expires_at, node_id),
     CONSTRAINT ck_node_id CHECK (REGEXP_LIKE(node_id, '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$', 'c')),
     CONSTRAINT ck_node_languages CHECK (JSON_TYPE(languages_json) = 'ARRAY'),
+    CONSTRAINT ck_node_capacity CHECK (parallelism BETWEEN 1 AND 256 AND queue_size BETWEEN 1 AND 1024 AND clock_ratio > 0),
     CONSTRAINT ck_node_times CHECK (lease_expires_at > updated_at AND updated_at >= created_at)
 ) ENGINE = InnoDB;
 
@@ -24,6 +29,18 @@ CREATE TABLE judge_node_session (
     registered_at DATETIME(6) NOT NULL,
     PRIMARY KEY (node_id, session_id),
     CONSTRAINT fk_node_session_node FOREIGN KEY (node_id) REFERENCES judge_node(node_id)
+) ENGINE = InnoDB;
+
+-- 进程重启后旧租约仍可释放，但不计入新进程容量。
+CREATE TABLE judge_node_dispatch (
+    token BINARY(16) NOT NULL PRIMARY KEY,
+    node_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    session_id BINARY(16) NOT NULL,
+    workload VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    KEY idx_dispatch_load (node_id, session_id, expires_at, workload),
+    CONSTRAINT fk_dispatch_session FOREIGN KEY (node_id, session_id) REFERENCES judge_node_session(node_id, session_id),
+    CONSTRAINT ck_dispatch_workload CHECK (workload IN ('FORMAL', 'TRIAL', 'CALIBRATION'))
 ) ENGINE = InnoDB;
 
 -- 同一题目在每个限制组内最多一条有效基准，每门语言最多一条有效记录。

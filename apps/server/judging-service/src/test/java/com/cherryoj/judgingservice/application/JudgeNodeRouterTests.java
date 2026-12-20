@@ -1,175 +1,74 @@
 package com.cherryoj.judgingservice.application;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 import com.cherryoj.judgingservice.application.JudgeNodeRouter.Workload;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
+import com.cherryoj.judgingservice.persistence.JudgeNodeRepository.Candidate;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository.Node;
+import com.cherryoj.judgingservice.persistence.StubJudgeNodes;
 import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class JudgeNodeRouterTests {
+    private final JudgeNodeRepository nodes = mock(JudgeNodeRepository.class);
+    private final JudgeNodeRouter router = StubJudgeNodes.router(nodes, Clock.systemUTC());
 
     @Test
-    void distributesAcrossIdleNodesRoundRobinAndPrefersLeastLoaded() {
-        var nodes = mock(JudgeNodeRepository.class);
-        var clock = new MutableClock();
-        Node a = node("node-a", "http://a");
-        Node b = node("node-b", "http://b");
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(a, b));
-        var router = new JudgeNodeRouter(nodes, clock, Duration.ofSeconds(15));
-
-        String firstId;
-        String secondId;
-        try (var first = router.acquire("cpp", Workload.FORMAL)) {
-            assertNotNull(first);
-            firstId = first.node().nodeId();
-        }
-        try (var second = router.acquire("cpp", Workload.FORMAL)) {
-            assertNotNull(second);
-            secondId = second.node().nodeId();
-        }
-        assertNotEquals(firstId, secondId);
-
-        // 当一个节点处于在途忙碌状态时，后续请求必须优先落到空闲节点。
-        try (var busy = router.acquire("cpp", Workload.FORMAL)) {
-            assertNotNull(busy);
-            for (int i = 0; i < 4; i++) {
-                try (var next = router.acquire("cpp", Workload.FORMAL)) {
-                    assertNotNull(next);
-                    assertNotEquals(busy.node().nodeId(), next.node().nodeId());
-                }
-            }
-        }
+    void rotatesTiesAndPrefersAvailableExecutionCapacity() {
+        var a = candidate("a", 1, 0, 0);
+        var b = candidate("b", 1, 0, 0);
+        when(nodes.candidates(eq("cpp"), any())).thenReturn(List.of(a, b));
+        when(nodes.reserve(any())).thenReturn(true);
+        assertEquals("a", pick(Workload.FORMAL));
+        assertEquals("b", pick(Workload.FORMAL));
+        when(nodes.candidates(eq("cpp"), any()))
+                .thenReturn(List.of(candidate("busy", 1, 1, 0), candidate("free", 4, 2, 0)));
+        assertEquals("free", pick(Workload.FORMAL));
     }
 
     @Test
-    void trialPrefersNodeWithoutInFlightFormalJudging() {
-        var nodes = mock(JudgeNodeRepository.class);
-        var clock = new MutableClock();
-        Node a = node("node-a", "http://a");
-        Node b = node("node-b", "http://b");
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(a, b));
-        var router = new JudgeNodeRouter(nodes, clock, Duration.ofSeconds(15));
-
-        try (var formal = router.acquire("cpp", Workload.FORMAL)) {
-            assertNotNull(formal);
-            String formalNode = formal.node().nodeId();
-            String otherNode = formalNode.equals("node-a") ? "node-b" : "node-a";
-            // 即使其他节点已有 1 个自测任务，新自测仍优先避开正在运行正式判题的节点。
-            try (var trial1 = router.acquire("cpp", Workload.TRIAL)) {
-                assertNotNull(trial1);
-                assertEquals(otherNode, trial1.node().nodeId());
-                try (var trial2 = router.acquire("cpp", Workload.TRIAL)) {
-                    assertNotNull(trial2);
-                    assertEquals(otherNode, trial2.node().nodeId());
-                }
-            }
-        }
+    void trialAvoidsInFlightFormalJudgingAndRespectsItsOwnQuota() {
+        var a = candidate("a", 1, 1, 0);
+        when(nodes.reserve(any())).thenReturn(true);
+        when(nodes.candidates(eq("cpp"), any())).thenReturn(List.of(a, candidate("b", 1, 0, 2)));
+        assertEquals("b", pick(Workload.TRIAL));
+        when(nodes.candidates(eq("cpp"), any())).thenReturn(List.of(a, candidate("b", 1, 0, 4)));
+        assertEquals("a", pick(Workload.TRIAL));
     }
 
     @Test
-    void cooldownAvoidsFailedNodeUntilExpiryOrSuccessAndFallsBackWhenAllUnhealthy() {
-        var nodes = mock(JudgeNodeRepository.class);
-        var clock = new MutableClock();
-        Node a = node("node-a", "http://a");
-        Node b = node("node-b", "http://b");
-        when(nodes.online(eq("cpp"), any())).thenReturn(List.of(a, b));
-        var router = new JudgeNodeRouter(nodes, clock, Duration.ofSeconds(15));
-
-        String failedNode;
-        try (var first = router.acquire("cpp", Workload.FORMAL)) {
-            assertNotNull(first);
-            failedNode = first.node().nodeId();
-            first.markFailed();
+    void retriesAnotherNodeWhenTheFirstReservationLosesARace() {
+        var a = candidate("a", 1, 0, 0);
+        var b = candidate("b", 1, 0, 0);
+        when(nodes.candidates(eq("cpp"), any())).thenReturn(List.of(a, b));
+        when(nodes.reserve(any())).thenReturn(false, true);
+        try (var lease = router.acquire("cpp", Workload.FORMAL, Set.of("a"))) {
+            assertEquals("a", lease.node().nodeId());
         }
-        String healthyNode = failedNode.equals("node-a") ? "node-b" : "node-a";
-
-        // 冷却期内所有请求都应避开失败节点。
-        for (int i = 0; i < 4; i++) {
-            try (var next = router.acquire("cpp", Workload.FORMAL)) {
-                assertNotNull(next);
-                assertEquals(healthyNode, next.node().nodeId());
-            }
-        }
-
-        // 显式排除健康节点时，退回唯一未被排除的冷却节点，保证可用性。
-        try (var fallback = router.acquire("cpp", Workload.FORMAL, Set.of(healthyNode))) {
-            assertNotNull(fallback);
-            assertEquals(failedNode, fallback.node().nodeId());
-            fallback.markSucceeded();
-        }
-
-        // 成功调用清除冷却后，节点重新参与轮询均衡。
-        Set<String> seen = new java.util.HashSet<>();
-        for (int i = 0; i < 4; i++) {
-            try (var next = router.acquire("cpp", Workload.FORMAL)) {
-                assertNotNull(next);
-                seen.add(next.node().nodeId());
-            }
-        }
-        assertEquals(Set.of("node-a", "node-b"), seen);
-
-        // 再次标记失败并推进时钟超过冷却期后也应自动恢复。
-        try (var failAgain = router.acquire("cpp", Workload.FORMAL, Set.of(healthyNode))) {
-            assertNotNull(failAgain);
-            assertEquals(failedNode, failAgain.node().nodeId());
-            failAgain.markFailed();
-        }
-        clock.advance(16);
-        Set<String> recovered = new java.util.HashSet<>();
-        for (int i = 0; i < 4; i++) {
-            try (var next = router.acquire("cpp", Workload.FORMAL)) {
-                assertNotNull(next);
-                recovered.add(next.node().nodeId());
-            }
-        }
-        assertEquals(Set.of("node-a", "node-b"), recovered);
+        verify(nodes, times(2)).reserve(any());
     }
 
     @Test
-    void returnsNullWhenNoOnlineNodeMatchesLanguage() {
-        var nodes = mock(JudgeNodeRepository.class);
-        when(nodes.online(eq("rust"), any())).thenReturn(List.of());
-        var router = new JudgeNodeRouter(nodes, new MutableClock());
+    void noMatchingNodeNeverCreatesAReservation() {
         assertNull(router.acquire("rust", Workload.FORMAL));
         assertFalse(router.hasOnline("rust"));
+        verify(nodes, never()).reserve(any());
     }
 
-    private static Node node(String id, String endpoint) {
-        return new Node(id, "00000000-0000-0000-0000-000000000001", endpoint, null);
+    private String pick(Workload workload) {
+        try (var lease = router.acquire("cpp", workload)) {
+            assertNotNull(lease);
+            return lease.node().nodeId();
+        }
     }
 
-    private static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-09T00:00:00Z");
-
-        void advance(long seconds) {
-            now = now.plusSeconds(seconds);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
+    private static Candidate candidate(String id, int parallelism, int formal, int trial) {
+        var node = new Node(id, "00000000-0000-0000-0000-000000000001", "http://" + id, null);
+        return new Candidate(node, parallelism, 8, formal + trial, formal, trial);
     }
 }

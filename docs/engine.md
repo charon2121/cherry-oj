@@ -157,7 +157,7 @@ apps/judge-engine/
 │   ├── testcase/               #   按 testDataLocation 读 testdata.json，复制并校验测试点
 │   ├── config/                 #   judge 的配置与校验（含 execution 段）
 │   └── node/                   #   节点身份与注册（见 §5.5）
-│       ├── identity/           #     节点身份：nodeId、会话号、语言
+│       ├── identity/           #     节点身份、语言、容量与墙钟倍率
 │       ├── registry/           #     向 judging-service 注册与心跳
 │       ├── preflight/          #     注册前自检：执行层隔离后端、原生部署清单
 │       └── wire/               #     严格 JSON 解码
@@ -397,8 +397,8 @@ type Execution interface {
 
 ### 5.5 节点身份与启动自检
 
-judge 作为判题节点时，只向控制面报身份：`nodeId`（配置）、`sessionId`（每次进程启动新生成）、
-访问地址和能判的语言。它**不回答「你是什么样的执行环境」**——不上报 CPU、内核、工具链，
+judge 作为判题节点时，向控制面报告 `nodeId`（配置）、`sessionId`（每次进程启动新生成）、
+访问地址、能判的语言、`execution.parallelism`、`execution.queueSize` 和 `judge.clockRatio`。它**不回答「你是什么样的执行环境」**——不上报 CPU、内核、工具链，
 也不把判题策略算成指纹。
 
 这曾经是另一套设计：机器事实、判题策略和 judge 二进制摘要被揉成一个「环境指纹」，控制面按指纹把
@@ -790,8 +790,9 @@ server              judge（判题编排 → 执行层）                 执行
 
 ## 节点生命周期与测试数据读取
 
-节点控制协议以 `contracts/judge-node.schema.json` 为准。Judge 注册只带节点身份：稳定的 nodeId、
-每次进程启动新生成的 sessionId、访问地址和能判的语言；不上报机器信息，也没有「判题环境」分组。
+节点控制协议以 `contracts/judge-node.schema.json` 为准。Judge 注册时声明稳定的 nodeId、
+每次进程启动新生成的 sessionId、访问地址、支持语言、执行并发数、排队容量和墙钟倍率。
+判题服务按[当前会话的可用容量](./data-model.md#53-可用节点)派发。
 注册前先核对进程内执行层与部署是否匹配，原生部署还要核对清单和发布文件。后台心跳失败时
 重试且不关闭健康入口；控制面租约过期后停止路由。
 

@@ -23,12 +23,14 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func testRegistry(t *testing.T) *Registry {
 	t.Helper()
-	c := config.Default().Judge
-	c.Node.Enabled, c.Node.ControlToken = true, "control"
+	c := config.Default()
+	c.Judge.Node.Enabled, c.Judge.Node.ControlToken = true, "control"
 	// 会话号必须是合法 UUID：租约校验会拿它比对，随手写个字符串会让租约被判无效，
 	// 于是节点一直重新注册而不是转入心跳。
-	return New(c.Node, contract.NodeRegistration{NodeID: c.Node.ID,
-		SessionID: "019c8e42-7f70-7000-8000-000000000001"},
+	return New(c.Judge.Node, contract.NodeRegistration{NodeID: c.Judge.Node.ID,
+		SessionID: "019c8e42-7f70-7000-8000-000000000001",
+		Languages: []string{"cpp"}, Endpoint: c.Judge.Node.AdvertiseURL,
+		Parallelism: c.Execution.Parallelism, QueueSize: c.Execution.QueueSize, ClockRatio: c.Judge.ClockRatio},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
