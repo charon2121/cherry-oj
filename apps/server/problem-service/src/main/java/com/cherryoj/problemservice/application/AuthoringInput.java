@@ -113,19 +113,19 @@ final class AuthoringInput {
                 "basedOnProposalId",
                 "revisionInstructions");
         var prompt = json.createObjectNode();
-        prompt.put("knowledgePoint", requiredText(request, "knowledgePoint", 160));
+        prompt.put("knowledgePoint", requiredCharacters(request, "knowledgePoint", 160));
         String difficulty = requiredText(request, "difficulty", 12);
         if (!Set.of(Difficulty.values()).stream().anyMatch(value -> value.name().equals(difficulty)))
             throw invalid("difficulty 无效。");
         prompt.put("difficulty", difficulty);
-        prompt.put("goal", requiredText(request, "goal", 4000));
+        prompt.put("goal", requiredCharacters(request, "goal", 4000));
         if (request.has("basedOnProposalId") != request.has("revisionInstructions")) {
             throw invalid("修订需同时指定原提案和修订指令。");
         }
         if (request.has("basedOnProposalId")) {
             String previousId = identifier(requiredText(request, "basedOnProposalId", 36));
             prompt.set("previousProposal", previous.apply(previousId));
-            prompt.put("revisionInstructions", requiredText(request, "revisionInstructions", 4000));
+            prompt.put("revisionInstructions", requiredCharacters(request, "revisionInstructions", 4000));
         }
         String input = json.writeValueAsString(prompt);
         if (bytes(input) > MAX_JOB_BYTES) throw tooLarge();
@@ -357,6 +357,17 @@ final class AuthoringInput {
             throw invalid(name + " 数值无效。");
         }
         return value.asLong();
+    }
+
+    static String requiredCharacters(JsonNode node, String name, int limit) {
+        var value = node.path(name).stringValue(null);
+        if (value == null
+                || value.isBlank()
+                || value.codePointCount(0, value.length()) > limit
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(value)) {
+            throw invalid(name + " 须为 1–" + limit + " 个字符的非空白文本。");
+        }
+        return value;
     }
 
     static String requiredText(JsonNode node, String name, int limit) {

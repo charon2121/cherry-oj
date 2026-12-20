@@ -3,11 +3,15 @@ import { z } from 'zod';
 import type { AdminLanguageSetting, UpdateLanguageSettingRequest } from '@/generated/api';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { prefixMaxBytes, utf8Size } from '@/lib/source-size';
 
 const languageSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
   displayName: z.string().max(64),
-  solutionPrefix: z.string().min(1).max(65536),
+  solutionPrefix: z
+    .string()
+    .min(1)
+    .refine((value) => utf8Size(value) <= prefixMaxBytes),
   updatedAt: z.string().min(1),
 }) satisfies z.ZodType<AdminLanguageSetting>;
 

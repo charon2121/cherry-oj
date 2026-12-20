@@ -2,6 +2,7 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.ProblemReadinessChecks.*;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
@@ -184,7 +185,17 @@ public class ProblemCalibrationService {
     private static JudgingDtos.CalibrationRequest calibrationRequest(
             String problemId, CalibrateProblemRequest request, PublicationSnapshot local) {
         boolean core = local.problem().codeMode() == AdminProblemDtos.CodeMode.CORE;
+        if (!Utf8.fits(request.referenceSource(), core ? 256 << 10 : 1 << 20)) {
+            throw new ProblemApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "VALIDATION_FAILED",
+                    core ? "参考核心代码最多 256 KiB。" : "参考程序最多 1 MiB。");
+        }
         String prefix = core ? local.prefixes().get(request.languageId()).solutionPrefix() : null;
+        String main = core ? selected(local, request.languageId()).judgeTemplate() : request.referenceSource();
+        if (core && (!Utf8.fits(prefix, 64 << 10) || !Utf8.fits(main, 1 << 20))) {
+            throw state("请检查该语言的前缀和驱动代码，分别不得超过 64 KiB 和 1 MiB。");
+        }
         return new JudgingDtos.CalibrationRequest(
                 problemId,
                 request.languageId(),
@@ -195,7 +206,7 @@ public class ProblemCalibrationService {
                 request.cpuNs(),
                 request.memoryBytes(),
                 request.clockNs(),
-                core ? selected(local, request.languageId()).judgeTemplate() : request.referenceSource(),
+                main,
                 core ? prefix + request.referenceSource() : null,
                 core ? lineCount(prefix) : null);
     }

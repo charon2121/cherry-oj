@@ -315,7 +315,7 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   成功返回 204，客户端重读限制列表。题目不存在返回 404。归档、语言移除、缺少数据、指纹或生效记录变化返回 409。
   判题服务已写入后才发现题目变化时，题目服务在审计中记录复核冲突码并在错误详情中说明。409 不能作为跨服务回滚的凭据。超时或冲突后先刷新题目与限制，核对当前值再操作。
 - 标定作为可选的验证路径。浏览器请求中的 `kind` 可取 `BASE | OVERRIDE`，省略按 BASE 处理，拒绝 null 或未知值。
-  请求语言必须已配置，CORE 按这门语言自己的驱动和前缀合并参考代码。题目服务向
+  请求语言必须已配置。按 UTF-8 字节计，ACM 标程和 CORE 驱动分别最多 1 MiB。CORE 标程原文最多 256 KiB，前缀最多 64 KiB，直接拼接后最多 320 KiB。自动出题执行器仍使用独立的 64 KiB 源码上限。题目服务向
   [POST /internal/admin/calibrations](../../contracts/calibration.schema.json#/definitions/CalibrationRequest)
   传递同一份数据的 `testDataLocation`、`testDataDigest` 和 `testcaseCount`。标定按正式预算准入，
   参考解使用独立的同步调用超时。有效性、替换与资源上限见第 2–7 节。

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
-export const codeDraftMaxBytes = 256 * 1024;
+import { answerMaxBytes } from '@/lib/source-size';
+
+export const codeDraftMaxBytes = answerMaxBytes;
 export const codeDraftSaveDelayMs = 500;
 
 export interface CodeDraftIdentity {

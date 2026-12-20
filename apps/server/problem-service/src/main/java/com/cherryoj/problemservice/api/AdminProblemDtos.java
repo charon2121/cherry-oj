@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.http.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -44,7 +45,7 @@ public final class AdminProblemDtos {
             @NotNull @Size(max = 100) List<@NotNull @Valid SampleInput> samples,
             @NotNull @Size(max = 1_048_576) String starterCode,
             // CORE 的驱动代码；省略表示不改。ACM 题目必须省略。代码模式不能通过更新修改。
-            @Size(min = 1, max = 1_048_576) String judgeTemplate,
+            @Utf8Size(min = 1, max = 1_048_576) String judgeTemplate,
             @Min(0) long rowVersion) {}
 
     public record RowVersionRequest(@Min(0) long rowVersion) {}
@@ -55,7 +56,7 @@ public final class AdminProblemDtos {
 
             @NotNull @Size(max = 1_048_576) String starterCode,
 
-            @com.fasterxml.jackson.annotation.JsonProperty(required = true) @Size(min = 1, max = 1_048_576)
+            @com.fasterxml.jackson.annotation.JsonProperty(required = true) @Utf8Size(min = 1, max = 1_048_576)
             String judgeTemplate) {}
 
     public record ReplaceProblemLanguagesRequest(
@@ -108,7 +109,7 @@ public final class AdminProblemDtos {
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
-            @NotBlank @Size(max = 1_048_576) String referenceSource,
+            @NotBlank @Utf8Size(max = 1_048_576) String referenceSource,
 
             @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind) {
         @com.fasterxml.jackson.annotation.JsonCreator

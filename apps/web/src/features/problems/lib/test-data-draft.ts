@@ -190,5 +190,4 @@ export function encodeTestDataText(file: TestDataText, text: string): string {
 
 export const emptyTestDataFile: TestDataText = { text: '', lineEnding: 'LF', bom: false };
 
-const encoder = new TextEncoder();
-export const utf8Size = (text: string) => encoder.encode(text).byteLength;
+export { utf8Size } from '@/lib/source-size';

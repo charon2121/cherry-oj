@@ -4,6 +4,7 @@ import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { newIdempotencyKey } from '@/lib/api/idempotency-key';
+import { referenceSizeError } from '@/lib/source-size';
 
 import type { AuthoringJobDetail, AuthoringPlan } from '../api/authoring-api';
 import {
@@ -72,6 +73,11 @@ export function useMaterialSnapshot(
     if (saveState.status === 'pending') return;
     setSaveState({ status: 'pending' });
     try {
+      for (const reference of value.references) {
+        if (!reference.referenceSource) continue;
+        const issue = referenceSizeError(problem.codeMode, reference.referenceSource);
+        if (issue) throw new Error(reference.languageId + ' 的' + issue);
+      }
       const saved = await saveMaterials(expectedUserId, problem.id, value);
       if (!mounted.current) return;
       readRequest.current?.abort();

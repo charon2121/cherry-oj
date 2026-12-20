@@ -5974,6 +5974,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1048576,
+            "x-max-utf8-bytes": 1048576,
             "description": "CORE 题的驱动代码；ACM 题必须省略。代码模式不能通过更新修改"
           }
         }
@@ -6018,6 +6019,7 @@
               "null"
             ],
             "maxLength": 1048576,
+            "x-max-utf8-bytes": 1048576,
             "description": "CORE 的驱动代码，尚未填写时为 null；ACM 为 null。只在管理端返回"
           },
           "solutionPrefix": {
@@ -6026,6 +6028,7 @@
               "null"
             ],
             "maxLength": 65536,
+            "x-max-utf8-bytes": 65536,
             "description": "CORE 用户文件的前缀：该语言所有 CORE 题共用，用户文件 = 前缀 + 用户代码。在管理端\"语言\"页修改，这里只读；ACM 为 null；只在管理端返回"
           }
         }
@@ -6185,8 +6188,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1048576,
+            "x-max-utf8-bytes": 1048576,
             "writeOnly": true,
-            "description": "ACM 为完整参考程序；CORE 为参考核心代码，服务端与该语言前缀合并后连同驱动代码一起标定"
+            "x-core-max-utf8-bytes": 262144,
+            "description": "ACM 完整参考程序最多 1 MiB。CORE 原始核心代码最多 256 KiB，与前缀合并后最多 320 KiB。均按 UTF-8 字节计。"
           },
           "kind": {
             "$ref": "#/components/schemas/CalibrationKind",
@@ -6632,6 +6637,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 65536,
+            "x-max-utf8-bytes": 65536,
             "description": "以换行结尾；前缀行数 = 换行个数，judging-service 据此把报错里的用户文件行号换算成编辑器行号"
           },
           "updatedAt": {
@@ -6701,6 +6707,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 65536,
+            "x-max-utf8-bytes": 65536,
             "description": "必须以换行结尾"
           },
           "expectedUpdatedAt": {
@@ -6733,6 +6740,7 @@
             ],
             "minLength": 1,
             "maxLength": 1048576,
+            "x-max-utf8-bytes": 1048576,
             "description": "CORE 驱动代码；尚未准备时为 null。ACM 必须为 null。"
           }
         }
@@ -7469,6 +7477,7 @@
                   "$ref": "./problem-package.schema.json#/$defs/LanguageId"
                 },
                 "referenceSource": {
+                  "x-core-max-utf8-bytes": 262144,
                   "anyOf": [
                     {
                       "$ref": "./problem-package.schema.json#/$defs/ProblemSource"

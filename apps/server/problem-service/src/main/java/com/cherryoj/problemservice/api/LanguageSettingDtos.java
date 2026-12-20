@@ -1,7 +1,7 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.http.Utf8Size;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -16,7 +16,7 @@ public final class LanguageSettingDtos {
 
     /** 语言表没有 rowVersion：以读到的 updatedAt 作为并发前提。 */
     public record UpdateLanguageSettingRequest(
-            @NotNull @Size(min = 1, max = 65_536) String solutionPrefix,
+            @NotNull @Utf8Size(min = 1, max = 65_536) String solutionPrefix,
             @NotNull LocalDateTime expectedUpdatedAt) {
 
         @Override

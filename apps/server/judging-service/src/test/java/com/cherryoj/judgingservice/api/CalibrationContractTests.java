@@ -21,6 +21,23 @@ class CalibrationContractTests {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
+    void calibrationDriverAndMergedSolutionRespectUtf8Limits() throws Exception {
+        var schema = json.readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")));
+        var example = (tools.jackson.databind.node.ObjectNode) schema.at("/definitions/CalibrationRequest/examples/0");
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var main = "🍒".repeat(1 << 18);
+            var solution = "图".repeat(21845) + "\n" + "a".repeat(256 << 10);
+            example.put("referenceSource", main).put("referenceSolutionSource", solution);
+            assertThat(validator.validate(json.treeToValue(example, JudgingDtos.CalibrationRequest.class)))
+                    .isEmpty();
+            example.put("referenceSource", main + "a").put("referenceSolutionSource", solution + "a");
+            assertThat(validator.validate(json.treeToValue(example, JudgingDtos.CalibrationRequest.class)))
+                    .hasSize(2);
+        }
+    }
+
+    @Test
     void budgetChecksUseTheSameRequiredCountInEachContractExample() throws Exception {
         JsonNode definitions = json.readTree(Files.readString(Path.of("../../../contracts/calibration.schema.json")))
                 .get("definitions");

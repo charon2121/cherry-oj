@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.http.Utf8Size;
 import com.cherryoj.judgingservice.limits.LimitSetting;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -136,12 +137,12 @@ public final class JudgingDtos {
         }
     }
 
-    private static String text(JsonNode node) {
+    static String text(JsonNode node) {
         if (!node.isString()) throw new IllegalArgumentException("Expected a string");
         return node.stringValue();
     }
 
-    private static List<String> stringValues(JsonNode array) {
+    static List<String> stringValues(JsonNode array) {
         if (!array.isArray() || array.size() < 1 || array.size() > 32)
             throw new IllegalArgumentException("Expected 1 to 32 values");
         var values = new ArrayList<String>();
@@ -149,7 +150,7 @@ public final class JudgingDtos {
         return List.copyOf(values);
     }
 
-    private static long integer(JsonNode value) {
+    static long integer(JsonNode value) {
         if (!value.isIntegralNumber() || !value.canConvertToLong())
             throw new IllegalArgumentException("Expected a 64-bit integer");
         return value.longValue();
@@ -174,8 +175,8 @@ public final class JudgingDtos {
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
-            @NotBlank @Size(max = 1048576) String referenceSource,
-            @Size(min = 1, max = 327680) String referenceSolutionSource,
+            @NotBlank @Utf8Size(max = 1048576) String referenceSource,
+            @Utf8Size(min = 1, max = 327680) String referenceSolutionSource,
             @Min(0) Integer solutionPrefixLineCount) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static CalibrationRequest fromJson(JsonNode body) {

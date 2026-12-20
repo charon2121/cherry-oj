@@ -1,6 +1,7 @@
 import {
   Button,
   Disclosure,
+  FieldError,
   Input,
   Label,
   Modal,
@@ -156,6 +157,9 @@ export function ProblemAuthoringDialog({
   const [difficulty, setDifficulty] = useState<ProblemDifficulty>(problem.difficulty);
   const [goal, setGoal] = useState('');
   const [revision, setRevision] = useState<{ id: string; instructions: string }>();
+  const knowledgeTooLong = [...knowledgePoint.trim()].length > 160;
+  const goalTooLong = [...goal.trim()].length > 4000;
+  const revisionTooLong = !!revision && [...revision.instructions.trim()].length > 4000;
   const [submittedProposal, setSubmittedProposal] = useState({
     knowledgePoint: '',
     goal: '',
@@ -792,9 +796,15 @@ export function ProblemAuthoringDialog({
         className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm"
       >
         <div className="grid min-w-0 gap-3">
-          <TextField value={knowledgePoint} maxLength={160} onChange={setKnowledgePoint} fullWidth>
+          <TextField
+            value={knowledgePoint}
+            isInvalid={knowledgeTooLong}
+            onChange={setKnowledgePoint}
+            fullWidth
+          >
             <Label>知识点</Label>
             <Input />
+            <FieldError>知识点最多 160 个字符。</FieldError>
           </TextField>
           <SelectField
             label="难度"
@@ -815,6 +825,11 @@ export function ProblemAuthoringDialog({
             size="compact"
             placeholder="出题目标"
           />
+          {goalTooLong && (
+            <p role="alert" className="text-danger-soft-foreground">
+              出题目标最多 4000 个字符。
+            </p>
+          )}
           {revision ? (
             <TextEditor
               aria-label="修订指令"
@@ -824,6 +839,11 @@ export function ProblemAuthoringDialog({
               onChange={(instructions) => setRevision({ id: revision.id, instructions })}
             />
           ) : null}
+          {revisionTooLong && (
+            <p role="alert" className="text-danger-soft-foreground">
+              修订指令最多 4000 个字符。
+            </p>
+          )}
           <Typography type="body-sm" color="muted" className="min-w-0">
             知识点、难度、出题目标及选中的 AI 提案会发送给 OpenAI。
           </Typography>
@@ -837,6 +857,9 @@ export function ProblemAuthoringDialog({
               isDisabled={
                 Boolean(disabledReason) ||
                 aiDisabled ||
+                knowledgeTooLong ||
+                goalTooLong ||
+                revisionTooLong ||
                 !knowledgePoint.trim() ||
                 !goal.trim() ||
                 Boolean(revision && !revision.instructions.trim())

@@ -1242,7 +1242,7 @@ export type CalibrateProblemRequestWritable = {
     memoryBytes: number;
     clockNs: number | null;
     /**
-     * ACM 为完整参考程序；CORE 为参考核心代码，服务端与该语言前缀合并后连同驱动代码一起标定
+     * ACM 完整参考程序最多 1 MiB。CORE 原始核心代码最多 256 KiB，与前缀合并后最多 320 KiB。均按 UTF-8 字节计。
      */
     referenceSource: string;
     /**

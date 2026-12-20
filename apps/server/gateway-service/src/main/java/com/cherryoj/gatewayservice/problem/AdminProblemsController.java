@@ -5,6 +5,7 @@ import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.PagePagination;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
+import com.cherryoj.http.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -333,7 +334,7 @@ public class AdminProblemsController {
             @NotNull @Size(max = 20) List<@NotBlank @CodePointLength(max = 32) String> tags,
             @NotNull @Size(max = 100) List<@NotNull @Valid SampleInput> samples,
             @NotNull @Size(max = 1_048_576) String starterCode,
-            @Size(min = 1, max = 1_048_576) String judgeTemplate,
+            @Utf8Size(min = 1, max = 1_048_576) String judgeTemplate,
             @Min(0) long rowVersion) {}
 
     record RowVersionRequest(@Min(0) long rowVersion) {}
@@ -344,7 +345,7 @@ public class AdminProblemsController {
 
             @NotNull @Size(max = 1_048_576) String starterCode,
 
-            @com.fasterxml.jackson.annotation.JsonProperty(required = true) @Size(min = 1, max = 1_048_576)
+            @com.fasterxml.jackson.annotation.JsonProperty(required = true) @Utf8Size(min = 1, max = 1_048_576)
             String judgeTemplate) {}
 
     record ReplaceProblemLanguagesRequest(
@@ -403,7 +404,7 @@ public class AdminProblemsController {
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
-            @NotBlank @Size(max = 1_048_576) String referenceSource,
+            @NotBlank @Utf8Size(max = 1_048_576) String referenceSource,
 
             @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind) {
         @com.fasterxml.jackson.annotation.JsonCreator

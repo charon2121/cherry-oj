@@ -38,12 +38,14 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 1048576,
+      "x-max-utf8-bytes": 1048576,
       "description": "仅 CORE：驱动代码，作为驱动文件原样送判；通过固定文件名引用用户文件"
     },
     "solutionPrefix": {
       "type": "string",
       "minLength": 1,
       "maxLength": 65536,
+      "x-max-utf8-bytes": 65536,
       "pattern": "\\n$",
       "description": "仅 CORE：该语言的前缀代码，以换行结尾；用户文件 = solutionPrefix + 用户源码"
     }

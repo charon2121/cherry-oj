@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
@@ -76,6 +77,13 @@ final class ProblemPackageValidation {
                 "hintMarkdown")) {
             checkBytes(problem.get(field), "/problem/" + field, 16_777_215);
         }
+        boolean core = "CORE".equals(problem.path("codeMode").stringValue(null));
+        var materials = problem.get("languages");
+        for (int i = 0; i < materials.size(); i++) {
+            String base = "/problem/languages/" + i;
+            checkBytes(materials.get(i).get("judgeTemplate"), base + "/judgeTemplate", 1 << 20);
+            checkBytes(materials.get(i).get("referenceSource"), base + "/referenceSource", core ? 256 << 10 : 1 << 20);
+        }
         var samples = problem.get("samples");
         for (int i = 0; i < samples.size(); i++) {
             if (samples.get(i).get("ordinal").intValue() != i + 1) {
@@ -103,6 +111,7 @@ final class ProblemPackageValidation {
             if (!languageIds.contains(entry.get("languageId").asString())) {
                 throw invalid(base + "/languageId", "引用的语言不在题目材料中");
             }
+            checkBytes(entry.get("solutionPrefix"), base + "/solutionPrefix", 64 << 10);
             var wrongSolutions = entry.get("wrongSolutions");
             for (int j = 0; j < wrongSolutions.size(); j++) {
                 checkBytes(wrongSolutions.get(j).get("source"), base + "/wrongSolutions/" + j + "/source", 65_536);
@@ -148,18 +157,8 @@ final class ProblemPackageValidation {
 
     /** 按标量值计数字节，禁止 String.getBytes 对未配对的代理项静默替换为问号。 */
     private static long utf8Length(String text, String path) {
-        long bytes = 0;
-        for (int i = 0; i < text.length(); i++) {
-            int cp = text.codePointAt(i);
-            if (cp <= 0x7f) bytes++;
-            else if (cp <= 0x7ff) bytes += 2;
-            else if (cp > 0xffff) {
-                i++;
-                bytes += 4;
-            } else if (Character.isSurrogate((char) cp)) {
-                throw invalid(path, "含未配对的 Unicode 代理码点");
-            } else bytes += 3;
-        }
+        long bytes = Utf8.length(text);
+        if (bytes < 0) throw invalid(path, "含未配对的 Unicode 代理码点");
         return bytes;
     }
 

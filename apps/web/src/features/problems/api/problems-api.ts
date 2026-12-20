@@ -21,6 +21,7 @@ import type {
 } from '@/generated/api';
 import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { prefixMaxBytes, programMaxBytes, utf8Size } from '@/lib/source-size';
 import { verdictSchema } from '@/lib/verdict-labels';
 
 import type { AdminProblemSearch } from '../lib/admin-problem-search';
@@ -125,11 +126,13 @@ const adminProblemSchema = z
             // CORE 的驱动代码，只在管理端返回；ACM 或尚未填写时为 null。
             judgeTemplate: z
               .string()
+              .refine((value) => utf8Size(value) <= programMaxBytes)
               .nullish()
               .transform((value) => value ?? null),
             // 该语言所有 CORE 题共用的前缀，只读；ACM 为 null。
             solutionPrefix: z
               .string()
+              .refine((value) => utf8Size(value) <= prefixMaxBytes)
               .nullish()
               .transform((value) => value ?? null),
           })
@@ -472,6 +475,10 @@ export function replaceProblemLanguages(
   problemId: string,
   request: ReplaceProblemLanguagesRequest,
 ) {
+  for (const language of request.allowedLanguages) {
+    if (language.judgeTemplate && utf8Size(language.judgeTemplate) > programMaxBytes)
+      throw new Error(language.id + ' 的驱动代码超过 1 MiB。');
+  }
   return problemRequest(
     expectedUserId,
     problemId,

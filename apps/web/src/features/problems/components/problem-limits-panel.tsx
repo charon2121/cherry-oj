@@ -24,6 +24,7 @@ import {
   languageName as displayName,
 } from '@/features/languages/language';
 import type { AdminProblem } from '@/generated/api';
+import { referenceSizeError } from '@/lib/source-size';
 
 import type { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useSavedReference } from '../hooks/use-saved-reference';
@@ -197,10 +198,14 @@ export function ProblemLimitsPanel(props: Props) {
     isPublic ? '保存后立即影响公开题的新提交，历史提交不变。' : '',
   ].join('');
   const reason = calibration.blockedReason(blockedReason);
+  const sourceIssue = benchmark
+    ? referenceSizeError(problem.codeMode, calibration.referenceSource)
+    : undefined;
   const disabled = !editable || isRunning || !currentLimit || calibration.stale || !!dataNotice;
   const cannotSubmit =
     disabled ||
     !!reason ||
+    !!sourceIssue ||
     !calibration.values ||
     (benchmark && !calibration.referenceSource.trim());
   const version = JSON.stringify([
@@ -215,7 +220,7 @@ export function ProblemLimitsPanel(props: Props) {
     limits,
   ]);
   const success = benchmark ? !!calibration.resultMessage : calibration.saved;
-  const error = benchmark ? calibration.errorMessage : calibration.saveError;
+  const error = benchmark ? (sourceIssue ?? calibration.errorMessage) : calibration.saveError;
   const referenceLabel = problem.codeMode === 'CORE' ? '参考核心代码' : '参考程序';
   const action = benchmark ? '运行' + referenceLabel + '标定' : base ? '保存限制' : '保存覆盖';
   function submit() {

@@ -2,6 +2,7 @@ package com.cherryoj.gatewayservice.problem;
 
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
+import com.cherryoj.http.Utf8Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -45,6 +46,6 @@ public class AdminLanguagesController {
     }
 
     record UpdateLanguageSettingRequest(
-            @NotNull @Size(min = 1, max = 65_536) String solutionPrefix,
+            @NotNull @Utf8Size(min = 1, max = 65_536) String solutionPrefix,
             @NotNull @Size(min = 1, max = 64) String expectedUpdatedAt) {}
 }

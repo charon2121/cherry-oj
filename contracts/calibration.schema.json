@@ -64,12 +64,15 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1048576,
+          "x-max-utf8-bytes": 1048576,
           "description": "ACM 为完整参考程序；CORE 为驱动文件（题目的驱动代码）"
         },
         "referenceSolutionSource": {
           "type": "string",
           "minLength": 1,
-          "description": "仅 CORE：参考用户文件 = 该语言前缀 + 参考核心代码"
+          "maxLength": 327680,
+          "x-max-utf8-bytes": 327680,
+          "description": "仅 CORE，按 UTF-8 计，前缀最多 64 KiB，参考核心代码最多 256 KiB，合并后最多 320 KiB"
         },
         "solutionPrefixLineCount": {
           "type": "integer",

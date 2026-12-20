@@ -95,6 +95,24 @@
       }
     }
   },
+  "else": {
+    "properties": {
+      "problem": {
+        "properties": {
+          "languages": {
+            "items": {
+              "properties": {
+                "referenceSource": {
+                  "maxLength": 262144,
+                  "x-max-utf8-bytes": 262144
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "$defs": {
     "Problem": {
       "type": "object",
@@ -472,6 +490,7 @@
             "null"
           ],
           "maxLength": 65536,
+          "x-max-utf8-bytes": 65536,
           "pattern": "^[^\\r\\u0000]*\\n$"
         },
         "limits": {
@@ -621,6 +640,7 @@
     "ProblemSource": {
       "type": "string",
       "maxLength": 1048576,
+      "x-max-utf8-bytes": 1048576,
       "pattern": "\\S"
     },
     "ToolSource": {

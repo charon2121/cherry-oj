@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.application;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos.BenchmarkSummary;
 import com.cherryoj.judgingservice.api.JudgingDtos.Calibration;
@@ -225,8 +226,9 @@ public class CalibrationService {
     }
 
     public Calibration calibrate(CalibrationRequest request, String actorId, String traceId, String limitSetId) {
-        byte[] source = request.referenceSource().getBytes(StandardCharsets.UTF_8);
-        if (source.length > 1_048_576) {
+        if (!Utf8.fits(request.referenceSource(), 1 << 20)
+                || (request.referenceSolutionSource() != null
+                        && !Utf8.fits(request.referenceSolutionSource(), 320 << 10))) {
             throw new JudgingApiException(HttpStatus.CONTENT_TOO_LARGE, "REFERENCE_SOURCE_TOO_LARGE", "参考源码超过安全限额。");
         }
         if ((request.referenceSolutionSource() == null) != (request.solutionPrefixLineCount() == null)
@@ -238,7 +240,7 @@ public class CalibrationService {
         }
         var setting = request.setting();
         var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
-        String sourceSha = sha256(source);
+        String sourceSha = sha256(request.referenceSource().getBytes(StandardCharsets.UTF_8));
         String id;
         CalibrationBenchmark benchmark;
         try (var lease = router.acquire(request.languageId(), JudgeNodeRouter.Workload.CALIBRATION)) {

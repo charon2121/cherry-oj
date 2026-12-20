@@ -123,6 +123,22 @@ class ProblemPackageCodecTests {
     }
 
     @Test
+    void importedCoreReferencesCountUtf8BytesBeforeThePrefix() throws Exception {
+        var pack = sample();
+        pack.putNull("testData").putNull("authoring");
+        ((ObjectNode) pack.get("problem")).put("codeMode", "CORE");
+        var lang = (ObjectNode) pack.at("/problem/languages/0");
+        String exact = "🍒".repeat(1 << 16);
+        lang.put("referenceSource", exact);
+        assertThat(read(pack).problem().at("/languages/0/referenceSource").stringValue())
+                .isEqualTo(exact);
+        lang.put("referenceSource", exact + "a");
+        assertThatThrownBy(() -> read(pack))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("referenceSource");
+    }
+
+    @Test
     void rejectsRemovedEmptySampleFlagEvenWhenFalse() throws Exception {
         var pack = sample();
         pack.putNull("testData");

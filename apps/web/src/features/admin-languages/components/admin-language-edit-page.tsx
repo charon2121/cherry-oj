@@ -25,6 +25,7 @@ import { editorSyntax } from '@/features/languages/language';
 import type { AdminLanguageSetting } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
+import { prefixMaxBytes, utf8Size } from '@/lib/source-size';
 
 import {
   adminLanguageKeys,
@@ -61,7 +62,9 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
   });
   const conflict =
     advanced || (save.error instanceof ApiError && save.error.code === 'ROW_VERSION_CONFLICT');
-  const canSave = dirty && draft.trim().length > 0 && !conflict && !save.isPending;
+  const prefixTooLarge = utf8Size(normalized) > prefixMaxBytes;
+  const canSave =
+    dirty && draft.trim().length > 0 && !prefixTooLarge && !conflict && !save.isPending;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -156,9 +159,9 @@ function PrefixEditor({ language }: { language: AdminLanguageSetting }) {
           前缀已被其他窗口修改。当前输入仍保留，可以对照已保存版本，复制修改后再重新加载。
         </Typography>
       )}
-      {dirty && !draft.trim() && (
+      {dirty && (!draft.trim() || prefixTooLarge) && (
         <Typography type="body-sm" className="text-danger-soft-foreground" role="alert">
-          前缀代码不能为空。
+          {prefixTooLarge ? '前缀代码含末尾换行不能超过 64 KiB。' : '前缀代码不能为空。'}
         </Typography>
       )}
       {save.isError ? (
