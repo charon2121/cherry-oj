@@ -35,6 +35,29 @@
   .studio-bar a {
     @apply hover:text-foreground;
   }
+  /* 放大字号后仍为返回、保存和预览留出各自的点击区域。 */
+  @container workbench (width < 15rem) {
+    .studio-bar > div :is(a, button) {
+      min-width: 0;
+      max-width: min(14cqi, 44px);
+      max-height: 44px;
+      padding-inline: 0;
+    }
+    .studio-bar [role='status'] button {
+      max-height: none;
+      white-space: normal;
+    }
+    .studio-bar nav {
+      gap: 0;
+    }
+    .studio-bar nav a {
+      min-width: 0;
+      max-width: 44px;
+    }
+    .studio-bar nav a span {
+      display: none;
+    }
+  }
   .studio-index {
     @apply border-separator flex h-10 min-w-0 items-center border-b;
   }
@@ -133,6 +156,15 @@
   }
   .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] button {
     @apply hover:text-foreground hover:bg-foreground/5;
+  }
+  @container (width < 13rem) {
+    .studio-paper [role='toolbar'] .button--icon-only {
+      max-width: min(18cqi, 44px);
+      max-height: 44px;
+    }
+    .studio-paper [data-mode='sample'] [data-slot='code-block-toolbar'] {
+      @apply px-1;
+    }
   }
   @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
     .studio-paper

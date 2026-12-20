@@ -255,7 +255,7 @@ const SampleBlock = memo(function SampleBlock({
       aria-describedby={message ? id + '-message' : undefined}
       className="group/sample grid min-w-0 gap-2"
     >
-      <div className="flex min-h-7 items-center justify-between gap-2">
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
         <h3 id={headingId} className={typographyVariants({ type: 'h6' }).base()}>
           {label}
         </h3>

@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
 import type { AdminProblem, AdminProblemSummary } from '../src/generated/api/types.gen.js';
@@ -1279,9 +1279,15 @@ test('an admin creates a problem and restores the complete workbench', async ({ 
   await expect(page.getByRole('button', { name: /题目状态$/ })).toContainText('已归档');
 });
 
-test('publish checks locate only the missing sections and samples missing both input and output', async ({
-  page,
-}) => {
+for (const width of [320, 640]) {
+  test(`publish checks locate missing sections and empty samples by keyboard at ${width}px`, async ({
+    page,
+  }) => {
+    await checkMissingSections(page, width);
+  });
+}
+
+async function checkMissingSections(page: Page, width: number) {
   const timestamp = '2026-12-02T01:00:00Z';
   let problem: AdminProblem = {
     id: problemId,
@@ -1364,15 +1370,25 @@ test('publish checks locate only the missing sections and samples missing both i
     });
   });
 
-  await page.setViewportSize({ width: 640, height: 800 });
+  await page.setViewportSize({ width, height: 800 });
   await page.goto(`/admin/problems/${problemId}`);
   const openChecks = page.getByRole('button', { name: /^(返回)?公开检查$/ });
   const checks = page.getByRole('region', { name: '检查与公开', exact: true });
   const fillStatement = checks.getByRole('button', { name: '填写题目正文', exact: true });
   const fillInput = checks.getByRole('button', { name: '填写输入说明', exact: true });
   const editSample = checks.getByRole('button', { name: '编辑样例 1', exact: true });
+  // Locator.press 会替用户聚焦目标。实际走 Tab 顺序，确保从编辑器也能回到检查入口。
+  async function activate(target: Locator, direction: 'Tab' | 'Shift+Tab' = 'Tab') {
+    await expect(target).toBeEnabled();
+    for (let i = 0; i < 30; i++) {
+      if (await target.evaluate((element) => document.activeElement === element)) break;
+      await page.keyboard.press(direction);
+    }
+    await expect(target).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
   await expect(openChecks).toHaveAccessibleDescription(/0 \/ 6/);
-  await openChecks.press('Enter');
+  await activate(openChecks, 'Shift+Tab');
   await expect(fillStatement).toBeVisible();
   await expect(fillInput).toBeVisible();
   await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(2);
@@ -1382,19 +1398,22 @@ test('publish checks locate only the missing sections and samples missing both i
   await expect(waiting.getByText('测试数据就绪后检查', { exact: true })).toHaveCount(1);
   await expect(checks.getByRole('button', { name: '公开题目', exact: true })).toBeDisabled();
 
-  await fillStatement.press('Enter');
+  await activate(fillStatement);
   const statement = page.getByRole('textbox', { name: '题目正文', exact: true });
   await expect(statement).toBeFocused();
-  const missingMarker = page.getByRole('heading', { name: '题目正文', exact: true }).getByText('*');
+  const heading = page.getByRole('heading', { name: '题目正文', exact: true });
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(heading).toHaveCSS('opacity', '1');
+  const missingMarker = heading.getByText('*');
   await expect(missingMarker).toBeVisible();
   await page.keyboard.insertText('计算 A + B。');
   await expect(missingMarker).toBeHidden();
   await expect.poll(() => problem.statementMarkdown).toBe('计算 A + B。');
 
-  await openChecks.press('Enter');
+  await activate(openChecks, 'Shift+Tab');
   await expect(checks).toBeVisible();
   await expect(fillStatement).toHaveCount(0);
-  await fillInput.click();
+  await activate(fillInput);
   const input = page.getByRole('textbox', { name: '输入说明', exact: true });
   await expect(input).toBeFocused();
   await page.keyboard.insertText('可输入两个整数。');
@@ -1413,15 +1432,14 @@ test('publish checks locate only the missing sections and samples missing both i
   await expect(sampleInput).toBeFocused();
   await samplesTask.press('Enter');
   await expect(sampleInput).toBeFocused();
-  await openChecks.press('Enter');
+  await activate(openChecks, 'Shift+Tab');
   await expect(checks).toBeVisible();
   await expect(checks.getByRole('button', { name: /^填写/ })).toHaveCount(0);
-  await editSample.click();
+  await activate(editSample);
   await expect(sampleInput).toBeFocused();
   await expect(firstSample.getByRole('checkbox')).toHaveCount(0);
   await expect(firstSample.getByText('请填写输入或输出，或删除这组样例。')).toBeVisible();
   await page.keyboard.insertText('7');
-  await expect(basics).toHaveAccessibleDescription('已填写');
   await expect(basics).toHaveAccessibleDescription('已填写');
   await expect(openChecks).toHaveAccessibleDescription(/2 \/ 6/);
   expect(problem.samples.map(({ input, output }) => [input, output])).toEqual([
@@ -1429,6 +1447,17 @@ test('publish checks locate only the missing sections and samples missing both i
     ['', '0'],
     [' \n', ''],
   ]);
+
+  await activate(openChecks, 'Shift+Tab');
+  await expect(checks).toBeVisible();
+  await expect(editSample).toHaveCount(0);
+  const preview = page.getByRole('button', { name: '预览题面', exact: true });
+  await activate(preview, 'Shift+Tab');
+  await expect(page.getByRole('dialog', { name: '题面预览' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeFocused();
+  await activate(page.getByRole('button', { name: '返回编辑', exact: true }));
+  await expect(sampleInput).toBeEditable();
 
   await page.reload();
   await expect(sampleInput).toContainText('7');
@@ -1446,7 +1475,7 @@ test('publish checks locate only the missing sections and samples missing both i
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
-});
+}
 
 test('an admin creates a core problem, writes its driver and moves to test data', async ({
   page,

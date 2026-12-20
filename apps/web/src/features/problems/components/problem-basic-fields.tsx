@@ -322,11 +322,10 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
     const id = primary ? statementId : ids + '-' + name;
     function renderToolbar(controls: ReactNode, value: string, canCollapse: boolean) {
       return (
-        <div className="bg-surface text-surface-foreground sticky top-(--studio-header-height) z-10 flex min-w-0 flex-wrap items-center gap-x-1 @max-xs:grid @max-xs:grid-cols-[minmax(0,1fr)_auto] @md:gap-x-3">
+        <div className="bg-surface text-surface-foreground sticky top-(--studio-header-height) z-10 flex min-w-0 flex-wrap items-center gap-x-1 @md:gap-x-3">
           <h3
             className={typographyVariants({ type: 'h6' }).base({
-              class:
-                'shrink-0 @max-xs:col-start-1 @max-xs:row-start-1 @max-xs:group-focus-within/writing:opacity-0',
+              class: 'shrink-0',
             })}
           >
             {label}
@@ -340,7 +339,7 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
             )}
           </h3>
           {controls && (
-            <div className="invisible group-focus-within/writing:visible @max-xs:col-start-1 @max-xs:row-start-1">
+            <div className="invisible min-w-0 group-focus-within/writing:visible @max-xs:order-last @max-xs:basis-full">
               {controls}
             </div>
           )}
@@ -395,7 +394,7 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
                 id={id + '-add'}
                 size="sm"
                 variant="ghost"
-                className="text-muted justify-self-start"
+                className="text-muted max-w-full justify-self-start @max-[9rem]:px-1"
                 onPress={() => setExpanded((open) => ({ ...open, [name]: true }))}
               >
                 <Plus aria-hidden />

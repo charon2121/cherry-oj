@@ -723,6 +723,7 @@ function WorkbenchEditor({
     {
       icon: Database,
       label: '测试数据',
+      shortLabel: '数据',
       id: dataId,
       status:
         dataBlock?.reason ?? (problem.testData ? `${problem.testData.testcaseCount} 组` : '待准备'),
@@ -730,6 +731,7 @@ function WorkbenchEditor({
     {
       icon: Gauge,
       label: '运行限制',
+      shortLabel: '限制',
       id: calibrationId,
       status: calibrationStatus,
     },
@@ -782,7 +784,14 @@ function WorkbenchEditor({
               {...(!chooseField && { onPress: () => goToStep(step.id) })}
             >
               <step.icon className="hidden size-4 @xs/steps:block" aria-hidden />
-              <span>{step.label}</span>
+              {step.shortLabel ? (
+                <>
+                  <span className="@max-[12rem]/steps:hidden">{step.label}</span>
+                  <span className="@[12rem]/steps:hidden">{step.shortLabel}</span>
+                </>
+              ) : (
+                <span>{step.label}</span>
+              )}
               {step.id === dataId && dataBlock && (
                 <span aria-hidden className="text-warning-soft-foreground text-xs">
                   {dataBlock.hint}
@@ -828,8 +837,10 @@ function WorkbenchEditor({
         onPress={() => goToStep(languagesId)}
       >
         <CodeXml aria-hidden className="size-4" />
-        <span className="max-sm:sr-only">程序配置</span>
-        {incompleteLanguages && <span className="text-warning-soft-foreground">待补齐</span>}
+        <span className="@max-sm:sr-only">程序配置</span>
+        {incompleteLanguages && (
+          <span className="text-warning-soft-foreground @max-[15rem]:sr-only">待补齐</span>
+        )}
       </Button>
     </nav>
   );
@@ -908,7 +919,10 @@ function WorkbenchEditor({
                 variant={hasUnsavedEdits ? 'primary' : 'outline'}
                 className={cn(
                   '@2xl:w-auto @2xl:px-3',
-                  hasUnsavedEdits && !saveError && !languageSaveFailure && 'w-auto px-2',
+                  hasUnsavedEdits &&
+                    !saveError &&
+                    !languageSaveFailure &&
+                    '@[15rem]:w-auto @[15rem]:px-2',
                 )}
                 aria-label={saveLabel}
                 render={(props) => <button {...props} title={sampleBlockReason ?? saveLabel} />}
@@ -922,7 +936,7 @@ function WorkbenchEditor({
                 {isSaving ? <Spinner size="sm" color="current" /> : <Save aria-hidden="true" />}
                 <span className="hidden @2xl:inline">{saveLabel}</span>
                 {hasUnsavedEdits && !saveError && !languageSaveFailure && (
-                  <span className="@2xl:hidden">保存生效</span>
+                  <span className="@max-[15rem]:hidden @2xl:hidden">保存生效</span>
                 )}
               </Button>
             )}
@@ -1098,7 +1112,11 @@ function WorkbenchEditor({
           }}
           aria-label={basic ? '题面文档' : '程序配置'}
           data-writing={basic || undefined}
-          className={cn('studio-paper', !basic && !configuring && 'pb-0')}
+          className={cn(
+            'studio-paper',
+            basic && '@max-[12rem]/workbench:px-2',
+            !basic && !configuring && 'pb-0',
+          )}
           onSubmit={(event) => {
             event.preventDefault();
             requestSave();

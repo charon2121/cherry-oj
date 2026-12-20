@@ -16,7 +16,7 @@
     @apply bg-background text-foreground border-separator flex min-h-12 min-w-0 items-center gap-1 border-b px-3;
   }
   .console-tools {
-    @apply flex min-w-0 items-center gap-1;
+    @apply flex min-w-0 items-center gap-1 max-sm:shrink-0;
   }
   .console-label {
     @apply text-foreground/70 px-3 pb-1 text-xs;

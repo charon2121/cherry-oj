@@ -30,7 +30,7 @@ export function Console() {
       >
         跳到主要内容
       </a>
-      <header className="console-header">
+      <header className="console-header @container">
         <PhoneMenu name="管理导航" className="md:hidden">
           {(close) => (
             <>
@@ -44,7 +44,10 @@ export function Console() {
             </>
           )}
         </PhoneMenu>
-        <AppBrand destination="admin" className="md:mx-5 md:min-h-14" />
+        <AppBrand
+          destination="admin"
+          className="md:mx-5 md:min-h-14 max-md:@max-[16rem]:w-6 max-md:@max-[12rem]:hidden"
+        />
         <QuickNavigation className="console-quick" />
         <nav aria-label="管理主导航" className="console-navigation">
           <AdminNavigation />

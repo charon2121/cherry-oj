@@ -500,6 +500,24 @@ test('touch authoring keeps the HeroUI controls and preview readable at 320px', 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );
+    for (const width of [320, 640]) {
+      await page.setViewportSize({ width, height: 740 });
+      for (const scale of [125, 150, 200]) {
+        await page.evaluate((percent) => {
+          document.documentElement.style.fontSize = percent + '%';
+        }, scale);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const main = page.getByRole('main');
+        expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        for (const name of ['测试数据', '运行限制', '程序配置', '公开检查']) {
+          const action = page.getByRole('button', { name, exact: true });
+          await expect(action).toBeInViewport({ ratio: 1 });
+          await action.click({ trial: true });
+        }
+      }
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+    await page.setViewportSize({ width: 320, height: 680 });
     await page.getByRole('button', { name: /^预览(本次修改|题面)$/ }).click();
     const preview = page.getByRole('dialog', { name: '题面预览' });
     await expect(preview.locator('[data-slot="prose"] p').first()).toHaveCSS('font-size', '16px');
