@@ -56,11 +56,15 @@ export function Portal({ children }: { children?: ReactNode }) {
       >
         跳到主要内容
       </a>
-      <header className={cn('bg-background sticky top-0 z-40 shrink-0', !study && 'border-b')}>
+      <header
+        className={cn('bg-background @container sticky top-0 z-40 shrink-0', !study && 'border-b')}
+      >
         <div
           className={cn(
             'mx-auto flex items-center gap-1.5 px-3 sm:gap-5 sm:px-6',
-            study ? 'h-12 gap-1 px-2 sm:gap-2 sm:px-4' : 'h-14 max-w-7xl',
+            study
+              ? 'min-h-12 gap-1 px-2 sm:gap-2 sm:px-4 @max-[16rem]:flex-wrap'
+              : 'h-14 max-w-7xl',
           )}
         >
           <PhoneMenu name="主导航" className="sm:hidden">
@@ -72,7 +76,14 @@ export function Portal({ children }: { children?: ReactNode }) {
             )}
           </PhoneMenu>
           <AppBrand iconOnly={study} className={cn(study && 'max-sm:hidden')} />
-          {study ? <div ref={setProblemHeader} className="min-w-0 flex-1" /> : <Destinations />}
+          {study ? (
+            <div
+              ref={setProblemHeader}
+              className="min-w-0 flex-1 @max-[16rem]:order-last @max-[16rem]:basis-full"
+            />
+          ) : (
+            <Destinations />
+          )}
 
           <div className={cn('ml-auto flex shrink-0 items-center gap-0.5', !study && 'sm:gap-2')}>
             <ThemePalette className="max-sm:hidden" />

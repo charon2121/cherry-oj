@@ -233,44 +233,51 @@ function ProblemWorkbench({ data, unavailable }: { data: ProblemDetail; unavaila
   }
   const availability =
     !language && !unavailable && !viewingHistory ? (
-      <div className="border-separator bg-surface-secondary text-surface-secondary-foreground flex shrink-0 items-center gap-1 border-t px-3 py-2 sm:gap-2 sm:px-6">
-        <Typography type="body-sm" role="status" className="flex-1 text-balance">
+      <div className="border-separator bg-surface-secondary text-surface-secondary-foreground @container flex shrink-0 flex-wrap items-center gap-1 border-t px-3 py-2 sm:gap-2 sm:px-6">
+        <Typography type="body-sm" role="status" className="grow basis-24 text-balance">
           {languages.isPending
             ? '正在检查可用语言…'
             : languages.isError
               ? '无法获取可用语言'
               : '暂时无法作答，正在自动检查'}
         </Typography>
-        {activeAccount && historySearch.submissionId && !languages.isPending && (
-          <Link
-            to="/problems/$slug"
-            params={{ slug: data.slug }}
-            search={{
-              ...historySearch,
-              tab: 'submissions',
-              historyOrigin: undefined,
-              historySubmissionId: historySearch.submissionId,
-            }}
-            className={buttonVariants({ variant: 'outline', size: 'sm' })}
-            onClick={() => setFocusEditing(false)}
-          >
-            查看本次提交
-          </Link>
-        )}
         {!languages.isPending && (
-          <Button
-            size="sm"
-            variant="ghost"
-            isPending={languages.isFetching}
-            aria-label={languages.isError ? '重试可用语言' : '刷新可用语言'}
-            onPress={() => void languages.refetch()}
-          >
-            <RefreshCw
-              aria-hidden
-              className={cn(languages.isFetching && 'motion-safe:animate-spin')}
-            />
-            {languages.isError ? '重试' : '刷新'}
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1 sm:gap-2">
+            {activeAccount && historySearch.submissionId && (
+              <Link
+                to="/problems/$slug"
+                params={{ slug: data.slug }}
+                search={{
+                  ...historySearch,
+                  tab: 'submissions',
+                  historyOrigin: undefined,
+                  historySubmissionId: historySearch.submissionId,
+                }}
+                className={buttonVariants({
+                  variant: 'outline',
+                  size: 'sm',
+                  className: '@max-[11rem]:px-1',
+                })}
+                onClick={() => setFocusEditing(false)}
+              >
+                查看本次提交
+              </Link>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="@max-[13rem]:min-w-8 @max-[13rem]:px-1"
+              isPending={languages.isFetching}
+              aria-label={languages.isError ? '重试可用语言' : '刷新可用语言'}
+              onPress={() => void languages.refetch()}
+            >
+              <RefreshCw
+                aria-hidden
+                className={cn(languages.isFetching && 'motion-safe:animate-spin')}
+              />
+              <span className="@max-[13rem]:hidden">{languages.isError ? '重试' : '刷新'}</span>
+            </Button>
+          </div>
         )}
       </div>
     ) : null;

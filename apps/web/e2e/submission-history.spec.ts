@@ -421,6 +421,21 @@ test('unavailable problems keep history and saved result links readable on mobil
     expect(await link.evaluate(centerY)).toBeCloseTo(row, 0);
     expect(await refresh.evaluate(centerY)).toBeCloseTo(row, 0);
   }
+  const catalog = page.getByRole('link', { name: '题库', exact: true });
+  const switcher = page.getByRole('button', { name: /切换题目，当前题目/ });
+  for (const scale of [125, 150, 200]) {
+    await page.evaluate((value) => {
+      document.documentElement.style.fontSize = `${value}%`;
+    }, scale);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    for (const control of [catalog, switcher, link, refresh]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+      await control.click({ trial: true });
+    }
+    expect(await status.evaluate(centerY)).toBeLessThan(await link.evaluate(centerY));
+    expect(await refresh.evaluate(centerY)).toBeCloseTo(await link.evaluate(centerY), 0);
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   await link.press('Enter');
   await expect(page.getByRole('textbox', { name: '历史提交代码' })).toContainText(
     'historical attempt',
