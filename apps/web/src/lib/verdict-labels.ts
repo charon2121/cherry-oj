@@ -1,4 +1,8 @@
-import type { SubmissionData } from '@/generated/api';
+import { z } from 'zod';
+
+import type { JudgeVerdict, SubmissionData } from '@/generated/api';
+
+export const verdictSchema = z.enum(['AC', 'WA', 'PE', 'CE', 'RE', 'TLE', 'MLE', 'OLE', 'SE']);
 
 export const verdictLabels = {
   AC: '通过',
@@ -10,4 +14,7 @@ export const verdictLabels = {
   MLE: '超过内存限制',
   OLE: '超过输出限制',
   SE: '系统错误',
-} satisfies Record<NonNullable<SubmissionData['verdict']>, string>;
+} satisfies Record<
+  JudgeVerdict | NonNullable<SubmissionData['verdict']> | z.infer<typeof verdictSchema>,
+  string
+>;

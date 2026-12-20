@@ -115,7 +115,8 @@ JWS 紧凑序列化，置于请求头 `Authorization: Bearer <调用令牌>`。
   `user.role` 不满足所需角色返回 `FORBIDDEN`（见 3.3）。
 - 调用方代表用户调用下游时，下游调用令牌中的 `user` 必须与其收到的调用令牌中的 `user` 相同。
 - 没有声明策略的端点不接受调用令牌。
-- `POST /internal/admin/limits/prepare` 仅接受 problem-service 代表 ADMIN 发起。
+- `POST /internal/admin/limits/prepare` 和 `POST /internal/admin/readiness/batch` 仅接受 problem-service 代表 ADMIN 发起。
+  公开作答使用 `POST /internal/problems/readiness`，仅使用 problem-service 身份。
   `GET /internal/judging/problems/{id}/test-data` 仅接受 judging-service，指定指纹时权限相同。
 - `GET /internal/judging/test-data-in-use` 只用服务身份。judging-service 仅接受 problem-service，
   再以自身身份访问 submission-service 的同路径接口。下游仅接受 judging-service。不透传用户，不返回提交明细。

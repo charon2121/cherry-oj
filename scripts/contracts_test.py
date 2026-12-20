@@ -152,6 +152,31 @@ class ContractsTest(unittest.TestCase):
         for path in ("/api/auth/csrf", "/api/auth/session"):
             self.assertEqual(paths[path]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"], "no-store")
 
+    def test_calibration_and_formal_submission_share_verdicts(self) -> None:
+        schemas = load("web-api.openapi.json")["components"]["schemas"]
+        expected = set(load("verdict.json")["enum"]) - {"RAN"}
+        self.assertEqual(set(schemas["JudgeVerdict"]["enum"]), expected)
+        self.assertEqual(set(schemas["SubmissionData"]["properties"]["verdict"]["enum"]), expected)
+        self.assertEqual(schemas["BenchmarkSummary"]["properties"]["verdict"]["$ref"],
+                         "#/components/schemas/JudgeVerdict")
+
+    def test_admin_batch_keeps_execution_profiles_private(self) -> None:
+        defs = load("calibration.schema.json")["definitions"]
+        request = defs["ProblemReadinessRequest"]["properties"]["languageIds"]
+        self.assertIs(request["uniqueItems"], True)
+        admin = defs["AdminReadinessBatch"]["properties"]["languages"]
+        for array in (request, admin):
+            self.assertEqual((array["minItems"], array["maxItems"]), (1, 32))
+        self.assertEqual(admin["items"]["$ref"], "#/definitions/AdminLanguageReadiness")
+        row = defs["AdminLanguageReadiness"]
+        self.assertEqual(set(row["required"]), {"languageId", "readiness"})
+        self.assertEqual(row["properties"]["readiness"]["$ref"], "#/definitions/Readiness")
+        self.assertIn("executionProfile", defs["Readiness"]["properties"])
+        self.assertIn("calibratedAt", defs["ExecutionProfile"]["properties"])
+        public = defs["ProblemLanguageReadiness"]
+        self.assertIs(public["additionalProperties"], False)
+        self.assertEqual(set(public["properties"]), {"languageId", "ready", "checks"})
+
     def test_manual_limits_require_explicit_preconditions_without_source(self) -> None:
         web = load("web-api.openapi.json")
         schemas = web["components"]["schemas"]

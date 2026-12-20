@@ -290,7 +290,7 @@ export type ProblemStatus = 'ACTIVE' | 'ARCHIVED';
 
 export type CalibrationStatus = 'DRAFT' | 'RUNNING' | 'VALID' | 'FAILED' | 'SUPERSEDED';
 
-export type JudgeVerdict = 'AC' | 'WA' | 'TLE' | 'MLE' | 'RE' | 'CE' | 'SE';
+export type JudgeVerdict = 'AC' | 'WA' | 'PE' | 'TLE' | 'MLE' | 'OLE' | 'RE' | 'CE' | 'SE';
 
 export type PublicLanguageSummary = {
     id: LanguageId;

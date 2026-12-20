@@ -5175,8 +5175,10 @@
         "enum": [
           "AC",
           "WA",
+          "PE",
           "TLE",
           "MLE",
+          "OLE",
           "RE",
           "CE",
           "SE"

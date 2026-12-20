@@ -114,6 +114,7 @@ MVP 角色为 `USER | ADMIN`。单管理员是部署策略，不用数据库约�
 - 面向用户和管理员的题库、详情、编辑和公开 API。测试数据支持在线编辑和 ZIP 整套替换，出题任务提供报告查询和产物追加、替换接口。
 - 面向 submission-service 的 `ProblemJudgeSnapshot`：题目、标题、语言和代码模式（CORE 另含驱动代码与前缀代码），不含测试数据地址。
 - 面向 judging-service 的内部读取 `GET /internal/judging/problems/{id}/test-data`，返回地址、指纹、用量和可选 `limitSetId`。不带参数读取当前数据，指定 `testDataDigest` 必须精确匹配。
+- 后台公开检查和公开作答分别调用判题服务的[批量就绪接口](./protocols/limits.md#122-公开检查与作答语言)。前者代表管理员，可读取执行配置和标定时间。后者只用服务身份，按语言读取检查结果。
 - 代理管理员读取和设置运行限制、撤销覆盖、发起标定。手动设置时，在调用 judging-service 前后核对题目在用、语言已配置及测试数据指纹一致，跨服务请求期间不持有本地事务。
 
 problem-service 不保存 Submission，不选择判题节点，不维护生效的绝对限制，不执行判题。

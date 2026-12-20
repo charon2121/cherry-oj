@@ -21,6 +21,7 @@ import type {
 } from '@/generated/api';
 import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { verdictSchema } from '@/lib/verdict-labels';
 
 import type { AdminProblemSearch } from '../lib/admin-problem-search';
 import type { LimitReview } from '../lib/test-data-limits';
@@ -157,7 +158,7 @@ const calibrationSchema = z
     benchmarkSummary: z
       .object({
         sourceSha256: z.string(),
-        verdict: z.enum(['AC', 'WA', 'TLE', 'MLE', 'RE', 'CE', 'SE']),
+        verdict: verdictSchema,
         maxCpuNs: z.number().int().nullable(),
         maxMemoryBytes: z.number().int().nullable(),
         maxClockNs: z.number().int().nullable(),

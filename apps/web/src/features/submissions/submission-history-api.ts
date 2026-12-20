@@ -5,10 +5,11 @@ import { authKeys } from '@/features/auth/api/session-query';
 import { languageIdSchema } from '@/features/languages/language';
 import type { AuthSessionData, SubmissionSourceData } from '@/generated/api';
 import { ApiError, requestJson } from '@/lib/api/api-client';
+import { verdictSchema } from '@/lib/verdict-labels';
 
 import { submissionSchema } from './submissions-api';
 
-export const verdictSchema = z.enum(['AC', 'WA', 'PE', 'CE', 'RE', 'TLE', 'MLE', 'OLE', 'SE']);
+export { verdictSchema };
 const filters = z.object({
   historyPage: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   historyVerdict: verdictSchema.optional().catch(undefined),

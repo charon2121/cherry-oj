@@ -1472,7 +1472,8 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   });
   await page.route(`**/api/admin/problems/${problemId}/calibration`, async (route) => {
     sent.push(route.request().postDataJSON());
-    const failed = sent.length === 1;
+    const failure = ['WA', 'PE', 'OLE'][sent.length - 1];
+    const failed = !!failure;
     if (failed) await pendingFailure;
     await success(route, {
       id: calibrationId,
@@ -1486,12 +1487,12 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
       testDataDigest: 'a'.repeat(64),
       benchmarkSummary: {
         sourceSha256: 'b'.repeat(64),
-        verdict: failed ? 'WA' : 'AC',
+        verdict: failure ?? 'AC',
         maxCpuNs: failed ? null : 128_000_000,
         maxMemoryBytes: failed ? null : 18 * 1024 * 1024,
         maxClockNs: null,
       },
-      errorMessage: failed ? 'REFERENCE_WA' : null,
+      errorMessage: failed ? `REFERENCE_${failure}` : null,
       createdAt: time,
       updatedAt: time,
       rowVersion: 0,
@@ -1535,6 +1536,12 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   const measurements = calibration.getByRole('table', { name: '本次标定实测' });
   await expect(measurements).toBeHidden();
   await expect(reference).toHaveText(c.starterCode);
+  for (const label of ['格式错误', '超过输出限制']) {
+    await run.click();
+    await expect(calibration.getByRole('alert')).toContainText(`参考代码判定为${label}`);
+    await expect(measurements).toBeHidden();
+    await expect(reference).toHaveText(c.starterCode);
+  }
   await run.click();
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toBeVisible();
   await expect(measurements).toContainText('128 ms');
@@ -1544,7 +1551,7 @@ test('calibration isolates limit drafts and preserves a failed reference for ret
   await reference.fill('new reference');
   await expect(calibration.getByRole('status').filter({ hasText: '标定已生效' })).toHaveCount(0);
   expect(sent).toEqual(
-    Array.from({ length: 2 }, () => ({
+    Array.from({ length: 4 }, () => ({
       languageId: 'c',
       kind: 'OVERRIDE',
       cpuNs: 1_001_000_000,

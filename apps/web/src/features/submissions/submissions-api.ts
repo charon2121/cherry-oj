@@ -4,6 +4,7 @@ import { languageIdSchema } from '@/features/languages/language';
 import type { CreateSubmissionRequest, SubmissionData } from '@/generated/api';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { verdictSchema } from '@/lib/verdict-labels';
 
 export const submissionSchema = z
   .object({
@@ -13,7 +14,7 @@ export const submissionSchema = z
     languageId: languageIdSchema,
     status: z.enum(['PENDING', 'JUDGING', 'DONE']),
     createdAt: z.string().datetime(),
-    verdict: z.enum(['AC', 'WA', 'PE', 'CE', 'RE', 'TLE', 'MLE', 'OLE', 'SE']).optional(),
+    verdict: verdictSchema.optional(),
     cpuNs: z.number().int().nonnegative().optional(),
     memoryBytes: z.number().int().nonnegative().optional(),
     passedTestcaseCount: z.number().int().nonnegative().optional(),

@@ -45,7 +45,8 @@ M_java = 1.25 × 256MiB + 40MiB                = 360MiB
 
 - `MANUAL` 直接保存管理员填写的限制，不提交源码、不占用判题节点、没有 `benchmarkSummary`。
 - `BENCHMARK` 以管理员填写的限制在在线节点运行参考解。只有正式测试数据指纹匹配且结果为 AC 才生效，
-  `benchmarkSummary` 记录实测结果。失败保留原有效限制。
+  `benchmarkSummary` 记录实测结果。失败保留原有效限制。格式错误 `PE` 和输出超限 `OLE` 原样返回，
+  与答案错误一样属于参考解失败，节点仍可继续调度。未知结果按 `SE` 处理。历史记录保持原值。
 - `DERIVED` 继承基准记录的 `method` 和 `calibrationId`。即使基准来自标定，推导语言自身也没有运行参考解。
   无有效限制时 `method` 为 null。旧服务可能省略该字段，客户端不能据此宣称做过实测。
 
@@ -301,6 +302,12 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
 - 公开检查返回每门语言的配置、在线节点、有效限制检查。`ready` 要求题面、样例、测试数据通过，
   且至少一门语言同时满足三项；不能跨语言拼接条件。保留旧的六项总览，后三项取第一门已就绪语言，
   没有就绪语言时取配置顺序第一门；新增 `languages` 数组供管理端逐门解释。
+- 后台公开检查由 problem-service 代表 ADMIN 一次调用 `POST /internal/admin/readiness/batch`，
+  请求体使用 [ProblemReadinessRequest](../../contracts/calibration.schema.json)，查询参数 `limitSetId` 可选。
+  `languageIds` 为 1–32 个不同语言编号。成功按原顺序返回 `{languages: [{languageId, readiness}]}`，
+  每项 `readiness` 沿用单语言结构，包含可用的 `executionProfile.calibratedAt`。所有响应均为
+  `no-store`，参数无效返回 400，语言未就绪仍返回 200。缺项、重复或错序的响应不能据以公开题目。
+  原单语言管理接口继续可用。公开作答接口不返回执行配置。
 - 新增匿名只读 `GET /api/problems/{slug}/languages`，响应 `{data: {items: [...]}, meta}`；
   items 仅包含就绪语言的 id、displayName、starterCode，按题目配置排序，响应 no-store。
   题库和详情原有 allowedLanguages 仍表示配置的语言，作答选择器改用本接口，避免静态列表承诺在线状态。
