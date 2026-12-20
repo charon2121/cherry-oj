@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.api;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.problemservice.application.AuthoringService;
 import com.cherryoj.problemservice.application.PackageComparison;
@@ -31,7 +33,7 @@ public class AuthoringController {
 
     AuthoringController(AuthoringService jobs, ObjectMapper json) {
         this.jobs = jobs;
-        this.input = new JsonObjectRequest<>(json, 8 << 20, "出题输入超过大小上限。", "出题请求需要一个 JSON 对象。", body -> body);
+        this.input = new JsonObjectRequest<>(json, MAX_JOB_BYTES, "出题输入超过大小上限。", "出题请求需要一个 JSON 对象。", body -> body);
     }
 
     @GetMapping("/authoring/jobs")

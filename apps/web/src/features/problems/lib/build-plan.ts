@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import type { AdminProblem, LanguagePlan } from '@/generated/api';
+import { authoringLimits } from '@/generated/authoring-limits';
+import { utf8Size } from '@/lib/source-size';
 
 import {
   type AuthoringPlan as BuildPlan,
@@ -17,9 +19,13 @@ export const toolLabels = {
 } as const;
 
 export const unitFields = {
-  cpuNs: { label: 'CPU 时间（秒）', scale: 1_000_000_000, max: 10 },
-  clockNs: { label: '墙钟时间（秒）', scale: 1_000_000_000, max: 120 },
-  memoryBytes: { label: '内存（MiB）', scale: 1_048_576, max: 1024 },
+  cpuNs: { label: 'CPU 时间（秒）', scale: 1_000_000_000, max: authoringLimits.cpuNs / 1e9 },
+  clockNs: { label: '墙钟时间（秒）', scale: 1_000_000_000, max: authoringLimits.clockNs / 1e9 },
+  memoryBytes: {
+    label: '内存（MiB）',
+    scale: 1_048_576,
+    max: authoringLimits.memoryBytes / 1_048_576,
+  },
 } as const;
 
 export function newBuildLanguage(languageId: string, witnessCaseName: string): LanguagePlan {
@@ -47,7 +53,7 @@ export function buildTemplate(
     answerLanguageId: problem.allowedLanguages[0]?.id ?? '',
     cases,
     languages: problem.allowedLanguages
-      .slice(0, 4)
+      .slice(0, authoringLimits.buildLanguages)
       .map(({ id }) => newBuildLanguage(id, cases[0]?.name ?? '')),
   };
 }
@@ -87,11 +93,11 @@ const savedRecipe = z.object({
         languageId: z.string(),
         wrongSolutions: z
           .array(editablePlanSchema.shape.languages.element.shape.wrongSolutions.element)
-          .max(16),
+          .max(authoringLimits.wrongSolutions),
         limits: authoringPlanSchema.shape.languages.element.shape.limits.nullable(),
       }),
     )
-    .max(4),
+    .max(authoringLimits.buildLanguages),
 });
 
 export function planFromMaterials(
@@ -108,7 +114,10 @@ export function planFromMaterials(
   // 此处只接受服务端已解析并重新序列化的材料，不读取未保存的手写 JSON。
   const recipe = savedRecipe.nullable().safeParse(JSON.parse(material.authoring));
   if (!recipe.success)
-    return invalid('json', '本次验题最多支持 64 个测试点、4 门语言。请在出题材料中核对生成方案。');
+    return invalid(
+      'json',
+      `本次验题最多支持 ${authoringLimits.buildCases} 个测试点、${authoringLimits.buildLanguages} 门语言。请在出题材料中核对生成方案。`,
+    );
   const saved = recipe.data;
   if (!saved) return { data: { ...base, languages: fromTemplate } };
   const languages = saved.languages.map((item) => ({
@@ -147,12 +156,12 @@ const fieldNames: Record<string, string> = {
   wrongSolutions: '错误解法',
 };
 
-const encoder = new TextEncoder();
-const tooLong = (value: string) => encoder.encode(value).length > 65_536;
+const trialTooLong = (value: string) => utf8Size(value) > authoringLimits.trialBytes;
 
 export function sampleBuildIssue(sample: AdminProblem['samples'][number]) {
   if (!sample.output.trim()) return '输出缺少非空白字符';
-  if (tooLong(sample.input) || tooLong(sample.output)) return '输入或输出超过 64 KiB';
+  if (trialTooLong(sample.input) || trialTooLong(sample.output))
+    return `输入或输出超过 ${authoringLimits.trialBytes / 1024} KiB`;
   return undefined;
 }
 
@@ -176,15 +185,20 @@ export function validateBuildPlan(
     } else if (key === 'name') {
       report(field, '测试点名称须以小写字母开头，仅用小写字母、数字和连字符，最多 63 位。');
     } else if (key === 'cases') {
-      report(field, '请设置 1 至 64 个测试点。');
+      report(field, `请设置 1 至 ${authoringLimits.buildCases} 个测试点。`);
     } else {
       report(field, `请检查${fieldNames[key] ?? key}，确保已填写且未超出长度限制。`);
     }
   }
-  function checkSource(field: string, label: string, value: string) {
+  function checkSource(
+    field: string,
+    label: string,
+    value: string,
+    maxBytes: number = authoringLimits.sourceBytes,
+  ) {
     if (!building && value === '') return;
     if (!value.trim()) report(field, `${label}不能为空。`);
-    else if (tooLong(value)) report(field, `${label}超过 64 KiB。`);
+    else if (utf8Size(value) > maxBytes) report(field, `${label}超过 ${maxBytes / 1024} KiB。`);
   }
   for (const field of Object.keys(toolLabels) as (keyof typeof toolLabels)[]) {
     checkSource(field, toolLabels[field], plan[field]);
@@ -195,8 +209,11 @@ export function validateBuildPlan(
     const prefix = `cases.${index}.`;
     if (names.has(item.name)) report(prefix + 'name', '测试点名称不能重复。');
     names.add(item.name);
-    if (tooLong(item.generatorInput))
-      report(prefix + 'generatorInput', '传给生成器的参数超过 64 KiB。');
+    if (trialTooLong(item.generatorInput))
+      report(
+        prefix + 'generatorInput',
+        `传给生成器的参数超过 ${authoringLimits.trialBytes / 1024} KiB。`,
+      );
     if (item.sampleOrdinal !== undefined) {
       const sample = problem.samples.find(({ ordinal }) => ordinal === item.sampleOrdinal);
       if (!sample || samples.has(sample.ordinal)) {
@@ -216,13 +233,21 @@ export function validateBuildPlan(
       report(prefix + 'expectedOutput', '请填写预期输出、关联样例或使用独立核对解。');
     }
     if (item.expectedOutput !== undefined)
-      checkSource(prefix + 'expectedOutput', '预期输出', item.expectedOutput);
+      checkSource(
+        prefix + 'expectedOutput',
+        '预期输出',
+        item.expectedOutput,
+        authoringLimits.trialBytes,
+      );
   }
   if (building) {
     const missing = problem.samples.filter((sample) => !samples.has(sample.ordinal));
     if (!problem.samples.length) report('cases', '请先在题面中添加并保存样例。');
-    else if (problem.samples.length > 64)
-      report('cases', '自动验题最多支持 64 组样例，请改用手动准备测试数据。');
+    else if (problem.samples.length > authoringLimits.buildCases)
+      report(
+        'cases',
+        `自动验题最多支持 ${authoringLimits.buildCases} 组样例，请改用手动准备测试数据。`,
+      );
     else if (missing.length)
       report('cases', `尚有 ${missing.length} 组样例未绑定，请先关联样例 ${missing[0]?.ordinal}。`);
     if (plan.cases.length && !plan.cases.some((item) => item.oracle))

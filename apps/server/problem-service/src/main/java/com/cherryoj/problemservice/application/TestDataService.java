@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
@@ -284,7 +286,7 @@ public class TestDataService {
     }
 
     String readCandidateFile(Prepared prepared, String fileName) {
-        return access(() -> store.readCandidateFile(prepared, fileName, 64 << 10));
+        return access(() -> store.readCandidateFile(prepared, fileName, MAX_TRIAL_BYTES));
     }
 
     private Prepared prepareArtifact(String problemId, InputStream archive, AuthoringArtifact artifact) {

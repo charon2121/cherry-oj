@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import java.util.HashSet;
@@ -21,7 +23,7 @@ record AuthoringArtifact(JsonNode runner, String digest) {
                 || !digest.matches("[a-f0-9]{64}")
                 || !cases.isArray()
                 || cases.isEmpty()
-                || cases.size() > 64
+                || cases.size() > MAX_BUILD_CASES
                 || !integerEquals(result.path("testcaseCount"), cases.size())
                 || !languageResultsMatch(runner, result.path("languages"))) {
             throw changed();
@@ -34,7 +36,7 @@ record AuthoringArtifact(JsonNode runner, String digest) {
     }
 
     private static boolean languageResultsMatch(JsonNode frozen, JsonNode results) {
-        if (!results.isArray() || results.isEmpty() || results.size() > 4) return false;
+        if (!results.isArray() || results.isEmpty() || results.size() > MAX_BUILD_LANGUAGES) return false;
         if (frozen.has("mode")) {
             if (!AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null)) || results.size() != 1)
                 return false;
@@ -65,8 +67,8 @@ record AuthoringArtifact(JsonNode runner, String digest) {
         boolean answersOnly = runner.has("mode");
         for (var item : runner.path("cases")) {
             String name = item.path("name").stringValue(null);
-            String input = store.readCandidateFile(prepared, name + ".in", 64 << 10);
-            String output = store.readCandidateFile(prepared, name + ".out", 64 << 10);
+            String input = store.readCandidateFile(prepared, name + ".in", MAX_TRIAL_BYTES);
+            String output = store.readCandidateFile(prepared, name + ".out", MAX_TRIAL_BYTES);
             if (answersOnly) {
                 if (!input.equals(item.path("input").stringValue(null))) throw changed();
             } else if (output.isEmpty()

@@ -19,9 +19,6 @@ import (
 	"cherry-oj/judge-engine/judge/language"
 )
 
-const jobInputMaxBytes = 8 << 20
-const jobReportMaxBytes = 1 << 20
-
 var languageIDPattern = regexp.MustCompile("^[a-z][a-z0-9-]{0,31}$")
 var digestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -113,7 +110,7 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 	if err := report.mark("INPUT"); err != nil {
 		return err
 	}
-	data, err := readText(*inputPath, jobInputMaxBytes, false)
+	data, err := readText(*inputPath, maxJobBytes, false)
 	if err == nil {
 		report.input, err = decodeJob(data.text, *toolchainRoot)
 	}
@@ -181,7 +178,7 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		answerLanguage: wire.AnswerLanguage,
 	}
 	if wire.SchemaVersion != 1 || !digestPattern.MatchString(wire.StatementDigest) ||
-		len(wire.Cases) < 1 || len(wire.Cases) > maxBuildCases || len(wire.Languages) < 1 || len(wire.Languages) > 4 {
+		len(wire.Cases) < 1 || len(wire.Cases) > maxBuildCases || len(wire.Languages) < 1 || len(wire.Languages) > maxBuildLanguages {
 		return input, errors.New("构建输入版本、题面指纹、测试点或语言数量无效")
 	}
 	for _, item := range []struct {
@@ -212,7 +209,7 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		c := buildCase{name: item.Name, recipe: snapshotSource(item.Name, *item.GeneratorInput), oracle: *item.Oracle}
 		oracle = oracle || c.oracle
 		if item.ExpectedOutput != nil {
-			if !validSource(*item.ExpectedOutput) {
+			if len(*item.ExpectedOutput) == 0 || len(*item.ExpectedOutput) > maxTrialBytes {
 				return input, fmt.Errorf("测试点 %q 的期望输出无效", item.Name)
 			}
 			expected := snapshotSource(item.Name, *item.ExpectedOutput)
@@ -239,9 +236,7 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		coreMode := item.Reference.SolutionSource != nil
 		if !languageIDPattern.MatchString(id) || !known || seenLanguages[id] || (core != nil && *core != coreMode) ||
 			(coreMode && (!lang.SupportsSolution() || item.Starter == nil)) || (!coreMode && item.Starter != nil) ||
-			item.Limits.Validate() != nil || item.Limits.ClockNs <= 0 || item.Limits.ClockNs > 120_000_000_000 ||
-			item.Limits.CPUNs > 10_000_000_000 || item.Limits.MemoryBytes > 1<<30 ||
-			len(item.WrongSolutions) < 1 || len(item.WrongSolutions) > 16 {
+			!validBuildLimits(item.Limits) || len(item.WrongSolutions) < 1 || len(item.WrongSolutions) > maxWrongSolutions {
 			return input, fmt.Errorf("作答语言 %q 的程序、限制或错误解数量不合法", id)
 		}
 		seenLanguages[id], core = true, &coreMode
@@ -303,6 +298,11 @@ func (wire runnerProgram) program(label string, core bool) (program, error) {
 
 func validSource(value string) bool { return len(value) > 0 && len(value) <= maxSourceBytes }
 
+func validBuildLimits(limits contract.JudgeLimits) bool {
+	return limits.Validate() == nil && limits.ClockNs > 0 && limits.ClockNs <= maxClockNs &&
+		limits.CPUNs <= maxCPUNs && limits.MemoryBytes <= maxMemoryBytes
+}
+
 func snapshotSource(label, value string) sourceFile {
 	return sourceFile{path: label, text: value, sha256: fmt.Sprintf("%x", sha256.Sum256([]byte(value)))}
 }
@@ -316,7 +316,7 @@ func writeJobJSON(dir, name string, data any) error {
 	if err := errors.Join(json.NewEncoder(file).Encode(data), file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(dir, name))
+	return publishArtifact(file.Name(), filepath.Join(dir, name), maxResultBytes)
 }
 
 func truncateText(value string, limit int) string {

@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.problemservice.application.AuthoringService.Outcome;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
@@ -26,9 +28,6 @@ final class AuthoringWorker {
     private static final Logger LOG = LoggerFactory.getLogger(AuthoringWorker.class);
     private static final Set<String> BUILD_STAGES =
             Set.of("INPUT", "GENERATOR", "VALIDATOR", "ANSWERS", "ORACLE", "LANGUAGES", "EXPORT");
-    private static final int RESULT_BYTES = 64 << 10;
-    private static final int REPORT_BYTES = 1 << 20;
-    private static final int ARCHIVE_BYTES = 9 << 20;
 
     private final AuthoringService jobs;
     private final AuthoringProperties settings;
@@ -137,15 +136,15 @@ final class AuthoringWorker {
     }
 
     private Outcome result(String problemId, JsonNode frozen, Path output, int exit) throws IOException {
-        byte[] metadata = read(output.resolve("result.json"), RESULT_BYTES);
+        byte[] metadata = read(output.resolve("result.json"), MAX_RESULT_BYTES);
         if (metadata == null) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         var result = json.readTree(metadata);
-        var report = read(output.resolve("report.txt"), REPORT_BYTES);
+        var report = read(output.resolve("report.txt"), MAX_REPORT_BYTES);
         if (!frozen.path("mode").equals(result.path("mode"))
                 || !AuthoringArtifact.integerEquals(result.path("schemaVersion"), 1)
                 || !BUILD_STAGES.contains(result.path("stage").asString())
                 || !result.path("languages").isArray()
-                || result.path("languages").size() > 4
+                || result.path("languages").size() > MAX_BUILD_LANGUAGES
                 || report == null) {
             return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         }
@@ -157,7 +156,7 @@ final class AuthoringWorker {
         }
         if (exit != 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         var artifact = AuthoringArtifact.from(frozen, result);
-        byte[] archive = read(output.resolve("testdata.zip"), ARCHIVE_BYTES);
+        byte[] archive = read(output.resolve("testdata.zip"), MAX_ARCHIVE_BYTES);
         if (archive == null || archive.length == 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
         jobs.verifyBuild(problemId, artifact, archive);
         return new Outcome("SUCCEEDED", "COMPLETE", data, null, details, archive);

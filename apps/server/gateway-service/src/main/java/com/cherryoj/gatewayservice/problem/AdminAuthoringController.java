@@ -1,5 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
@@ -30,7 +32,6 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/admin/problems/{problemId}/authoring/jobs")
 public class AdminAuthoringController {
     private static final String UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-    private static final int MAX_BYTES = 8 << 20;
     private final AdminProblemCalls admin;
     private final ProblemServiceClient problems;
 
@@ -67,7 +68,7 @@ public class AdminAuthoringController {
             @RequestParam(defaultValue = "1") int ordinal,
             ServerWebExchange exchange) {
         return admin.ok(exchange, identity -> {
-            if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
+            if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > MAX_BUILD_CASES)
                 throw new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "查询参数无效", "候选指纹或测试点序号无效。");
             return problems.authoringCandidate(identity, problemId, jobId, testDataDigest, ordinal);
         });
@@ -144,7 +145,7 @@ public class AdminAuthoringController {
     }
 
     private static Mono<byte[]> read(ServerWebExchange exchange) {
-        return DataBufferUtils.join(exchange.getRequest().getBody(), MAX_BYTES)
+        return DataBufferUtils.join(exchange.getRequest().getBody(), MAX_JOB_BYTES)
                 .map(buffer -> {
                     try {
                         byte[] bytes = new byte[buffer.readableByteCount()];

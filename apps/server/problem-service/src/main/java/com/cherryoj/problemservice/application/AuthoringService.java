@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
 import com.cherryoj.persistence.UuidV7;
@@ -236,7 +237,7 @@ public class AuthoringService {
     }
 
     public Candidate candidate(String problemId, String id, String digest, int ordinal) {
-        if (!digest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > 64)
+        if (!digest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > MAX_BUILD_CASES)
             throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "候选指纹或测试点序号无效。");
         var candidate = review(problemId, id, digest, ordinal).candidate();
         if (candidate == null) throw inputChanged();

@@ -7,8 +7,39 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"cherry-oj/judge-engine/internal/contract"
 )
+
+func TestBuildLimitsAtContractBoundary(t *testing.T) {
+	limits := contract.JudgeLimits{CPUNs: maxCPUNs, ClockNs: maxClockNs, MemoryBytes: maxMemoryBytes}
+	if !validBuildLimits(limits) {
+		t.Fatal("上限值应可用")
+	}
+	for _, field := range []*int64{&limits.CPUNs, &limits.ClockNs, &limits.MemoryBytes} {
+		*field++
+		if validBuildLimits(limits) {
+			t.Fatalf("未拒绝越界参数 %#v", limits)
+		}
+		*field--
+	}
+}
+
+func TestResultFileLimitIncludesJSONEncoding(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "result.json")
+	if err := writeJobJSON(dir, "result.json", strings.Repeat("<", maxResultBytes/2)); err == nil {
+		t.Fatal("转义后越界的 JSON 不得发布")
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("越界结果不应留下文件")
+	}
+	if err := writeJobJSON(dir, "result.json", strings.Repeat("a", maxResultBytes-3)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestJobRejectsUnknownFieldAndWritesFailureArtifacts(t *testing.T) {
 	dir := t.TempDir()

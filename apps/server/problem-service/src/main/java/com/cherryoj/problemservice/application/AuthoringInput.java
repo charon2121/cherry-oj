@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
+
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.ProblemApiException;
@@ -30,8 +32,6 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 final class AuthoringInput {
     static final String ANSWERS_ONLY = "ANSWERS_ONLY";
-    static final int MAX_JOB_BYTES = 8 << 20;
-    private static final int MAX_SOURCE_BYTES = 64 << 10;
 
     record Language(LanguageRow row, String prefix) {}
 
@@ -149,7 +149,7 @@ final class AuthoringInput {
         }
         text(candidate, "constraintsMarkdown", MAX_SOURCE_BYTES);
         var samples = new java.util.ArrayList<Sample>();
-        for (JsonNode sample : array(candidate, "samples", 1, 64)) {
+        for (JsonNode sample : array(candidate, "samples", 1, MAX_BUILD_CASES)) {
             fields(sample, "ordinal", "input", "output", "explanationMarkdown");
             if (!sample.has("explanationMarkdown")) throw invalid("样例缺少 explanationMarkdown。");
             String explanation = sample.path("explanationMarkdown").isNull()
@@ -159,14 +159,14 @@ final class AuthoringInput {
             if (ordinal != samples.size() + 1) throw invalid("样例编号必须连续。");
             samples.add(new Sample(
                     ordinal,
-                    text(sample, "input", MAX_SOURCE_BYTES),
-                    requiredText(sample, "output", MAX_SOURCE_BYTES),
+                    text(sample, "input", MAX_TRIAL_BYTES),
+                    requiredText(sample, "output", MAX_TRIAL_BYTES),
                     explanation));
         }
         var languages = new TreeMap<String, Language>();
         CodeMode mode = null;
         var offered = new LinkedHashMap<String, JsonNode>();
-        for (var item : array(candidate, "languages", 1, 4)) {
+        for (var item : array(candidate, "languages", 1, MAX_BUILD_LANGUAGES)) {
             fields(item, "id", "starterCode", "judgeTemplate");
             String id = requiredText(item, "id", 32);
             if (!id.matches("[a-z][a-z0-9-]{0,31}") || offered.containsKey(id) || !item.has("judgeTemplate")) {
@@ -221,13 +221,13 @@ final class AuthoringInput {
                         snapshot.codeMode() == CodeMode.CORE));
         var cases = runner.putArray("cases");
         var names = new HashSet<String>();
-        for (var item : array(plan, "cases", 1, 64)) {
+        for (var item : array(plan, "cases", 1, MAX_BUILD_CASES)) {
             fields(item, "name", "input");
             String name = requiredText(item, "name", 124);
             if (!TestDataMetadata.NAME.matcher(name).matches() || !names.add(name)) {
                 throw invalid("测试点名称无效或重复。");
             }
-            cases.addObject().put("name", name).put("input", text(item, "input", MAX_SOURCE_BYTES));
+            cases.addObject().put("name", name).put("input", text(item, "input", MAX_TRIAL_BYTES));
         }
         return runner;
     }
@@ -236,9 +236,9 @@ final class AuthoringInput {
         var limits = item.path("limits");
         fields(limits, "cpuNs", "clockNs", "memoryBytes");
         target.putObject("limits")
-                .put("cpuNs", integer(limits, "cpuNs", 1, 10_000_000_000L))
-                .put("clockNs", integer(limits, "clockNs", 1, 120_000_000_000L))
-                .put("memoryBytes", integer(limits, "memoryBytes", 1, 1L << 30));
+                .put("cpuNs", integer(limits, "cpuNs", 1, MAX_CPU_NS))
+                .put("clockNs", integer(limits, "clockNs", 1, MAX_CLOCK_NS))
+                .put("memoryBytes", integer(limits, "memoryBytes", 1, MAX_MEMORY_BYTES));
     }
 
     ObjectNode runnerInput(JsonNode plan, Snapshot snapshot, boolean packageOrder) {
@@ -253,7 +253,7 @@ final class AuthoringInput {
         var samples = snapshot.samples().stream().collect(Collectors.toMap(Sample::ordinal, Function.identity()));
         var ordinals = new HashSet<Integer>();
         boolean hasOracle = false;
-        for (JsonNode item : array(plan, "cases", 1, 64)) {
+        for (JsonNode item : array(plan, "cases", 1, MAX_BUILD_CASES)) {
             fields(item, "name", "generatorInput", "oracle", "expectedOutput", "sampleOrdinal");
             String name = requiredText(item, "name", 63);
             if (!name.matches("[a-z][a-z0-9-]{0,62}")
@@ -265,7 +265,7 @@ final class AuthoringInput {
             hasOracle |= oracle;
             var testcase = json.createObjectNode()
                     .put("name", name)
-                    .put("generatorInput", text(item, "generatorInput", MAX_SOURCE_BYTES))
+                    .put("generatorInput", text(item, "generatorInput", MAX_TRIAL_BYTES))
                     .put("oracle", oracle);
             String expected = item.has("expectedOutput") ? expectedOutput(item, packageOrder) : null;
             if (item.has("sampleOrdinal")) {
@@ -273,8 +273,9 @@ final class AuthoringInput {
                 var sample = samples.get(ordinal);
                 if (sample == null || !ordinals.add(ordinal)) throw invalid("公开样例编号不存在或重复。");
                 if (expected != null && !expected.equals(sample.expectedOutputText())) throw invalid("独立答案与公开样例输出不一致。");
-                expected = packageOrder ? sample.expectedOutputText() : source(sample.expectedOutputText(), "样例输出");
-                if (bytes(sample.inputText()) > MAX_SOURCE_BYTES) throw tooLarge();
+                expected = sample.expectedOutputText();
+                if (!packageOrder && expected.isBlank()) throw invalid("样例输出缺失。");
+                if (bytes(sample.inputText()) > MAX_TRIAL_BYTES || bytes(expected) > MAX_TRIAL_BYTES) throw tooLarge();
                 testcase.put("sampleInput", sample.inputText());
             }
             if (expected != null) testcase.put("expectedOutput", expected);
@@ -288,7 +289,7 @@ final class AuthoringInput {
         cases.values().forEach(caseList::add);
 
         var configured = new TreeMap<String, ObjectNode>();
-        for (JsonNode item : array(plan, "languages", 1, 4)) {
+        for (JsonNode item : array(plan, "languages", 1, MAX_BUILD_LANGUAGES)) {
             fields(item, "languageId", "limits", "referenceSource", "wrongSolutions");
             String id = requiredText(item, "languageId", 32);
             var language = snapshot.languages().get(id);
@@ -301,7 +302,7 @@ final class AuthoringInput {
             if (core)
                 target.set("starter", program(language, source(language.row().starterCode(), "CORE 起始代码"), true));
             var wrong = target.putArray("wrongSolutions");
-            for (JsonNode solution : array(item, "wrongSolutions", 1, 16)) {
+            for (JsonNode solution : array(item, "wrongSolutions", 1, MAX_WRONG_SOLUTIONS)) {
                 fields(solution, "witnessCaseName", "source");
                 String witness = requiredText(solution, "witnessCaseName", 63);
                 if (!cases.containsKey(witness)) throw invalid("错误解的指定测试点不存在。");
@@ -319,8 +320,8 @@ final class AuthoringInput {
 
     private static String expectedOutput(JsonNode item, boolean packageOrder) {
         return packageOrder
-                ? text(item, "expectedOutput", MAX_SOURCE_BYTES)
-                : requiredText(item, "expectedOutput", MAX_SOURCE_BYTES);
+                ? text(item, "expectedOutput", MAX_TRIAL_BYTES)
+                : requiredText(item, "expectedOutput", MAX_TRIAL_BYTES);
     }
 
     private ObjectNode program(Language language, String submission, boolean core) {

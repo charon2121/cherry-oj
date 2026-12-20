@@ -120,9 +120,9 @@ func writeReport(dir string, report buildReport) error {
 		}
 	}
 	content := out.String()
-	if report.progress != nil && len(content) > jobReportMaxBytes {
+	if report.progress != nil && len(content) > maxReportBytes {
 		const suffix = "\n报告达到大小上限，余下内容已省略。\n"
-		content = truncateText(content, jobReportMaxBytes-len(suffix)) + suffix
+		content = truncateText(content, maxReportBytes-len(suffix)) + suffix
 	}
 	if err := os.WriteFile(filepath.Join(dir, "report.txt"), []byte(content), 0o600); err != nil {
 		return fmt.Errorf("写入报告：%w", err)
@@ -141,7 +141,19 @@ func writeArchive(dir string, specs []contract.TestcaseSpec) error {
 	if err = errors.Join(err, archive.Close(), file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(dir, archiveName))
+	return publishArtifact(file.Name(), filepath.Join(dir, archiveName), maxArchiveBytes)
+}
+
+// 在发布前核对实际文件大小，包含 JSON 转义、换行或 ZIP 元数据。
+func publishArtifact(temp, target string, maxBytes int64) error {
+	info, err := os.Stat(temp)
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxBytes {
+		return fmt.Errorf("%s 超过 %d 字节", filepath.Base(target), maxBytes)
+	}
+	return os.Rename(temp, target)
 }
 
 func writeEntries(archive *zip.Writer, specs []contract.TestcaseSpec) error {

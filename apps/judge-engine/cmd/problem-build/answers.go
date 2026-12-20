@@ -39,7 +39,7 @@ func (wire runnerAnswerInput) prepare(root string) (buildInput, error) {
 	core := wire.Reference.SolutionSource != nil
 	limits := wire.Limits
 	if !ok || !languageIDPattern.MatchString(id) || (core && !lang.SupportsSolution()) ||
-		limits.Validate() != nil || limits.ClockNs <= 0 || limits.ClockNs > 120_000_000_000 || limits.CPUNs > 10_000_000_000 || limits.MemoryBytes > 1<<30 {
+		!validBuildLimits(limits) {
 		return input, fmt.Errorf("标程语言 %q 或运行限制无效", id)
 	}
 	reference, err := wire.Reference.program("标程", core)

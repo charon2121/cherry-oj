@@ -21,6 +21,7 @@ import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, AnswerPlan } from '@/generated/api';
+import { authoringLimits } from '@/generated/authoring-limits';
 
 import { useSavedReference } from '../hooks/use-saved-reference';
 import {
@@ -117,8 +118,8 @@ export function AnswerPlanEditor({
     : hasLocalLanguageIssue(problem.codeMode, language)
       ? '请先在程序区补齐驱动，并检查语言前缀。'
       : problem.codeMode === 'CORE' &&
-          utf8Size((language.solutionPrefix ?? '') + referenceSource) > 65536
-        ? '标程与语言前缀合计不能超过 64 KiB。'
+          utf8Size((language.solutionPrefix ?? '') + referenceSource) > authoringLimits.sourceBytes
+        ? `标程与语言前缀合计不能超过 ${authoringLimits.sourceBytes / 1024} KiB。`
         : undefined;
   function update(change: Partial<AnswerDraft>) {
     setError(undefined);
@@ -182,7 +183,9 @@ export function AnswerPlanEditor({
             <Chip size="sm" variant="soft" className="tabular-nums">
               {cases.length} / {maxAnswerCases}
             </Chip>
-            <span className="text-muted ml-auto text-xs">UTF-8 · 每份 ≤ 64 KiB</span>
+            <span className="text-muted ml-auto text-xs">
+              UTF-8 · 每份 ≤ {authoringLimits.trialBytes / 1024} KiB
+            </span>
           </div>
           {!updating && (
             <section

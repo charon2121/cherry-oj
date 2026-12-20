@@ -15,6 +15,7 @@ import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem, LanguagePlan } from '@/generated/api';
+import { authoringLimits } from '@/generated/authoring-limits';
 
 import type { AuthoringPlan as BuildPlan } from '../api/authoring-api';
 import { useSavedReference } from '../hooks/use-saved-reference';
@@ -80,8 +81,8 @@ export function BuildPlanEditor({
   const blockedSample = problem.samples.find(sampleBuildIssue);
   const prerequisite = !problem.samples.length
     ? '完整验题需要至少一组已保存样例。'
-    : problem.samples.length > 64
-      ? '完整验题最多支持 64 组样例。'
+    : problem.samples.length > authoringLimits.buildCases
+      ? `完整验题最多支持 ${authoringLimits.buildCases} 组样例。`
       : blockedSample
         ? '样例 ' +
           blockedSample.ordinal +
@@ -351,7 +352,7 @@ export function BuildPlanEditor({
             )}
             <Button
               variant="outline"
-              isDisabled={plan.cases.length >= 64}
+              isDisabled={plan.cases.length >= authoringLimits.buildCases}
               onPress={() => {
                 const cases = [...plan.cases, { name: '', generatorInput: '', oracle: true }];
                 update({ ...plan, cases });
@@ -368,7 +369,8 @@ export function BuildPlanEditor({
             )}
           </div>
           <Typography type="body-sm" color="muted">
-            最多 64 个测试点。每组公开样例须各绑定一次，至少一个测试点使用独立核对解。
+            最多 {authoringLimits.buildCases}{' '}
+            个测试点。每组公开样例须各绑定一次，至少一个测试点使用独立核对解。
           </Typography>
           {current && (
             <>
@@ -506,9 +508,11 @@ export function BuildPlanEditor({
               label="添加验题语言"
               searchLabel="搜索语言"
               searchKeys
-              placeholder="最多 4 门"
+              placeholder={`最多 ${authoringLimits.buildLanguages} 门`}
               value=""
-              disabled={!available.length || plan.languages.length >= 4}
+              disabled={
+                !available.length || plan.languages.length >= authoringLimits.buildLanguages
+              }
               items={available.map((item) => ({ value: item.id, label: item.displayName }))}
               onValueChange={(id) => {
                 update({
@@ -562,7 +566,7 @@ export function BuildPlanEditor({
             />
             <Button
               variant="outline"
-              isDisabled={language.wrongSolutions.length >= 16}
+              isDisabled={language.wrongSolutions.length >= authoringLimits.wrongSolutions}
               onPress={() => {
                 changeLanguage({
                   ...language,

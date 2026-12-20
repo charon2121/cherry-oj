@@ -5,8 +5,10 @@ import type {
   ProblemAuthoringApplyRequest,
   ProblemAuthoringProposalRequest,
 } from '@/generated/api';
+import { authoringLimits } from '@/generated/authoring-limits';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { utf8Size } from '@/lib/source-size';
 
 import { testDataSchema } from './problems-api';
 
@@ -14,17 +16,25 @@ const id = z.string().uuid();
 const languageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const caseName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const source = z.string().min(1).max(65_536);
+const source = z
+  .string()
+  .min(1)
+  .refine((value) => utf8Size(value) <= authoringLimits.sourceBytes);
+const trialText = z.string().refine((value) => utf8Size(value) <= authoringLimits.trialBytes);
 const limits = z.strictObject({
-  cpuNs: z.number().int().min(1).max(10_000_000_000),
-  clockNs: z.number().int().min(1).max(120_000_000_000),
-  memoryBytes: z.number().int().min(1).max(1_073_741_824),
+  cpuNs: z.number().int().min(1).max(authoringLimits.cpuNs),
+  clockNs: z.number().int().min(1).max(authoringLimits.clockNs),
+  memoryBytes: z.number().int().min(1).max(authoringLimits.memoryBytes),
 });
 
 // 编辑器允许空源码和未完成的测试点。提交及服务端响应仍使用完整约束。
 function planSchema(mode: 'editing' | 'materials' | 'build') {
   const editing = mode === 'editing';
-  const sourceField = editing ? z.string() : mode === 'materials' ? z.string().max(65_536) : source;
+  const sourceField = editing
+    ? z.string()
+    : mode === 'materials'
+      ? source.or(z.literal(''))
+      : source;
   const nameField = editing ? z.string() : caseName;
   return z.strictObject({
     generatorSource: sourceField,
@@ -35,14 +45,19 @@ function planSchema(mode: 'editing' | 'materials' | 'build') {
       .array(
         z.strictObject({
           name: nameField,
-          generatorInput: z.string().max(65_536),
+          generatorInput: editing ? z.string() : trialText,
           oracle: z.boolean(),
-          expectedOutput: sourceField.optional(),
+          expectedOutput: (editing
+            ? z.string()
+            : mode === 'materials'
+              ? trialText
+              : trialText.min(1)
+          ).optional(),
           sampleOrdinal: z.number().int().min(1).max(100).optional(),
         }),
       )
       .min(mode === 'build' ? 1 : 0)
-      .max(64),
+      .max(authoringLimits.buildCases),
     languages: z
       .array(
         z.strictObject({
@@ -59,11 +74,11 @@ function planSchema(mode: 'editing' | 'materials' | 'build') {
               }),
             )
             .min(1)
-            .max(16),
+            .max(authoringLimits.wrongSolutions),
         }),
       )
       .min(1)
-      .max(4),
+      .max(authoringLimits.buildLanguages),
   });
 }
 

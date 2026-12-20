@@ -122,6 +122,7 @@
                 <directory>${project.basedir}/../../../contracts</directory>
                 <includes>
                     <include>problem-package.schema.json</include>
+                    <include>languages.json</include>
                 </includes>
             </resource>
         </resources>

@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -43,7 +44,7 @@ class OpenAiProblemProposalTests {
             server.createContext("/large", exchange -> {
                 try (exchange) {
                     exchange.sendResponseHeaders(200, 0);
-                    exchange.getResponseBody().write(new byte[AuthoringInput.MAX_JOB_BYTES + 1]);
+                    exchange.getResponseBody().write(new byte[MAX_JOB_BYTES + 1]);
                 }
             });
             server.start();
@@ -110,6 +111,15 @@ class OpenAiProblemProposalTests {
             assertThat(json.readTree(outcome.data()).path("title").asString()).isEqualTo("求和");
             assertThat(sent.get().path("store").asBoolean(true)).isFalse();
             assertThat(sent.get().has("tools")).isFalse();
+            var instructions = sent.get().path("instructions").asString();
+            var catalog = json.readTree(
+                            java.nio.file.Files.readString(java.nio.file.Path.of("../../../contracts/languages.json")))
+                    .path("languages");
+            for (String id : catalog.propertyNames()) {
+                assertThat(instructions)
+                        .contains("\"" + id + "\":" + catalog.path(id).path("files"));
+            }
+            assertThat(instructions).doesNotContain("limitModel", "solutionPrefix", "#include");
             var outgoing = json.readTree(sent.get().path("input").asString());
             assertThat(outgoing.propertyNames()).containsExactlyInAnyOrder("knowledgePoint", "difficulty", "goal");
             assertThat(sent.get().toString()).doesNotContain("private-statement", "private-snapshot", "test-key");

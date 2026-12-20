@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
@@ -16,8 +17,6 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** 将题目资产投影为执行器唯一可读的冻结输入。测试文件和正式标定建议不参与生成。 */
 final class PackageBuildInput {
-    private static final int RUNNER_TEXT_BYTES = 64 << 10;
-
     private PackageBuildInput() {}
 
     static ObjectNode runner(JsonNode materials, AuthoringInput inputs, ObjectMapper json) {
@@ -70,7 +69,7 @@ final class PackageBuildInput {
         }
         JsonNode cases = authoring.path("cases");
         if (cases.isEmpty()) issues.add("至少需要一个生成点。");
-        if (cases.size() > 64) issues.add("当前构建器最多支持 64 个生成点。");
+        if (cases.size() > MAX_BUILD_CASES) issues.add("当前构建器最多支持 " + MAX_BUILD_CASES + " 个生成点。");
         JsonNode samples = problem.path("samples");
         var bound = new HashSet<Integer>();
         var names = new HashSet<String>();
@@ -92,8 +91,8 @@ final class PackageBuildInput {
                     issues.add("测试点「" + name + "」的样例编号无效或重复。");
                 } else {
                     var sample = samples.get(ordinal - 1);
-                    if (size(sample.path("input").asString()) > RUNNER_TEXT_BYTES) {
-                        issues.add("测试点「" + name + "」的样例输入超过构建器 64 KiB 上限。");
+                    if (size(sample.path("input").asString()) > MAX_TRIAL_BYTES) {
+                        issues.add("测试点「" + name + "」的样例输入超过构建器 " + (MAX_TRIAL_BYTES >> 10) + " KiB 上限。");
                     }
                     checkAnswer(issues, name, sample.path("output").asString());
                     if (item.has("expectedOutput")
@@ -108,7 +107,8 @@ final class PackageBuildInput {
 
         var materials = languageMaterials(problem);
         var languages = authoring.path("languages");
-        if (languages.isEmpty() || languages.size() > 4) issues.add("当前构建器支持 1 至 4 门验题语言。");
+        if (languages.isEmpty() || languages.size() > MAX_BUILD_LANGUAGES)
+            issues.add("当前构建器支持 1 至 " + MAX_BUILD_LANGUAGES + " 门验题语言。");
         boolean core = "CORE".equals(problem.path("codeMode").asString());
         boolean hasAnswer = false;
         for (var config : languages) {
@@ -136,6 +136,7 @@ final class PackageBuildInput {
             if (!config.path("limits").isObject()) issues.add(id + " 缺少验题预算。");
             var wrong = config.path("wrongSolutions");
             if (wrong.isEmpty()) issues.add(id + " 至少需要一份带见证点的错误解。");
+            if (wrong.size() > MAX_WRONG_SOLUTIONS) issues.add(id + " 最多支持 " + MAX_WRONG_SOLUTIONS + " 份错误解。");
             for (var solution : wrong) {
                 checkSource(issues, id + " 错误解", solution.path("source"), prefix);
                 if (!names.contains(solution.path("witnessCaseName").asString())) issues.add(id + " 错误解指定的见证点不存在。");
@@ -152,15 +153,15 @@ final class PackageBuildInput {
     }
 
     private static void checkAnswer(List<String> issues, String name, String value) {
-        if (value.isEmpty() || size(value) > RUNNER_TEXT_BYTES) {
-            issues.add("测试点「" + name + "」的期望输出须符合当前构建器的 1 字节至 64 KiB 限制。");
+        if (value.isEmpty() || size(value) > MAX_TRIAL_BYTES) {
+            issues.add("测试点「" + name + "」的期望输出须符合当前构建器的 1 字节至 " + (MAX_TRIAL_BYTES >> 10) + " KiB 限制。");
         }
     }
 
     private static void checkSource(List<String> issues, String name, JsonNode value, String prefix) {
         if (!value.isString() || value.asString().isBlank()) issues.add(name + " 尚未填写。");
-        else if (size(value.asString()) + (prefix == null ? 0 : size(prefix)) > RUNNER_TEXT_BYTES) {
-            issues.add(name + " 超过构建器 64 KiB 源码上限。");
+        else if (size(value.asString()) + (prefix == null ? 0 : size(prefix)) > MAX_SOURCE_BYTES) {
+            issues.add(name + " 超过构建器 " + (MAX_SOURCE_BYTES >> 10) + " KiB 源码上限。");
         }
     }
 

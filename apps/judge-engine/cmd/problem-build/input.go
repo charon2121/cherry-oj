@@ -18,12 +18,6 @@ import (
 	"cherry-oj/judge-engine/judge/language"
 )
 
-const (
-	maxSourceBytes = 64 << 10
-	maxTrialBytes  = 64 << 10
-	maxBuildCases  = 64
-)
-
 // 字母开头的名字在上传端和本工具中都按字典序排列，数据指纹因而包含相同的判题顺序。
 var caseName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 
