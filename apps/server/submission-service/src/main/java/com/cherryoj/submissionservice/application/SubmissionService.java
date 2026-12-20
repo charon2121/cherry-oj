@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.application;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
@@ -32,6 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 public class SubmissionService {
     private static final Pattern TEST_DATA_DIGEST = Pattern.compile("[a-f0-9]{64}");
     private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
+    private final UuidV7 ids;
     private final SubmissionMapper store;
     private final SubmissionPrerequisites prerequisites;
     private final ObjectMapper json;
@@ -39,12 +41,14 @@ public class SubmissionService {
     private final boolean accepting, messaging;
 
     public SubmissionService(
+            UuidV7 ids,
             SubmissionMapper store,
             SubmissionPrerequisites prerequisites,
             ObjectMapper json,
             PlatformTransactionManager manager,
             @Value("${cherry.submission.accepting:false}") boolean accepting,
             @Value("${cherry.submission.messaging-enabled:false}") boolean messaging) {
+        this.ids = ids;
         this.store = store;
         this.prerequisites = prerequisites;
         this.json = json;
@@ -57,12 +61,12 @@ public class SubmissionService {
         UUID.fromString(key);
         // 这里只认语言编号的格式；题目支不支持这门语言由 problem-service 在快照里回答。
         if (request.languageId() == null || !request.languageId().matches("^[a-z][a-z0-9-]{0,31}$"))
-            throw problem(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "语言编号无效。");
+            throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "语言编号无效。");
         String userSource = request.source();
         if (userSource == null || userSource.isBlank())
             throw problem(HttpStatus.BAD_REQUEST, "INVALID_SOURCE", "请输入完整代码。");
         if (userSource.getBytes(StandardCharsets.UTF_8).length > 262144)
-            throw problem(HttpStatus.PAYLOAD_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过 256 KiB。");
+            throw problem(HttpStatus.CONTENT_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过 256 KiB。");
         String digest = sha256(json.writeValueAsString(request));
         var replay = replay(user, key, digest);
         if (replay != null) return replay;
@@ -74,7 +78,7 @@ public class SubmissionService {
         validateExecutionProfile(executionProfile, snapshot);
         // 读模型与用来筛选、排序的 DATETIME(6) 保持同一精度。
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        String id = uuid7(), event = uuid7();
+        String id = ids.next().toString(), event = ids.next().toString();
         var view = new View(
                 id,
                 snapshot.problemId(),
@@ -341,14 +345,6 @@ public class SubmissionService {
         } catch (java.security.NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
-    }
-
-    public static String uuid7() {
-        var random = UUID.randomUUID();
-        return new UUID(
-                        (System.currentTimeMillis() << 16) | 0x7000L | (random.getMostSignificantBits() & 0xfffL),
-                        (random.getLeastSignificantBits() & 0x3fffffffffffffffL) | 0x8000000000000000L)
-                .toString();
     }
 
     private static String traceParent() {

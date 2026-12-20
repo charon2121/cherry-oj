@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallUser;
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
@@ -37,17 +38,20 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.WebApplicationContext;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 @org.springframework.test.context.ActiveProfiles("test")
 @SpringBootTest(properties = {"cherry.submission.messaging-enabled=false", "cherry.submission.accepting=false"})
 @Testcontainers
 class SubmissionPersistenceTests {
+    @Autowired
+    UuidV7 ids;
+
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4").withDatabaseName("submissions");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withDatabaseName("submissions");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -85,7 +89,7 @@ class SubmissionPersistenceTests {
 
     @BeforeEach
     void setup() {
-        service = new SubmissionService(store, prerequisites, json, manager, true, true);
+        service = new SubmissionService(ids, store, prerequisites, json, manager, true, true);
         var snapshot = new ProblemJudgeSnapshot(problem.toString(), "A+B", "cpp", "ACM", null, null);
         when(prerequisites.resolveProblemJudgeSnapshot(problem.toString(), "cpp"))
                 .thenReturn(snapshot);
@@ -112,7 +116,7 @@ class SubmissionPersistenceTests {
                 .id();
         var input = (tools.jackson.databind.node.ObjectNode) json.readTree(store.getJudgeInputJson(id));
         var stored = mock(SubmissionMapper.class);
-        var reader = new SubmissionService(stored, prerequisites, json, manager, true, true);
+        var reader = new SubmissionService(ids, stored, prerequisites, json, manager, true, true);
         input.remove("testDataDigest");
         when(stored.getJudgeInputJson(id)).thenReturn(input.toString());
         assertNull(reader.getJudgeInput(id).testDataDigest());
@@ -222,11 +226,7 @@ class SubmissionPersistenceTests {
                     1, jdbc.queryForObject("SELECT COUNT(*) FROM outbox_event WHERE message_key=?", Integer.class, id));
             assertEquals(request.source(), service.getJudgeInput(id).completeSource());
             assertEquals(id, service.request(user, key).id());
-            assertFalse(store.pending().stream()
-                    .filter(x -> x.messageKey().equals(id))
-                    .findFirst()
-                    .orElseThrow()
-                    .payload()
+            assertFalse(jdbc.queryForObject("SELECT payload FROM outbox_event WHERE message_key=?", String.class, id)
                     .contains("int main"));
             reset(prerequisites); // 题目/环境之后不可用，同键仍必须恢复已受理提交。
             assertEquals(id, service.create(user, key, request).view().id());
@@ -347,7 +347,7 @@ class SubmissionPersistenceTests {
         doThrow(new IllegalStateException("injected failure"))
                 .when(failing)
                 .putOutbox(anyString(), anyString(), anyString(), nullable(String.class), any());
-        var broken = new SubmissionService(failing, prerequisites, json, manager, true, true);
+        var broken = new SubmissionService(ids, failing, prerequisites, json, manager, true, true);
         String key = UUID.randomUUID().toString();
         long before = jdbc.queryForObject("SELECT COUNT(*) FROM submission", Long.class);
         long inputs = jdbc.queryForObject("SELECT COUNT(*) FROM judge_input", Long.class);

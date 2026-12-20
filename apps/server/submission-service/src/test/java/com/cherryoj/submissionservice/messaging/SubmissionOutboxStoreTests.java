@@ -2,6 +2,8 @@ package com.cherryoj.submissionservice.messaging;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.cherryoj.messaging.OutboxStore;
+import com.cherryoj.messaging.OutboxStore.Failure;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.time.Clock;
 import java.time.Duration;
@@ -9,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,16 +22,16 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 
 @ActiveProfiles("test")
 @SpringBootTest(properties = {"cherry.submission.messaging-enabled=false", "cherry.submission.accepting=false"})
 @Testcontainers
 class SubmissionOutboxStoreTests {
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4").withDatabaseName("submissions");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withDatabaseName("submissions");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -70,15 +73,43 @@ class SubmissionOutboxStoreTests {
 
         assertEquals(1, batchA.size());
         assertEquals(1, batchB.size());
-        assertNotEquals(batchA.getFirst().eventId(), batchB.getFirst().eventId());
+        assertNotEquals(batchA.getFirst().id(), batchB.getFirst().id());
         assertTrue(batchC.isEmpty());
 
-        store.markPublished(batchA.getFirst().eventId(), batchA.getFirst().leaseToken());
+        store.markPublished(batchA.getFirst().id(), batchA.getFirst().leaseToken());
 
         clock.advance(31);
         var recovered = store.claimOutbox(10, Duration.ofSeconds(30));
         assertEquals(1, recovered.size());
-        assertEquals(batchB.getFirst().eventId(), recovered.getFirst().eventId());
+        assertEquals(batchB.getFirst().id(), recovered.getFirst().id());
+        var stale = batchB.getFirst();
+        for (int attempts : new int[] {0, OutboxStore.MAX_OUTBOX_ATTEMPTS - 1})
+            assertEquals(
+                    Failure.LEASE_LOST, store.recordPublishFailure(stale.id(), stale.leaseToken(), attempts, "late"));
+        store.markPublished(stale.id(), stale.leaseToken());
+        assertTrue(store.claimOutbox(1, Duration.ofSeconds(30)).isEmpty());
+        assertEquals(
+                Failure.RETRY,
+                store.recordPublishFailure(stale.id(), recovered.getFirst().leaseToken(), 0, "retry"));
+    }
+
+    @Test
+    void releasingPartOfABatchRequiresTheCurrentLease() {
+        LocalDateTime now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        for (int i = 0; i < 3; i++) {
+            mapper.putOutbox(UUID.randomUUID().toString(), UUID.randomUUID().toString(), "{}", null, now);
+        }
+        var batch = store.claimOutbox(3, Duration.ofSeconds(30));
+        assertEquals(3, batch.size());
+        var tail = List.of(batch.get(1).id(), batch.get(2).id());
+        var lease = batch.getFirst().leaseToken();
+        store.releaseOutboxLease(tail, UUID.randomUUID().toString());
+        assertTrue(store.claimOutbox(3, Duration.ofSeconds(30)).isEmpty());
+        store.releaseOutboxLease(tail, lease);
+        var retry = store.claimOutbox(3, Duration.ofSeconds(30));
+        assertEquals(tail, retry.stream().map(event -> event.id()).toList());
+        store.releaseOutboxLease(tail, lease);
+        assertTrue(store.claimOutbox(3, Duration.ofSeconds(30)).isEmpty());
     }
 
     @Test
@@ -90,23 +121,26 @@ class SubmissionOutboxStoreTests {
 
         var claimed = store.claimOutbox(1, Duration.ofSeconds(30));
         assertEquals(1, claimed.size());
-        assertFalse(store.recordPublishFailure(poisonEvent, claimed.getFirst().leaseToken(), 0, "broker rejected"));
+        assertEquals(
+                Failure.RETRY,
+                store.recordPublishFailure(poisonEvent, claimed.getFirst().leaseToken(), 0, "broker rejected"));
 
         // 新事件立即可被认领，不被已退避的坏消息阻塞。
         mapper.putOutbox(healthyEvent, UUID.randomUUID().toString(), "{\"healthy\":true}", null, now);
         var nextBatch = store.claimOutbox(1, Duration.ofSeconds(30));
         assertEquals(1, nextBatch.size());
-        assertEquals(healthyEvent, nextBatch.getFirst().eventId());
+        assertEquals(healthyEvent, nextBatch.getFirst().id());
         store.markPublished(healthyEvent, nextBatch.getFirst().leaseToken());
 
-        for (int attempt = 1; attempt < SubmissionOutboxStore.MAX_OUTBOX_ATTEMPTS; attempt++) {
-            clock.advance(SubmissionOutboxStore.outboxBackoffSeconds(attempt - 1));
+        for (int attempt = 1; attempt < OutboxStore.MAX_OUTBOX_ATTEMPTS; attempt++) {
+            clock.advance(OutboxStore.backoffSeconds(attempt - 1));
             var retryBatch = store.claimOutbox(10, Duration.ofSeconds(30));
             assertEquals(1, retryBatch.size());
-            assertEquals(poisonEvent, retryBatch.getFirst().eventId());
-            boolean dead = store.recordPublishFailure(
+            assertEquals(poisonEvent, retryBatch.getFirst().id());
+            var failure = store.recordPublishFailure(
                     poisonEvent, retryBatch.getFirst().leaseToken(), attempt, "record too large");
-            assertEquals(attempt + 1 == SubmissionOutboxStore.MAX_OUTBOX_ATTEMPTS, dead);
+            assertEquals(
+                    attempt + 1 == OutboxStore.MAX_OUTBOX_ATTEMPTS ? Failure.DEAD_LETTERED : Failure.RETRY, failure);
         }
 
         clock.advance(600);

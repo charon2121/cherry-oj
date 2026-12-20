@@ -68,8 +68,6 @@ public interface SubmissionMapper {
 
     record RequestRow(String requestDigest, String submissionId) {}
 
-    record Outbox(String eventId, String messageKey, String payload, String traceParent) {}
-
     record PendingOutbox(String eventId, String messageKey, String payload, String traceParent, int attempts) {}
 
     @Select("SELECT id,user_id,status,read_model,task_id,attempt_no,row_version FROM submission WHERE id=#{id}")
@@ -128,16 +126,19 @@ public interface SubmissionMapper {
             @Param("now") LocalDateTime now);
 
     @Select(
-            "SELECT event_id,message_key,payload,trace_parent FROM outbox_event WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=UTC_TIMESTAMP(6) ORDER BY created_at ASC,event_id ASC LIMIT 50")
-    List<Outbox> pending();
-
-    @Select(
             "SELECT event_id,message_key,payload,trace_parent,attempts FROM outbox_event WHERE published=FALSE AND dead_lettered=FALSE AND next_attempt_at<=#{now} AND (lease_until IS NULL OR lease_until<=#{now}) ORDER BY next_attempt_at ASC,created_at ASC,event_id ASC LIMIT #{limit} FOR UPDATE SKIP LOCKED")
     List<PendingOutbox> lockPending(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
-    @Update("UPDATE outbox_event SET lease_token=#{token},lease_until=#{leaseUntil} WHERE event_id=#{id}")
+    @Update("""
+        <script>
+        UPDATE outbox_event SET lease_token=#{token},lease_until=#{leaseUntil}
+        WHERE event_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
     void claimOutbox(
-            @Param("id") String id, @Param("token") String token, @Param("leaseUntil") LocalDateTime leaseUntil);
+            @Param("ids") List<String> ids,
+            @Param("token") String token,
+            @Param("leaseUntil") LocalDateTime leaseUntil);
 
     @Update(
             "UPDATE outbox_event SET published=TRUE,lease_token=NULL,lease_until=NULL,last_error=NULL WHERE event_id=#{id} AND lease_token=#{token}")
@@ -145,7 +146,7 @@ public interface SubmissionMapper {
 
     @Update(
             "UPDATE outbox_event SET attempts=#{attempts},next_attempt_at=#{nextAttemptAt},lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
-    void retryOutbox(
+    int retryOutbox(
             @Param("id") String id,
             @Param("token") String token,
             @Param("attempts") int attempts,
@@ -154,14 +155,20 @@ public interface SubmissionMapper {
 
     @Update(
             "UPDATE outbox_event SET attempts=#{attempts},dead_lettered=TRUE,lease_token=NULL,lease_until=NULL,last_error=#{error} WHERE event_id=#{id} AND lease_token=#{token}")
-    void deadLetterOutbox(
+    int deadLetterOutbox(
             @Param("id") String id,
             @Param("token") String token,
             @Param("attempts") int attempts,
             @Param("error") String error);
 
-    @Update("UPDATE outbox_event SET lease_token=NULL,lease_until=NULL WHERE event_id=#{id} AND lease_token=#{token}")
-    void releaseOutboxLease(@Param("id") String id, @Param("token") String token);
+    @Update("""
+        <script>
+        UPDATE outbox_event SET lease_token=NULL,lease_until=NULL
+        WHERE lease_token=#{token} AND event_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    void releaseOutboxLease(@Param("ids") List<String> ids, @Param("token") String token);
 
     @Insert("INSERT IGNORE INTO inbox_event VALUES(#{id},UTC_TIMESTAMP(6))")
     int inbox(String id);

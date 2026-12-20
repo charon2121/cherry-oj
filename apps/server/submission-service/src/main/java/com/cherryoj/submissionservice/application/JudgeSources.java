@@ -27,7 +27,7 @@ public record JudgeSources(String mainFileSource, String solutionFileSource, Int
         String solutionFileSource = snapshot.solutionPrefix() + userSource;
         if (snapshot.judgeTemplate().getBytes(StandardCharsets.UTF_8).length > MAX_DRIVER_BYTES
                 || solutionFileSource.getBytes(StandardCharsets.UTF_8).length > MAX_SOLUTION_BYTES) {
-            throw new SubmissionException(HttpStatus.PAYLOAD_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过大小限制。");
+            throw new SubmissionException(HttpStatus.CONTENT_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过大小限制。");
         }
         int prefixLines = (int) snapshot.solutionPrefix()
                 .chars()
