@@ -10,10 +10,10 @@ import { useTestDataUpload } from './use-test-data-upload';
 
 vi.mock('../api/problems-api');
 
-function renderUpload() {
+function renderUpload(finish?: () => Promise<void>) {
   const client = new QueryClient();
   const refreshTestData = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
-  const { result } = renderHook(() => useTestDataUpload('problem-id', refreshTestData), {
+  const { result } = renderHook(() => useTestDataUpload('problem-id', refreshTestData, finish), {
     wrapper: ({ children }: PropsWithChildren) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
@@ -62,4 +62,31 @@ test('a lost upload response refreshes the current test data', async () => {
     expect(result.current.uploadMessage).toBe('连接中断。 请核对当前测试数据。');
     expect(refreshTestData).toHaveBeenCalledOnce();
   });
+});
+
+test('取消后即使 ZIP 成功回包，也只能刷新，不能继续写入限制', async () => {
+  const finish = vi.fn<() => Promise<void>>();
+  const replace = vi.mocked(replaceTestData).mockReset();
+  replace.mockImplementation(
+    (_id, _file, signal) =>
+      new Promise((resolve) => {
+        signal?.addEventListener('abort', () =>
+          resolve({
+            digest: 'b'.repeat(64),
+            testcaseCount: 1,
+            totalBytes: 2,
+            updatedAt: '2026-11-01T00:00:00Z',
+            manifest: { testcaseCount: 1, totalBytes: 2, files: [] },
+          }),
+        );
+      }),
+  );
+  const { result, refreshTestData } = renderUpload(finish);
+  act(() => result.current.startUpload(new File(['data'], 'data.zip'), 'a'.repeat(64)));
+  await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+  act(() => result.current.cancelUpload());
+  await waitFor(() => expect(result.current.isUploading).toBe(false));
+  expect(finish).not.toHaveBeenCalled();
+  expect(refreshTestData).toHaveBeenCalledOnce();
+  expect(result.current.uploadMessage).toContain('上传已完成');
 });

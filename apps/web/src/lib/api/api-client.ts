@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 
-import type { ApiMeta, ApiProblem } from '@/generated/api';
+import type { ApiMeta, ApiProblem, EditTestDataData, ReplaceTestDataData } from '@/generated/api';
 
 import { apiProblemSchema, apiSuccessSchema, requestIdSchema } from './api-schemas';
 
@@ -47,7 +47,15 @@ export class ApiError extends Error {
   }
 }
 
+type TestDataHeaders = Required<
+  Pick<
+    EditTestDataData['headers'] | ReplaceTestDataData['headers'],
+    'X-Test-Data-Base' | 'X-Reuse-Limits'
+  >
+>;
+
 export type ApiRequestOptions = {
+  testDataHeaders?: TestDataHeaders;
   method?: ApiHttpMethod;
   body?: object;
   /** 已编码的 JSON 保留文件字节和整数原文。 */
@@ -161,7 +169,7 @@ async function send(
   options: ApiRequestOptions,
   accept = 'application/json, application/problem+json',
 ) {
-  const headers = new Headers({ Accept: accept });
+  const headers = new Headers({ ...options.testDataHeaders, Accept: accept });
   let body: string | Blob | undefined;
 
   if (options.rawJson !== undefined) {
@@ -338,9 +346,14 @@ export async function requestMultipart<T>(
   path: ApiPath,
   formData: FormData,
   dataSchema: z.ZodType<T>,
-  options: Pick<ApiRequestOptions, 'csrfToken' | 'signal'> & { method?: 'POST' | 'PUT' } = {},
+  options: Pick<ApiRequestOptions, 'csrfToken' | 'signal' | 'testDataHeaders'> & {
+    method?: 'POST' | 'PUT';
+  } = {},
 ): Promise<ApiJsonResponse<T>> {
-  const headers = new Headers({ Accept: 'application/json, application/problem+json' });
+  const headers = new Headers({
+    ...options.testDataHeaders,
+    Accept: 'application/json, application/problem+json',
+  });
   if (options.csrfToken !== undefined) headers.set('X-CSRF-Token', options.csrfToken);
   let response: Response;
   try {

@@ -23,6 +23,8 @@ import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client
 import { withCsrf } from '@/lib/api/csrf';
 
 import type { AdminProblemSearch } from '../lib/admin-problem-search';
+import type { LimitReview } from '../lib/test-data-limits';
+import { testDataConfirmation } from './test-data-limits';
 
 const id = z.string().uuid();
 const date = z.string().min(1);
@@ -326,14 +328,19 @@ function problemRequest<T>(
       ).data,
   );
 }
-/** 上传即替换：题目只有一份测试数据，数据一换，旧的标定就过期了。 */
-export async function replaceTestData(problemId: string, file: File, signal?: AbortSignal) {
+export async function replaceTestData(
+  problemId: string,
+  file: File,
+  signal?: AbortSignal,
+  review?: LimitReview,
+) {
   const form = new FormData();
   form.set('file', file, file.name);
   return withCsrf(
     async (csrfToken) =>
       (
         await requestMultipart(`/api/admin/problems/${problemId}/test-data`, form, testDataSchema, {
+          ...testDataConfirmation(problemId, review),
           method: 'PUT',
           csrfToken,
           ...(signal === undefined ? {} : { signal }),

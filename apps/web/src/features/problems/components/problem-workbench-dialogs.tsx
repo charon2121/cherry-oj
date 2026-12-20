@@ -969,6 +969,7 @@ export function ConfirmationDialog({
   onOpenChange,
   title,
   description,
+  children,
   confirmLabel,
   confirmDisabled = false,
   onConfirm,
@@ -978,6 +979,7 @@ export function ConfirmationDialog({
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  children?: ReactNode;
   confirmLabel: string;
   confirmDisabled?: boolean;
   onConfirm: () => void | Promise<void>;
@@ -1001,6 +1003,7 @@ export function ConfirmationDialog({
               {description}
             </Typography>
           </Modal.Header>
+          {children && <Modal.Body>{children}</Modal.Body>}
           {error ? (
             <p role="alert" className="text-danger-soft-foreground min-w-0 text-sm">
               {error}

@@ -3,6 +3,7 @@ import {
   Button,
   ButtonGroup,
   buttonVariants,
+  CloseButton,
   cn,
   Dropdown,
   Label,
@@ -49,6 +50,7 @@ import { CopyButton } from '@/components/copy-button';
 import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
 import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
+import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import {
@@ -61,6 +63,7 @@ import { archiveProblem, deleteProblem, getAdminProblem, problemKeys } from '../
 import { useProblemCalibration } from '../hooks/use-problem-calibration';
 import { useProblemPublication } from '../hooks/use-problem-publication';
 import { useStatementPreview } from '../hooks/use-statement-preview';
+import { useTestDataLimits } from '../hooks/use-test-data-limits';
 import { useTestDataUpload } from '../hooks/use-test-data-upload';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import {
@@ -167,33 +170,49 @@ export function AdminProblemWorkbench({
     );
   }
 
-  if (problem.isError) {
-    return (
-      <div className="py-13">
-        <RequestState
-          variant="error"
-          size="page"
-          title="工作台无法加载"
-          action={
-            <Button variant="outline" onPress={() => void problem.refetch()} size="lg">
-              <RotateCcw aria-hidden="true" />
-              重新加载
-            </Button>
-          }
-        >
-          {apiErrorMessage(problem.error, '没有覆盖本地数据，请检查权限或链接。')}
-        </RequestState>
-      </div>
-    );
-  }
-
+  // 公开题写入后的临时读错不能销毁同一工作台里的限制草稿和标程。权限或资源失效时不保留。
+  const keepEditor =
+    problem.data?.visibility === 'PUBLIC' &&
+    problem.error instanceof ApiError &&
+    (problem.error.kind === 'network' ||
+      problem.error.kind === 'timeout' ||
+      (problem.error.kind === 'http' && (problem.error.status ?? 0) >= 500));
   return (
-    <WorkbenchEditor
-      key={problem.data.id}
-      problem={problem.data}
-      panel={panel}
-      onPanelChange={onPanelChange}
-    />
+    <>
+      {problem.isError && (
+        <div className="py-13">
+          <RequestState
+            variant="error"
+            size="page"
+            title={keepEditor ? '暂时无法核对最新题目' : '工作台无法加载'}
+            action={
+              <Button
+                variant="outline"
+                isPending={problem.isFetching}
+                onPress={() => void problem.refetch()}
+                size="lg"
+              >
+                <RotateCcw aria-hidden="true" />
+                重新加载
+              </Button>
+            }
+          >
+            {keepEditor
+              ? '未提交的内容仍在本页。重新加载只会读取最新状态，不会重复保存。'
+              : apiErrorMessage(problem.error, '没有覆盖本地数据，请检查权限或链接。')}
+          </RequestState>
+        </div>
+      )}
+      {problem.data && (!problem.isError || keepEditor) && (
+        <WorkbenchEditor
+          key={problem.data.id}
+          problem={problem.data}
+          readFailed={problem.isError}
+          panel={panel}
+          onPanelChange={onPanelChange}
+        />
+      )}
+    </>
   );
 }
 
@@ -201,10 +220,12 @@ export function AdminProblemWorkbench({
 // 保存策略：私有题目停止输入后自动保存；已公开题目的修改保存后立即生效，因此改为手动保存（或 ⌘S）确认。
 function WorkbenchEditor({
   problem,
+  readFailed,
   panel,
   onPanelChange,
 }: {
   problem: AdminProblem;
+  readFailed: boolean;
   panel: ProblemWorkbenchPanel | undefined;
   onPanelChange: (panel: ProblemWorkbenchPanel | undefined) => void;
 }) {
@@ -326,7 +347,13 @@ function WorkbenchEditor({
   };
 
   const publication = useProblemPublication(problem, refresh);
-  const calibration = useProblemCalibration(problem, publication.check, refresh);
+  const calibration = useProblemCalibration(problem, publication.check, async () => {
+    dataLimits.dismiss();
+    await refresh();
+  });
+  const dataLimits = useTestDataLimits(problem, calibration, refresh);
+  const upload = useTestDataUpload(problem.id, refresh, dataLimits.finish);
+  const savingData = upload.isUploading || dataActivity === 'saving';
   const {
     form,
     formValues,
@@ -363,19 +390,19 @@ function WorkbenchEditor({
   } = useProblemWorkbenchSave(
     problem,
     calibration.hasReferenceSource,
-    hasTestDataDraft ||
+    savingData ||
+      hasTestDataDraft ||
       hasMaterialDraft ||
       hasPlanDraft ||
       hasProgramDraft ||
       hasProposalDraft ||
       hasPendingInputs ||
       calibration.hasLimitsDraft,
-    basic || configuring,
+    !readFailed && (basic || configuring),
   );
-  const currentCheck = publication.isChecking ? undefined : publication.check;
+  const currentCheck = publication.isChecking || savingData ? undefined : publication.check;
   const check = getEffectivePublishCheck(currentCheck, draftIssues);
 
-  const upload = useTestDataUpload(problem.id, refresh);
   const dataState = upload.isUploading
     ? 'uploading'
     : (dataActivity ?? (hasTestDataDraft ? 'dirty' : undefined));
@@ -807,8 +834,12 @@ function WorkbenchEditor({
     </nav>
   );
 
-  return (
-    <div className="studio-workbench flex min-h-full min-w-0 flex-col">
+  const workspace = (
+    <div
+      className="studio-workbench @container/workbench flex min-h-full min-w-0 flex-col"
+      inert={readFailed}
+      hidden={readFailed}
+    >
       <div className="studio-header @container">
         <div className="studio-bar">
           <ObjectPath titleInView={titleInView}>
@@ -1032,6 +1063,27 @@ function WorkbenchEditor({
         setOpen={setKeyboardHelp}
         trigger={more}
       />
+      {stage !== 'test-data' && !dataState && dataLimits.receipt && (
+        <Alert
+          status={dataLimits.receipt.complete ? 'success' : 'warning'}
+          className="items-center"
+        >
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title role="status">{dataLimits.receipt.message}</Alert.Title>
+          </Alert.Content>
+          {!dataLimits.receipt.complete && stage !== 'calibration' && (
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => openLanguageCalibration(calibrationTarget.id)}
+            >
+              核对运行限制
+            </Button>
+          )}
+          <CloseButton aria-label="关闭保存结果" onPress={dataLimits.dismiss} />
+        </Alert>
+      )}
       <div className="studio" data-preview={split || undefined}>
         <form
           ref={formRef}
@@ -1205,6 +1257,7 @@ function WorkbenchEditor({
 
       <TestDataPanel
         ref={dataSave}
+        dataLimits={dataLimits}
         onSaveStateChange={setDataSaveState}
         buildAvailable={capabilities?.build}
         onUpdateAnswers={(cases, updateDigest) => {
@@ -1228,11 +1281,15 @@ function WorkbenchEditor({
             : undefined
         }
         problem={problem}
-        blockedReason={unsavedReason}
+        blockedReason={readFailed ? '请先重新加载题目。' : unsavedReason}
         refresh={refresh}
         onDirtyChange={setDataChanges}
         isUploading={upload.isUploading}
-        uploadMessage={upload.uploadMessage}
+        uploadMessage={
+          upload.replaced && !isPublic
+            ? upload.uploadMessage + '测试数据已变化，请重新设置运行限制。'
+            : upload.uploadMessage
+        }
         onUpload={upload.startUpload}
         onCancelUpload={upload.cancelUpload}
         uploadedDigest={upload.uploadedDigest}
@@ -1386,6 +1443,11 @@ function WorkbenchEditor({
         loading={remove.isPending}
         onConfirm={() => remove.mutateAsync().then(() => undefined)}
       />
+    </div>
+  );
+  return (
+    <>
+      {workspace}
 
       <Modal.Backdrop
         isOpen={confirmLeave}
@@ -1397,7 +1459,9 @@ function WorkbenchEditor({
           <Modal.Dialog className="gap-4 overflow-y-auto max-sm:p-4">
             <Modal.CloseTrigger aria-label="关闭" />
             <Modal.Header className="pr-7">
-              <Modal.Heading>离开前确认未提交内容</Modal.Heading>
+              <Modal.Heading>
+                {savingData ? '正在保存测试数据' : '离开前确认未提交内容'}
+              </Modal.Heading>
               <Typography type="body-sm" color="muted">
                 {hasUnsavedEdits ? '题目修改尚未保存。' : ''}
                 {conflict || languageSaveFailure?.conflict
@@ -1410,7 +1474,11 @@ function WorkbenchEditor({
                 {hasProgramDraft ? '标准程序尚未保存。' : ''}
                 {hasProposalDraft ? 'AI 提案的输入尚未提交。' : ''}
                 {calibration.hasLimitsDraft ? '运行限制草稿尚未生效。' : ''}
-                {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
+                {savingData
+                  ? '离开不会撤销已提交的修改，请返回后核对保存结果。'
+                  : hasTestDataDraft
+                    ? '测试数据的修改尚未保存。'
+                    : ''}
                 {hasBuildDraft ? '本次构建计划仅保留在当前工作台，离开后会丢失。' : ''}
                 {hasInputDraft ? '生成答案的输入尚未应用。' : ''}
                 {hasAnswerSettings
@@ -1424,13 +1492,13 @@ function WorkbenchEditor({
                 留在工作台
               </Button>
               <Button variant="danger" onPress={() => blocker.proceed?.()} size="lg">
-                放弃并离开
+                {savingData ? '仍要离开' : '放弃并离开'}
               </Button>
             </Modal.Footer>
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
-    </div>
+    </>
   );
 }
 

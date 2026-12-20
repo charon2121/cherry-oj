@@ -88,9 +88,13 @@ export function TestDataArchivePanel({
           <code className="font-mono">01.out</code>
         </Typography>
         <Typography type="body-sm" color="muted" className="min-w-0">
-          {isPublic || testData ? '确认后导入整份数据。' : '选择或拖入文件后立即导入。'}
+          {isPublic
+            ? '核对运行限制后整份导入。'
+            : testData
+              ? '确认后导入整份数据。'
+              : '选择或拖入文件后立即导入。'}
         </Typography>
-        {testData ? (
+        {testData && !isPublic ? (
           <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
             内容变化后需重新设置运行限制。
           </Typography>

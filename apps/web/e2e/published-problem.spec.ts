@@ -107,6 +107,7 @@ async function mockBackend(
           languages: state.problem.allowedLanguages.map(({ id }, index) => ({
             languageId: id,
             limitSource: index ? 'DERIVED' : 'BASE',
+            method: 'MANUAL',
             cpuNs: 1000000000,
             memoryBytes: 268435456,
             clockNs: null,
@@ -1247,7 +1248,7 @@ test('a public data edit clears the old readiness while the next check is pendin
   await page.getByRole('textbox', { name: '02.in' }).fill('12');
   await page.getByRole('textbox', { name: '02.out' }).fill('34');
   await page.keyboard.press('ControlOrMeta+s');
-  await page.getByRole('button', { name: '确认保存' }).click();
+  await page.getByRole('button', { name: '保存并沿用限制' }).click();
   await expect(published).toHaveText('已公开 · 正在核对');
   releaseProblem();
   await expect(page.getByText(/已保存 2 组测试数据/)).toBeVisible();
@@ -1270,9 +1271,7 @@ test('a public data edit clears the old readiness while the next check is pendin
   await expect(published).toHaveAccessibleName('查看已公开题面，暂不可作答');
 });
 
-test('replacing the test data uses PUT and warns that the old calibration is stale', async ({
-  page,
-}) => {
+test('replacing the test data uses PUT and detects a mismatched refresh', async ({ page }) => {
   const state = {
     problem: adminProblem(),
     requests: [] as { method: string; path: string; body: unknown }[],
@@ -1289,7 +1288,7 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
   });
   const confirm = page.getByRole('dialog', { name: '导入公开题目的测试数据' });
   await expect(confirm).toContainText('data.zip');
-  await expect(confirm).toContainText('现有运行限制失效，重新设置前无法提交代码');
+  await expect(confirm).toContainText('作为手动限制与新数据同时生效');
   expect(state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
   await confirm.getByRole('button', { name: '取消', exact: true }).click();
   await expect(confirm).toBeHidden();
@@ -1306,13 +1305,13 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
   await archive.dispose();
   await expect(confirm).toContainText('replacement.zip');
   expect(state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
-  await confirm.getByRole('button', { name: '确认导入', exact: true }).click();
+  await confirm.getByRole('button', { name: '导入并沿用限制', exact: true }).click();
 
   await expect.poll(() => state.requests.find((item) => item.method === 'PUT')).toBeTruthy();
   expect(state.requests.find((item) => item.method === 'PUT')?.path).toBe(
     `/api/admin/problems/${problemId}/test-data`,
   );
-  await expect(page.getByText(/测试数据已变化，请重新设置运行限制/)).toBeVisible();
+  await expect(page.getByText(/请重新设置运行限制/)).toHaveCount(0);
   // 这里的 GET 仍返回原来的两组，不能让用户误以为标定将使用刚上传的三组。
   await expect(page.getByText(/当前显示的数据与本次导入结果不一致/)).toBeVisible();
   await expect(
@@ -1321,6 +1320,189 @@ test('replacing the test data uses PUT and warns that the old calibration is sta
       .getByRole('button', { name: '设置运行限制' }),
   ).toHaveCount(0);
 });
+
+for (const { source, outcome } of [
+  { source: 'handwriting', outcome: 'confirmed' },
+  { source: 'handwriting', outcome: 'missing method' },
+  { source: 'handwriting', outcome: 'hidden base' },
+  { source: 'handwriting', outcome: 'newer data' },
+  { source: 'handwriting', outcome: 'read interrupted' },
+  { source: 'handwriting', outcome: 'limit conflict' },
+  { source: 'handwriting', outcome: 'problem conflict' },
+  { source: 'ZIP', outcome: 'limit conflict' },
+  { source: 'ZIP', outcome: 'same digest' },
+  { source: 'ZIP', outcome: 'limits draft' },
+] as const) {
+  test(`reusing public limits with ${source} · ${outcome}`, async ({ page }) => {
+    const state = {
+      problem: adminProblem({ testData: privateProblem(['01'], digest).testData }),
+      requests: [],
+    };
+    await mockBackend(page, state);
+    const zip = source === 'ZIP';
+    const retry = outcome === 'limit conflict' || outcome === 'problem conflict';
+    const method = zip ? 'PUT' : 'PATCH';
+    const nextDigest = 'b'.repeat(64);
+    const changedId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65773';
+    const writes: string[] = [];
+    let offline = outcome === 'read interrupted';
+    await page.route(`**/api/admin/problems/${problemId}`, (route) => {
+      if (offline && writes.length) return route.abort('failed');
+      if (outcome === 'newer data' && writes.length)
+        state.problem.testData = privateProblem(['03'], 'c'.repeat(64)).testData;
+      return success(route, state.problem);
+    });
+    await page.route('**/test-data/files/*?digest=*', (route) =>
+      route.fulfill({
+        contentType: 'application/octet-stream',
+        headers: { 'X-Request-Id': requestId },
+        body: Buffer.from(route.request().url().includes('.in?') ? '12' : '34'),
+      }),
+    );
+    await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+      const request = route.request();
+      const headers = request.headers();
+      expect(headers['x-test-data-base']).toBe(digest);
+      expect(headers['x-reuse-limits']).toBe(writes.length ? changedId : problemId);
+      expect(headers['x-csrf-token']).toBeTruthy();
+      if (zip) expect(headers['content-type']).toContain('multipart/form-data; boundary=');
+      else expect(request.postDataJSON()).toMatchObject({ baseDigest: digest });
+      writes.push(request.method());
+      if (retry && writes.length === 1)
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/problem+json',
+          headers: { 'X-Request-Id': requestId },
+          json: {
+            type: 'about:blank',
+            title: '限制已更新',
+            status: 409,
+            code: outcome === 'limit conflict' ? 'JUDGING_STATE_CONFLICT' : 'TEST_DATA_CHANGED',
+            meta: { requestId },
+          },
+        });
+      if (outcome !== 'same digest')
+        state.problem.testData = privateProblem(['01', '02'], nextDigest).testData;
+      return success(route, state.problem.testData);
+    });
+    await page.route(`**/api/admin/problems/${problemId}/limits`, (route) => {
+      expect(route.request().method()).toBe('GET');
+      const conflict = retry && writes.length;
+      return success(route, {
+        languages: [
+          {
+            languageId: 'cpp',
+            limitSource: outcome === 'hidden base' ? 'DERIVED' : 'BASE',
+            method:
+              outcome === 'missing method'
+                ? undefined
+                : state.problem.testData.digest === digest
+                  ? 'BENCHMARK'
+                  : 'MANUAL',
+            calibrationId: conflict ? changedId : problemId,
+            cpuNs: conflict ? 2000000000 : 1250500000,
+            memoryBytes: 134217728,
+            clockNs: 5000000000,
+            cpuCapped: false,
+            memoryCapped: false,
+            unavailableReason: null,
+          },
+        ],
+      });
+    });
+
+    await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+    const chooseZip = () =>
+      page.getByLabel('测试数据 ZIP').setInputFiles({
+        name: 'data.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('PK'),
+      });
+    if (outcome === 'limits draft') {
+      await page.getByRole('button', { name: '运行限制', exact: true }).click();
+      await page.getByRole('textbox', { name: 'CPU 时间' }).fill('2000');
+      await page.getByRole('button', { name: '测试数据', exact: true }).click();
+    }
+    if (zip) {
+      await page.getByRole('button', { name: 'ZIP 导入', exact: true }).click();
+      await chooseZip();
+    } else {
+      await page.getByRole('button', { name: '手写测试点' }).click();
+      await page.getByLabel('测试点名称').press('Enter');
+      await page.getByRole('textbox', { name: '02.in' }).fill('12');
+      await page.getByRole('textbox', { name: '02.out' }).fill('34');
+      await page.keyboard.press('ControlOrMeta+s');
+    }
+    const confirm = page.getByRole('dialog', { name: /公开题目的测试数据/ });
+    const action = confirm.getByRole('button', { name: zip ? '导入并沿用限制' : '保存并沿用限制' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByRole('checkbox')).toHaveCount(0);
+    if (outcome === 'missing method' || outcome === 'limits draft' || outcome === 'hidden base') {
+      await expect(confirm).toContainText(
+        outcome === 'hidden base'
+          ? '重新设置基准'
+          : outcome === 'missing method'
+            ? '请先设置运行限制'
+            : '未保存的限制草稿',
+      );
+      await expect(action).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(confirm).toBeHidden();
+      expect(writes).toEqual([]);
+      return;
+    }
+
+    await expect(confirm).toContainText('C++');
+    await expect(confirm).toContainText('1250.5 ms');
+    await expect(confirm).toContainText('128 MiB');
+    await expect(confirm).toContainText('5000 ms');
+    await expect(confirm).toContainText('原标定结论不适用于新数据');
+    expect(writes).toEqual([]);
+    if (outcome === 'confirmed') {
+      await page.setViewportSize({ width: 320, height: 600 });
+      await expect(action).toBeInViewport({ ratio: 1 });
+      expect(await confirm.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+        1,
+      );
+    }
+    await action.press('Enter');
+    await expect(confirm).toBeHidden();
+    if (retry) {
+      await expect(page.getByText(/限制已更新/)).toBeVisible();
+      expect(writes).toEqual([method]);
+      expect(state.problem.testData.digest).toBe(digest);
+      if (zip) await chooseZip();
+      else {
+        await expect(page.getByRole('textbox', { name: '02.out' })).toContainText('34');
+        await page.keyboard.press('ControlOrMeta+s');
+      }
+      await expect(confirm).toContainText('2000 ms');
+      await action.click();
+    }
+    if (outcome === 'read interrupted') {
+      await expect(page.getByText('暂时无法核对最新题目')).toBeVisible();
+      offline = false;
+      await page.getByRole('button', { name: '重新加载' }).click();
+      await expect(page.getByRole('button', { name: '保存修改' })).toHaveCount(0);
+    }
+    if (outcome === 'newer data') await expect(page.getByText(/测试数据已再次变化/)).toBeVisible();
+    else if (outcome === 'same digest') {
+      await expect(page.getByText(/内容与原测试数据一致/)).toBeVisible();
+      await expect(page.getByText(/已沿用运行限制/)).toHaveCount(0);
+    } else {
+      await expect(page.getByText(/已沿用运行限制/)).toBeVisible();
+      await expect(page.getByRole('button', { name: '保存修改' })).toHaveCount(0);
+    }
+    await expect(page.getByText(/请重新设置运行限制/)).toHaveCount(0);
+    if (zip) await expect(page.getByRole('button', { name: '查看测试点' })).toBeVisible();
+    expect(writes).toEqual(retry ? [method, method] : [method]);
+    if (outcome === 'confirmed') {
+      await page.reload();
+      await expect(page.getByRole('button', { name: '查看运行限制', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: '设置运行限制', exact: true })).toHaveCount(0);
+    }
+  });
+}
 
 test('follows a failed language check to matching nodes and can clear the filter', async ({
   page,
@@ -1619,9 +1801,9 @@ test('edits paired files atomically and preserves the draft when the server has 
   await expect(confirm).toBeVisible();
   expect(writes).toHaveLength(0);
   await expect(confirm).toContainText('保存后共 2 组');
-  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await confirm.getByRole('button', { name: '保存并沿用限制' }).click();
   await expect(dialog.getByText(/已保存 2 组测试数据/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '设置运行限制', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: '查看运行限制', exact: true })).toBeEnabled();
   expect(writes[0]).toEqual({
     baseDigest: digest,
     testcases: [
@@ -1636,7 +1818,7 @@ test('edits paired files atomically and preserves the draft when the server has 
   await newInput.click();
   await page.keyboard.insertText('未保存输入');
   await dialog.getByRole('button', { name: '保存修改' }).click();
-  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await confirm.getByRole('button', { name: '保存并沿用限制' }).click();
   await expect(dialog.getByText(/服务器上的测试数据已更新/)).toBeVisible();
   await expect(newInput).toContainText('未保存输入');
   await expect(dialog.getByRole('button', { name: '保存修改' })).toBeDisabled();
@@ -2582,16 +2764,16 @@ test('public data saved from limits needs confirmation on every attempt and surv
   const save = limits.getByRole('button', { name: '保存 2 组并继续' });
   const confirm = page.getByRole('dialog', { name: '保存公开题目的测试数据' });
   await save.press('Enter');
-  await expect(confirm).toContainText('重新设置前无法提交代码');
+  await expect(confirm).toContainText('作为手动限制与新数据同时生效');
   await confirm.getByRole('button', { name: '取消' }).click();
   await expect(save).toBeFocused();
   expect(writes).toHaveLength(0);
   await save.click();
-  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await confirm.getByRole('button', { name: '保存并沿用限制' }).click();
   await expect(limits.getByText(/测试数据暂时无法保存/)).toBeVisible();
   await expect(save).toBeEnabled();
   await save.click();
-  await confirm.getByRole('button', { name: '确认保存' }).click();
+  await confirm.getByRole('button', { name: '保存并沿用限制' }).click();
   await expect(save).toBeHidden();
   await expect(limits.getByRole('textbox', { name: 'CPU 时间' })).toBeEnabled();
   await expect(limits.getByText(/测试数据暂时无法保存/)).toHaveCount(0);
@@ -2618,6 +2800,8 @@ test('handwritten and uploaded pairs stay together until the author saves the co
   await mockBackend(page, state);
   await page.route(`**/api/admin/problems/${problemId}/test-data`, async (route) => {
     expect(route.request().method()).toBe('PATCH');
+    expect(route.request().headers()['x-test-data-base']).toBeUndefined();
+    expect(route.request().headers()['x-reuse-limits']).toBeUndefined();
     writes.push(route.request().postDataJSON() as EditTestDataRequest);
     await pending;
     state.problem = privateProblem(['saved', 'manual', 'uploaded'], 'b'.repeat(64));

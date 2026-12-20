@@ -39,6 +39,7 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { modKey } from '@/lib/use-mod-enter';
 
 import { editTestData, TEST_DATA_EDIT_FILE_MAX_BYTES } from '../api/test-data-files-api';
+import type { TestDataLimits } from '../hooks/use-test-data-limits';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
 import {
   type AnswerDraft,
@@ -65,6 +66,7 @@ import {
   writesEmptyOutput,
 } from '../lib/test-data-draft';
 import { appendTestDataFiles } from '../lib/test-data-import';
+import type { LimitReview } from '../lib/test-data-limits';
 import { readSelection, selectionBlock } from '../lib/test-data-selection';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import {
@@ -80,6 +82,7 @@ import {
   TestDataCaseList,
   TestDataCasePicker,
 } from './test-data-case-picker';
+import { TestDataConfirmation } from './test-data-confirmation';
 import { type FileListPosition, TestDataFileList } from './test-data-file-list';
 import { TestDataFilePane } from './test-data-file-pane';
 import { TestDataMoveDialog } from './test-data-move-dialog';
@@ -107,7 +110,8 @@ type TestDataPanelProps = {
   onPendingInputsChange: (pending: boolean) => void;
   isUploading: boolean;
   uploadMessage: string | undefined;
-  onUpload: (file: File, baseDigest: string | null) => void;
+  onUpload: (file: File, baseDigest: string | null, review?: LimitReview) => void;
+  dataLimits: TestDataLimits;
   onCancelUpload: () => void;
   uploadedDigest: string | undefined;
   answerDraft: AnswerDraft | undefined;
@@ -127,7 +131,6 @@ function fileRows(testcases: DraftTestcase[], filter: string, editsOnly: boolean
     .filter(({ item }) => (!editsOnly || hasCaseEdits(item)) && matchesTestcase(item.name, filter));
 }
 type Confirmation = 'discard' | 'reload' | 'public-save';
-const publicTestDataImpact = '测试数据变化会使现有运行限制失效，重新设置前无法提交代码。';
 const conflictMessage =
   '服务器上的测试数据已更新。当前草稿仍保留，可以复制内容，或放弃草稿后加载最新数据。';
 const requireTestcase = '至少保留一组测试点才能保存';
@@ -166,6 +169,7 @@ export function TestDataPanel({
   isUploading,
   uploadMessage,
   onUpload,
+  dataLimits,
   onCancelUpload,
   uploadedDigest,
   answerDraft,
@@ -183,9 +187,17 @@ export function TestDataPanel({
   const [editsOnly, setEditsOnly] = useState(false);
   const [nameAction, setNameAction] = useState<'add' | DraftTestcase>();
   const [confirmation, setConfirmation] = useState<Confirmation>();
-  const [archive, setArchive] = useState<{ file: File; baseDigest: string | null }>();
-  const [saved, setSaved] = useState<{ digest: string; message: string }>();
-  const status = saved && saved.digest === problem.testData?.digest ? saved.message : undefined;
+  const [archive, setArchive] = useState<{
+    file: File;
+    baseDigest: string | null;
+    visibility: AdminProblem['visibility'];
+  }>();
+  const [saved, setSaved] = useState<{ digest: string; message: string; replaced: boolean }>();
+  const status =
+    saved && saved.digest === problem.testData?.digest
+      ? saved.message +
+        (saved.replaced && problem.visibility === 'PRIVATE' ? '请重新设置运行限制。' : '')
+      : undefined;
   const [validationError, setValidationError] = useState<string>();
   const [oversizeError, setOversizeError] = useState<string>();
   const [draft, setDraft] = useState<TestDataDraft>();
@@ -231,18 +243,32 @@ export function TestDataPanel({
 
   const save = useMutation({
     gcTime: 0,
-    mutationFn: (request: EditTestDataRequest) => editTestData(problem.id, request),
-    onSuccess: async (updated, request) => {
+    mutationFn: ({
+      request,
+      review,
+    }: {
+      request: EditTestDataRequest;
+      review: LimitReview | undefined;
+    }) => editTestData(problem.id, request, review),
+    onError: async (error, { review }) => {
+      if (
+        review &&
+        error instanceof ApiError &&
+        (error.status === 409 || error.kind !== 'http' || (error.status ?? 500) >= 500)
+      ) {
+        await refresh();
+      }
+    },
+    onSuccess: async (updated, { request, review }) => {
       setSaved({
         digest: updated.digest,
         message:
           updated.digest === request.baseDigest
             ? '已保存。'
-            : `已保存 ${updated.testcaseCount} 组测试数据。${
-                request.baseDigest === null ? '' : '请重新设置运行限制。'
-              }`,
+            : `已保存 ${updated.testcaseCount} 组测试数据。`,
+        replaced: !review && request.baseDigest !== null && request.baseDigest !== updated.digest,
       });
-      await refresh();
+      await dataLimits.finish(updated, review);
       if (selected) setSelectedKey(`saved:${selected.name}`);
       setUndo(undefined);
       setSelection(new Set());
@@ -251,10 +277,14 @@ export function TestDataPanel({
       save.reset();
     },
   });
+  // 公开题的 409 也可能只是题目配置变化。已重读且数据仍相同，可以保留草稿重新确认。
+  const refreshedPublicData = !!save.variables?.review && problem.visibility === 'PUBLIC';
   const conflict =
     dirty &&
     (draft.baseDigest !== baseline?.baseDigest ||
-      (save.error instanceof ApiError && save.error.code === 'TEST_DATA_CHANGED'));
+      (!refreshedPublicData &&
+        save.error instanceof ApiError &&
+        save.error.code === 'TEST_DATA_CHANGED'));
   const selectionController = useRef<AbortController | undefined>(undefined);
   const readInputs = useMutation({
     gcTime: 0,
@@ -298,7 +328,15 @@ export function TestDataPanel({
   const archiveBlockedReason = dirty ? '请先保存或放弃在线编辑的修改。' : blockedReason;
   const canImport = !archiveBlockedReason && !busy;
   const savedDigest = problem.testData?.digest ?? null;
-  const archiveIsStale = archive !== undefined && archive.baseDigest !== savedDigest;
+  const archiveIsStale =
+    archive !== undefined &&
+    (archive.baseDigest !== savedDigest || archive.visibility !== problem.visibility);
+  const archiveDescription = archiveIsStale
+    ? '当前测试数据已更新。请取消并核对数据后重新选择 ZIP。'
+    : (archiveBlockedReason ??
+      (problem.testData
+        ? `将用 ${archive?.file.name ?? ''} 整份替换现有 ${problem.testData.testcaseCount} 组数据。`
+        : `将导入 ${archive?.file.name ?? ''} 并立即生效。`));
   const emptyOutputs = testcases.filter(writesEmptyOutput).length;
   const saveError = conflict
     ? conflictMessage
@@ -308,6 +346,13 @@ export function TestDataPanel({
   const saveBlock = blockedReason ?? (dirty && !count ? requireTestcase : undefined);
   const imported =
     zip === 'upload' && !!problem.testData && uploadedDigest === savedDigest && !isUploading;
+  const feedback = !dirty && !busy ? dataLimits.receipt?.message : undefined;
+  const limitsReady = dataLimits.receipt?.complete ?? !!dataLimits.review;
+  const limitAction = limitsReady
+    ? '查看运行限制'
+    : dataLimits.receipt
+      ? '核对运行限制'
+      : '设置运行限制';
   const allowGeneration = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const generationBlock = !allowGeneration
     ? '仅在用的私有题可生成数据。'
@@ -396,7 +441,7 @@ export function TestDataPanel({
       const [file] = files;
       if (!file || files.length !== 1) setValidationError('请一次仅选择一份 ZIP 文件。');
       else if (!canImport) setValidationError(archiveBlockedReason);
-      else setArchive({ file, baseDigest: savedDigest });
+      else setArchive({ file, baseDigest: savedDigest, visibility: problem.visibility });
       return;
     }
     setReading(true);
@@ -479,19 +524,21 @@ export function TestDataPanel({
     }
   }
 
-  function startUpload(file: File, baseDigest: string | null) {
+  function startUpload(file: File, baseDigest: string | null, review?: LimitReview) {
+    if (problem.visibility === 'PUBLIC' && (!review || baseDigest !== review.digest)) return;
+    dataLimits.dismiss();
     setUndo(undefined);
     setSelection(new Set());
     setSaved(undefined);
     setValidationError(undefined);
     setZip('upload');
-    onUpload(file, baseDigest);
+    onUpload(file, baseDigest, review);
   }
 
   function selectArchive(file: File) {
     if (!canImport) return;
     if (problem.testData || problem.visibility === 'PUBLIC')
-      setArchive({ file, baseDigest: savedDigest });
+      setArchive({ file, baseDigest: savedDigest, visibility: problem.visibility });
     else startUpload(file, savedDigest);
   }
 
@@ -508,8 +555,8 @@ export function TestDataPanel({
     );
   }
 
-  function saveDraft() {
-    if (!canSave || !draft) return;
+  function saveDraft(review?: LimitReview) {
+    if (!canSave || !draft || (problem.visibility === 'PUBLIC' && !review)) return;
     setValidationError(undefined);
     const request = testDataEditRequest(draft);
     for (const item of request.testcases) {
@@ -532,7 +579,8 @@ export function TestDataPanel({
         }
       }
     }
-    save.mutate(request);
+    dataLimits.dismiss();
+    save.mutate({ request, review });
   }
 
   function requestSave() {
@@ -1131,9 +1179,21 @@ export function TestDataPanel({
                       {saveError ?? validationError}
                     </p>
                   ) : (
-                    <p role="status" className="text-muted min-w-0 text-sm wrap-anywhere">
-                      {(dirty ? saveBlock : undefined) ??
+                    <p
+                      role="status"
+                      className={cn(
+                        'min-w-0 text-sm wrap-anywhere',
+                        feedback && dataLimits.receipt
+                          ? dataLimits.receipt.complete
+                            ? 'text-success-soft-foreground'
+                            : 'text-warning-soft-foreground'
+                          : 'text-muted',
+                      )}
+                    >
+                      {feedback ??
+                        (dirty ? saveBlock : undefined) ??
                         status ??
+                        (!dirty && !busy ? dataLimits.reason : undefined) ??
                         scope?.split(' · ').map((part, index) => (
                           <Fragment key={part}>
                             {index > 0 && ' · '}
@@ -1147,11 +1207,16 @@ export function TestDataPanel({
                       {emptyOutputs} 组未填输出，留空会保存为空文件。
                     </Typography>
                   )}
-                  {dirty && problem.testData && !conflict && !blockedReason && (
-                    <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
-                      内容变化后需重新设置运行限制。
-                    </Typography>
-                  )}
+                  {dirty &&
+                    !busy &&
+                    problem.testData &&
+                    !conflict &&
+                    !blockedReason &&
+                    problem.visibility === 'PRIVATE' && (
+                      <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
+                        内容变化后需重新设置运行限制。
+                      </Typography>
+                    )}
                 </div>
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
                   {undo &&
@@ -1175,7 +1240,9 @@ export function TestDataPanel({
                     problem.testData &&
                     !busy &&
                     (!uploadedDigest || uploadedDigest === savedDigest || status) && (
-                      <Button onPress={onCalibrate}>设置运行限制</Button>
+                      <Button onPress={onCalibrate} variant={limitsReady ? 'outline' : 'primary'}>
+                        {limitAction}
+                      </Button>
                     )}
                   {dirty ? (
                     <Button
@@ -1222,7 +1289,11 @@ export function TestDataPanel({
                   >
                     查看测试点
                   </Button>
-                  {!blockedReason && <Button onPress={onCalibrate}>设置运行限制</Button>}
+                  {!blockedReason && (
+                    <Button onPress={onCalibrate} variant={limitsReady ? 'outline' : 'primary'}>
+                      {limitAction}
+                    </Button>
+                  )}
                 </div>
               )}
               <TestDataArchivePanel
@@ -1238,7 +1309,7 @@ export function TestDataPanel({
                     : uploadedDigest && !imported
                       ? (uploadMessage ?? '') +
                         ' 当前显示的数据与本次导入结果不一致，请先刷新核对。'
-                      : uploadMessage
+                      : (feedback ?? uploadMessage)
                 }
                 onUpload={selectArchive}
                 onCancelUpload={onCancelUpload}
@@ -1267,57 +1338,63 @@ export function TestDataPanel({
               onConfirm={renameOrAdd}
             />
           ) : null}
-          <ConfirmationDialog
-            open={open && archive !== undefined}
-            onOpenChange={(next) => {
-              if (!next) setArchive(undefined);
-            }}
-            title={
-              problem.visibility === 'PUBLIC'
-                ? '导入公开题目的测试数据'
-                : problem.testData
-                  ? '替换测试数据'
-                  : '导入测试数据'
-            }
-            description={
-              archiveIsStale
-                ? '当前测试数据已更新。请取消并核对数据后重新选择 ZIP。'
-                : (archiveBlockedReason ??
-                  (problem.testData
-                    ? `将用 ${archive?.file.name ?? ''} 整份替换现有 ${problem.testData.testcaseCount} 组数据。${problem.visibility === 'PUBLIC' ? publicTestDataImpact : '内容变化后需重新设置运行限制。'}`
-                    : `将导入 ${archive?.file.name ?? ''} 并立即生效。`))
-            }
-            confirmLabel="确认导入"
-            confirmDisabled={!canImport || archiveIsStale}
-            onConfirm={() => {
-              if (archive && canImport && !archiveIsStale) {
-                startUpload(archive.file, archive.baseDigest);
+          {archive && problem.visibility === 'PUBLIC' ? (
+            <TestDataConfirmation
+              action="导入"
+              description={archiveDescription}
+              limits={dataLimits}
+              disabled={!canImport || archiveIsStale}
+              onCancel={() => setArchive(undefined)}
+              onConfirm={(review) => startUpload(archive.file, archive.baseDigest, review)}
+            />
+          ) : (
+            <ConfirmationDialog
+              open={!!archive}
+              onOpenChange={(next) => {
+                if (!next) setArchive(undefined);
+              }}
+              title={problem.testData ? '替换测试数据' : '导入测试数据'}
+              description={
+                archiveDescription +
+                (problem.testData && !archiveIsStale && !archiveBlockedReason
+                  ? '内容变化后需重新设置运行限制。'
+                  : '')
               }
-            }}
-          />
+              confirmLabel="确认导入"
+              confirmDisabled={!canImport || archiveIsStale}
+              onConfirm={() => {
+                if (archive && canImport && !archiveIsStale)
+                  startUpload(archive.file, archive.baseDigest);
+              }}
+            />
+          )}
         </>
       )}
-      <ConfirmationDialog
-        confirmDisabled={confirmation === 'public-save' ? !canSave : busy}
-        open={confirmation === 'public-save' || (open && confirmation !== undefined)}
-        onOpenChange={(next) => {
-          if (!next) setConfirmation(undefined);
-        }}
-        title={confirmation === 'public-save' ? '保存公开题目的测试数据' : '放弃测试数据修改'}
-        description={
-          confirmation === 'public-save'
-            ? `${scope ?? ''}。${emptyOutputs ? `${emptyOutputs} 组未填输出，将保存为空文件。` : ''}${publicTestDataImpact}`
-            : '当前未保存的文件修改将丢失。'
-        }
-        confirmLabel={confirmation === 'public-save' ? '确认保存' : '放弃修改'}
-        onConfirm={async () => {
-          if (confirmation === 'public-save') saveDraft();
-          else {
+      {confirmation === 'public-save' ? (
+        <TestDataConfirmation
+          action="保存"
+          description={`${scope ?? ''}。${emptyOutputs ? `${emptyOutputs} 组未填输出，将保存为空文件。` : ''}`}
+          limits={dataLimits}
+          disabled={!canSave || problem.visibility !== 'PUBLIC'}
+          onCancel={() => setConfirmation(undefined)}
+          onConfirm={saveDraft}
+        />
+      ) : (
+        <ConfirmationDialog
+          confirmDisabled={busy}
+          open={open && confirmation !== undefined}
+          onOpenChange={(next) => {
+            if (!next) setConfirmation(undefined);
+          }}
+          title="放弃测试数据修改"
+          description="当前未保存的文件修改将丢失。"
+          confirmLabel="放弃修改"
+          onConfirm={async () => {
             if (conflict || confirmation === 'reload') await refresh();
             resetDraft();
-          }
-        }}
-      />
+          }}
+        />
+      )}
     </section>
   );
 }
