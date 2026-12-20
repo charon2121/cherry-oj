@@ -1180,10 +1180,6 @@ export type Sample = {
     input: SampleText;
     output: SampleText;
     explanationMarkdown: SampleText | null;
-    /**
-     * v1 兼容字段。新导出固定为 false。读取旧题包时保留样例原文，忽略旧确认标记。
-     */
-    intentionallyEmpty: boolean;
 };
 
 export type SampleOrdinal = number;

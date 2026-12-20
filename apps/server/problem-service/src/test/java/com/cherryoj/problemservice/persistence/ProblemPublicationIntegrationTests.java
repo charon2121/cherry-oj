@@ -734,15 +734,12 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
-    void publicationAndLiveEditsRequireContentEvenForLegacyEmptySamples() throws Exception {
+    void onlyPrivateDraftsCanSaveSamplesWithBothSidesEmpty() throws Exception {
         Fixture fixture = fixture("publish-samples");
         var emptyInput = new SampleInput(1, "", "answer\n", null);
         var whitespaceInput = new SampleInput(3, " \t\n", "\n ", null);
         var draft = saveSamples(
                 fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null), whitespaceInput));
-        jdbc.update(
-                "UPDATE problem_sample SET intentionally_empty = TRUE WHERE problem_id = UUID_TO_BIN(?) AND ordinal = 2",
-                fixture.problemId());
         assertThat(admin.getProblem(fixture.problemId()).samples()).isEqualTo(draft.samples());
 
         var check = publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null);

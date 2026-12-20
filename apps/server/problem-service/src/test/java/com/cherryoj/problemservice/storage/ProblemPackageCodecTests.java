@@ -103,6 +103,20 @@ class ProblemPackageCodecTests {
     }
 
     @Test
+    void rejectsRemovedEmptySampleFlagEvenWhenFalse() throws Exception {
+        var pack = sample();
+        pack.putNull("testData");
+        var sample = (ObjectNode) pack.at("/problem/samples/0");
+        sample.put("input", "").put("output", "");
+        for (boolean flag : List.of(false, true)) {
+            sample.put("intentionallyEmpty", flag);
+            assertThatThrownBy(() -> read(pack))
+                    .isInstanceOf(ProblemApiException.class)
+                    .hasMessageContaining("/problem/samples/0/intentionallyEmpty");
+        }
+    }
+
+    @Test
     void rejectsUnknownKeysDuplicateKeysBadEncodingsAndInvalidNumbers() throws Exception {
         var pack = sample();
         var json = JSON.writeValueAsString(pack);

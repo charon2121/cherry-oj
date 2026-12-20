@@ -53,7 +53,6 @@ class ProblemPackageMaterials {
             item.put("input", sample.inputText());
             item.put("output", sample.expectedOutputText());
             item.put("explanationMarkdown", sample.explanationMarkdown());
-            item.put("intentionallyEmpty", false);
         }
         node.set("languages", languages(problems.findLanguages(row.id()), packages.languages(row.id())));
         var saved = packages.material(row.id());

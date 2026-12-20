@@ -401,27 +401,24 @@ class PackageRebuildIntegrationTests {
     }
 
     @Test
-    void legacyEmptySampleKeepsItsTextButNotItsConfirmation() throws Exception {
+    void privateSamplesRoundTripEmptySidesWhitespaceAndExplanations() throws Exception {
         var original = admin.create(
-                new CreateProblemRequest("legacy-source", "Legacy", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+                new CreateProblemRequest("sample-source", "Samples", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
         var envelope = packages.buildMaterials(original.id());
-        ((ObjectNode) envelope.get("problem"))
-                .putArray("samples")
-                .addObject()
-                .put("ordinal", 1)
-                .put("input", "")
-                .put("output", "")
-                .put("explanationMarkdown", "保留解释")
-                .put("intentionallyEmpty", true);
+        var samples = json.readTree("""
+                [
+                  {"ordinal":1,"input":"","output":"","explanationMarkdown":"保留解释"},
+                  {"ordinal":2,"input":"","output":" 42\\r\\n","explanationMarkdown":null},
+                  {"ordinal":3,"input":" \\t\\n","output":"","explanationMarkdown":""}
+                ]
+                """);
+        ((ObjectNode) envelope.get("problem")).set("samples", samples);
         String id = packages.importPackage(
-                        new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "legacy-copy", key(), ACTOR)
+                        new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "sample-copy", key(), ACTOR)
                 .id();
-        var sample = packages.buildMaterials(id).at("/problem/samples/0");
-        assertThat(sample.path("input").stringValue()).isEmpty();
-        assertThat(sample.path("output").stringValue()).isEmpty();
-        assertThat(sample.path("explanationMarkdown").stringValue()).isEqualTo("保留解释");
-        assertThat(sample.path("intentionallyEmpty").booleanValue()).isFalse();
-        assertThat(sample.has("intentionallyEmpty")).isTrue();
+        try (var exported = packages.exportPackage(id, null, null)) {
+            assertThat(json.readTree(exported.path()).at("/problem/samples")).isEqualTo(samples);
+        }
     }
 
     @Test
@@ -436,8 +433,7 @@ class PackageRebuildIntegrationTests {
                 .put("ordinal", 1)
                 .put("input", "2 3\n")
                 .put("output", "5\n")
-                .putNull("explanationMarkdown")
-                .put("intentionallyEmpty", false);
+                .putNull("explanationMarkdown");
         envelope.set("authoring", json.readTree("""
                 {"generatorSource":"generator","validatorSource":"validator","oracleSource":"oracle","answerLanguageId":"cpp",
                  "cases":[{"name":"sample","generatorInput":"2","oracle":true,"sampleOrdinal":1},{"name":"negative","generatorInput":"-3","oracle":true}],
