@@ -878,6 +878,30 @@ func TestTrialPreservesSuccessfulStderr(t *testing.T) {
 	}
 }
 
+func TestTrialOutputPreservesRawByteCountsAcrossJSON(t *testing.T) {
+	const stderr = "好\ufffd\xffrest"
+	sb := &fakeExecution{runs: []runReply{{result: contract.RunResult{
+		Status: contract.StatusOK, Stdout: "\xff", Stderr: stderr,
+	}}}}
+	result := mustJudge(t, context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{}), nil)
+	wire, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded contract.JudgeResult
+	if err := json.Unmarshal(wire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Verdict != contract.VerdictRAN || len(decoded.TestcaseResults) != 1 {
+		t.Fatalf("unexpected trial response: %s", wire)
+	}
+	tc := decoded.TestcaseResults[0]
+	if tc.Output == nil || *tc.Output != (contract.Output{Bytes: 1, Truncated: true}) ||
+		tc.Stderr == nil || *tc.Stderr != (contract.Output{Excerpt: "好\ufffd", Bytes: int64(len(stderr)), Truncated: true}) {
+		t.Fatalf("incorrect output metadata: %s", wire)
+	}
+}
+
 func TestEmptyTrialInputSurvivesSandboxWireEncoding(t *testing.T) {
 	sb := &fakeExecution{runs: []runReply{{result: contract.RunResult{Status: contract.StatusOK}}}}
 	result := mustJudge(t, context.Background(), sb, judgeConfig(), trialRequest("python", contract.TestcaseSpec{Input: ""}), nil)

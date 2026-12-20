@@ -74,6 +74,7 @@ func evalTestcase(idx int, tc testcase.TestCase, run contract.RunResult, cfg con
 	}
 	return result
 }
+
 func makeOutput(stdout string, excerptBytes int) *contract.Output {
 	excerpt := firstN(stdout, excerptBytes)
 	return &contract.Output{
@@ -83,19 +84,18 @@ func makeOutput(stdout string, excerptBytes int) *contract.Output {
 	}
 }
 
-// firstN 最多保留 n 个字节，并退回到 UTF-8 rune 边界，避免把多字节字符劈开。
+// JSON 会把非法字节替换成三个字节的 U+FFFD，造成展示长度大于实际捕获量。
+// 只传递有效 UTF-8 前缀，原始字节数和比对输入保持不变。
 func firstN(s string, n int) string {
-	if n <= 0 {
-		return ""
+	s = s[:min(max(n, 0), len(s))]
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			return s[:i]
+		}
+		i += size
 	}
-	if len(s) <= n {
-		return s
-	}
-	end := n
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end]
+	return s
 }
 
 var severity = map[contract.Verdict]int{
