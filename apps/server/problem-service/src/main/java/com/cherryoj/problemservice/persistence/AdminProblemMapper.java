@@ -1,8 +1,8 @@
 package com.cherryoj.problemservice.persistence;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.JudgeTarget;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;

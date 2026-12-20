@@ -6,6 +6,15 @@ import type {
   ProblemAuthoringProposalRequest,
 } from '@/generated/api';
 import { authoringLimits } from '@/generated/authoring-limits';
+import {
+  buildStageValues,
+  buildStatusValues,
+  jobErrorValues,
+  jobKindValues,
+  jobStageValues,
+  jobStatusValues,
+  languageResultStatusValues,
+} from '@/generated/states';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 import { utf8Size } from '@/lib/source-size';
@@ -86,21 +95,13 @@ export const authoringPlanSchema = planSchema('build');
 export const editablePlanSchema = planSchema('editing');
 export const materialPlanSchema = planSchema('materials');
 
-const stage = z.enum([
-  'INPUT',
-  'GENERATOR',
-  'VALIDATOR',
-  'ANSWERS',
-  'ORACLE',
-  'LANGUAGES',
-  'EXPORT',
-]);
+const stage = z.enum(buildStageValues);
 const summary = z.object({
   id,
-  kind: z.enum(['BUILD', 'PROPOSAL']),
+  kind: z.enum(jobKindValues),
   mode: z.literal('ANSWERS_ONLY').optional(),
-  status: z.enum(['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED']),
-  stage: stage.or(z.enum(['QUEUED', 'MODEL', 'COMPLETE'])),
+  status: z.enum(jobStatusValues),
+  stage: z.enum(jobStageValues),
   rowVersion: z.number().int(),
   attempt: z.number().int(),
   createdAt: z.string(),
@@ -138,14 +139,14 @@ export const authoringDetailSchema = z.object({
     .object({
       schemaVersion: z.literal(1),
       mode: z.literal('ANSWERS_ONLY').optional(),
-      status: z.enum(['SUCCEEDED', 'FAILED']),
+      status: z.enum(buildStatusValues),
       stage,
       testDataDigest: digest.optional(),
       testcaseCount: z.number().int().optional(),
       languages: z.array(
         z.object({
           languageId,
-          status: z.enum(['PASSED', 'FAILED', 'NOT_RUN']),
+          status: z.enum(languageResultStatusValues),
           verdict: z.string().optional(),
           starterVerdict: z.string().optional(),
           toolchainDigest: digest.optional(),
@@ -158,16 +159,7 @@ export const authoringDetailSchema = z.object({
     })
     .nullable(),
   proposal: proposal.nullable(),
-  errorCode: z
-    .enum([
-      'AUTHORING_RUNNER_UNAVAILABLE',
-      'AUTHORING_BUILD_FAILED',
-      'AUTHORING_MODEL_UNAVAILABLE',
-      'AUTHORING_MODEL_INVALID_RESULT',
-      'AUTHORING_TIMEOUT',
-      'AUTHORING_INTERRUPTED',
-    ])
-    .nullable(),
+  errorCode: z.enum(jobErrorValues).nullable(),
   reportAvailable: z.boolean(),
   appliedTestDataDigest: digest.optional(),
 });

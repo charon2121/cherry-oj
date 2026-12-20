@@ -1,12 +1,12 @@
 package com.cherryoj.problemservice.application;
 
-import static com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.JudgeTarget;

@@ -8,14 +8,15 @@ import type {
   UpdateUserStatusRequest,
   UserAccountData,
 } from '@/generated/api';
+import { userRoleValues, userStatusValues } from '@/generated/states';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 
 const userSchema = z.object({
   id: z.string().uuid(),
   username: z.string(),
-  role: z.enum(['USER', 'ADMIN']),
-  status: z.enum(['ACTIVE', 'DISABLED']),
+  role: z.enum(userRoleValues),
+  status: z.enum(userStatusValues),
   passwordChangeRequired: z.boolean(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

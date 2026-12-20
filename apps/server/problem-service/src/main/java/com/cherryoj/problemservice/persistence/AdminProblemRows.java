@@ -1,9 +1,9 @@
 package com.cherryoj.problemservice.persistence;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
 import java.time.LocalDateTime;
 
 public final class AdminProblemRows {

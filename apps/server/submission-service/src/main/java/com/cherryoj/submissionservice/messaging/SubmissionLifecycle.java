@@ -1,6 +1,7 @@
 package com.cherryoj.submissionservice.messaging;
 
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.time.Instant;
@@ -60,7 +61,7 @@ public class SubmissionLifecycle {
         var result = payload.path("result");
         if (type.equals("JudgeCompleted")) validateResult(result);
         if (type.equals("JudgeFailed")) {
-            if (!text(payload, "errorCode").matches("[A-Z][A-Z0-9_]{0,63}")) throw invalid();
+            if (!text(payload, "errorCode").matches(States.ERROR_CODE_PATTERN)) throw invalid();
             validateMessage(payload.path("message"));
         }
         Instant finished = type.equals("JudgeStarted") ? null : Instant.parse(text(payload, "finishedAt"));

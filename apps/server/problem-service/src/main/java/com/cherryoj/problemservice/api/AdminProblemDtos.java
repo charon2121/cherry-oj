@@ -1,6 +1,12 @@
 package com.cherryoj.problemservice.api;
 
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States.CalibrationStatus;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.PublishCheckCode;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.http.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
@@ -214,44 +220,6 @@ public final class AdminProblemDtos {
         public PublishCheck(boolean ready, List<PublishCheckItem> checks) {
             this(ready, checks, List.of());
         }
-    }
-
-    public enum Visibility {
-        PRIVATE,
-        PUBLIC
-    }
-
-    public enum ProblemStatus {
-        ACTIVE,
-        ARCHIVED
-    }
-
-    public enum CodeMode {
-        ACM,
-        CORE
-    }
-
-    public enum Difficulty {
-        UNRATED,
-        EASY,
-        MEDIUM,
-        HARD
-    }
-
-    public enum CalibrationStatus {
-        VALIDATING,
-        VALID,
-        FAILED,
-        SUPERSEDED
-    }
-
-    public enum PublishCheckCode {
-        CONTENT,
-        SAMPLES,
-        LANGUAGE,
-        TEST_DATA,
-        CALIBRATION,
-        ONLINE_JUDGE_NODE
     }
 
     public static final String UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";

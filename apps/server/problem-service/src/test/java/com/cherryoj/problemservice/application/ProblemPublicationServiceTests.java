@@ -1,6 +1,6 @@
 package com.cherryoj.problemservice.application;
 
-import static com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckCode.*;
+import static com.cherryoj.contract.States.PublishCheckCode.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;

@@ -17,6 +17,7 @@ import { TextEditor } from '@/components/editors/text-editor';
 import { editorSyntax, sourceFileName } from '@/features/languages/language';
 import { HistoryDiff, HistoryIdentity } from '@/features/submissions/history-diff';
 import type { HistoryLoad } from '@/features/submissions/submission-history-panel';
+import type { ProblemCodeMode } from '@/generated/api';
 
 import { useCodeDraft } from '../hooks/use-code-draft';
 import { useWorkbenchMedia } from '../hooks/use-workbench-media';
@@ -141,7 +142,7 @@ type DraftEditorProps = {
   languageId: string;
   /** 语言的显示名，只用于编辑器标签；草稿的身份仍是 userId + problemId + languageId。 */
   languageName: string;
-  codeMode: 'ACM' | 'CORE';
+  codeMode: ProblemCodeMode;
   starterCode: string;
   readOnly: boolean;
   onUnsavedChange?: (unsaved: boolean) => void;

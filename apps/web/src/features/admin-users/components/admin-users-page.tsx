@@ -26,8 +26,7 @@ import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { UsernameField } from '@/features/auth/components/username-field';
 import { useAdminId } from '@/features/auth/lib/admin-id';
 import { authErrorMessage } from '@/features/auth/lib/auth-error-message';
-import type { UserAccountData } from '@/generated/api';
-import type { CreateUserRequest } from '@/generated/api/types.gen';
+import type { CreateUserRequest, UserAccountData, UserStatus } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
 import {
@@ -216,7 +215,7 @@ function UserRowActions({
 }
 
 type PendingUserAction =
-  | Readonly<{ kind: 'status'; user: UserAccountData; nextStatus: 'ACTIVE' | 'DISABLED' }>
+  | Readonly<{ kind: 'status'; user: UserAccountData; nextStatus: UserStatus }>
   | Readonly<{ kind: 'reset'; user: UserAccountData }>;
 
 function UserActionConfirmDialog({
@@ -339,13 +338,7 @@ export function AdminUsersPage({ page }: { page: number }) {
     },
   });
   const status = useMutation({
-    mutationFn: ({
-      user,
-      nextStatus,
-    }: {
-      user: UserAccountData;
-      nextStatus: 'ACTIVE' | 'DISABLED';
-    }) =>
+    mutationFn: ({ user, nextStatus }: { user: UserAccountData; nextStatus: UserStatus }) =>
       updateUserStatus(expectedUserId, user.id, {
         status: nextStatus,
         rowVersion: user.rowVersion,

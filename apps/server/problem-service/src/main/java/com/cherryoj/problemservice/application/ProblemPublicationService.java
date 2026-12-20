@@ -2,19 +2,19 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.ProblemReadinessChecks.*;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.PublishCheckCode;
+import com.cherryoj.contract.States.ReadinessCode;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
-import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Problem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheck;
-import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckCode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishLanguageCheck;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
-import com.cherryoj.problemservice.integration.judging.JudgingDtos.ReadinessCode;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import java.time.Clock;
@@ -149,9 +149,7 @@ public class ProblemPublicationService {
      */
     private static String recalibrationHint(
             PublicationSnapshot local, LanguageRow language, JudgingDtos.ResolvedLanguageLimits profile) {
-        if (local.problem().codeMode() != AdminProblemDtos.CodeMode.CORE
-                || profile == null
-                || profile.calibratedAt() == null) {
+        if (local.problem().codeMode() != CodeMode.CORE || profile == null || profile.calibratedAt() == null) {
             return null;
         }
         LocalDateTime calibratedAt = profile.calibratedAt();
@@ -225,6 +223,7 @@ public class ProblemPublicationService {
                 yield configuration == null ? "没有在线判题节点支持 " + language.displayName() + "。" : configuration;
             }
             case ONLINE_JUDGE_NODE -> "当前没有在线判题节点。";
+            case DEPLOYMENT -> "判题环境未就绪，请检查部署配置。";
             case CALIBRATION -> language.displayName() + " 的运行限制未通过检查，请核对当前数据的限制设置与整题执行预算。";
         };
         return item(failed.code(), false, reason);

@@ -6,14 +6,15 @@ import type {
   LoginRequestWritable,
   UserAccountData,
 } from '@/generated/api';
+import { userRoleValues, userStatusValues } from '@/generated/states';
 import { ApiError, requestJson, requestVoid } from '@/lib/api/api-client';
 import { clearCsrfToken, withCsrf } from '@/lib/api/csrf';
 
 const userAccountSchema = z.object({
   id: z.string().uuid(),
   username: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/),
-  role: z.enum(['USER', 'ADMIN']),
-  status: z.enum(['ACTIVE', 'DISABLED']),
+  role: z.enum(userRoleValues),
+  status: z.enum(userStatusValues),
   passwordChangeRequired: z.boolean(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

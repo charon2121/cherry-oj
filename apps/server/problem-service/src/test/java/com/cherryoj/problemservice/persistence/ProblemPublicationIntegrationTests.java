@@ -4,16 +4,19 @@ import static com.cherryoj.problemservice.persistence.ProblemFixtures.ACTOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.contract.States.CalibrationStatus;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.PublishCheckCode;
+import com.cherryoj.contract.States.ReadinessCode;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
@@ -25,7 +28,6 @@ import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
-import com.cherryoj.problemservice.integration.judging.JudgingDtos.ReadinessCode;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -138,7 +140,7 @@ class ProblemPublicationIntegrationTests {
                 "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
                 ACTOR);
 
-        assertThat(result.status()).isEqualTo(AdminProblemDtos.CalibrationStatus.VALID);
+        assertThat(result.status()).isEqualTo(CalibrationStatus.VALID);
         assertThat(result.problemId()).isEqualTo(fixture.problemId());
         assertThat(result.testDataDigest()).isEqualTo(fixture.digest());
         // 标定用的是题目当前的地址与指纹，judging-service 据此跑参考解并核对判题结果里的指纹
@@ -427,7 +429,7 @@ class ProblemPublicationIntegrationTests {
         var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
-                .anyMatch(item -> item.code() == AdminProblemDtos.PublishCheckCode.TEST_DATA
+                .anyMatch(item -> item.code() == PublishCheckCode.TEST_DATA
                         && !item.passed()
                         && item.message().contains("case.out")
                         && item.message().contains("1 MiB"));
@@ -676,7 +678,7 @@ class ProblemPublicationIntegrationTests {
                 null,
                 ACTOR);
 
-        assertThat(result.status()).isEqualTo(AdminProblemDtos.CalibrationStatus.FAILED);
+        assertThat(result.status()).isEqualTo(CalibrationStatus.FAILED);
         assertThat(result.benchmarkSummary().verdict().name()).isEqualTo(verdict);
         assertThat(jdbc.queryForList("""
                 SELECT action FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?) AND action LIKE 'PROBLEM_CALIBRAT%'
@@ -794,7 +796,7 @@ class ProblemPublicationIntegrationTests {
                 .filteredOn(item -> !item.passed())
                 .singleElement()
                 .satisfies(item -> {
-                    assertThat(item.code()).isEqualTo(AdminProblemDtos.PublishCheckCode.SAMPLES);
+                    assertThat(item.code()).isEqualTo(PublishCheckCode.SAMPLES);
                     assertThat(item.message()).contains("样例 2").doesNotContain("1、", "、3");
                 });
         assertThatThrownBy(() ->
@@ -895,8 +897,7 @@ class ProblemPublicationIntegrationTests {
         Files.delete(output);
         var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
         assertThat(check.ready()).isFalse();
-        assertThat(check.checks())
-                .anyMatch(item -> item.code() == AdminProblemDtos.PublishCheckCode.TEST_DATA && !item.passed());
+        assertThat(check.checks()).anyMatch(item -> item.code() == PublishCheckCode.TEST_DATA && !item.passed());
         assertThat(admin.getProblem(id).visibility()).isEqualTo(Visibility.PRIVATE);
         assertThat(count(id, "PROBLEM_PUBLISHED")).isZero();
     }
@@ -1200,12 +1201,10 @@ class ProblemPublicationIntegrationTests {
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
                 .hasSize(6)
-                .contains(new AdminProblemDtos.PublishCheckItem(
-                        AdminProblemDtos.PublishCheckCode.CALIBRATION, false, reason));
+                .contains(new AdminProblemDtos.PublishCheckItem(PublishCheckCode.CALIBRATION, false, reason));
         assertThat(check.languages().getFirst().checks())
                 .hasSize(3)
-                .contains(new AdminProblemDtos.PublishCheckItem(
-                        AdminProblemDtos.PublishCheckCode.CALIBRATION, false, reason));
+                .contains(new AdminProblemDtos.PublishCheckItem(PublishCheckCode.CALIBRATION, false, reason));
         var draft = admin.getProblem(id);
         assertThatThrownBy(() -> publication.publish(id, draft.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
@@ -1370,7 +1369,7 @@ class ProblemPublicationIntegrationTests {
 
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
-                .filteredOn(item -> item.code() == AdminProblemDtos.PublishCheckCode.LANGUAGE)
+                .filteredOn(item -> item.code() == PublishCheckCode.LANGUAGE)
                 .singleElement()
                 .satisfies(item -> {
                     assertThat(item.passed()).isFalse();
@@ -1424,7 +1423,7 @@ class ProblemPublicationIntegrationTests {
 
     private AdminProblemDtos.PublishCheckItem calibrationItem(Fixture fixture) {
         return publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null).checks().stream()
-                .filter(item -> item.code() == AdminProblemDtos.PublishCheckCode.CALIBRATION)
+                .filter(item -> item.code() == PublishCheckCode.CALIBRATION)
                 .findFirst()
                 .orElseThrow();
     }

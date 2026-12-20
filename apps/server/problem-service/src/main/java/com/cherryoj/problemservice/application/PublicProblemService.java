@@ -1,5 +1,8 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.Sort;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageDirectory;
 import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageSummary;
@@ -240,23 +243,5 @@ public class PublicProblemService {
 
     private static String value(String value) {
         return value == null ? "" : value;
-    }
-
-    public enum Difficulty {
-        UNRATED,
-        EASY,
-        MEDIUM,
-        HARD
-    }
-
-    public enum CodeMode {
-        ACM,
-        CORE
-    }
-
-    public enum Sort {
-        UPDATED_DESC,
-        UPDATED_ASC,
-        TITLE_ASC
     }
 }

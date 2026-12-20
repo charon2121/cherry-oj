@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { ProblemCodeMode } from '@/generated/api';
+
 import languageCatalog from '../../../../../contracts/languages.json';
 
 /**
@@ -40,7 +42,7 @@ const filesByLanguage = new Map<string, { driverFile: string; solutionFile: stri
 );
 
 /** 文件名沿用跨语言契约；未知语言导出纯文本，不据此限制服务端的可用语言。 */
-export function sourceFileName(languageId: string, codeMode: 'ACM' | 'CORE'): string {
+export function sourceFileName(languageId: string, codeMode: ProblemCodeMode): string {
   const files = filesByLanguage.get(languageId);
   if (!files) return 'solution.txt';
   return codeMode === 'CORE' ? (files.solutionFile ?? 'solution.txt') : files.driverFile;

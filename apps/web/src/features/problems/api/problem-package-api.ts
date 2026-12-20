@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { ProblemPackageComparison, ProblemPackagePreview } from '@/generated/api';
+import { comparisonStatusValues } from '@/generated/states';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 
@@ -36,7 +37,7 @@ export type MaterialDraft = z.output<typeof materials>;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const ordinal = z.number().int().positive().nullable();
 const comparison = z.object({
-  status: z.enum(['MATCH', 'DIFFERENT', 'NO_BASELINE', 'STALE']),
+  status: z.enum(comparisonStatusValues),
   expectedDigest: digest.nullable(),
   actualDigest: digest,
   changes: z.array(

@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cherryoj.contract.States.ReadinessCode;
 import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
 import java.lang.reflect.RecordComponent;
@@ -56,9 +57,8 @@ class CalibrationContractTests {
         }
         var codes = definitions.at("/ReadinessCheck/properties/code/enum");
         assertThat(codes.valueStream().map(JsonNode::stringValue))
-                .containsExactlyInAnyOrderElementsOf(Arrays.stream(JudgingDtos.ReadinessCode.values())
-                        .map(Enum::name)
-                        .toList());
+                .containsExactlyInAnyOrderElementsOf(
+                        Arrays.stream(ReadinessCode.values()).map(Enum::name).toList());
         for (String response : List.of("Readiness", "ProblemLanguageReadiness")) {
             var checks = definitions.at("/" + response + "/properties/checks");
             assertThat(checks.required("minItems").intValue()).isEqualTo(codes.size());

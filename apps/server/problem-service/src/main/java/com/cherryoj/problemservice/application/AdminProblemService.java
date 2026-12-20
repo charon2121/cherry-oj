@@ -1,15 +1,15 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Problem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemPage;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemSummary;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos;

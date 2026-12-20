@@ -1,6 +1,8 @@
 package com.cherryoj.gatewayservice.submission;
 
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States.ProgressStatus;
+import com.cherryoj.contract.States.SubmissionStatus;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
 import com.cherryoj.gatewayservice.api.QueryParameters;
@@ -23,7 +25,6 @@ import reactor.core.publisher.Mono;
 
 @Component
 final class SubmissionServiceClient {
-    private static final Set<String> PROGRESS_STATUSES = Set.of("SOLVED", "ATTEMPTED", "UNATTEMPTED");
     private final WebClient client;
     private final InternalRequests requests;
 
@@ -111,7 +112,7 @@ final class SubmissionServiceClient {
             if (item == null
                     || !ids.get(i).equals(item.problemId())
                     || item.status() == null
-                    || !PROGRESS_STATUSES.contains(item.status())) {
+                    || !ProgressStatus.accepts(item.status())) {
                 throw unavailable();
             }
         }
@@ -154,7 +155,7 @@ final class SubmissionServiceClient {
                 || view.createdAt() == null
                 || !validLanguage(view.languageId())
                 || view.status() == null
-                || !Set.of("PENDING", "JUDGING", "DONE").contains(view.status())
+                || !SubmissionStatus.accepts(view.status())
                 || ("DONE".equals(view.status()) && (view.verdict() == null || !JudgeVerdict.isFormal(view.verdict()))))
             throw unavailable();
         return view;

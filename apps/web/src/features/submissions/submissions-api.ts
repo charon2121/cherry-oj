@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { languageIdSchema } from '@/features/languages/language';
 import type { CreateSubmissionRequest, SubmissionData } from '@/generated/api';
+import { submissionStatusValues } from '@/generated/states';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 import { verdictSchema } from '@/lib/verdict-labels';
@@ -12,7 +13,7 @@ export const submissionSchema = z
     problemId: z.string().uuid(),
     problemTitle: z.string(),
     languageId: languageIdSchema,
-    status: z.enum(['PENDING', 'JUDGING', 'DONE']),
+    status: z.enum(submissionStatusValues),
     createdAt: z.string().datetime(),
     verdict: verdictSchema.optional(),
     cpuNs: z.number().int().nonnegative().optional(),

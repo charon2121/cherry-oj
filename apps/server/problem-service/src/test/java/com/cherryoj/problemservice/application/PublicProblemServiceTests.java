@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.cherryoj.contract.States.Sort;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.PublicProblemMapper;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.LanguageRow;
@@ -44,8 +45,7 @@ class PublicProblemServiceTests {
                         row("102", "beta", "2026-08-30T01:00:02"),
                         row("103", "gamma", "2026-08-30T01:00:01")));
 
-        var page = service.list(
-                null, null, null, List.of("入门"), null, "cpp", PublicProblemService.Sort.UPDATED_DESC, null, 2);
+        var page = service.list(null, null, null, List.of("入门"), null, "cpp", Sort.UPDATED_DESC, null, 2);
 
         assertThat(page.items()).extracting(item -> item.slug()).containsExactly("alpha", "beta");
         assertThat(page.hasMore()).isTrue();
@@ -63,21 +63,13 @@ class PublicProblemServiceTests {
                         List.of("入门"),
                         null,
                         "cpp",
-                        PublicProblemService.Sort.UPDATED_DESC,
+                        Sort.UPDATED_DESC,
                         page.nextCursor(),
                         2))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("游标");
         assertThatThrownBy(() -> service.list(
-                        null,
-                        null,
-                        null,
-                        List.of("不同标签"),
-                        null,
-                        "cpp",
-                        PublicProblemService.Sort.UPDATED_DESC,
-                        page.nextCursor(),
-                        2))
+                        null, null, null, List.of("不同标签"), null, "cpp", Sort.UPDATED_DESC, page.nextCursor(), 2))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("游标");
     }

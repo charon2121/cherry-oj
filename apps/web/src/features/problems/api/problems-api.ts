@@ -8,7 +8,10 @@ import type {
   CalibrateProblemRequestWritable,
   CreateProblemRequest,
   LanguageCalibration,
+  ProblemCodeMode,
   ProblemDetail,
+  ProblemDifficulty,
+  ProblemSort,
   ProblemStatus,
   ProblemSummary,
   ProblemVisibility,
@@ -19,6 +22,18 @@ import type {
   TestData,
   UpdateProblemRequest,
 } from '@/generated/api';
+import {
+  calibrationKindValues,
+  calibrationStatusValues,
+  codeModeValues,
+  difficultyValues,
+  limitMethodValues,
+  limitSourceValues,
+  limitUnavailableValues,
+  problemStatusValues,
+  publishCheckCodeValues,
+  visibilityValues,
+} from '@/generated/states';
 import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 import { prefixMaxBytes, programMaxBytes, utf8Size } from '@/lib/source-size';
@@ -39,7 +54,7 @@ const sampleSchema = z
   })
   .strip();
 const languageSummarySchema = z.object({ id: z.string(), displayName: z.string() }).strip();
-const difficulty = z.enum(['UNRATED', 'EASY', 'MEDIUM', 'HARD']);
+const difficulty = z.enum(difficultyValues);
 const problemSummarySchema = z
   .object({
     problemId: id,
@@ -47,7 +62,7 @@ const problemSummarySchema = z
     title: z.string(),
     difficulty,
     tags: z.array(z.string()),
-    codeMode: z.enum(['ACM', 'CORE']),
+    codeMode: z.enum(codeModeValues),
     allowedLanguages: z.array(languageSummarySchema),
   })
   .strip() satisfies z.ZodType<ProblemSummary>;
@@ -55,7 +70,7 @@ const problemDetailSchema = z
   .object({
     problemId: id,
     slug: z.string(),
-    codeMode: z.enum(['ACM', 'CORE']),
+    codeMode: z.enum(codeModeValues),
     title: z.string(),
     difficulty,
     tags: z.array(z.string()),
@@ -90,8 +105,8 @@ const adminSummarySchema = z
     id,
     slug: z.string(),
     title: z.string(),
-    visibility: z.enum(['PRIVATE', 'PUBLIC']),
-    status: z.enum(['ACTIVE', 'ARCHIVED']),
+    visibility: z.enum(visibilityValues),
+    status: z.enum(problemStatusValues),
     difficulty,
     hasTestData: z.boolean(),
     updatedAt: date,
@@ -104,9 +119,9 @@ const adminProblemSchema = z
   .object({
     id,
     slug: z.string(),
-    visibility: z.enum(['PRIVATE', 'PUBLIC']),
-    status: z.enum(['ACTIVE', 'ARCHIVED']),
-    codeMode: z.enum(['ACM', 'CORE']),
+    visibility: z.enum(visibilityValues),
+    status: z.enum(problemStatusValues),
+    codeMode: z.enum(codeModeValues),
     title: z.string(),
     statementMarkdown: z.string(),
     inputDescriptionMarkdown: z.string(),
@@ -152,8 +167,8 @@ const calibrationSchema = z
     id,
     problemId: id,
     languageId: z.string(),
-    kind: z.enum(['BASE', 'OVERRIDE']),
-    status: z.enum(['DRAFT', 'RUNNING', 'VALID', 'FAILED', 'SUPERSEDED']),
+    kind: z.enum(calibrationKindValues),
+    status: z.enum(calibrationStatusValues),
     cpuNs: z.number().int().nullable(),
     memoryBytes: z.number().int().nullable(),
     clockNs: z.number().int().nullable(),
@@ -184,25 +199,33 @@ const publishCheckSchema = z
             languageId: languageIdSchema,
             ready: z.boolean(),
             checks: z.array(
-              z.object({ code: z.string(), passed: z.boolean(), message: z.string() }).strip(),
+              z
+                .object({
+                  code: z.enum(publishCheckCodeValues),
+                  passed: z.boolean(),
+                  message: z.string(),
+                })
+                .strip(),
             ),
           })
           .strip(),
       )
       .optional(),
     checks: z.array(
-      z.object({ code: z.string(), passed: z.boolean(), message: z.string() }).loose(),
+      z
+        .object({ code: z.enum(publishCheckCodeValues), passed: z.boolean(), message: z.string() })
+        .loose(),
     ),
   })
   .loose();
 
 export type ProblemSearch = {
   q?: string | undefined;
-  difficulty?: 'UNRATED' | 'EASY' | 'MEDIUM' | 'HARD' | undefined;
+  difficulty?: ProblemDifficulty | undefined;
   tag?: string[] | undefined;
-  codeMode?: 'ACM' | 'CORE' | undefined;
+  codeMode?: ProblemCodeMode | undefined;
   language?: string | undefined;
-  sort: 'UPDATED_DESC' | 'UPDATED_ASC' | 'TITLE_ASC';
+  sort: ProblemSort;
   cursor?: string | undefined;
   size: number;
 };
@@ -492,26 +515,24 @@ export function replaceProblemLanguages(
 const languageLimitsSchema = z
   .object({
     languageId: languageIdSchema,
-    method: z.enum(['MANUAL', 'BENCHMARK']).nullable().default(null),
+    method: z.enum(limitMethodValues).nullable().default(null),
     previous: z
       .object({
-        kind: z.enum(['BASE', 'OVERRIDE']),
-        method: z.enum(['MANUAL', 'BENCHMARK']),
+        kind: z.enum(calibrationKindValues),
+        method: z.enum(limitMethodValues),
         cpuNs: z.number().int().positive(),
         memoryBytes: z.number().int().positive(),
         clockNs: z.number().int().positive().nullable(),
       })
       .optional(),
-    limitSource: z.enum(['BASE', 'OVERRIDE', 'DERIVED']).nullable(),
+    limitSource: z.enum(limitSourceValues).nullable(),
     cpuNs: z.number().int().positive().nullable(),
     memoryBytes: z.number().int().positive().nullable(),
     clockNs: z.number().int().positive().nullable(),
     calibrationId: id.nullable(),
     cpuCapped: z.boolean(),
     memoryCapped: z.boolean(),
-    unavailableReason: z
-      .enum(['NO_CALIBRATION', 'NO_LIMIT_MODEL', 'BASE_LIMIT_MODEL_REMOVED'])
-      .nullable(),
+    unavailableReason: z.enum(limitUnavailableValues).nullable(),
   })
   .strip()
   .transform(({ previous, ...effective }) => (previous ? { ...effective, previous } : effective));

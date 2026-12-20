@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from authoring_contracts import authoring_files
+
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = "apps/server/http-support/src/main/java/com/cherryoj/contract"
 WEB = "apps/web/src/generated"
@@ -113,12 +115,103 @@ def verdict_files() -> dict[str, str]:
     }
 
 
+# 名称指向已有定义。只有取值本来就封闭的字段生成枚举，错误码只复用格式。
+WEB_ENUMS = {
+    "UserRole": "UserRole", "UserStatus": "UserStatus",
+    "Difficulty": "ProblemDifficulty", "CodeMode": "ProblemCodeMode", "Sort": "ProblemSort",
+    "Visibility": "ProblemVisibility", "ProblemStatus": "ProblemStatus",
+    "ProgressStatus": "ProblemProgress.status", "SubmissionStatus": "SubmissionData.status",
+    "RunStatus": "CustomRunData.status", "PublishCheckCode": "PublishCheckItem.code",
+    "CalibrationStatus": "CalibrationStatus", "CalibrationKind": "CalibrationKind",
+    "LimitMethod": "ProblemLanguageLimits.method", "LimitSource": "ProblemLanguageLimits.limitSource",
+    "LimitUnavailable": "ProblemLanguageLimits.unavailableReason",
+    "JobKind": "ProblemAuthoringJobSummary.kind", "JobStatus": "ProblemAuthoringJobSummary.status",
+    "JobStage": "ProblemAuthoringJobSummary.stage", "ApplyMode": "ProblemAuthoringApplyRequest.mode",
+    "ComparisonStatus": "ProblemPackageComparison.status",
+}
+
+
+def field(schemas: dict[str, Any], path: str) -> dict[str, Any]:
+    name, _, prop = path.partition(".")
+    return schemas[name]["properties"][prop] if prop else schemas[name]
+
+
+def enum(schemas: dict[str, Any], path: str) -> list[str]:
+    return symbols([value for value in field(schemas, path)["enum"] if value is not None])
+
+
+def state_values() -> tuple[dict[str, list[str]], str]:
+    web = load("web-api.openapi.json")["components"]["schemas"]
+    states = {name: enum(web, path) for name, path in WEB_ENUMS.items()}
+    calibration = load("calibration.schema.json")["definitions"]
+    run = load("problem-authoring.schema.json")["$defs"]
+    # errorCode 只有出题任务限定了封闭集合，其余 API 接受符合格式的新代码。
+    error_choices = field(web, "ProblemAuthoringJobDetail.errorCode")["anyOf"]
+    job_errors, = (choice["enum"] for choice in error_choices if "enum" in choice)
+    states.update({
+        "JobError": symbols(job_errors),
+        "ReadinessCode": enum(calibration, "ReadinessCheck.code"),
+        "BuildStage": enum(run, "RunnerResult.stage"),
+        "BuildStatus": enum(run, "RunnerResult.status"),
+        "LanguageResultStatus": enum(run, "LanguageResult.status"),
+    })
+    for name, schema, path in (
+        ("CalibrationStatus", calibration, "CalibrationStatus"),
+        ("CalibrationKind", calibration, "CalibrationKind"),
+        ("LimitMethod", calibration, "LanguageLimits.method"),
+        ("LimitMethod", web, "PreviousLanguageLimits.method"),
+        ("LimitMethod", calibration, "PreviousLanguageLimits.method"),
+        ("LimitUnavailable", calibration, "LanguageLimits.unavailableReason"),
+        ("LimitSource", load("execution-profile.schema.json")["definitions"], "LimitSource"),
+        ("RunStatus", load("custom-run-internal.schema.json")["definitions"], "Response.status"),
+        ("BuildStage", run, "RunnerProgress.stage"),
+    ):
+        if set(states[name]) != set(enum(schema, path)):
+            raise ValueError(f"{name} 和 {path} 取值不同")
+    if not set(states["BuildStage"]) <= set(states["JobStage"]):
+        raise ValueError("Web 必须能表示构建器返回的阶段")
+    error = field(web, "ApiProblem.code")["pattern"]
+    event = load("judge-events.schema.json")["definitions"]
+    if error != field(web, "FieldViolation.code")["pattern"] or error != field(event, "JudgeFailed.errorCode")["pattern"]:
+        raise ValueError("错误码格式不一致")
+    return states, error
+
+
+def state_files() -> dict[str, str]:
+    states, pattern = state_values()
+    output = {}
+    ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});"]
+    java = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "public final class States {",
+            "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};"]
+    for name, values in states.items():
+        ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")
+        if name == "JobError":
+            continue
+        if name in {"UserRole", "UserStatus"}:
+            domain = "com.cherryoj.userservice.domain"
+            path = f"apps/server/user-service/src/main/java/{domain.replace('.', '/')}/{name}.java"
+            output[path] = (f"// {NOTICE}\npackage {domain};\n\npublic enum {name} {{\n    "
+                            + ",\n    ".join(values) + "\n}\n")
+            continue
+        java.extend(["", f"    public enum {name} {{", "        " + ",\n        ".join(values)])
+        if name in {"ProgressStatus", "SubmissionStatus", "BuildStage"}:
+            java[-1] += ";"
+            java.extend(["", "        public static boolean accepts(String value) {",
+                         "            for (var item : values()) if (item.name().equals(value)) return true;",
+                         "            return false;",
+                         "        }"])
+        java.append("    }")
+    output[f"{JAVA}/States.java"] = "\n".join([*java, "}", ""])
+    output[f"{WEB}/states.ts"] = "\n".join(ts) + "\n"
+    return output
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     stale = []
-    for name, content in verdict_files().items():
+    for name, content in (verdict_files() | state_files() | authoring_files(NOTICE)).items():
         path = ROOT / name
         encoded = content.encode("utf-8")
         if path.is_file() and path.read_bytes() == encoded:

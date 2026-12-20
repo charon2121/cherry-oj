@@ -3,6 +3,8 @@ package com.cherryoj.problemservice.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.contract.States.ApplyMode;
+import com.cherryoj.contract.States.ReadinessCode;
 import com.cherryoj.problemservice.application.AuthoringService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
@@ -39,9 +41,7 @@ class ContractAlignmentTests {
                         .valueStream()
                         .map(JsonNode::asString)
                         .collect(Collectors.toSet()))
-                .isEqualTo(Arrays.stream(AuthoringService.ApplyMode.values())
-                        .map(Enum::name)
-                        .collect(Collectors.toSet()));
+                .isEqualTo(Arrays.stream(ApplyMode.values()).map(Enum::name).collect(Collectors.toSet()));
     }
 
     @Test
@@ -141,9 +141,8 @@ class ContractAlignmentTests {
         assertThat(internal.at("/ReadinessCheck/properties/code/enum")
                         .valueStream()
                         .map(JsonNode::asString))
-                .containsExactlyInAnyOrderElementsOf(Arrays.stream(JudgingDtos.ReadinessCode.values())
-                        .map(Enum::name)
-                        .toList());
+                .containsExactlyInAnyOrderElementsOf(
+                        Arrays.stream(ReadinessCode.values()).map(Enum::name).toList());
     }
 
     @Test

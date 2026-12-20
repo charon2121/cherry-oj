@@ -2,6 +2,7 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
+import com.cherryoj.contract.States.BuildStage;
 import com.cherryoj.problemservice.application.AuthoringService.Outcome;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
@@ -13,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.Comparator;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -26,8 +26,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 final class AuthoringWorker {
     private static final Logger LOG = LoggerFactory.getLogger(AuthoringWorker.class);
-    private static final Set<String> BUILD_STAGES =
-            Set.of("INPUT", "GENERATOR", "VALIDATOR", "ANSWERS", "ORACLE", "LANGUAGES", "EXPORT");
 
     private final AuthoringService jobs;
     private final AuthoringProperties settings;
@@ -121,7 +119,7 @@ final class AuthoringWorker {
         if (data == null) return;
         var progress = json.readTree(data);
         String stage = progress.path("stage").asString();
-        if (AuthoringArtifact.integerEquals(progress.path("schemaVersion"), 1) && BUILD_STAGES.contains(stage))
+        if (AuthoringArtifact.integerEquals(progress.path("schemaVersion"), 1) && BuildStage.accepts(stage))
             report.accept(stage);
     }
 
@@ -142,7 +140,7 @@ final class AuthoringWorker {
         var report = read(output.resolve("report.txt"), MAX_REPORT_BYTES);
         if (!frozen.path("mode").equals(result.path("mode"))
                 || !AuthoringArtifact.integerEquals(result.path("schemaVersion"), 1)
-                || !BUILD_STAGES.contains(result.path("stage").asString())
+                || !BuildStage.accepts(result.path("stage").asString())
                 || !result.path("languages").isArray()
                 || result.path("languages").size() > MAX_BUILD_LANGUAGES
                 || report == null) {

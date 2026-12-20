@@ -1,7 +1,8 @@
 package com.cherryoj.problemservice.application;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckCode;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.PublishCheckCode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos.ProblemReadinessRequest;
@@ -70,7 +71,7 @@ class ProblemReadinessChecks {
     VerifiedLimitTarget requireLimitTarget(String problemId, String languageId, String testDataDigest) {
         var target = problems.findLimitTarget(problemId, languageId);
         if (target == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
-        if (target.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("题目已归档，请刷新题目。");
+        if (target.status() != ProblemStatus.ACTIVE) throw state("题目已归档，请刷新题目。");
         if (!target.languageEnabled()) throw state("该语言已从本题移除，请刷新运行限制。");
         if (target.testDataLocation() == null) throw state("请先添加测试数据。");
         try {
@@ -85,7 +86,7 @@ class ProblemReadinessChecks {
     }
 
     static void requireActive(ProblemRow problem) {
-        if (problem.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("归档题目不能标定或公开。");
+        if (problem.status() != ProblemStatus.ACTIVE) throw state("归档题目不能标定或公开。");
     }
 
     static ProblemReadinessRequest readinessRequest(String problemId, TestDataStore.Info info, List<String> ids) {
@@ -128,7 +129,7 @@ class ProblemReadinessChecks {
                         PublishCheckCode.LANGUAGE,
                         language,
                         language
-                                ? (problem.codeMode() == AdminProblemDtos.CodeMode.CORE ? "核心代码语言配置有效。" : "ACM 语言配置有效。")
+                                ? (problem.codeMode() == CodeMode.CORE ? "核心代码语言配置有效。" : "ACM 语言配置有效。")
                                 : languageProblem),
                 item(
                         PublishCheckCode.TEST_DATA,
@@ -145,7 +146,7 @@ class ProblemReadinessChecks {
     }
 
     static String languageProblem(PublicationSnapshot local, LanguageRow language) {
-        if (local.problem().codeMode() != AdminProblemDtos.CodeMode.CORE) return null;
+        if (local.problem().codeMode() != CodeMode.CORE) return null;
         if (!nonBlank(language.judgeTemplate())) return "核心代码题需要填写驱动代码。";
         if (!local.prefixes().containsKey(language.languageId())) return "缺少该语言的前缀代码配置。";
         return null;

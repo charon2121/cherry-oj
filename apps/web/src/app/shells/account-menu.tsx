@@ -31,6 +31,7 @@ import {
   passwordChangeSearch,
   safeReturnPath,
 } from '@/features/auth/lib/safe-return-path';
+import type { UserRole } from '@/generated/api';
 import { ApiError } from '@/lib/api/api-client';
 
 type AccountMenuProps = Readonly<{
@@ -51,7 +52,7 @@ type AccountMenuViewProps = Readonly<{
   onLogout: () => void;
   passwordChangeRequired: boolean;
   passwordHref: string;
-  role: 'ADMIN' | 'USER';
+  role: UserRole;
   showAdminEntry?: boolean;
   showSiteEntry?: boolean;
   siteHref: string;

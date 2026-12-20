@@ -7,13 +7,13 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemLanguageInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ReplaceProblemLanguagesRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemPackageService;

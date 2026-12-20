@@ -3,7 +3,7 @@ package com.cherryoj.problemservice.application;
 import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
+import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;

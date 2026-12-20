@@ -1,9 +1,9 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.Sort;
 import com.cherryoj.problemservice.application.PublicProblemService;
-import com.cherryoj.problemservice.application.PublicProblemService.CodeMode;
-import com.cherryoj.problemservice.application.PublicProblemService.Difficulty;
-import com.cherryoj.problemservice.application.PublicProblemService.Sort;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;

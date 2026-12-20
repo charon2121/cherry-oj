@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { errorCodePattern } from '@/generated/states';
+
 export const requestIdSchema = z.string().regex(/^req_[A-Za-z0-9_-]{16,64}$/);
 
 const cursorPaginationSchema = z
@@ -35,7 +37,7 @@ export const apiMetaSchema = z
 const fieldViolationSchema = z
   .object({
     path: z.string().min(1).max(512),
-    code: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
+    code: z.string().regex(errorCodePattern),
     message: z.string().min(1).max(1024),
   })
   .loose();
@@ -47,7 +49,7 @@ export const apiProblemSchema = z
     status: z.number().int().min(400).max(599),
     detail: z.string().min(1).max(2048).optional(),
     instance: z.string().min(1).optional(),
-    code: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
+    code: z.string().regex(errorCodePattern),
     meta: apiMetaSchema,
     violations: z.array(fieldViolationSchema).max(100).optional(),
   })

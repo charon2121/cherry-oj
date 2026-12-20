@@ -2,8 +2,8 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;

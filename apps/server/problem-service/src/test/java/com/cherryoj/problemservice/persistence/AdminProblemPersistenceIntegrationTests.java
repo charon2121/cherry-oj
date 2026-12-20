@@ -4,13 +4,14 @@ import static com.cherryoj.problemservice.persistence.ProblemFixtures.ACTOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Sort;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.PublicProblemService;
@@ -471,8 +472,7 @@ class AdminProblemPersistenceIntegrationTests {
                 .as("Admin results for %s", query)
                 .containsExactly(expectedIds);
 
-        var publicPage = publicProblems.list(
-                null, query, null, null, null, null, PublicProblemService.Sort.UPDATED_DESC, null, 10);
+        var publicPage = publicProblems.list(null, query, null, null, null, null, Sort.UPDATED_DESC, null, 10);
         assertThat(publicPage.items())
                 .extracting(problem -> problem.problemId())
                 .as("Public results for %s", query)

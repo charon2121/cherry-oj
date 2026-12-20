@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.integration.judging;
 
+import com.cherryoj.contract.States.ReadinessCode;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -79,14 +80,6 @@ public final class JudgingDtos {
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             long rowVersion) {}
-
-    public enum ReadinessCode {
-        ONLINE_JUDGE_NODE,
-        LANGUAGE,
-        CALIBRATION,
-        LIMIT_MODEL,
-        EXECUTION_BUDGET
-    }
 
     // 就绪结论和单项结果必须是 JSON 布尔值，禁止把数字或字符串转换为通过。
     static final class ReadinessFlagReader extends StdConverter<JsonNode, Boolean> {

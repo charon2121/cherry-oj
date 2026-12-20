@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
+import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;

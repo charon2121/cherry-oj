@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { withHistoryIdentity } from '@/features/submissions/submission-history-api';
 import type { ProblemProgressData } from '@/generated/api';
+import { progressStatusValues } from '@/generated/states';
 import { ApiError, requestJson } from '@/lib/api/api-client';
 
 const maxBatchSize = 100;
@@ -11,7 +12,7 @@ const progressSchema = z.object({
     .array(
       z.object({
         problemId: z.string().uuid(),
-        status: z.enum(['SOLVED', 'ATTEMPTED', 'UNATTEMPTED']),
+        status: z.enum(progressStatusValues),
       }),
     )
     .min(1)

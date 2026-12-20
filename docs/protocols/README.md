@@ -21,6 +21,14 @@
 - 新增协议时，在下面的总览里加一行，并按上面的结构写文档。
 - 修改协议之前先说明为什么变、哪些消费者受影响。
 
+## 生成与检查
+
+运行 `python3 scripts/generate_contracts.py` 更新判定、业务枚举、错误码格式和出题执行容量。
+[生成器](../../scripts/generate_contracts.py) 读取现有契约并检查同一字段在各接口中是否一致。
+`python3 scripts/generate_contracts.py --check` 只读核对生成结果，CI 会执行这项检查。
+Web 的完整 API 类型仍由 `apps/web` 下的 `npm run generate:api` 生成。
+错误码遵循协议规定的格式，允许服务返回新增的有效代码。各端保留本地文案与恢复方式。
+
 ## 协议总览
 
 项目里不同进程、不同语言之间靠下面这些约定对话。**改任何一条之前先看它的真源**；有机读 schema 的以

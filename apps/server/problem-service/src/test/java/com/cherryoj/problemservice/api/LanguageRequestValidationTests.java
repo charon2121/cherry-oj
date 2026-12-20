@@ -2,6 +2,8 @@ package com.cherryoj.problemservice.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
 import jakarta.validation.Validation;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -96,8 +98,7 @@ class LanguageRequestValidationTests {
     }
 
     private static AdminProblemDtos.CreateProblemRequest create(String languageId) {
-        return new AdminProblemDtos.CreateProblemRequest(
-                "a-plus-b", "A+B", AdminProblemDtos.Difficulty.EASY, AdminProblemDtos.CodeMode.ACM, languageId);
+        return new AdminProblemDtos.CreateProblemRequest("a-plus-b", "A+B", Difficulty.EASY, CodeMode.ACM, languageId);
     }
 
     private static AdminProblemDtos.CalibrateProblemRequest calibrate(String languageId) {

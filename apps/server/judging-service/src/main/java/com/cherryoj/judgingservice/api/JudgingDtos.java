@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.contract.States.ReadinessCode;
 import com.cherryoj.http.Utf8Size;
 import com.cherryoj.judgingservice.limits.LimitSetting;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
@@ -222,14 +223,6 @@ public final class JudgingDtos {
             LocalDateTime createdAt,
             LocalDateTime updatedAt,
             long rowVersion) {}
-
-    public enum ReadinessCode {
-        ONLINE_JUDGE_NODE,
-        LANGUAGE,
-        CALIBRATION,
-        LIMIT_MODEL,
-        EXECUTION_BUDGET
-    }
 
     public record ReadinessCheck(ReadinessCode code, boolean passed, String message) {}
 

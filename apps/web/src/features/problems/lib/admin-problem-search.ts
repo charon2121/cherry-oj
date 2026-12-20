@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { visibilityValues } from '@/generated/states';
+
 export const defaultAdminProblemSearch = { page: 1, q: '', status: 'ALL' } as const;
 
 export const adminProblemSearchSchema = z.object({
@@ -10,7 +12,7 @@ export const adminProblemSearchSchema = z.object({
     .catch(defaultAdminProblemSearch.page)
     .default(defaultAdminProblemSearch.page),
   q: z.string().max(100).catch(defaultAdminProblemSearch.q).default(defaultAdminProblemSearch.q),
-  visibility: z.enum(['PRIVATE', 'PUBLIC']).optional().catch(undefined),
+  visibility: z.enum(visibilityValues).optional().catch(undefined),
   status: z
     .enum(['ALL', 'ACTIVE', 'ARCHIVED'])
     .catch(defaultAdminProblemSearch.status)

@@ -3,9 +3,10 @@ package com.cherryoj.problemservice.application;
 import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
+import com.cherryoj.contract.States.ApplyMode;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.persistence.UuidV7;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.TestData;
 import com.cherryoj.problemservice.config.AuthoringProperties;
@@ -79,18 +80,12 @@ public class AuthoringService {
 
     private record Review(PackageComparison comparison, Candidate candidate) {}
 
-    public enum ApplyMode {
-        APPEND,
-        REPLACE,
-        UPDATE_OUTPUTS;
-
-        static ApplyMode from(JsonNode body) {
-            if (!body.has("mode")) return REPLACE;
-            try {
-                return valueOf(requiredText(body, "mode", 32));
-            } catch (IllegalArgumentException error) {
-                throw invalid("应用方式只能是 APPEND、REPLACE 或 UPDATE_OUTPUTS。");
-            }
+    private static ApplyMode applyMode(JsonNode body) {
+        if (!body.has("mode")) return ApplyMode.REPLACE;
+        try {
+            return ApplyMode.valueOf(requiredText(body, "mode", 32));
+        } catch (IllegalArgumentException error) {
+            throw invalid("应用方式只能是 APPEND、REPLACE 或 UPDATE_OUTPUTS。");
         }
     }
 
@@ -340,7 +335,7 @@ public class AuthoringService {
 
     public TestData apply(String problemId, String id, JsonNode body, String actor) {
         fields(body, "rowVersion", "testDataDigest", "mode");
-        ApplyMode mode = ApplyMode.from(body);
+        ApplyMode mode = applyMode(body);
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
         String digest = requiredText(body, "testDataDigest", 64);
         if (!digest.matches("[a-f0-9]{64}")) throw invalid("产物指纹格式无效。");

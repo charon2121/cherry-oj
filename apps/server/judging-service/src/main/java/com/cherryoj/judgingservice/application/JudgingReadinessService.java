@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.application;
 
+import com.cherryoj.contract.States.ReadinessCode;
 import com.cherryoj.judgingservice.api.JudgingDtos.AdminLanguageReadiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.AdminReadinessBatch;
 import com.cherryoj.judgingservice.api.JudgingDtos.LanguageLimits;
@@ -8,7 +9,6 @@ import com.cherryoj.judgingservice.api.JudgingDtos.PreviousLanguageLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos.ProblemReadinessRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.Readiness;
 import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCheck;
-import com.cherryoj.judgingservice.api.JudgingDtos.ReadinessCode;
 import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.LimitModel;

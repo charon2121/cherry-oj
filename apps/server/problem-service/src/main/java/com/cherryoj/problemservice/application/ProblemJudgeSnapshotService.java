@@ -1,6 +1,6 @@
 package com.cherryoj.problemservice.application;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
+import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.storage.TestDataStore;

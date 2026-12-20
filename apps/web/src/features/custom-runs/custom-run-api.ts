@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { languageIdSchema } from '@/features/languages/language';
 import type { CustomRunData, CustomRunRequest } from '@/generated/api';
+import { runStatusValues } from '@/generated/states';
 import { ApiError, requestJson } from '@/lib/api/api-client';
 
 // docs/protocols/custom-run.md：外层等待覆盖 Gateway 的总调用与错误返回余量。
@@ -20,14 +21,7 @@ export const runSchema = z
   .object({
     problemId: z.string().uuid(),
     languageId: languageIdSchema,
-    status: z.enum([
-      'COMPLETED',
-      'COMPILE_ERROR',
-      'RUNTIME_ERROR',
-      'TIME_LIMIT_EXCEEDED',
-      'MEMORY_LIMIT_EXCEEDED',
-      'OUTPUT_LIMIT_EXCEEDED',
-    ]),
+    status: z.enum(runStatusValues),
     cpuNs: z.number().int().nonnegative().optional(),
     memoryBytes: z.number().int().nonnegative().optional(),
     stdout: output.optional(),

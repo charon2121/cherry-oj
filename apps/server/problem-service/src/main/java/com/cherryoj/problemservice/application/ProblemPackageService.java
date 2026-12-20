@@ -2,12 +2,12 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.ProblemPackageMaterials.text;
 
+import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.persistence.UuidV7;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.Sha256;
