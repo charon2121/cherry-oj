@@ -64,7 +64,7 @@ func writeReport(dir string, report buildReport) error {
 		if report.input.answersOnly {
 			fmt.Fprintf(&out, "%d. %s 输入=%q\n", i+1, c.name, c.recipe.text)
 			if i < len(report.specs) {
-				fmt.Fprintf(&out, "   候选输出=%q\n", report.specs[i].Expected)
+				fmt.Fprintf(&out, "   候选输出=%q\n", *report.specs[i].Expected)
 			}
 		} else {
 			fmt.Fprintf(&out, "%d. %s 生成参数 %q sha256=%s stdin=%q\n", i+1, c.name, c.recipe.path, c.recipe.sha256, c.recipe.text)
@@ -80,7 +80,7 @@ func writeReport(dir string, report buildReport) error {
 		}
 		if i < len(report.specs) {
 			spec := report.specs[i]
-			fmt.Fprintf(&out, "   输入 sha256=%x 输出 sha256=%x\n", sha256.Sum256([]byte(spec.Input)), sha256.Sum256([]byte(spec.Expected)))
+			fmt.Fprintf(&out, "   输入 sha256=%x 输出 sha256=%x\n", sha256.Sum256([]byte(spec.Input)), sha256.Sum256([]byte(*spec.Expected)))
 		}
 	}
 	fmt.Fprintf(&out, "\n答案语言=%s\n", report.input.answerLanguage)
@@ -146,7 +146,7 @@ func writeArchive(dir string, specs []contract.TestcaseSpec) error {
 
 func writeEntries(archive *zip.Writer, specs []contract.TestcaseSpec) error {
 	for _, c := range specs {
-		for _, f := range []struct{ suffix, text string }{{".in", c.Input}, {".out", c.Expected}} {
+		for _, f := range []struct{ suffix, text string }{{".in", c.Input}, {".out", *c.Expected}} {
 			// 上传端限制压缩比，重复值构造点也要能上传。
 			entry, err := archive.CreateHeader(&zip.FileHeader{Name: c.Name + f.suffix, Method: zip.Store})
 			if err != nil {

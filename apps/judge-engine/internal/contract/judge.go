@@ -28,9 +28,9 @@ func (m JudgeMode) UsesTestData() bool { return m == ModeSubmit }
 // TestcaseSpec：一个测试点的输入，以及可选的期望输出。
 // expected 缺省 = 只跑不比对（结果是 RAN，不是 AC/WA）。
 type TestcaseSpec struct {
-	Input    string `json:"input"`
-	Expected string `json:"expected,omitempty"`
-	Name     string `json:"name,omitempty"` // 可选：原样回填到 TestcaseResult.Name
+	Input    string  `json:"input"`
+	Expected *string `json:"expected,omitempty"`
+	Name     string  `json:"name,omitempty"` // 可选：原样回填到 TestcaseResult.Name
 }
 
 // JudgeLimits：本次判题的时空限制。

@@ -25,8 +25,8 @@ func read(t *testing.T, b testcase.Blob) string {
 
 func TestFromSpecs(t *testing.T) {
 	specs := []contract.TestcaseSpec{
-		{Input: "1 2\n", Expected: "3\n", Name: "样例1"},
-		{Input: "-5 8\n", Expected: "3\n", Name: "样例2"},
+		{Input: "1 2\n", Expected: new("3\n"), Name: "样例1"},
+		{Input: "-5 8\n", Expected: new("3\n"), Name: "样例2"},
 	}
 	testcases := testcase.FromSpecs(specs)
 	if len(testcases) != 2 {
@@ -47,8 +47,8 @@ func TestFromSpecs(t *testing.T) {
 		if c.Expected == nil {
 			t.Fatalf("testcases[%d].Expected 不该为 nil", i)
 		}
-		if got := read(t, *c.Expected); got != spec.Expected {
-			t.Errorf("testcases[%d] expected = %q, want %q", i, got, spec.Expected)
+		if got := read(t, *c.Expected); got != *spec.Expected {
+			t.Errorf("testcases[%d] expected = %q, want %q", i, got, *spec.Expected)
 		}
 	}
 }
@@ -58,9 +58,9 @@ func TestFromSpecs(t *testing.T) {
 // 只是每个点判的都是同一份输入，结论看起来还挺合理。
 func TestFromSpecsClosuresAreIndependent(t *testing.T) {
 	testcases := testcase.FromSpecs([]contract.TestcaseSpec{
-		{Input: "first\n", Expected: "1\n"},
-		{Input: "second\n", Expected: "2\n"},
-		{Input: "third\n", Expected: "3\n"},
+		{Input: "first\n", Expected: new("1\n")},
+		{Input: "second\n", Expected: new("2\n")},
+		{Input: "third\n", Expected: new("3\n")},
 	})
 	// 倒着读，避免「碰巧按顺序读才对」
 	for i := len(testcases) - 1; i >= 0; i-- {
@@ -73,7 +73,7 @@ func TestFromSpecsClosuresAreIndependent(t *testing.T) {
 
 // expected 缺省 = 只跑不比对（RAN），Expected 必须是 nil。
 // 契约里 TestcaseSpec.expected 是 omitempty，「缺省则该点不跑 checker」。
-func TestFromSpecsEmptyExpectedIsNil(t *testing.T) {
+func TestFromSpecsOmittedExpectedIsNil(t *testing.T) {
 	testcases := testcase.FromSpecs([]contract.TestcaseSpec{
 		{Input: "1 2\n"}, // 用户只想看看程序输出什么，没给答案
 	})

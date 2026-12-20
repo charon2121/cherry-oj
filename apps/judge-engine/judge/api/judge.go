@@ -36,6 +36,21 @@ func (s *Server) handleJudge(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// JSON 中这两个可选字段允许省略，但显式 null 不能退回缺省行为。
+type optionalScalar[T string | int64] struct {
+	value *T
+}
+
+func (o *optionalScalar[T]) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &o.value); err != nil {
+		return err
+	}
+	if o.value == nil {
+		return errors.New("optional field cannot be null")
+	}
+	return nil
+}
+
 // 这些 wire 类型用指针区分「字段没出现」与「字段出现但值是零值」。
 // contract 类型保持纯数据结构，不为 HTTP 解码细节引入一层指针。
 type judgeRequestJSON struct {
@@ -51,15 +66,15 @@ type judgeRequestJSON struct {
 }
 
 type judgeLimitsJSON struct {
-	CPUNs       *int64 `json:"cpuNs"`
-	MemoryBytes *int64 `json:"memoryBytes"`
-	ClockNs     *int64 `json:"clockNs"`
+	CPUNs       *int64                `json:"cpuNs"`
+	MemoryBytes *int64                `json:"memoryBytes"`
+	ClockNs     optionalScalar[int64] `json:"clockNs"`
 }
 
 type testcaseSpecJSON struct {
-	Input    *string `json:"input"`
-	Expected *string `json:"expected"`
-	Name     string  `json:"name"`
+	Input    *string                `json:"input"`
+	Expected optionalScalar[string] `json:"expected"`
+	Name     string                 `json:"name"`
 }
 
 func decodeJudgeRequest(body io.Reader) (contract.JudgeRequest, error) {
@@ -109,8 +124,14 @@ func decodeJudgeRequest(body io.Reader) (contract.JudgeRequest, error) {
 		CPUNs:       *wire.Limits.CPUNs,
 		MemoryBytes: *wire.Limits.MemoryBytes,
 	}
-	if wire.Limits.ClockNs != nil {
-		limits.ClockNs = *wire.Limits.ClockNs
+	if clock := wire.Limits.ClockNs.value; clock != nil {
+		if *clock <= 0 {
+			return contract.JudgeRequest{}, errors.New("limits.clockNs must be positive")
+		}
+		limits.ClockNs = *clock
+	}
+	if err := limits.Validate(); err != nil {
+		return contract.JudgeRequest{}, err
 	}
 
 	testcases := make([]contract.TestcaseSpec, len(wire.Testcases))
@@ -118,10 +139,7 @@ func decodeJudgeRequest(body io.Reader) (contract.JudgeRequest, error) {
 		if c.Input == nil {
 			return contract.JudgeRequest{}, missing(fmt.Sprintf("testcases[%d].input", i))
 		}
-		testcases[i] = contract.TestcaseSpec{Input: *c.Input, Name: c.Name}
-		if c.Expected != nil {
-			testcases[i].Expected = *c.Expected
-		}
+		testcases[i] = contract.TestcaseSpec{Input: *c.Input, Name: c.Name, Expected: c.Expected.value}
 	}
 
 	req := contract.JudgeRequest{

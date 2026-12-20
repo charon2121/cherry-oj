@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -74,7 +75,7 @@ func TestJudgeRequestOmitsEmptySolutionSource(t *testing.T) {
 
 // trial case 的 name 是跨语言契约字段：server 发来后，judge 会原样回填到 TestcaseResult.Name。
 func TestTestcaseSpecNameRoundTrip(t *testing.T) {
-	want := TestcaseSpec{Input: "1 2\n", Expected: "3\n", Name: "样例 1"}
+	want := TestcaseSpec{Input: "1 2\n", Expected: new("3\n"), Name: "样例 1"}
 
 	body, err := json.Marshal(want)
 	if err != nil {
@@ -88,7 +89,7 @@ func TestTestcaseSpecNameRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("round trip=%+v want %+v", got, want)
 	}
 }

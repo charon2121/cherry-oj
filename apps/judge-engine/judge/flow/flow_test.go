@@ -100,7 +100,7 @@ func trialRequest(language string, testcases ...contract.TestcaseSpec) contract.
 }
 
 func oneTestcaseRequest(language string) contract.JudgeRequest {
-	return trialRequest(language, contract.TestcaseSpec{Input: "input\n", Expected: "answer\n", Name: "sample"})
+	return trialRequest(language, contract.TestcaseSpec{Input: "input\n", Expected: new("answer\n"), Name: "sample"})
 }
 
 func compileOK() runReply {
@@ -162,8 +162,8 @@ func TestJavaCoreCompilesBothSourcesAndRunsOnlyJarWithFrozenMemory(t *testing.T)
 func TestJudgeCompiledACBuildsExpectedSpecs(t *testing.T) {
 	cfg := judgeConfig()
 	req := trialRequest("cpp",
-		contract.TestcaseSpec{Input: "1 2\n", Expected: "3\n", Name: "first"},
-		contract.TestcaseSpec{Input: "3 4\n", Expected: "7\n", Name: "second"},
+		contract.TestcaseSpec{Input: "1 2\n", Expected: new("3\n"), Name: "first"},
+		contract.TestcaseSpec{Input: "3 4\n", Expected: new("7\n"), Name: "second"},
 	)
 	fake := &fakeExecution{runs: []runReply{
 		compileOK(),
@@ -465,8 +465,8 @@ func TestJudgeSmallInputInlinesAndLargeInputUsesRef(t *testing.T) {
 	cfg := judgeConfig()
 	cfg.InlineThresholdBytes = 3
 	req := trialRequest("python",
-		contract.TestcaseSpec{Input: "abc", Expected: "ok"},
-		contract.TestcaseSpec{Input: "abcd", Expected: "ok"},
+		contract.TestcaseSpec{Input: "abc", Expected: new("ok")},
+		contract.TestcaseSpec{Input: "abcd", Expected: new("ok")},
 	)
 	fake := &fakeExecution{runs: []runReply{runOK("ok"), runOK("ok")}}
 
@@ -568,11 +568,28 @@ func TestJudgeWhitespacePolicyAndRAN(t *testing.T) {
 		cfg.StrictWhitespace = true
 		fake := &fakeExecution{runs: []runReply{runOK("3")}}
 		result := mustJudge(t, context.Background(), fake, cfg,
-			trialRequest("python", contract.TestcaseSpec{Input: "", Expected: "3\n"}), nil)
+			trialRequest("python", contract.TestcaseSpec{Input: "", Expected: new("3\n")}), nil)
 		if result.Verdict != contract.VerdictPE || result.TestcaseResults[0].Diff != nil {
 			t.Fatalf("result = %+v", result)
 		}
 	})
+
+	for _, tc := range []struct {
+		stdout string
+		want   contract.Verdict
+	}{
+		{"", contract.VerdictAC},
+		{"x", contract.VerdictWA},
+	} {
+		t.Run("explicit empty answer produces "+string(tc.want), func(t *testing.T) {
+			fake := &fakeExecution{runs: []runReply{runOK(tc.stdout)}}
+			result := mustJudge(t, context.Background(), fake, judgeConfig(),
+				trialRequest("python", contract.TestcaseSpec{Expected: new("")}), nil)
+			if result.Verdict != tc.want {
+				t.Fatalf("result = %+v", result)
+			}
+		})
+	}
 
 	t.Run("missing expected produces RAN", func(t *testing.T) {
 		fake := &fakeExecution{runs: []runReply{runOK("diagnostic output")}}
@@ -586,8 +603,8 @@ func TestJudgeWhitespacePolicyAndRAN(t *testing.T) {
 
 func TestJudgeRunsAllCasesAndKeepsWorstVerdict(t *testing.T) {
 	req := trialRequest("python",
-		contract.TestcaseSpec{Input: "1", Expected: "x"},
-		contract.TestcaseSpec{Input: "2", Expected: "x"},
+		contract.TestcaseSpec{Input: "1", Expected: new("x")},
+		contract.TestcaseSpec{Input: "2", Expected: new("x")},
 	)
 	fake := &fakeExecution{runs: []runReply{
 		{result: contract.RunResult{Status: contract.StatusTimeLimitExceeded, CPUNs: 50, MemoryBytes: 10}},
@@ -607,7 +624,7 @@ func TestJudgeOutputExcerptPreservesUTF8Boundary(t *testing.T) {
 	cfg.OutputExcerptBytes = 3 // "a你" 需要 4 字节，不能留下半个“你”
 	fake := &fakeExecution{runs: []runReply{runOK("a你b")}}
 	result := mustJudge(t, context.Background(), fake, cfg,
-		trialRequest("python", contract.TestcaseSpec{Input: "", Expected: "different"}), nil)
+		trialRequest("python", contract.TestcaseSpec{Input: "", Expected: new("different")}), nil)
 
 	output := result.TestcaseResults[0].Output
 	if output == nil {
@@ -943,9 +960,9 @@ func TestJudgeStopsTestcaseLoopWhenContextCancelled(t *testing.T) {
 		cancel:        cancel,
 	}
 	req := trialRequest("python",
-		contract.TestcaseSpec{Input: "1\n", Expected: "1\n"},
-		contract.TestcaseSpec{Input: "2\n", Expected: "2\n"},
-		contract.TestcaseSpec{Input: "3\n", Expected: "3\n"},
+		contract.TestcaseSpec{Input: "1\n", Expected: new("1\n")},
+		contract.TestcaseSpec{Input: "2\n", Expected: new("2\n")},
+		contract.TestcaseSpec{Input: "3\n", Expected: new("3\n")},
 	)
 	result, err := flow.Judge(ctx, exec, judgeConfig(), req, nil)
 	if err != nil {

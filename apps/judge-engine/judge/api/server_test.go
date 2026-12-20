@@ -87,7 +87,7 @@ func TestJudgeDecodesAndForwardsRequest(t *testing.T) {
 		t.Errorf("limits = %+v", fake.got.Limits)
 	}
 	if len(fake.got.Testcases) != 1 || fake.got.Testcases[0].Input != "1 2\n" ||
-		fake.got.Testcases[0].Expected != "3\n" || fake.got.Testcases[0].Name != "sample" {
+		fake.got.Testcases[0].Expected == nil || *fake.got.Testcases[0].Expected != "3\n" || fake.got.Testcases[0].Name != "sample" {
 		t.Errorf("testcases = %+v", fake.got.Testcases)
 	}
 	if got := fake.ctx.Value(key); got != "trace-1" {
@@ -181,6 +181,42 @@ func TestJudgeRejectsMalformedOrIncompleteJSON(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tt.want) {
 				t.Errorf("body = %s, want substring %q", rec.Body, tt.want)
+			}
+		})
+	}
+}
+
+func TestJudgeOptionalLimitsAndAnswers(t *testing.T) {
+	const trial = `{"submissionId":"s","problemId":"p","languageId":"cpp","source":"x","limits":{"cpuNs":1,"memoryBytes":1},"mode":"trial","testcases":[{"input":"a"},{"input":"b","expected":""}]}`
+	t.Run("missing clock and empty answer", func(t *testing.T) {
+		fake := &fakeJudger{}
+		rec := httptest.NewRecorder()
+		api.New(fake).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/judge", strings.NewReader(trial)))
+		cases := fake.got.Testcases
+		if rec.Code != http.StatusOK || fake.got.Limits.ClockNs != 0 || len(cases) != 2 ||
+			cases[0].Expected != nil || cases[1].Expected == nil || *cases[1].Expected != "" {
+			t.Fatalf("response=%s request=%+v", rec.Body, fake.got)
+		}
+		body, err := json.Marshal(fake.got)
+		if err != nil || !strings.Contains(string(body), `"expected":""`) || strings.Count(string(body), `"expected"`) != 1 {
+			t.Fatalf("expected answer did not survive round trip: %s %v", body, err)
+		}
+	})
+	for _, tc := range []struct{ from, to string }{
+		{`"cpuNs":1`, `"cpuNs":0`},
+		{`"memoryBytes":1`, `"memoryBytes":-1`},
+		{`"cpuNs":1`, `"cpuNs":1,"clockNs":0`},
+		{`"cpuNs":1`, `"cpuNs":1,"clockNs":-1`},
+		{`"cpuNs":1`, `"cpuNs":1,"clockNs":null`},
+		{`"expected":""`, `"expected":null`},
+	} {
+		t.Run(tc.to, func(t *testing.T) {
+			fake := &fakeJudger{}
+			rec := httptest.NewRecorder()
+			body := strings.Replace(trial, tc.from, tc.to, 1)
+			api.New(fake).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/judge", strings.NewReader(body)))
+			if rec.Code != http.StatusBadRequest || fake.called != 0 {
+				t.Fatalf("status=%d calls=%d", rec.Code, fake.called)
 			}
 		})
 	}

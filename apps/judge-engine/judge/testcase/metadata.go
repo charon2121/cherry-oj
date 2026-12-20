@@ -128,7 +128,7 @@ func DigestSpecs(specs []contract.TestcaseSpec) string {
 		m.Testcases = append(m.Testcases, testcaseMetadata{
 			Name:   c.Name,
 			Input:  fileMetadata{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(c.Input)))},
-			Output: fileMetadata{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(c.Expected)))},
+			Output: fileMetadata{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(*c.Expected)))},
 		})
 	}
 	return m.computeDigest()

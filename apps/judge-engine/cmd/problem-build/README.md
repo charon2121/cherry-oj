@@ -22,7 +22,7 @@ sh cmd/problem-build/testdata/range-sum/run.sh \
 - 为每个用例传入一个 `-case name=path`。对应的文件原样作为该点的生成器标准输入，固定种子和覆盖目标由出题人安排。命令支持 1 至 64 个测试点，名字以小写字母开头，可包含数字和连字符。
 - 每个点至少指定 `-oracle-case name` 或 `-expected name=path`。每次构建至少需要一个独立解核对点和一个公开样例。对公开样例使用 `-sample name=path` 和 `-expected name=path` 核对输入与输出原文，并在审核时检查这两份文件与题面一致。
 - 用可重复的 `-wrong name=sourceFile` 添加 1 至 64 份典型错误解，`name` 是该错误解必须得到 WA 的测试点。其余点须正常完成并返回 AC 或 WA。
-- 使用 `-cpu-ns`、`-clock-ns` 和 `-memory-bytes` 设定单点上限，整次验题最多运行 10 分钟。试运行须返回完整的 UTF-8 输入和答案。单份文本最多 64 KiB，实际还受 judge 的输出摘录上限约束。checker 试运行要求非空标准输出，独立答案须逐字节一致。
+- 使用 `-cpu-ns`、`-clock-ns` 和 `-memory-bytes` 设定单点上限，整次验题最多运行 10 分钟。试运行须返回完整的 UTF-8 输入和答案。单份文本最多 64 KiB，实际还受 judge 的输出摘录上限约束。完整验题要求非空标准输出，独立答案须逐字节一致。
 
 用 `problem-build -help` 查看完整参数。生成器的输入文件和源码应保留，以便复现。
 

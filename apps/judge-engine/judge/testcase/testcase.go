@@ -31,13 +31,12 @@ func FromSpecs(specs []contract.TestcaseSpec) []TestCase {
 				Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(spec.Input)), nil },
 			},
 		}
-		// ★ expected 缺省 = 只跑不比对（RAN）。
-		// 无条件构造 Blob 的话，空答案会被当成「标准答案是空字符串」，
-		// 于是有输出的程序全判 WA——而且只在 trial 模式触发，很难发现。
-		if spec.Expected != "" {
+		// 显式空字符串也是标准答案，只有缺省时才跳过比对。
+		if spec.Expected != nil {
+			expected := *spec.Expected
 			c.Expected = &Blob{
-				Size: int64(len(spec.Expected)),
-				Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(spec.Expected)), nil },
+				Size: int64(len(expected)),
+				Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(expected)), nil },
 			}
 		}
 		testcases = append(testcases, c)

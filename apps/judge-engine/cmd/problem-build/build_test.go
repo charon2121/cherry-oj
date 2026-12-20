@@ -87,11 +87,11 @@ func TestBuildGatesBeforeExport(t *testing.T) {
 							output = "3\n"
 						}
 					case "reference":
-						if c.Expected != "" {
+						if c.Expected != nil {
 							row.Verdict = contract.VerdictAC
 						}
 					case "second-reference":
-						if c.Expected != "2\n" || len(req.Testcases) != 2 {
+						if c.Expected == nil || *c.Expected != "2\n" || len(req.Testcases) != 2 {
 							t.Errorf("additional language received different answers: %#v", req.Testcases)
 						}
 						row.Verdict = contract.VerdictAC
@@ -99,7 +99,7 @@ func TestBuildGatesBeforeExport(t *testing.T) {
 							row.Verdict = contract.VerdictWA
 						}
 					case "starter":
-						if len(req.Testcases) != 1 || c.Name != "sample" || c.Expected != "" {
+						if len(req.Testcases) != 1 || c.Name != "sample" || c.Expected != nil {
 							t.Errorf("starter must only run public samples without comparison: %#v", req.Testcases)
 						}
 						if test.stage == "core-starter" {

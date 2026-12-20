@@ -55,7 +55,7 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 			return err
 		}
 		for i := range recipes {
-			recipes[i].Expected = outputs[i]
+			recipes[i].Expected = &outputs[i]
 		}
 		report.specs = recipes
 		report.results = append(report.results, languageResult{LanguageID: answer.id, Status: "NOT_RUN", Verdict: contract.VerdictRAN, ToolchainDigest: answer.manifest.sha256, MaxCPUNs: result.CPUNs, MaxMemoryBytes: result.MemoryBytes})
@@ -107,7 +107,7 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 	for i, c := range input.cases {
 		if answers[i] == "" {
 			report.evidence = fmt.Sprintf("输入=%q\n", specs[i].Input)
-			return fmt.Errorf("生成答案：测试点 %q 的标准输出为空，试运行 checker 需要非空期望输出", c.name)
+			return fmt.Errorf("生成答案：测试点 %q 的标准输出为空，完整验题需要非空标准输出", c.name)
 		}
 		if c.expected != nil && c.expected.text != answers[i] {
 			return report.answerMismatch(specs[i], answers[i], "独立期望输出", c.expected.text)
@@ -135,7 +135,7 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 			}
 			checkedIndex++
 		}
-		specs[i].Expected = answers[i]
+		specs[i].Expected = &answers[i]
 	}
 	report.specs = specs
 
@@ -263,8 +263,8 @@ func (r *buildReport) fullOutputs(stage string, result contract.JudgeResult, spe
 func (r *buildReport) caseFailure(stage string, c contract.TestcaseSpec, verdict contract.Verdict, reason string) error {
 	var evidence strings.Builder
 	fmt.Fprintf(&evidence, "%s %s 输入=%q\n", stage, c.Name, c.Input)
-	if c.Expected != "" {
-		fmt.Fprintf(&evidence, "期望输出=%q\n", c.Expected)
+	if c.Expected != nil {
+		fmt.Fprintf(&evidence, "期望输出=%q\n", *c.Expected)
 	}
 	r.evidence += evidence.String()
 	return fmt.Errorf("%s：测试点 %q 返回 %s，%s", stage, c.Name, verdict, reason)
