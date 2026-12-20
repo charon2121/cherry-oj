@@ -95,6 +95,10 @@ public final class JudgingDtos {
 
     public record ProblemReadiness(List<ProblemLanguageReadiness> languages) {}
 
+    public record AdminLanguageReadiness(String languageId, Readiness readiness) {}
+
+    public record AdminReadinessBatch(List<AdminLanguageReadiness> languages) {}
+
     public record LanguageLimits(
             String languageId,
             String limitSource,

@@ -69,6 +69,17 @@
         LIMIT 1
     </select>
 
+    <!-- 左连接区分无配置的公开题与非公开题。语言表强制前缀非空，无需取回前缀正文。 -->
+    <select id="findAnswerLanguages" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$AnswerLanguage">
+        SELECT BIN_TO_UUID(p.id) AS problem_id, p.test_data_location, BIN_TO_UUID(p.limit_set_id) AS limit_set_id,
+               p.code_mode = 'CORE' AS core, l.language_id, l.display_name, pl.starter_code, pl.judge_template
+        FROM problem p
+        LEFT JOIN problem_language pl ON pl.problem_id = p.id
+        LEFT JOIN language l ON l.language_id = pl.language_id
+        WHERE p.slug = #{slug} AND p.visibility = 'PUBLIC' AND p.status = 'ACTIVE'
+        ORDER BY pl.display_order
+    </select>
+
     <select id="findSamples" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$SampleRow">
         SELECT BIN_TO_UUID(problem_id) AS problem_id,
                ordinal, input_text, expected_output_text, explanation_markdown

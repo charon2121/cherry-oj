@@ -1,6 +1,7 @@
 package com.cherryoj.problemservice.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -31,11 +32,42 @@ class OpenAiProblemProposalTests {
             """;
 
     @Test
+    void distinguishesProviderFailuresOversizedResultsAndCancellation() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            server.createContext("/error", exchange -> {
+                try (exchange) {
+                    exchange.sendResponseHeaders(503, -1);
+                }
+            });
+            server.createContext("/large", exchange -> {
+                try (exchange) {
+                    exchange.sendResponseHeaders(200, 0);
+                    exchange.getResponseBody().write(new byte[AuthoringInput.MAX_JOB_BYTES + 1]);
+                }
+            });
+            server.start();
+            var settings = new AuthoringProperties(null, null, null, null, "test-model", "test-key");
+            var root = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+            var json = new ObjectMapper();
+            var inputs = new AuthoringInput(mock(AdminProblemMapper.class), json);
+            var failed = new OpenAiProblemProposal(settings, json, inputs, root.resolve("/error"));
+            var large = new OpenAiProblemProposal(settings, json, inputs, root.resolve("/large"));
+            assertThat(failed.generate("{}", () -> true).error()).isEqualTo("AUTHORING_MODEL_UNAVAILABLE");
+            assertThat(large.generate("{}", () -> true).error()).isEqualTo("AUTHORING_MODEL_INVALID_RESULT");
+            assertThatThrownBy(() -> failed.generate("{}", () -> false)).isInstanceOf(InterruptedException.class);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void sendsOnlyExplicitBriefAndReturnsAValidatedCandidateWithoutApplyingIt() throws Exception {
         var json = new ObjectMapper();
         var problems = mock(AdminProblemMapper.class);
-        when(problems.findLanguagePrefix("cpp"))
-                .thenReturn(new LanguagePrefixRow("cpp", "C++", "#include <iostream>\n", LocalDateTime.now()));
+        when(problems.findLanguagePrefixes(List.of("cpp"), false))
+                .thenReturn(Map.of(
+                        "cpp", new LanguagePrefixRow("cpp", "C++", "#include <iostream>\n", LocalDateTime.now())));
         var inputs = new AuthoringInput(problems, json);
         var frozen = inputs.proposal(
                 json.readTree("""
@@ -75,10 +107,10 @@ class OpenAiProblemProposalTests {
             var outcome = adapter.generate(frozen.json(), () -> true);
             assertThat(outcome.status()).isEqualTo("SUCCEEDED");
             assertThat(outcome.archive()).isNull();
-            assertThat(json.readTree(outcome.data()).path("title").asText()).isEqualTo("求和");
+            assertThat(json.readTree(outcome.data()).path("title").asString()).isEqualTo("求和");
             assertThat(sent.get().path("store").asBoolean(true)).isFalse();
             assertThat(sent.get().has("tools")).isFalse();
-            var outgoing = json.readTree(sent.get().path("input").asText());
+            var outgoing = json.readTree(sent.get().path("input").asString());
             assertThat(outgoing.propertyNames()).containsExactlyInAnyOrder("knowledgePoint", "difficulty", "goal");
             assertThat(sent.get().toString()).doesNotContain("private-statement", "private-snapshot", "test-key");
         } finally {

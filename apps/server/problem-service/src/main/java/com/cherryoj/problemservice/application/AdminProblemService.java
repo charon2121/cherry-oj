@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
@@ -12,24 +13,18 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos;
-import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
-import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import com.cherryoj.problemservice.storage.TestDataStore;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -51,14 +46,21 @@ public class AdminProblemService {
     private final Clock clock;
     private final ObjectMapper json;
     private final TestDataStore testDataStore;
+    private final ProblemAuditWriter audit;
 
     public AdminProblemService(
-            AdminProblemMapper mapper, UuidV7 ids, Clock clock, ObjectMapper json, TestDataStore testDataStore) {
+            AdminProblemMapper mapper,
+            UuidV7 ids,
+            Clock clock,
+            ObjectMapper json,
+            TestDataStore testDataStore,
+            ProblemAuditWriter audit) {
         this.mapper = mapper;
         this.ids = ids;
         this.clock = clock;
         this.json = json;
         this.testDataStore = testDataStore;
+        this.audit = audit;
     }
 
     @Transactional(readOnly = true)
@@ -97,7 +99,7 @@ public class AdminProblemService {
         if (mapper.findLanguagePrefix(request.languageId()) == null) {
             throw validation("平台没有这门语言。");
         }
-        LocalDateTime now = now();
+        LocalDateTime now = DatabaseTime.utcMicros(clock);
         String problemId = ids.next().toString();
         ProblemRow row = new ProblemRow(
                 problemId,
@@ -122,8 +124,8 @@ public class AdminProblemService {
                 0);
         try {
             mapper.insertProblem(row, actorUserId);
-            mapper.insertLanguage(problemId, request.languageId(), 1, "");
-            audit(problemId, actorUserId, "PROBLEM_CREATED", Map.of());
+            mapper.insertLanguage(problemId, request.languageId(), 1, "", null, null);
+            audit.append(problemId, actorUserId, "PROBLEM_CREATED", Map.of());
         } catch (DuplicateKeyException error) {
             throw slugConflict();
         }
@@ -150,7 +152,7 @@ public class AdminProblemService {
                         || request.samples().isEmpty())) {
             throw validation("已公开的题目必须保留完整题面和至少一个样例；需要大改请先转为私有。");
         }
-        LocalDateTime now = now();
+        LocalDateTime now = DatabaseTime.utcMicros(clock);
         ProblemRow changed = new ProblemRow(
                 current.id(),
                 request.slug(),
@@ -199,18 +201,18 @@ public class AdminProblemService {
                 != 1) {
             throw new IllegalStateException("Problem language row disappeared while updating " + problemId);
         }
-        audit(
+        audit.append(
                 problemId,
                 actorUserId,
                 "PROBLEM_UPDATED",
                 Map.of("sampleCount", request.samples().size(), "tagCount", tags.size()));
         if (templateChanged) {
             // 只记指纹不记内容：驱动代码不下发给普通用户，审计也不留全文。
-            audit(
+            audit.append(
                     problemId,
                     actorUserId,
                     "PROBLEM_JUDGE_TEMPLATE_CHANGED",
-                    Map.of("languageId", language.languageId(), "judgeTemplateSha256", sha256(judgeTemplate)));
+                    Map.of("languageId", language.languageId(), "judgeTemplateSha256", Sha256.hex(judgeTemplate)));
         }
         return getProblem(problemId);
     }
@@ -224,38 +226,38 @@ public class AdminProblemService {
         var inputs = request.allowedLanguages();
         if (inputs == null || inputs.isEmpty() || inputs.size() > 32) throw validation("题目需要配置 1–32 门语言。");
         var seen = new LinkedHashSet<String>();
+        var supported = Set.copyOf(mapper.findLanguageIds());
         for (var input : inputs) {
             if (!seen.add(input.id()))
-                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "DUPLICATE_LANGUAGE", "语言配置不能重复。");
-            if (mapper.findLanguagePrefix(input.id()) == null)
-                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "平台没有这门语言。");
+                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "DUPLICATE_LANGUAGE", "语言配置不能重复。");
+            if (!supported.contains(input.id()))
+                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "平台没有这门语言。");
             validateJudgeTemplate(current.codeMode(), input.judgeTemplate());
         }
         var previous = mapper.findLanguages(problemId).stream()
                 .collect(java.util.stream.Collectors.toMap(LanguageRow::languageId, value -> value));
-        LocalDateTime now = now();
+        LocalDateTime now = DatabaseTime.utcMicros(clock);
         if (mapper.touchProblem(problemId, now, request.rowVersion()) != 1) throw conflict();
         mapper.preserveRemovedLanguageMaterials(problemId, List.copyOf(seen));
         mapper.deleteLanguages(problemId);
         int order = 0;
         for (var input : inputs) {
             LanguageRow old = previous.get(input.id());
-            LocalDateTime templateAt = input.judgeTemplate() == null
-                    ? null
-                    : old != null && java.util.Objects.equals(input.judgeTemplate(), old.judgeTemplate())
-                            ? old.judgeTemplateUpdatedAt()
-                            : now;
-            mapper.insertLanguage(problemId, input.id(), ++order, input.starterCode());
-            mapper.updateLanguage(problemId, input.id(), input.starterCode(), input.judgeTemplate(), templateAt);
-            if (!java.util.Objects.equals(input.judgeTemplate(), old == null ? null : old.judgeTemplate())) {
+            boolean templateChanged =
+                    !java.util.Objects.equals(input.judgeTemplate(), old == null ? null : old.judgeTemplate());
+            LocalDateTime templateAt =
+                    input.judgeTemplate() == null ? null : templateChanged ? now : old.judgeTemplateUpdatedAt();
+            mapper.insertLanguage(
+                    problemId, input.id(), ++order, input.starterCode(), input.judgeTemplate(), templateAt);
+            if (templateChanged) {
                 Map<String, Object> detail = new java.util.LinkedHashMap<>();
                 detail.put("languageId", input.id());
                 if (input.judgeTemplate() == null) detail.put("judgeTemplateRemoved", true);
-                else detail.put("judgeTemplateSha256", sha256(input.judgeTemplate()));
-                audit(problemId, actorUserId, "PROBLEM_JUDGE_TEMPLATE_CHANGED", detail);
+                else detail.put("judgeTemplateSha256", Sha256.hex(input.judgeTemplate()));
+                audit.append(problemId, actorUserId, "PROBLEM_JUDGE_TEMPLATE_CHANGED", detail);
             }
         }
-        audit(problemId, actorUserId, "PROBLEM_LANGUAGES_CHANGED", Map.of("languageIds", List.copyOf(seen)));
+        audit.append(problemId, actorUserId, "PROBLEM_LANGUAGES_CHANGED", Map.of("languageIds", List.copyOf(seen)));
         return getProblem(problemId);
     }
 
@@ -263,10 +265,10 @@ public class AdminProblemService {
     public Problem archive(String problemId, long rowVersion, String actorUserId) {
         ProblemRow current = requireProblem(problemId, true);
         requireRowVersion(current.rowVersion(), rowVersion);
-        if (mapper.archiveProblem(problemId, now(), rowVersion) != 1) {
+        if (mapper.archiveProblem(problemId, DatabaseTime.utcMicros(clock), rowVersion) != 1) {
             throw state("题目已经归档或状态已改变。");
         }
-        audit(problemId, actorUserId, "PROBLEM_ARCHIVED", Map.of());
+        audit.append(problemId, actorUserId, "PROBLEM_ARCHIVED", Map.of());
         return getProblem(problemId);
     }
 
@@ -321,13 +323,17 @@ public class AdminProblemService {
                         sample.expectedOutputText(),
                         sample.explanationMarkdown()))
                 .toList();
-        List<AdminProblemDtos.Language> languages = mapper.findLanguages(row.id()).stream()
+        var configured = mapper.findLanguages(row.id());
+        var prefixes = mapper.findCorePrefixes(row, configured, false);
+        List<AdminProblemDtos.Language> languages = configured.stream()
                 .map((LanguageRow language) -> new AdminProblemDtos.Language(
                         language.languageId(),
                         language.displayName(),
                         language.starterCode(),
                         language.judgeTemplate(),
-                        row.codeMode() == CodeMode.CORE ? prefix(language.languageId()) : null))
+                        prefixes.containsKey(language.languageId())
+                                ? prefixes.get(language.languageId()).solutionPrefix()
+                                : null))
                 .toList();
         return new Problem(
                 row.id(),
@@ -350,11 +356,6 @@ public class AdminProblemService {
                 row.updatedAt(),
                 row.publishedAt(),
                 row.rowVersion());
-    }
-
-    private String prefix(String languageId) {
-        LanguagePrefixRow prefix = mapper.findLanguagePrefix(languageId);
-        return prefix == null ? null : prefix.solutionPrefix();
     }
 
     /** 读不到的测试数据按「没有」展示；公开检查会指出具体原因。 */
@@ -418,15 +419,6 @@ public class AdminProblemService {
         }
     }
 
-    private static String sha256(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
-    }
-
     private static List<String> normalizeTags(List<String> tags) {
         LinkedHashSet<String> values = new LinkedHashSet<>();
         for (String tag : tags) {
@@ -454,14 +446,6 @@ public class AdminProblemService {
         }
     }
 
-    private void audit(String problemId, String actorUserId, String action, Map<String, Object> detail) {
-        mapper.insertAudit(ids.next().toString(), problemId, actorUserId, action, null, writeJson(detail), now());
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-    }
-
     private static String normalizeSearch(String query) {
         if (query == null || query.isBlank()) {
             return null;
@@ -474,7 +458,7 @@ public class AdminProblemService {
     }
 
     private static ProblemApiException validation(String message) {
-        return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", message);
+        return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", message);
     }
 
     private static ProblemApiException state(String message) {

@@ -1,7 +1,9 @@
 package com.cherryoj.problemservice.persistence;
 
+import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.JudgeTarget;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LimitTarget;
@@ -10,6 +12,8 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.RetiredData;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.annotations.MapKey;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -32,13 +36,25 @@ public interface AdminProblemMapper {
 
     LimitTarget findLimitTarget(@Param("id") String id, @Param("languageId") String languageId);
 
+    JudgeTarget findJudgeTarget(@Param("id") String id, @Param("languageId") String languageId);
+
     List<SampleRow> findSamples(@Param("problemId") String problemId);
 
     List<LanguageRow> findLanguages(@Param("problemId") String problemId);
 
     LanguagePrefixRow findLanguagePrefix(@Param("languageId") String languageId);
 
-    LanguagePrefixRow lockLanguagePrefix(@Param("languageId") String languageId);
+    List<String> findLanguageIds();
+
+    @MapKey("languageId")
+    Map<String, LanguagePrefixRow> findLanguagePrefixes(@Param("ids") List<String> ids, @Param("lock") boolean lock);
+
+    default Map<String, LanguagePrefixRow> findCorePrefixes(
+            ProblemRow problem, List<LanguageRow> languages, boolean lock) {
+        if (problem.codeMode() != CodeMode.CORE || languages.isEmpty()) return Map.of();
+        return findLanguagePrefixes(
+                languages.stream().map(LanguageRow::languageId).toList(), lock);
+    }
 
     List<LanguagePrefixRow> findLanguageSettings();
 
@@ -63,7 +79,9 @@ public interface AdminProblemMapper {
             @Param("problemId") String problemId,
             @Param("languageId") String languageId,
             @Param("displayOrder") int displayOrder,
-            @Param("starterCode") String starterCode);
+            @Param("starterCode") String starterCode,
+            @Param("judgeTemplate") String judgeTemplate,
+            @Param("judgeTemplateUpdatedAt") LocalDateTime judgeTemplateUpdatedAt);
 
     /** 原地改写起始代码与驱动代码；驱动代码没变时调用方传回原来的修改时间，所以不能用删了重插。 */
     int updateLanguage(

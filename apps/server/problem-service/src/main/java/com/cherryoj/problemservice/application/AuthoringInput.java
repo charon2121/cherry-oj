@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.application;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
@@ -10,8 +11,6 @@ import com.cherryoj.problemservice.storage.TestDataMetadata;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.DigestOutputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -65,14 +64,11 @@ final class AuthoringInput {
                 .toList();
         var languages = new TreeMap<String, Language>();
         var configured = problems.findLanguages(row.id());
-        for (String id :
-                configured.stream().map(LanguageRow::languageId).sorted().toList()) {
-            var item = configured.stream()
-                    .filter(value -> value.languageId().equals(id))
-                    .findFirst()
-                    .orElseThrow();
-            var prefix = row.codeMode() == CodeMode.CORE ? problems.lockLanguagePrefix(id) : null;
-            languages.put(id, new Language(item, prefix == null ? null : prefix.solutionPrefix()));
+        // SQL 按语言编号一次加共享锁。TreeMap 保持原有快照顺序和指纹。
+        var prefixes = problems.findCorePrefixes(row, configured, true);
+        for (var item : configured) {
+            var prefix = prefixes.get(item.languageId());
+            languages.put(item.languageId(), new Language(item, prefix == null ? null : prefix.solutionPrefix()));
         }
         var statement = json.createObjectNode();
         statement.put("title", row.title());
@@ -82,7 +78,7 @@ final class AuthoringInput {
         statement.put("constraintsMarkdown", row.constraintsMarkdown());
         statement.put("hintMarkdown", row.hintMarkdown());
         statement.set("samples", json.valueToTree(samples));
-        String statementDigest = digest(json.writeValueAsString(statement));
+        String statementDigest = Sha256.hex(json.writeValueAsString(statement));
         var state = json.createObjectNode();
         state.put("statementDigest", statementDigest);
         state.put("rowVersion", row.rowVersion());
@@ -92,7 +88,7 @@ final class AuthoringInput {
         return new Snapshot(
                 row.codeMode(),
                 statementDigest,
-                digest(json.writeValueAsString(state)),
+                Sha256.hex(json.writeValueAsString(state)),
                 samples,
                 Map.copyOf(languages));
     }
@@ -169,13 +165,20 @@ final class AuthoringInput {
         }
         var languages = new TreeMap<String, Language>();
         CodeMode mode = null;
-        for (JsonNode item : array(candidate, "languages", 1, 4)) {
+        var offered = new LinkedHashMap<String, JsonNode>();
+        for (var item : array(candidate, "languages", 1, 4)) {
             fields(item, "id", "starterCode", "judgeTemplate");
             String id = requiredText(item, "id", 32);
-            if (!id.matches("[a-z][a-z0-9-]{0,31}") || languages.containsKey(id) || !item.has("judgeTemplate")) {
+            if (!id.matches("[a-z][a-z0-9-]{0,31}") || offered.containsKey(id) || !item.has("judgeTemplate")) {
                 throw invalid("提案语言配置无效。");
             }
-            var platform = problems.findLanguagePrefix(id);
+            offered.put(id, item);
+        }
+        var platforms = problems.findLanguagePrefixes(List.copyOf(offered.keySet()), false);
+        for (var entry : offered.entrySet()) {
+            String id = entry.getKey();
+            var item = entry.getValue();
+            var platform = platforms.get(id);
             if (platform == null) throw invalid("提案语言未登记。");
             String driver =
                     item.path("judgeTemplate").isNull() ? null : requiredText(item, "judgeTemplate", MAX_SOURCE_BYTES);
@@ -365,11 +368,11 @@ final class AuthoringInput {
     private static String text(JsonNode node, String name, int limit) {
         var value = node.path(name);
         if (!value.isString()
-                || !StandardCharsets.UTF_8.newEncoder().canEncode(value.asText())
-                || bytes(value.asText()) > limit) {
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(value.asString())
+                || bytes(value.asString()) > limit) {
             throw invalid(name + " 格式无效或超过大小上限。");
         }
-        return value.asText();
+        return value.asString();
     }
 
     private static String source(String value, String name) {
@@ -382,29 +385,16 @@ final class AuthoringInput {
     }
 
     static String digestJson(ObjectMapper json, JsonNode node) {
-        try {
-            var hash = MessageDigest.getInstance("SHA-256");
-            json.writeValue(new DigestOutputStream(OutputStream.nullOutputStream(), hash), node);
-            return HexFormat.of().formatHex(hash.digest());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    static String digest(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        var hash = Sha256.newDigest();
+        json.writeValue(new DigestOutputStream(OutputStream.nullOutputStream(), hash), node);
+        return HexFormat.of().formatHex(hash.digest());
     }
 
     static ProblemApiException invalid(String detail) {
-        return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", detail);
+        return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", detail);
     }
 
     static ProblemApiException tooLarge() {
-        return new ProblemApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "出题输入超过大小上限。");
+        return new ProblemApiException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "出题输入超过大小上限。");
     }
 }

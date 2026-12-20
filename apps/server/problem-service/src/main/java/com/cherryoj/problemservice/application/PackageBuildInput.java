@@ -32,21 +32,21 @@ final class PackageBuildInput {
         for (var sample : problem.path("samples")) {
             samples.add(new Sample(
                     sample.path("ordinal").asInt(),
-                    sample.path("input").asText(),
-                    sample.path("output").asText(),
+                    sample.path("input").asString(),
+                    sample.path("output").asString(),
                     sample.path("explanationMarkdown").stringValue(null)));
         }
         var plan = ((ObjectNode) authoring).deepCopy();
         plan.remove("toolchainDigests");
         for (var item : plan.path("languages")) {
             var configuration = (ObjectNode) item;
-            String id = item.path("languageId").asText();
+            String id = item.path("languageId").asString();
             var material = configured.get(id);
             var row = new LanguageRow(
                     id,
                     id,
                     languages.size(),
-                    material.path("starterCode").asText(),
+                    material.path("starterCode").asString(),
                     material.path("judgeTemplate").stringValue(null),
                     null);
             languages.put(id, new Language(row, item.path("solutionPrefix").stringValue(null)));
@@ -54,7 +54,11 @@ final class PackageBuildInput {
             configuration.set("referenceSource", material.path("referenceSource"));
         }
         var snapshot = new Snapshot(
-                CodeMode.valueOf(problem.path("codeMode").asText()), digestJson(json, problem), "", samples, languages);
+                CodeMode.valueOf(problem.path("codeMode").asString()),
+                digestJson(json, problem),
+                "",
+                samples,
+                languages);
         return inputs.runnerInput(plan, snapshot, true);
     }
 
@@ -72,7 +76,7 @@ final class PackageBuildInput {
         var names = new HashSet<String>();
         boolean hasOracle = false;
         for (var item : cases) {
-            String name = item.path("name").asText();
+            String name = item.path("name").asString();
             names.add(name);
             if (!name.matches("[a-z][a-z0-9-]{0,62}")) issues.add("当前构建器不支持测试点名「" + name + "」。");
             boolean oracle = item.path("oracle").asBoolean();
@@ -81,17 +85,17 @@ final class PackageBuildInput {
                 issues.add("测试点「" + name + "」缺少独立核对依据。");
             }
             if (item.has("expectedOutput"))
-                checkAnswer(issues, name, item.path("expectedOutput").asText());
+                checkAnswer(issues, name, item.path("expectedOutput").asString());
             if (item.has("sampleOrdinal")) {
                 int ordinal = item.path("sampleOrdinal").asInt();
                 if (ordinal < 1 || ordinal > samples.size() || !bound.add(ordinal)) {
                     issues.add("测试点「" + name + "」的样例编号无效或重复。");
                 } else {
                     var sample = samples.get(ordinal - 1);
-                    if (size(sample.path("input").asText()) > RUNNER_TEXT_BYTES) {
+                    if (size(sample.path("input").asString()) > RUNNER_TEXT_BYTES) {
                         issues.add("测试点「" + name + "」的样例输入超过构建器 64 KiB 上限。");
                     }
-                    checkAnswer(issues, name, sample.path("output").asText());
+                    checkAnswer(issues, name, sample.path("output").asString());
                     if (item.has("expectedOutput")
                             && !item.path("expectedOutput").equals(sample.path("output"))) {
                         issues.add("测试点「" + name + "」的独立期望与公开样例输出不一致。");
@@ -105,11 +109,11 @@ final class PackageBuildInput {
         var materials = languageMaterials(problem);
         var languages = authoring.path("languages");
         if (languages.isEmpty() || languages.size() > 4) issues.add("当前构建器支持 1 至 4 门验题语言。");
-        boolean core = "CORE".equals(problem.path("codeMode").asText());
+        boolean core = "CORE".equals(problem.path("codeMode").asString());
         boolean hasAnswer = false;
         for (var config : languages) {
-            String id = config.path("languageId").asText();
-            hasAnswer |= id.equals(authoring.path("answerLanguageId").asText());
+            String id = config.path("languageId").asString();
+            hasAnswer |= id.equals(authoring.path("answerLanguageId").asString());
             var language = materials.get(id);
             if (language == null) {
                 issues.add("缺少语言 " + id + " 的题目材料。");
@@ -124,7 +128,7 @@ final class PackageBuildInput {
             checkSource(issues, id + " 标程", language.path("referenceSource"), prefix);
             if (!core
                     && id.equals("cpp")
-                    && id.equals(authoring.path("answerLanguageId").asText())
+                    && id.equals(authoring.path("answerLanguageId").asString())
                     && language.path("referenceSource").isString()
                     && language.path("referenceSource").equals(authoring.path("oracleSource"))) {
                 issues.add("答案标程和独立核对解的源码相同。");
@@ -134,7 +138,7 @@ final class PackageBuildInput {
             if (wrong.isEmpty()) issues.add(id + " 至少需要一份带见证点的错误解。");
             for (var solution : wrong) {
                 checkSource(issues, id + " 错误解", solution.path("source"), prefix);
-                if (!names.contains(solution.path("witnessCaseName").asText())) issues.add(id + " 错误解指定的见证点不存在。");
+                if (!names.contains(solution.path("witnessCaseName").asString())) issues.add(id + " 错误解指定的见证点不存在。");
             }
         }
         if (!hasAnswer) issues.add("答案语言须属于验题语言。");
@@ -143,7 +147,7 @@ final class PackageBuildInput {
 
     private static Map<String, JsonNode> languageMaterials(JsonNode problem) {
         Map<String, JsonNode> materials = new HashMap<>();
-        problem.path("languages").forEach(item -> materials.put(item.path("id").asText(), item));
+        problem.path("languages").forEach(item -> materials.put(item.path("id").asString(), item));
         return materials;
     }
 
@@ -154,8 +158,8 @@ final class PackageBuildInput {
     }
 
     private static void checkSource(List<String> issues, String name, JsonNode value, String prefix) {
-        if (!value.isString() || value.asText().isBlank()) issues.add(name + " 尚未填写。");
-        else if (size(value.asText()) + (prefix == null ? 0 : size(prefix)) > RUNNER_TEXT_BYTES) {
+        if (!value.isString() || value.asString().isBlank()) issues.add(name + " 尚未填写。");
+        else if (size(value.asString()) + (prefix == null ? 0 : size(prefix)) > RUNNER_TEXT_BYTES) {
             issues.add(name + " 超过构建器 64 KiB 源码上限。");
         }
     }

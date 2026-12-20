@@ -25,8 +25,7 @@ public final class TestDataDtos {
             var cases = body.get("testcases");
             if (baseDigest == null
                     || (!baseDigest.isNull()
-                            && (!baseDigest.isTextual()
-                                    || !baseDigest.asString().matches(DIGEST_PATTERN)))) {
+                            && (!baseDigest.isString() || !baseDigest.asString().matches(DIGEST_PATTERN)))) {
                 throw invalid("baseDigest 必须是测试数据指纹或 null。");
             }
             if (cases == null || !cases.isArray() || cases.isEmpty() || cases.size() > TestDataMetadata.MAX_CASES) {
@@ -52,7 +51,7 @@ public final class TestDataDtos {
         private static String optionalText(JsonNode parent, String field) {
             var value = parent.get(field);
             if (value == null) return null;
-            if (!value.isTextual()) throw invalid(field + " 必须是文本。");
+            if (!value.isString()) throw invalid(field + " 必须是文本。");
             return value.asString();
         }
 
@@ -63,7 +62,7 @@ public final class TestDataDtos {
         }
 
         private static ProblemApiException invalid(String message) {
-            return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", message);
+            return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", message);
         }
     }
 

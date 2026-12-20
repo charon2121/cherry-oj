@@ -11,16 +11,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 
 @Testcontainers
 class ProblemMigrationTests {
 
     @Container
-    static final MySQLContainer<?> MYSQL =
-            new MySQLContainer<>("mysql:8.4").withDatabaseName("cherry_problem_migration");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withDatabaseName("cherry_problem_migration");
 
     @Test
     void migratesFromTheDeployedPypyReleaseAndPreservesExistingLanguageConfiguration(@TempDir Path previousMigrations)

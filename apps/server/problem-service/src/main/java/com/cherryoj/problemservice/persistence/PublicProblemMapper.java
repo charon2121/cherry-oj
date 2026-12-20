@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.persistence;
 
+import com.cherryoj.problemservice.persistence.PublicProblemRows.AnswerLanguage;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.LanguageNameRow;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.ProblemRow;
@@ -14,6 +15,8 @@ public interface PublicProblemMapper {
     List<ProblemRow> findPublicProblems(PublicProblemSearch search);
 
     ProblemRow findPublicProblemBySlug(@Param("slug") String slug);
+
+    List<AnswerLanguage> findAnswerLanguages(@Param("slug") String slug);
 
     List<SampleRow> findSamples(@Param("problemId") String problemId);
 

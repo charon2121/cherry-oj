@@ -2,12 +2,13 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.TestData;
 import com.cherryoj.problemservice.config.AuthoringProperties;
-import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AuthoringMapper;
@@ -19,7 +20,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -168,7 +168,7 @@ public class AuthoringService {
                 case "PROPOSAL" -> inputs.proposal(body, snapshot, id -> previousProposal(problemId, id));
                 default -> throw invalid("任务类型无效。");
             };
-            String requestDigest = digest(request.kind() + "\n" + request.snapshotDigest() + "\n" + request.json());
+            String requestDigest = Sha256.hex(request.kind() + "\n" + request.snapshotDigest() + "\n" + request.json());
             String existing = jobs.existing(problemId, requestDigest);
             if (existing != null) return get(problemId, existing);
 
@@ -176,14 +176,21 @@ public class AuthoringService {
             requireQueueCapacity();
             String id = ids.next().toString();
             jobs.insert(
-                    id, problemId, requestDigest, request.snapshotDigest(), rowVersion, kind, request.json(), now());
+                    id,
+                    problemId,
+                    requestDigest,
+                    request.snapshotDigest(),
+                    rowVersion,
+                    kind,
+                    request.json(),
+                    DatabaseTime.utcMicros(clock));
             audit.append(problemId, actor, "AUTHORING_JOB_CREATED", Map.of("jobId", id, "kind", kind));
             return get(problemId, id);
         });
     }
 
     public JobDetail rebuild(String problemId, long rowVersion, String idempotencyKey, String actor) {
-        String requestDigest = digest("PACKAGE_REBUILD\n" + actor + "\n" + identifier(idempotencyKey));
+        String requestDigest = Sha256.hex("PACKAGE_REBUILD\n" + actor + "\n" + identifier(idempotencyKey));
         return transactions.execute(tx -> {
             jobs.lockQueue();
             var draft = problem(problemId, true);
@@ -215,7 +222,7 @@ public class AuthoringService {
                     rowVersion,
                     "BUILD",
                     json.writeValueAsString(frozen),
-                    now());
+                    DatabaseTime.utcMicros(clock));
             audit.append(
                     problemId,
                     actor,
@@ -246,7 +253,7 @@ public class AuthoringService {
                 throw conflict("RESOURCE_STATE_CONFLICT", "成功完成的构建才能比对测试数据。");
             }
             String actual =
-                    json.readTree(job.resultJson()).path("testDataDigest").asText();
+                    json.readTree(job.resultJson()).path("testDataDigest").asString();
             if (requestedDigest != null && !actual.equals(requestedDigest))
                 throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
             var frozen = json.readTree(job.inputJson());
@@ -291,7 +298,7 @@ public class AuthoringService {
     }
 
     private String packageSnapshot(ProblemRow row, JsonNode materials) {
-        return digest(row.rowVersion() + "\n" + row.testDataLocation() + "\n" + digestJson(json, materials));
+        return Sha256.hex(row.rowVersion() + "\n" + row.testDataLocation() + "\n" + digestJson(json, materials));
     }
 
     private static List<String> order(JsonNode frozen) {
@@ -299,7 +306,7 @@ public class AuthoringService {
                 && !AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null))) return null;
         var runner = frozen.has("runner") ? frozen.path("runner") : frozen;
         return StreamSupport.stream(runner.path("cases").spliterator(), false)
-                .map(item -> item.path("name").asText())
+                .map(item -> item.path("name").asString())
                 .toList();
     }
 
@@ -316,7 +323,8 @@ public class AuthoringService {
                 throw conflict("RESOURCE_STATE_CONFLICT", "当前任务不可重试。");
             }
             requireQueueCapacity();
-            if (jobs.retry(id, now()) != 1) throw conflict("RESOURCE_STATE_CONFLICT", "任务状态已变化。");
+            if (jobs.retry(id, DatabaseTime.utcMicros(clock)) != 1)
+                throw conflict("RESOURCE_STATE_CONFLICT", "任务状态已变化。");
             audit.append(problemId, actor, "AUTHORING_JOB_RETRIED", Map.of("jobId", id, "attempt", job.attempt() + 1));
             return get(problemId, id);
         });
@@ -328,7 +336,8 @@ public class AuthoringService {
             problem(problemId, true);
             var job = require(jobs.lock(problemId, id));
             if (job.status().equals("CANCELLED")) return detail(job);
-            if (jobs.cancel(id, now()) != 1) throw conflict("RESOURCE_STATE_CONFLICT", "当前任务不可取消。");
+            if (jobs.cancel(id, DatabaseTime.utcMicros(clock)) != 1)
+                throw conflict("RESOURCE_STATE_CONFLICT", "当前任务不可取消。");
             audit.append(problemId, actor, "AUTHORING_JOB_CANCELLED", Map.of("jobId", id, "attempt", job.attempt()));
             return get(problemId, id);
         });
@@ -378,7 +387,7 @@ public class AuthoringService {
                     return null;
                 },
                 result -> {
-                    if (jobs.applied(id, json.writeValueAsString(result), now()) != 1) {
+                    if (jobs.applied(id, json.writeValueAsString(result), DatabaseTime.utcMicros(clock)) != 1) {
                         throw conflict("RESOURCE_STATE_CONFLICT", "任务应用状态已变化。");
                     }
                     audit.append(
@@ -400,7 +409,7 @@ public class AuthoringService {
     Job claim() {
         return transactions.execute(tx -> {
             var lease = jobs.lockQueue();
-            var now = now();
+            var now = DatabaseTime.utcMicros(clock);
             if (lease.jobId() != null) {
                 if (lease.leaseUntil().isAfter(now)) return null;
                 jobs.finish(
@@ -422,7 +431,7 @@ public class AuthoringService {
     }
 
     void progress(Job job, String stage) {
-        jobs.progress(job.id(), job.attempt(), stage, now());
+        jobs.progress(job.id(), job.attempt(), stage, DatabaseTime.utcMicros(clock));
     }
 
     void finish(Job job, Outcome outcome) {
@@ -437,7 +446,7 @@ public class AuthoringService {
                     outcome.error(),
                     outcome.report(),
                     outcome.archive(),
-                    now());
+                    DatabaseTime.utcMicros(clock));
             jobs.release(job.id(), job.attempt());
         });
     }
@@ -448,7 +457,7 @@ public class AuthoringService {
         }
         if (job.rowVersion() != rowVersion) throw conflict("ROW_VERSION_CONFLICT", "题目已更新，请重新验题。");
         if (!expectedDigest.equals(
-                json.readTree(job.resultJson()).path("testDataDigest").asText())) {
+                json.readTree(job.resultJson()).path("testDataDigest").asString())) {
             throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
         }
     }
@@ -527,10 +536,6 @@ public class AuthoringService {
                 job.appliedJson() == null
                         ? null
                         : json.readValue(job.appliedJson(), TestData.class).digest());
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 
     private static ProblemApiException conflict(String code, String detail) {

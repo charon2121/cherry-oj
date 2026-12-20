@@ -13,6 +13,9 @@ public interface JudgingClient {
     JudgingDtos.ProblemReadiness problemReadiness(
             JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent);
 
+    JudgingDtos.AdminReadinessBatch adminReadinessBatch(
+            JudgingDtos.ProblemReadinessRequest request, String limitSetId, CallUser admin, String traceparent);
+
     JudgingDtos.LanguageLimitsList limits(
             String problemId,
             List<String> languageIds,

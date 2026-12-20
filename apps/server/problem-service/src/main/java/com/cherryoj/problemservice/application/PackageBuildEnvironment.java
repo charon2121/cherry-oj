@@ -1,13 +1,12 @@
 package com.cherryoj.problemservice.application;
 
 import com.cherryoj.problemservice.config.AuthoringProperties;
+import com.cherryoj.problemservice.domain.Sha256;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.TreeSet;
 import tools.jackson.databind.JsonNode;
@@ -21,7 +20,7 @@ final class PackageBuildEnvironment {
         var languages = new TreeSet<String>();
         languages.add("cpp");
         runner.path("languages")
-                .forEach(item -> languages.add(item.path("languageId").asText()));
+                .forEach(item -> languages.add(item.path("languageId").asString()));
         try {
             var text = new StringBuilder(settings.judgeUrl().toString())
                     .append('\n')
@@ -31,7 +30,7 @@ final class PackageBuildEnvironment {
                 var manifest = settings.toolchainRoot().resolve(language).resolve("manifest.json");
                 text.append('\n').append(language).append('=').append(fileHash(manifest));
             }
-            return AuthoringInput.digest(text.toString());
+            return Sha256.hex(text.toString());
         } catch (IOException unavailable) {
             return null;
         }
@@ -39,15 +38,11 @@ final class PackageBuildEnvironment {
 
     private static String fileHash(Path file) throws IOException {
         if (!Files.isRegularFile(file)) throw new IOException("Missing build dependency");
-        try {
-            var hash = MessageDigest.getInstance("SHA-256");
-            try (var stream = new DigestInputStream(Files.newInputStream(file), hash)) {
-                if (stream.transferTo(OutputStream.nullOutputStream()) == 0)
-                    throw new IOException("Empty build dependency");
-            }
-            return HexFormat.of().formatHex(hash.digest());
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException(unavailable);
+        var hash = Sha256.newDigest();
+        try (var stream = new DigestInputStream(Files.newInputStream(file), hash)) {
+            if (stream.transferTo(OutputStream.nullOutputStream()) == 0)
+                throw new IOException("Empty build dependency");
         }
+        return HexFormat.of().formatHex(hash.digest());
     }
 }

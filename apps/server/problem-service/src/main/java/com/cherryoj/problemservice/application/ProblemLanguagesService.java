@@ -4,72 +4,58 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
-import com.cherryoj.problemservice.persistence.AdminProblemMapper;
+import com.cherryoj.problemservice.persistence.PublicProblemMapper;
+import com.cherryoj.problemservice.persistence.PublicProblemRows.AnswerLanguage;
 import com.cherryoj.problemservice.storage.TestDataStore;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ProblemLanguagesService {
-    private final PublicProblemService publicProblems;
-    private final AdminProblemMapper problems;
+    private final PublicProblemMapper problems;
     private final TestDataStore data;
     private final JudgingClient judging;
 
-    public ProblemLanguagesService(
-            PublicProblemService publicProblems,
-            AdminProblemMapper problems,
-            TestDataStore data,
-            JudgingClient judging) {
-        this.publicProblems = publicProblems;
+    public ProblemLanguagesService(PublicProblemMapper problems, TestDataStore data, JudgingClient judging) {
         this.problems = problems;
         this.data = data;
         this.judging = judging;
     }
 
     public PublicProblemDtos.ProblemLanguages ready(String slug, String traceparent) {
-        var detail = publicProblems.detail(slug);
-        var problem = problems.findProblem(detail.problemId());
-        if (problem == null
-                || problem.status() != com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus.ACTIVE
-                || problem.visibility() != com.cherryoj.problemservice.api.AdminProblemDtos.Visibility.PUBLIC) {
+        var languages = problems.findAnswerLanguages(slug);
+        if (languages.isEmpty()) {
             throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "公开题目不存在。");
         }
-        if (problem.testDataLocation() == null) return new PublicProblemDtos.ProblemLanguages(List.of());
+        var problem = languages.getFirst();
+        if (problem.testDataLocation() == null || problem.languageId() == null)
+            return new PublicProblemDtos.ProblemLanguages(List.of());
         TestDataStore.Info info;
         try {
             info = data.describe(problem.testDataLocation());
         } catch (TestDataStore.AssetException error) {
             return new PublicProblemDtos.ProblemLanguages(List.of());
         }
-        var languages = problems.findLanguages(problem.id());
-        if (languages.isEmpty()) return new PublicProblemDtos.ProblemLanguages(List.of());
-        var ids = languages.stream().map(language -> language.languageId()).toList();
+        var ids = languages.stream().map(AnswerLanguage::languageId).toList();
         var response = judging.problemReadiness(
-                new JudgingDtos.ProblemReadinessRequest(problem.id(), info.digest(), info.maxTestcaseIoBytes(), ids),
+                new JudgingDtos.ProblemReadinessRequest(
+                        problem.problemId(), info.digest(), info.maxTestcaseIoBytes(), ids),
                 problem.limitSetId(),
                 traceparent);
-        if (response == null
-                || response.languages() == null
-                || !response.languages().stream()
-                        .map(JudgingDtos.ProblemLanguageReadiness::languageId)
-                        .toList()
-                        .equals(ids)) {
-            throw new ProblemApiException(HttpStatus.BAD_GATEWAY, "JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
+        var rows = ProblemReadinessChecks.orderedLanguageRows(
+                ids, response == null ? null : response.languages(), JudgingDtos.ProblemLanguageReadiness::languageId);
+        var ready = new ArrayList<PublicProblemDtos.ProblemLanguage>();
+        for (int i = 0; i < languages.size(); i++) {
+            if (!rows.get(i).ready()) continue;
+            var language = languages.get(i);
+            if (problem.core()
+                    && (language.judgeTemplate() == null
+                            || language.judgeTemplate().isBlank())) continue;
+            ready.add(new PublicProblemDtos.ProblemLanguage(
+                    language.languageId(), language.displayName(), language.starterCode()));
         }
-        var ready = response.languages().stream()
-                .filter(JudgingDtos.ProblemLanguageReadiness::ready)
-                .map(JudgingDtos.ProblemLanguageReadiness::languageId)
-                .collect(java.util.stream.Collectors.toSet());
-        return new PublicProblemDtos.ProblemLanguages(languages.stream()
-                .filter(language -> ready.contains(language.languageId()))
-                .filter(language -> !"CORE".equals(detail.codeMode())
-                        || language.judgeTemplate() != null
-                                && !language.judgeTemplate().isBlank()
-                                && problems.findLanguagePrefix(language.languageId()) != null)
-                .map(language -> new PublicProblemDtos.ProblemLanguage(
-                        language.languageId(), language.displayName(), language.starterCode()))
-                .toList());
+        return new PublicProblemDtos.ProblemLanguages(List.copyOf(ready));
     }
 }

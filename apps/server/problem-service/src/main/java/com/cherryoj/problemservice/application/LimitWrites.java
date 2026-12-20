@@ -1,8 +1,8 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.JudgingClientProperties;
-import com.cherryoj.problemservice.domain.UuidV7;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

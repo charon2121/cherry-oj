@@ -5,6 +5,7 @@ import static tools.jackson.core.JsonToken.*;
 
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
+import com.cherryoj.problemservice.domain.Sha256;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -103,7 +104,7 @@ final class ProblemPackageTestData {
 
     private TestDataMetadata.FileEntry file(JsonParser parser, Path target, PackageByteBudget total, String path)
             throws IOException {
-        var digest = TestDataMetadata.sha256();
+        var digest = Sha256.newDigest();
         var budget = new PackageByteBudget(path, limits.maxEntrySize().toBytes());
         try (var file = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
                 var writer = new OutputStreamWriter(
@@ -161,7 +162,7 @@ final class ProblemPackageTestData {
             TestDataMetadata.FileEntry entry,
             PackageByteBudget total)
             throws TestDataStore.AssetException, IOException {
-        var digest = TestDataMetadata.sha256();
+        var digest = Sha256.newDigest();
         var budget = new PackageByteBudget(name, limits.maxEntrySize().toBytes());
         try (var file = store.openFile(problemId, location, info, name);
                 var content = budget.limit(total.limit(new DigestInputStream(file.content(), digest)));

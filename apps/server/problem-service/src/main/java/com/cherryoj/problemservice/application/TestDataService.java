@@ -1,13 +1,14 @@
 package com.cherryoj.problemservice.application;
 
 import com.cherryoj.identity.token.CallUser;
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos;
 import com.cherryoj.problemservice.application.AuthoringService.ApplyMode;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
@@ -23,12 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +39,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.databind.ObjectMapper;
 
 /**
  * 题目的测试数据：上传 ZIP 或在线保存时按协议（docs/protocols/testdata.md）写成目录，数据库只记目录的地址。
@@ -61,7 +57,7 @@ public class TestDataService {
     private final TestDataStore store;
     private final UuidV7 ids;
     private final Clock clock;
-    private final ObjectMapper json;
+    private final ProblemAuditWriter audit;
     private final TransactionTemplate transactions;
     private final TestDataStorageProperties storageProperties;
 
@@ -70,7 +66,7 @@ public class TestDataService {
             TestDataStore store,
             UuidV7 ids,
             Clock clock,
-            ObjectMapper json,
+            ProblemAuditWriter audit,
             TestDataStorageProperties storageProperties,
             PlatformTransactionManager transactionManager,
             JudgingClient judging,
@@ -81,7 +77,7 @@ public class TestDataService {
         this.store = store;
         this.ids = ids;
         this.clock = clock;
-        this.json = json;
+        this.audit = audit;
         this.storageProperties = storageProperties;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -95,11 +91,7 @@ public class TestDataService {
         var problem = requireProblem(problemId, false);
         var current = describeEditable(problem);
         requireDigest(digest, current);
-        try {
-            return store.openFile(problemId, problem.testDataLocation(), current, fileName);
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        return access(() -> store.openFile(problemId, problem.testDataLocation(), current, fileName));
     }
 
     public TestDataDtos.TestData edit(String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId) {
@@ -112,22 +104,14 @@ public class TestDataService {
         requireActive(problem);
         var original = describeEditable(problem);
         requireDigest(request.baseDigest(), original);
-        Prepared prepared;
-        try {
-            prepared = store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases());
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        var prepared =
+                access(() -> store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases()));
         return save(problem, prepared, actorUserId, reuse, request);
     }
 
     private Info describeEditable(ProblemRow problem) {
         if (problem.testDataLocation() == null) return null;
-        try {
-            return store.describeEditable(problem.id(), problem.testDataLocation());
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        return access(() -> store.describeEditable(problem.id(), problem.testDataLocation()));
     }
 
     private static void requireDigest(String expected, Info current) {
@@ -143,11 +127,11 @@ public class TestDataService {
 
     public TestDataDtos.TestData upload(String problemId, MultipartFile file, String actorUserId, ReuseLimits reuse) {
         if (file == null || file.isEmpty()) {
-            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "TEST_DATA_EMPTY", "测试数据 ZIP 不能为空。");
+            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TEST_DATA_EMPTY", "测试数据 ZIP 不能为空。");
         }
         if (file.getSize() > storageProperties.maxArchiveSize().toBytes()) {
             throw new ProblemApiException(
-                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    HttpStatus.CONTENT_TOO_LARGE,
                     "PAYLOAD_TOO_LARGE",
                     "ZIP 超过 " + TestDataStorageProperties.readable(storageProperties.maxArchiveSize()) + " 的上传上限。");
         }
@@ -155,7 +139,7 @@ public class TestDataService {
         requireActive(problem);
 
         try (InputStream source = file.getInputStream()) {
-            return save(problem, prepare(problemId, source), actorUserId, reuse, null);
+            return save(problem, access(() -> store.prepare(problemId, source)), actorUserId, reuse, null);
         } catch (java.io.IOException error) {
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时无法保存。");
@@ -308,21 +292,11 @@ public class TestDataService {
     }
 
     String readCandidateFile(Prepared prepared, String fileName) {
-        try {
-            return store.readCandidateFile(prepared, fileName, 64 << 10);
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        return access(() -> store.readCandidateFile(prepared, fileName, 64 << 10));
     }
 
     private Prepared prepareArtifact(String problemId, InputStream archive, List<String> order, String expectedDigest) {
-        Prepared prepared;
-        try {
-            prepared =
-                    order == null ? store.prepare(problemId, archive) : store.prepareArchive(problemId, archive, order);
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        var prepared = access(() -> store.prepareArchive(problemId, archive, order));
         if (!prepared.info().digest().equals(expectedDigest)) {
             store.discard(prepared);
             throw new ProblemApiException(HttpStatus.CONFLICT, "AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
@@ -358,8 +332,8 @@ public class TestDataService {
     }
 
     private void verifyFile(ProblemRow row, Info info, String name, String expectedHash) {
-        try (var file = store.openFile(row.id(), row.testDataLocation(), info, name)) {
-            var hash = MessageDigest.getInstance("SHA-256");
+        try (var file = access(() -> store.openFile(row.id(), row.testDataLocation(), info, name))) {
+            var hash = Sha256.newDigest();
             var bytes = new DigestInputStream(file.content(), hash).transferTo(OutputStream.nullOutputStream());
             if (bytes != file.sizeBytes()
                     || !HexFormat.of().formatHex(hash.digest()).equals(expectedHash)) {
@@ -369,16 +343,17 @@ public class TestDataService {
         } catch (IOException e) {
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "无法核对测试数据文件。");
-        } catch (AssetException e) {
-            throw assetProblem(e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         }
     }
 
-    private Prepared prepare(String problemId, InputStream source) {
+    @FunctionalInterface
+    private interface StoreCall<T> {
+        T run() throws AssetException;
+    }
+
+    private static <T> T access(StoreCall<T> operation) {
         try {
-            return store.prepare(problemId, source);
+            return operation.run();
         } catch (AssetException error) {
             throw assetProblem(error);
         }
@@ -419,21 +394,17 @@ public class TestDataService {
                                 problem.id(), old.digest(), problem.testDataLocation(), problem.limitSetId()));
                     }
                 }
-                String location;
-                try {
-                    location = store.seal(prepared);
-                } catch (AssetException error) {
-                    throw new AssetRuntimeException(error);
-                }
-                LocalDateTime now = now();
+                String location = access(() -> store.seal(prepared));
+                LocalDateTime now = DatabaseTime.utcMicros(clock);
                 String group = newLimitSetId == null ? problem.limitSetId() : newLimitSetId;
                 if (problems.updateTestData(problemId, location, group, now) != 1) {
                     throw state("题目状态已改变。");
                 }
-                audit(
+                audit.append(
                         auditId,
                         problemId,
                         actorUserId,
+                        "TEST_DATA_UPLOADED",
                         now,
                         Map.of(
                                 "digest", prepared.info().digest(),
@@ -444,7 +415,6 @@ public class TestDataService {
                 return result;
             });
         } catch (RuntimeException error) {
-            if (error instanceof AssetRuntimeException asset) throw assetProblem(asset.cause());
             if (error instanceof ProblemApiException problem) throw problem;
             // 连接在提交时断开，MySQL 可能已经完成事务。审计和当前地址同事务写入。
             var committedAt = committedUploadAt(auditId);
@@ -475,13 +445,9 @@ public class TestDataService {
         }
         RetiredData retired = problems.findRetiredTestData(problemId, digest);
         if (retired == null) throw unavailable;
-        try {
-            var info = store.describe(retired.location());
-            if (!digest.equals(info.digest())) throw missingData();
-            return judgingData(retired.location(), info, retired.limitSetId());
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        var info = access(() -> store.describe(retired.location()));
+        if (!digest.equals(info.digest())) throw missingData();
+        return judgingData(retired.location(), info, retired.limitSetId());
     }
 
     private static ProblemApiException missingData() {
@@ -502,11 +468,7 @@ public class TestDataService {
         if (problem.testDataLocation() == null) {
             throw new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目还没有测试数据。");
         }
-        try {
-            return store.describe(problem.testDataLocation());
-        } catch (AssetException error) {
-            throw assetProblem(error);
-        }
+        return access(() -> store.describe(problem.testDataLocation()));
     }
 
     private ProblemRow requireProblem(String problemId, boolean forUpdate) {
@@ -519,26 +481,6 @@ public class TestDataService {
         if (problem.status() != ProblemStatus.ACTIVE) throw state("归档题目不能修改测试数据。");
     }
 
-    private void audit(
-            String auditId,
-            String problemId,
-            String actorUserId,
-            LocalDateTime uploadedAt,
-            Map<String, Object> detail) {
-        try {
-            problems.insertAudit(
-                    auditId,
-                    problemId,
-                    actorUserId,
-                    "TEST_DATA_UPLOADED",
-                    null,
-                    json.writeValueAsString(detail),
-                    uploadedAt);
-        } catch (RuntimeException error) {
-            throw new IllegalStateException("Could not write test data audit", error);
-        }
-    }
-
     private LocalDateTime committedUploadAt(String auditId) {
         try {
             return problems.findTestDataUploadAt(auditId);
@@ -548,19 +490,16 @@ public class TestDataService {
         }
     }
 
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-    }
-
     private static ProblemApiException assetProblem(AssetException error) {
         return switch (error.kind()) {
             case PAYLOAD_TOO_LARGE ->
-                new ProblemApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", tooLargeDetail(error));
+                new ProblemApiException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", tooLargeDetail(error));
             case INVALID_ARCHIVE ->
                 new ProblemApiException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_TEST_DATA_ARCHIVE", invalidArchiveDetail(error));
+                        HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_TEST_DATA_ARCHIVE", invalidArchiveDetail(error));
             case INVALID_EDIT ->
-                new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", invalidEditDetail(error));
+                new ProblemApiException(
+                        HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", invalidEditDetail(error));
             case NOT_FOUND ->
                 new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目的测试数据读取不到，请重新上传。");
             case FILE_NOT_FOUND ->
@@ -622,19 +561,5 @@ public class TestDataService {
 
     private static ProblemApiException state(String message) {
         return new ProblemApiException(HttpStatus.CONFLICT, "RESOURCE_STATE_CONFLICT", message);
-    }
-
-    /** 事务回调里不能抛受检异常，包一层带出去。 */
-    private static final class AssetRuntimeException extends RuntimeException {
-        private final AssetException cause;
-
-        AssetRuntimeException(AssetException cause) {
-            super(cause);
-            this.cause = cause;
-        }
-
-        AssetException cause() {
-            return cause;
-        }
     }
 }

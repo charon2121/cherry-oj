@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.ProblemPackageProperties;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
+import com.cherryoj.problemservice.domain.Sha256;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -13,7 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -189,8 +189,7 @@ class ProblemPackageCodecTests {
 
     private static TestDataMetadata.FileEntry file(String text) {
         var bytes = text.getBytes(StandardCharsets.UTF_8);
-        return new TestDataMetadata.FileEntry(
-                bytes.length, HexFormat.of().formatHex(TestDataMetadata.sha256().digest(bytes)));
+        return new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
     }
 
     private static ObjectNode sample() throws Exception {

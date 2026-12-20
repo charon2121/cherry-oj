@@ -122,7 +122,7 @@ final class AuthoringWorker {
         byte[] data = read(output.resolve("progress.json"), 1024);
         if (data == null) return;
         var progress = json.readTree(data);
-        String stage = progress.path("stage").asText();
+        String stage = progress.path("stage").asString();
         if (progress.path("schemaVersion").asInt() == 1 && BUILD_STAGES.contains(stage)) report.accept(stage);
     }
 
@@ -132,7 +132,7 @@ final class AuthoringWorker {
 
     private boolean environmentMatches(JsonNode frozen) {
         return frozen.path("environmentDigest")
-                .asText()
+                .asString()
                 .equals(PackageBuildEnvironment.fingerprint(settings, frozen.get("runner")));
     }
 
@@ -143,7 +143,7 @@ final class AuthoringWorker {
         var report = read(output.resolve("report.txt"), REPORT_BYTES);
         if (!frozen.path("mode").equals(result.path("mode"))
                 || result.path("schemaVersion").asInt() != 1
-                || !BUILD_STAGES.contains(result.path("stage").asText())
+                || !BUILD_STAGES.contains(result.path("stage").asString())
                 || !result.path("languages").isArray()
                 || result.path("languages").size() > 4
                 || report == null) {
@@ -151,13 +151,14 @@ final class AuthoringWorker {
         }
         String details = new String(report, StandardCharsets.UTF_8);
         String data = json.writeValueAsString(result);
-        if (exit != 0 && "FAILED".equals(result.path("status").asText())) {
-            return new Outcome("FAILED", result.path("stage").asText(), data, "AUTHORING_BUILD_FAILED", details, null);
+        if (exit != 0 && "FAILED".equals(result.path("status").asString())) {
+            return new Outcome(
+                    "FAILED", result.path("stage").asString(), data, "AUTHORING_BUILD_FAILED", details, null);
         }
-        var digest = result.path("testDataDigest").asText();
+        var digest = result.path("testDataDigest").asString();
         if (exit != 0
-                || !"SUCCEEDED".equals(result.path("status").asText())
-                || !"EXPORT".equals(result.path("stage").asText())
+                || !"SUCCEEDED".equals(result.path("status").asString())
+                || !"EXPORT".equals(result.path("stage").asString())
                 || !digest.matches("[a-f0-9]{64}")
                 || result.path("testcaseCount").asInt() != frozen.path("cases").size()
                 || !languageResultsMatch(frozen, result.path("languages"))) {
@@ -174,16 +175,16 @@ final class AuthoringWorker {
                 return false;
             var language = results.get(0);
             return frozen.path("languageId").equals(language.path("languageId"))
-                    && "RAN".equals(language.path("verdict").asText())
-                    && "NOT_RUN".equals(language.path("status").asText());
+                    && "RAN".equals(language.path("verdict").asString())
+                    && "NOT_RUN".equals(language.path("status").asString());
         }
         var expected = new HashSet<String>();
         frozen.path("languages")
-                .forEach(item -> expected.add(item.path("languageId").asText()));
+                .forEach(item -> expected.add(item.path("languageId").asString()));
         for (var language : results) {
-            if (!expected.remove(language.path("languageId").asText())
-                    || !"AC".equals(language.path("verdict").asText())
-                    || !"PASSED".equals(language.path("status").asText())) return false;
+            if (!expected.remove(language.path("languageId").asString())
+                    || !"AC".equals(language.path("verdict").asString())
+                    || !"PASSED".equals(language.path("status").asString())) return false;
         }
         return expected.isEmpty();
     }

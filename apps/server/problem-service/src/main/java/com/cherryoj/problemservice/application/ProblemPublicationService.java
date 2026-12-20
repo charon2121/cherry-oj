@@ -17,11 +17,11 @@ import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -32,6 +32,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class ProblemPublicationService {
+    private static final Set<String> READINESS_CODES =
+            Set.of("LANGUAGE", "ONLINE_JUDGE_NODE", "CALIBRATION", "LIMIT_MODEL");
     private final AdminProblemMapper problems;
     private final ProblemReadinessChecks readiness;
     private final AdminProblemService adminProblems;
@@ -65,19 +67,12 @@ public class ProblemPublicationService {
     private PublishCheck publishCheck(PublicationSnapshot local, CallUser admin, String traceparent) {
         List<PublishCheckItem> checks = localChecks(local);
         var languages = new ArrayList<AdminProblemDtos.PublishLanguageCheck>();
-        for (LanguageRow language : local.languages()) {
+        var batch = readinessBatch(local, admin, traceparent);
+        for (int i = 0; i < local.languages().size(); i++) {
+            var language = local.languages().get(i);
             String problem = languageProblem(local, language);
             var languageChecks = new ArrayList<PublishCheckItem>();
-            JudgingDtos.Readiness remote = local.info() == null
-                    ? null
-                    : judging.readiness(
-                            local.problem().id(),
-                            language.languageId(),
-                            local.info().digest(),
-                            local.info().maxTestcaseIoBytes(),
-                            local.problem().limitSetId(),
-                            admin,
-                            traceparent);
+            var remote = batch.isEmpty() ? null : batch.get(i).readiness();
             var support = remote == null
                     ? item(PublishCheckCode.LANGUAGE, false, "测试数据就绪后才能检查语言。")
                     : remoteCheck(remote, "LANGUAGE", PublishCheckCode.LANGUAGE, "没有在线节点支持该语言。");
@@ -117,6 +112,33 @@ public class ProblemPublicationService {
         }
         return new PublishCheck(
                 checks.stream().allMatch(PublishCheckItem::passed), List.copyOf(checks), List.copyOf(languages));
+    }
+
+    private List<JudgingDtos.AdminLanguageReadiness> readinessBatch(
+            PublicationSnapshot local, CallUser admin, String traceparent) {
+        if (local.info() == null || local.languages().isEmpty()) return List.of();
+        var ids = local.languages().stream().map(LanguageRow::languageId).toList();
+        var request = new JudgingDtos.ProblemReadinessRequest(
+                local.problem().id(), local.info().digest(), local.info().maxTestcaseIoBytes(), ids);
+        var response = judging.adminReadinessBatch(request, local.problem().limitSetId(), admin, traceparent);
+        var rows = orderedLanguageRows(
+                ids, response == null ? null : response.languages(), JudgingDtos.AdminLanguageReadiness::languageId);
+        for (var row : rows) {
+            var result = row.readiness();
+            if (result == null || result.checks() == null || result.ready() != (result.executionProfile() != null))
+                throw invalidResponse();
+            // 重复的检查项可能先通过后失败，不能按第一项放行。
+            var codes = new HashSet<String>();
+            for (var check : result.checks()) {
+                if (check == null
+                        || check.code() == null
+                        || !READINESS_CODES.contains(check.code())
+                        || !codes.add(check.code())) throw invalidResponse();
+            }
+            if (result.ready() != result.checks().stream().allMatch(JudgingDtos.ReadinessCheck::passed)
+                    || (result.ready() && !codes.equals(READINESS_CODES))) throw invalidResponse();
+        }
+        return rows;
     }
 
     /**
@@ -163,7 +185,7 @@ public class ProblemPublicationService {
                     "PROBLEM_PUBLISH_CHECKED",
                     blocked == null ? Map.of("ready", true) : Map.of("ready", false, "failedCheck", blocked.code()));
             if (blocked != null) return blocked;
-            if (problems.publishProblem(problemId, now(), rowVersion) != 1) throw conflict();
+            if (problems.publishProblem(problemId, DatabaseTime.utcMicros(clock), rowVersion) != 1) throw conflict();
             audit.append(
                     problemId,
                     actorUserId,
@@ -210,7 +232,7 @@ public class ProblemPublicationService {
             requireActive(locked.problem());
             if (locked.problem().visibility() == Visibility.PRIVATE) return;
             if (locked.problem().rowVersion() != rowVersion) throw conflict();
-            if (problems.unpublishProblem(problemId, now(), rowVersion) != 1) throw conflict();
+            if (problems.unpublishProblem(problemId, DatabaseTime.utcMicros(clock), rowVersion) != 1) throw conflict();
             audit.append(problemId, actorUserId, "PROBLEM_UNPUBLISHED", Map.of());
         });
         return adminProblems.getProblem(problemId);
@@ -218,11 +240,9 @@ public class ProblemPublicationService {
 
     private static PublishCheckItem remoteCheck(
             JudgingDtos.Readiness readiness, String remoteCode, PublishCheckCode publicCode, String fallback) {
-        if (readiness.checks() != null) {
-            for (JudgingDtos.ReadinessCheck check : readiness.checks()) {
-                if (remoteCode.equals(check.code()))
-                    return item(publicCode, check.passed(), safeMessage(check.message(), fallback));
-            }
+        for (JudgingDtos.ReadinessCheck check : readiness.checks()) {
+            if (remoteCode.equals(check.code()))
+                return item(publicCode, check.passed(), safeMessage(check.message(), fallback));
         }
         return item(publicCode, false, fallback);
     }
@@ -234,10 +254,6 @@ public class ProblemPublicationService {
 
     private static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {
         return new PublishCheckItem(code, passed, message);
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
     }
 
     private static ProblemApiException conflict() {

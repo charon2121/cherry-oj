@@ -27,11 +27,12 @@ class PackageRebuildTests {
                         .get(0)
                         .path("reference")
                         .path("solutionSource")
-                        .asText())
+                        .asString())
                 .isEqualTo("source-site prefix\nreference");
-        assertThat(runner.path("cases").get(0).path("name").asText()).isEqualTo("sample");
-        assertThat(runner.path("cases").get(1).path("name").asText()).isEqualTo("negative");
-        assertThat(runner.path("cases").get(0).path("expectedOutput").asText()).isEqualTo("5\r\n");
+        assertThat(runner.path("cases").get(0).path("name").asString()).isEqualTo("sample");
+        assertThat(runner.path("cases").get(1).path("name").asString()).isEqualTo("negative");
+        assertThat(runner.path("cases").get(0).path("expectedOutput").asString())
+                .isEqualTo("5\r\n");
         assertThat(runner.toString()).doesNotContain("private-existing-answer", "sourceName", "sampleOrdinal");
         assertThat(materials.path("authoring").path("languages").get(0).has("solutionPrefix"))
                 .isTrue();

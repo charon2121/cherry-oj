@@ -10,6 +10,7 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.api.TestDataDtos.ManifestFile;
 import com.cherryoj.problemservice.config.AuthoringProperties;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -31,9 +32,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -45,7 +46,7 @@ class PackageRebuildIntegrationTests {
     private static final String DIGEST = "70affe3eac90c681ccc5d31a5b99b5da92666b85bf1c3224888004adb83e2c16";
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4");
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry registry) throws Exception {
@@ -177,7 +178,7 @@ class PackageRebuildIntegrationTests {
         complete(id, task.job().id());
         var detail = jobs.get(id, task.job().id());
         assertThat(json.valueToTree(detail).has("appliedTestDataDigest")).isFalse();
-        assertThat(detail.buildResult().path("mode").asText()).isEqualTo("ANSWERS_ONLY");
+        assertThat(detail.buildResult().path("mode").asString()).isEqualTo("ANSWERS_ONLY");
         assertThat(admin.getProblem(id).testData()).isNull();
         assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo("NO_BASELINE");
         assertThat(jobs.candidate(id, task.job().id(), DIGEST, 2))
@@ -195,7 +196,7 @@ class PackageRebuildIntegrationTests {
                         () -> jobs.apply(id, task.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
-                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT));
         assertThat(admin.getProblem(id).testData()).isNull();
         var dataSet = jobs.apply(id, task.job().id(), apply, ACTOR);
         assertThat(jobs.get(id, task.job().id()).appliedTestDataDigest()).isEqualTo(DIGEST);
@@ -257,7 +258,7 @@ class PackageRebuildIntegrationTests {
                             "negative.out");
             assertThat(files.subList(0, 4)).isEqualTo(original.manifest().files());
             assertThat(receipt.digest())
-                    .isEqualTo(AuthoringInput.digest(files.stream()
+                    .isEqualTo(Sha256.hex(files.stream()
                             .map(file -> file.sha256() + "  " + file.name() + "\n")
                             .collect(java.util.stream.Collectors.joining())));
             assertThat(receipt.digest()).isNotEqualTo(DIGEST);
@@ -350,7 +351,7 @@ class PackageRebuildIntegrationTests {
                 .put("mode", "UPDATE_OUTPUTS");
         assertThatThrownBy(() -> jobs.apply(id, job, update, ACTOR))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
-                    assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+                    assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
                     assertThat(error.code()).isEqualTo("VALIDATION_FAILED");
                     assertThat(error.getMessage()).contains("negative").doesNotContain("-3 -2");
                 });
@@ -416,9 +417,9 @@ class PackageRebuildIntegrationTests {
                         new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "legacy-copy", key(), ACTOR)
                 .id();
         var sample = packages.buildMaterials(id).at("/problem/samples/0");
-        assertThat(sample.path("input").textValue()).isEmpty();
-        assertThat(sample.path("output").textValue()).isEmpty();
-        assertThat(sample.path("explanationMarkdown").textValue()).isEqualTo("保留解释");
+        assertThat(sample.path("input").stringValue()).isEmpty();
+        assertThat(sample.path("output").stringValue()).isEmpty();
+        assertThat(sample.path("explanationMarkdown").stringValue()).isEqualTo("保留解释");
         assertThat(sample.path("intentionallyEmpty").booleanValue()).isFalse();
         assertThat(sample.has("intentionallyEmpty")).isTrue();
     }
@@ -471,7 +472,7 @@ class PackageRebuildIntegrationTests {
                         () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
-                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT));
         assertCorruptedBaselineIsRejected(id, version, second.job().id(), envelope, apply);
 
         data.edit(
@@ -524,7 +525,7 @@ class PackageRebuildIntegrationTests {
                 .sorted(java.util.Comparator.comparing(ManifestFile::name))
                 .map(file -> file.sha256() + "  " + file.name() + "\n")
                 .collect(java.util.stream.Collectors.joining());
-        String sortedDigest = AuthoringInput.digest(sortedLines);
+        String sortedDigest = Sha256.hex(sortedLines);
         Path result = runnerSettings.workRoot().resolve("result.json");
         String original = Files.readString(result);
         Files.writeString(result, original.replace(DIGEST, sortedDigest));
@@ -553,7 +554,7 @@ class PackageRebuildIntegrationTests {
         new AuthoringWorker(jobs, runnerSettings, null, json).work();
         var result = jobs.get(problemId, jobId);
         assertThat(result.job().status()).isEqualTo("SUCCEEDED");
-        assertThat(result.buildResult().path("testDataDigest").asText()).isEqualTo(DIGEST);
+        assertThat(result.buildResult().path("testDataDigest").asString()).isEqualTo(DIGEST);
     }
 
     private static String key() {

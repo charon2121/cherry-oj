@@ -27,7 +27,7 @@ final class PackageByteBudget {
         count += bytes;
         if (count > limit) {
             throw new ProblemApiException(
-                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    HttpStatus.CONTENT_TOO_LARGE,
                     "PAYLOAD_TOO_LARGE",
                     field + " 已达 " + count + " 字节，上限为 " + limit + " 字节。");
         }

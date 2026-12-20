@@ -1,6 +1,7 @@
 package com.cherryoj.problemservice.storage;
 
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.Kind;
 import java.io.IOException;
@@ -164,7 +165,7 @@ final class TestDataArchiveReader {
     }
 
     private EntryDigest digestEntry(ZipFile archive, ZipArchiveEntry entry) throws IOException, AssetException {
-        MessageDigest digest = TestDataMetadata.sha256();
+        MessageDigest digest = Sha256.newDigest();
         var decoder = StandardCharsets.UTF_8
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -288,7 +289,7 @@ final class TestDataArchiveReader {
                     throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_ARCHIVE_CHANGED");
                 }
                 Path output = directory.resolve(file.name());
-                MessageDigest digest = TestDataMetadata.sha256();
+                MessageDigest digest = Sha256.newDigest();
                 long size = 0;
                 try (InputStream input = archive.getInputStream(entry);
                         OutputStream out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {

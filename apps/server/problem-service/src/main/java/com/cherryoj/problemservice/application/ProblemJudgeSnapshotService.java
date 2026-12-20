@@ -1,12 +1,8 @@
 package com.cherryoj.problemservice.application;
 
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
-import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
-import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
-import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,12 +22,14 @@ public class ProblemJudgeSnapshotService {
     @Autowired
     public ProblemJudgeSnapshotService(
             AdminProblemMapper problems, TestDataStore testData, PlatformTransactionManager transactionManager) {
-        this.problems = problems;
-        this.testData = testData;
+        this(problems, testData, readOnly(transactionManager));
+    }
+
+    private static TransactionTemplate readOnly(PlatformTransactionManager transactionManager) {
         var template = new TransactionTemplate(transactionManager);
         template.setReadOnly(true);
         template.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        this.readOnlyTransaction = template;
+        return template;
     }
 
     ProblemJudgeSnapshotService(AdminProblemMapper problems, TestDataStore testData) {
@@ -45,52 +43,28 @@ public class ProblemJudgeSnapshotService {
         this.readOnlyTransaction = readOnlyTransaction;
     }
 
-    private record LoadedSnapshot(ProblemJudgeSnapshot snapshot, String testDataLocation) {}
-
     public ProblemJudgeSnapshot resolve(String problemId, String languageId) {
         // 仅在只读事务内读取数据库元数据，事务提交释放连接后再读磁盘 testdata.json，避免慢磁盘占住连接池。
-        LoadedSnapshot loaded = readOnlyTransaction.execute(status -> loadFromDatabase(problemId, languageId));
+        var row = readOnlyTransaction.execute(status -> problems.findJudgeTarget(problemId, languageId));
+        if (row == null) throw unavailable();
+        if (!languageId.equals(row.languageId()))
+            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
+        if (row.testDataLocation() == null) throw unavailable();
+        boolean core = row.codeMode() == CodeMode.CORE;
+        if (core && (row.judgeTemplate() == null || row.judgeTemplate().isBlank() || row.solutionPrefix() == null))
+            throw unavailable();
         try {
-            testData.describe(loaded.testDataLocation());
+            testData.describe(row.testDataLocation());
         } catch (TestDataStore.AssetException error) {
             throw unavailable();
         }
-        return loaded.snapshot();
-    }
-
-    private LoadedSnapshot loadFromDatabase(String problemId, String languageId) {
-        var problem = problems.findProblem(problemId);
-        if (problem == null || problem.visibility() != Visibility.PUBLIC || problem.status() != ProblemStatus.ACTIVE) {
-            throw unavailable();
-        }
-        LanguageRow language = problems.findLanguages(problemId).stream()
-                .filter(row -> languageId.equals(row.languageId()))
-                .findFirst()
-                .orElse(null);
-        if (language == null)
-            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
-        // 测试数据读不到就不能判题：提前在提交时拒绝，而不是让提交进了队列再判成 SE。
-        if (problem.testDataLocation() == null) throw unavailable();
-        if (problem.codeMode() != CodeMode.CORE) {
-            return new LoadedSnapshot(
-                    new ProblemJudgeSnapshot(
-                            problem.id(), problem.title(), languageId, CodeMode.ACM.name(), null, null),
-                    problem.testDataLocation());
-        }
-        // 公开检查保证了驱动代码与前缀；公开之后它们缺了，按"暂时不可提交"处理，而不是送出一个编不过的程序。
-        LanguagePrefixRow prefix = problems.findLanguagePrefix(languageId);
-        if (language.judgeTemplate() == null || language.judgeTemplate().isBlank() || prefix == null) {
-            throw unavailable();
-        }
-        return new LoadedSnapshot(
-                new ProblemJudgeSnapshot(
-                        problem.id(),
-                        problem.title(),
-                        languageId,
-                        CodeMode.CORE.name(),
-                        language.judgeTemplate(),
-                        prefix.solutionPrefix()),
-                problem.testDataLocation());
+        return new ProblemJudgeSnapshot(
+                row.problemId(),
+                row.title(),
+                languageId,
+                row.codeMode().name(),
+                core ? row.judgeTemplate() : null,
+                core ? row.solutionPrefix() : null);
     }
 
     private static ProblemApiException unavailable() {

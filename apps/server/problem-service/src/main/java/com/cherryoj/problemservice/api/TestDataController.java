@@ -5,7 +5,6 @@ import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.application.TestDataService.ReuseLimits;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
-import java.io.IOException;
 import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
@@ -24,8 +23,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 
 @Validated
@@ -34,14 +31,14 @@ import tools.jackson.databind.ObjectMapper;
 public class TestDataController {
 
     private static final String ID = AdminProblemDtos.UUID_PATTERN;
-    private static final int MAX_EDIT_BODY_BYTES = 2 << 20;
 
     private final TestDataService testData;
-    private final ObjectMapper json;
+    private final JsonObjectRequest<TestDataDtos.EditTestDataRequest> editInput;
 
     public TestDataController(TestDataService testData, ObjectMapper json) {
         this.testData = testData;
-        this.json = json;
+        this.editInput = new JsonObjectRequest<>(
+                json, 2 << 20, "测试数据编辑请求不能超过 2 MiB。", "测试数据编辑请求需要一个 JSON 对象。", TestDataDtos.EditTestDataRequest::parse);
     }
 
     @GetMapping
@@ -74,7 +71,10 @@ public class TestDataController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(testData.edit(
-                        problemId, readEdit(request), CurrentCall.requireUser().id(), confirmation(request)));
+                        problemId,
+                        editInput.read(request),
+                        CurrentCall.requireUser().id(),
+                        confirmation(request)));
     }
 
     /** 上传即替换：题目只有一份测试数据。 */
@@ -111,26 +111,5 @@ public class TestDataController {
 
     private static ProblemApiException invalidConfirmation() {
         return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请同时提供数据指纹与不重复的运行限制记录编号。");
-    }
-
-    private TestDataDtos.EditTestDataRequest readEdit(HttpServletRequest request) {
-        try {
-            byte[] bytes = request.getInputStream().readNBytes(MAX_EDIT_BODY_BYTES + 1);
-            if (bytes.length > MAX_EDIT_BODY_BYTES) {
-                throw new ProblemApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "测试数据编辑请求不能超过 2 MiB。");
-            }
-            var body = json.reader()
-                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
-                    .readTree(bytes);
-            if (body == null || !body.isObject()) throw invalidEditBody();
-            return TestDataDtos.EditTestDataRequest.parse(body);
-        } catch (IOException | JacksonException error) {
-            throw invalidEditBody();
-        }
-    }
-
-    private static ProblemApiException invalidEditBody() {
-        return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "测试数据编辑请求需要一个 JSON 对象。");
     }
 }

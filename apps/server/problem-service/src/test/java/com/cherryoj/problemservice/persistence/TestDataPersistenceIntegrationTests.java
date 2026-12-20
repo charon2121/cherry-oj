@@ -4,6 +4,7 @@ import static com.cherryoj.problemservice.persistence.ProblemFixtures.ACTOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
@@ -11,10 +12,10 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LimitWrites;
+import com.cherryoj.problemservice.application.ProblemAuditWriter;
 import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.domain.UuidV7;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
@@ -51,9 +52,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.web.multipart.MultipartFile;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
@@ -66,7 +67,7 @@ class TestDataPersistenceIntegrationTests {
     private static final String GOLDEN_DIGEST = "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4";
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withDatabaseName("cherry_oj_problem_test_data")
             .withUsername("cherry")
             .withPassword("test-password");
@@ -90,6 +91,9 @@ class TestDataPersistenceIntegrationTests {
 
     @Autowired
     LimitWrites writes;
+
+    @Autowired
+    ProblemAuditWriter audit;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -268,7 +272,7 @@ class TestDataPersistenceIntegrationTests {
             }
         };
         var service =
-                new TestDataService(mapper, store, ids, clock, json, properties, ambiguousCommit, judging, writes);
+                new TestDataService(mapper, store, ids, clock, audit, properties, ambiguousCommit, judging, writes);
         var uploaded = service.upload(problem.id(), multipart(goldenZip()), ACTOR);
 
         assertThat(testData.get(problem.id())).isEqualTo(uploaded);

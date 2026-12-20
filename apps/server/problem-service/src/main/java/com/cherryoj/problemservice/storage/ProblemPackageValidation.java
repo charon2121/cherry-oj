@@ -167,7 +167,7 @@ final class ProblemPackageValidation {
         // 只显示有限长度的字段路径，JSON 结构或键中也可能含有控制字符。
         String label = path.length() <= 200 ? path : path.substring(0, 200);
         return new ProblemApiException(
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 "INVALID_PROBLEM_PACKAGE",
                 (label.isEmpty() ? "/" : label.replaceAll("\\p{Cntrl}", "?")) + "：" + reason + "。");
     }

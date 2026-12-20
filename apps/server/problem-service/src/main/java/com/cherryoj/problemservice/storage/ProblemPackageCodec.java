@@ -69,7 +69,7 @@ public final class ProblemPackageCodec {
                     case "format", "schemaVersion", "problem", "authoring" -> envelope.set(key, json.readTree(parser));
                     case "testData" -> {
                         if (parser.currentToken() != VALUE_NULL) {
-                            prepared = store.prepareInline(newProblemId, dir -> data.read(parser, dir));
+                            prepared = store.prepareDirectory(newProblemId, dir -> data.read(parser, dir));
                             var manifest = envelope.putObject(key);
                             manifest.put("digest", prepared.info().digest());
                             var cases = manifest.putArray("testcases");

@@ -20,6 +20,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -250,6 +252,56 @@ class HttpJudgingClientTests {
     }
 
     @Test
+    void adminReadinessBatchKeepsTheAdminScopeLimitGroupAndCalibrationTime() throws Exception {
+        var path = new AtomicReference<String>();
+        var auth = new AtomicReference<String>();
+        var body = new AtomicReference<byte[]>();
+        var group = "019c8e42-7f70-7000-8000-000000000012";
+        var request = new JudgingDtos.ProblemReadinessRequest(
+                "019c8e42-7f70-7000-8000-000000000010", "b".repeat(64), 10, List.of("cpp", "c"));
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/readiness/batch", exchange -> {
+            path.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            body.set(exchange.getRequestBody().readAllBytes());
+            respond(exchange, 200, """
+                    {"languages":[
+                      {"languageId":"cpp","readiness":{"ready":true,"checks":[],"executionProfile":{
+                        "calibrationId":"019c8e42-7f70-7000-8000-000000000011","cpuNs":1000,"memoryBytes":4096,
+                        "clockNs":null,"limitSource":"BASE","limitDerivation":null,
+                        "calibratedAt":"2026-11-01T00:00:00.123456"}}},
+                      {"languageId":"c","readiness":{"ready":false,"checks":[
+                        {"code":"LANGUAGE","passed":false,"message":"Offline"}],"executionProfile":null}}
+                    ]}
+                    """);
+        });
+        server.start();
+
+        var response = client(Duration.ofSeconds(5)).adminReadinessBatch(request, group, TestCallTokens.ADMIN, null);
+
+        assertThat(path.get()).isEqualTo("POST /internal/admin/readiness/batch?limitSetId=" + group);
+        var call = CallToken.verify(
+                auth.get().substring(7),
+                PublicKeyDirectory.load("classpath:test-service-identity"),
+                ServiceNames.JUDGING,
+                Instant.now());
+        assertThat(call.caller()).isEqualTo(ServiceNames.PROBLEM);
+        assertThat(call.user()).contains(TestCallTokens.ADMIN);
+        assertThat(JsonMapper.builder().build().readValue(body.get(), JudgingDtos.ProblemReadinessRequest.class))
+                .isEqualTo(request);
+        assertThat(response.languages())
+                .extracting(JudgingDtos.AdminLanguageReadiness::languageId)
+                .containsExactly("cpp", "c");
+        assertThat(response.languages()
+                        .getFirst()
+                        .readiness()
+                        .executionProfile()
+                        .calibratedAt())
+                .isEqualTo("2026-11-01T00:00:00.123456");
+        assertThat(response.languages().getLast().readiness().ready()).isFalse();
+    }
+
+    @Test
     void readinessCarriesTheProblemLanguageAndDigestAsQueryParameters() throws Exception {
         AtomicReference<String> query = new AtomicReference<>();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -315,6 +367,47 @@ class HttpJudgingClientTests {
                         assertThat(error.getMessage()).doesNotContain("private", "token", "path");
                     });
         }
+    }
+
+    @Test
+    void deadlineIncludesReadingTheBodyAfterHeadersArrive() throws Exception {
+        var finish = new CountDownLatch(1);
+        var sent = new CountDownLatch(1);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/readiness", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write('{');
+                exchange.getResponseBody().flush();
+                sent.countDown();
+                finish.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            assertThatThrownBy(() -> client(Duration.ofSeconds(1))
+                            .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_TIMEOUT"));
+            assertThat(sent.getCount()).isZero();
+        } finally {
+            finish.countDown();
+        }
+    }
+
+    @Test
+    void oversizedResponsesAreRejectedBeforeStatusMapping() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/admin/readiness", exchange -> respond(exchange, 503, "x".repeat(1_048_577)));
+        server.start();
+        assertThatThrownBy(() -> client(Duration.ofSeconds(3))
+                        .readiness("problem", "cpp", "hash", 0, null, TestCallTokens.ADMIN, null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
     }
 
     private HttpJudgingClient client(Duration timeout) {

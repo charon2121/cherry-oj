@@ -35,6 +35,20 @@ public final class AdminProblemRows {
     public record LimitTarget(
             ProblemStatus status, String testDataLocation, String limitSetId, boolean languageEnabled) {}
 
+    public record JudgeTarget(
+            String problemId,
+            String title,
+            CodeMode codeMode,
+            String testDataLocation,
+            String languageId,
+            String judgeTemplate,
+            String solutionPrefix) {
+        @Override
+        public String toString() {
+            return "JudgeTarget[problemId=" + problemId + ", languageId=" + languageId + "]";
+        }
+    }
+
     public record RetiredData(String problemId, String digest, String location, String limitSetId) {}
 
     public record SampleRow(int ordinal, String inputText, String expectedOutputText, String explanationMarkdown) {}

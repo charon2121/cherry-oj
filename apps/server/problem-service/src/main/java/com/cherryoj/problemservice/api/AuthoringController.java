@@ -5,7 +5,6 @@ import com.cherryoj.problemservice.application.AuthoringService;
 import com.cherryoj.problemservice.application.PackageComparison;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
-import java.io.IOException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -18,7 +17,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -27,14 +25,13 @@ import tools.jackson.databind.ObjectMapper;
 @RequestMapping("/internal/admin/problems/{problemId}")
 public class AuthoringController {
     private static final String ID = AdminProblemDtos.UUID_PATTERN;
-    private static final int MAX_BYTES = 8 << 20;
 
     private final AuthoringService jobs;
-    private final ObjectMapper json;
+    private final JsonObjectRequest<JsonNode> input;
 
     AuthoringController(AuthoringService jobs, ObjectMapper json) {
         this.jobs = jobs;
-        this.json = json;
+        this.input = new JsonObjectRequest<>(json, 8 << 20, "出题输入超过大小上限。", "出题请求需要一个 JSON 对象。", body -> body);
     }
 
     @GetMapping("/authoring/jobs")
@@ -45,7 +42,7 @@ public class AuthoringController {
     @PostMapping(value = "/authoring/jobs", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<AuthoringService.JobDetail> create(
             @PathVariable @Pattern(regexp = ID) String problemId, HttpServletRequest request) {
-        return reply(HttpStatus.ACCEPTED, jobs.create(problemId, read(request), actor()));
+        return reply(HttpStatus.ACCEPTED, jobs.create(problemId, input.read(request), actor()));
     }
 
     @GetMapping("/authoring/jobs/{jobId}")
@@ -80,7 +77,7 @@ public class AuthoringController {
             @PathVariable @Pattern(regexp = ID) String problemId,
             @PathVariable @Pattern(regexp = ID) String jobId,
             HttpServletRequest request) {
-        return reply(HttpStatus.OK, jobs.apply(problemId, jobId, read(request), actor()));
+        return reply(HttpStatus.OK, jobs.apply(problemId, jobId, input.read(request), actor()));
     }
 
     @PostMapping(value = "/package/rebuild", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -88,10 +85,11 @@ public class AuthoringController {
             @PathVariable @Pattern(regexp = ID) String problemId,
             @RequestHeader("Idempotency-Key") @Pattern(regexp = ID) String key,
             HttpServletRequest request) {
-        var body = read(request);
+        var body = input.read(request);
         var version = body.path("rowVersion");
         if (body.size() != 1 || !version.isIntegralNumber() || !version.canConvertToLong() || version.asLong() < 0) {
-            throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", "请提供当前题目的 rowVersion。");
+            throw new ProblemApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", "请提供当前题目的 rowVersion。");
         }
         var result = jobs.rebuild(problemId, version.asLong(), key, actor());
         return ResponseEntity.accepted()
@@ -114,32 +112,6 @@ public class AuthoringController {
     ResponseEntity<PackageComparison> comparison(
             @PathVariable @Pattern(regexp = ID) String problemId, @PathVariable @Pattern(regexp = ID) String jobId) {
         return reply(HttpStatus.OK, jobs.comparison(problemId, jobId));
-    }
-
-    private JsonNode read(HttpServletRequest request) {
-        byte[] bytes;
-        try {
-            bytes = request.getInputStream().readNBytes(MAX_BYTES + 1);
-        } catch (IOException error) {
-            throw malformed();
-        }
-        if (bytes.length > MAX_BYTES) {
-            throw new ProblemApiException(HttpStatus.PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", "出题输入超过大小上限。");
-        }
-        try {
-            JsonNode result = json.reader()
-                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
-                    .readTree(bytes);
-            if (result == null || !result.isObject()) throw malformed();
-            return result;
-        } catch (tools.jackson.core.JacksonException error) {
-            throw malformed();
-        }
-    }
-
-    private static ProblemApiException malformed() {
-        return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "出题请求需要一个 JSON 对象。");
     }
 
     private static String actor() {

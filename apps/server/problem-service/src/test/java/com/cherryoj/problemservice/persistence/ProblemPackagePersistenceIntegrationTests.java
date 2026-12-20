@@ -40,9 +40,9 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -52,7 +52,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Testcontainers(disabledWithoutDocker = true)
 class ProblemPackagePersistenceIntegrationTests {
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4").withCommand("--max-allowed-packet=1M");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withCommand("--max-allowed-packet=1M");
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {

@@ -245,8 +245,10 @@ public final class AdminProblemDtos {
     public enum JudgeVerdict {
         AC,
         WA,
+        PE,
         TLE,
         MLE,
+        OLE,
         RE,
         CE,
         SE

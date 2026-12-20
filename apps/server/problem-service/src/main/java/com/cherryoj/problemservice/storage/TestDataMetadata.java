@@ -1,11 +1,8 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.problemservice.domain.Sha256;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -93,15 +90,7 @@ public final class TestDataMetadata {
                     .append(entry.name())
                     .append(".out\n");
         }
-        return HexFormat.of().formatHex(sha256().digest(lines.toString().getBytes(StandardCharsets.UTF_8)));
-    }
-
-    static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
+        return Sha256.hex(lines.toString());
     }
 
     /** 写入方的默认顺序：能解析成整数的名字按数值升序，其余按字符串序排在后面。 */

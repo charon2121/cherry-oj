@@ -203,7 +203,7 @@ class ProblemExceptionHandlerTests {
                 .andExpect(jsonPath("$.code").value("INVALID_QUERY"));
         failures.error = new IllegalStateException(new MaxUploadSizeExceededException(100));
         mvc.perform(get("/boundary/failure"))
-                .andExpect(status().isPayloadTooLarge())
+                .andExpect(status().isContentTooLarge())
                 .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
         assertThat(events.list).isEmpty();
     }
@@ -277,7 +277,7 @@ class ProblemExceptionHandlerTests {
                 .andExpect(jsonPath("$.code").value("INVALID_QUERY"));
         failures.error = new MaxUploadSizeExceededException(100);
         mvc.perform(get("/boundary/failure"))
-                .andExpect(status().isPayloadTooLarge())
+                .andExpect(status().isContentTooLarge())
                 .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
         assertThat(events.list).isEmpty();
     }

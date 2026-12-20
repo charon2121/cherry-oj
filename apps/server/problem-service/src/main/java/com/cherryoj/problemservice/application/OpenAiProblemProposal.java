@@ -1,12 +1,10 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.problemservice.config.AuthoringProperties;
-import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -39,10 +37,7 @@ final class OpenAiProblemProposal {
             仔细核对公开样例、输出末尾换行、数值范围和错误解见证点。只输出 JSON 候选。
             """;
 
-    private final HttpClient client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    private final HttpClient client = LimitedHttpBody.newClient(Duration.ofSeconds(5));
     private final AuthoringProperties settings;
     private final ObjectMapper json;
     private final AuthoringInput inputs;
@@ -75,56 +70,38 @@ final class OpenAiProblemProposal {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload)))
                 .build();
-        var future = client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
-        CompletableFuture<byte[]> content = null;
-        InputStream stream = null;
         long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
+        var future = client.sendAsync(request, headers -> {
+            if (headers.statusCode() != 200) throw new IllegalStateException("model unavailable");
+            return new LimitedHttpBody(AuthoringInput.MAX_JOB_BYTES);
+        });
         try {
-            var response = await(future, deadline, running);
-            stream = response.body();
-            if (response.statusCode() != 200) return AuthoringService.Outcome.failure("AUTHORING_MODEL_UNAVAILABLE");
-            InputStream source = stream;
-            content = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return source.readNBytes(AuthoringInput.MAX_JOB_BYTES + 1);
-                } catch (IOException error) {
-                    throw new java.io.UncheckedIOException(error);
-                }
-            });
-            byte[] bytes = await(content, deadline, running);
-            if (bytes.length > AuthoringInput.MAX_JOB_BYTES)
-                return AuthoringService.Outcome.failure("AUTHORING_MODEL_INVALID_RESULT");
+            var bytes = await(future, deadline, running).body();
             return new AuthoringService.Outcome("SUCCEEDED", "COMPLETE", proposal(bytes), null, null, null);
         } catch (TimeoutException error) {
             return AuthoringService.Outcome.failure("AUTHORING_TIMEOUT");
         } catch (ExecutionException error) {
+            if (error.getCause() instanceof LimitedHttpBody.TooLarge)
+                return AuthoringService.Outcome.failure("AUTHORING_MODEL_INVALID_RESULT");
             return AuthoringService.Outcome.failure("AUTHORING_MODEL_UNAVAILABLE");
         } catch (RuntimeException error) {
             return AuthoringService.Outcome.failure("AUTHORING_MODEL_INVALID_RESULT");
         } finally {
             future.cancel(true);
-            if (content != null) content.cancel(true);
-            if (stream != null) {
-                try {
-                    stream.close();
-                } catch (IOException ignored) {
-                    /* 数据已处理或丢弃。 */
-                }
-            }
         }
     }
 
     private String proposal(byte[] bytes) {
         var response = json.readTree(bytes);
-        if (!"completed".equals(response.path("status").asText()))
+        if (!"completed".equals(response.path("status").asString()))
             throw new IllegalArgumentException("Incomplete model response");
         var text = new StringBuilder();
         for (JsonNode item : response.path("output")) {
-            if (!"message".equals(item.path("type").asText())) continue;
+            if (!"message".equals(item.path("type").asString())) continue;
             for (JsonNode part : item.path("content")) {
-                if ("refusal".equals(part.path("type").asText())) throw new IllegalArgumentException("Model refused");
-                if ("output_text".equals(part.path("type").asText()))
-                    text.append(part.path("text").asText());
+                if ("refusal".equals(part.path("type").asString())) throw new IllegalArgumentException("Model refused");
+                if ("output_text".equals(part.path("type").asString()))
+                    text.append(part.path("text").asString());
             }
         }
         var candidate = inputs.candidate(json.readTree(text.toString()));

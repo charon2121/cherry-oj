@@ -52,7 +52,7 @@ final class ProblemPackageDatabaseBudget {
     private static void requireFits(String field, long bytes, long limit) {
         if (bytes > limit)
             throw new ProblemApiException(
-                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    HttpStatus.CONTENT_TOO_LARGE,
                     "PAYLOAD_TOO_LARGE",
                     field + " 的存储内容共 " + bytes + " 字节，超过本站数据库单个数据包上限 " + limit
                             + " 字节。请提高 MySQL max_allowed_packet 或缩小这部分材料。");
@@ -65,7 +65,7 @@ final class ProblemPackageDatabaseBudget {
                     || cause instanceof SQLException sql
                             && (sql.getErrorCode() == 1153 || sql.getErrorCode() == 3150)) {
                 return new ProblemApiException(
-                        HttpStatus.PAYLOAD_TOO_LARGE,
+                        HttpStatus.CONTENT_TOO_LARGE,
                         "PAYLOAD_TOO_LARGE",
                         "包含 SQL 编码的材料超过本站数据库单个数据包上限 " + limit + " 字节。请提高 MySQL max_allowed_packet 或缩小材料。");
             }

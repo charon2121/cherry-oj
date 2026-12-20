@@ -1,17 +1,15 @@
 package com.cherryoj.problemservice.application;
 
-import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
-class ProblemAuditWriter {
+public class ProblemAuditWriter {
     private final AdminProblemMapper problems;
     private final UuidV7 ids;
     private final Clock clock;
@@ -25,18 +23,17 @@ class ProblemAuditWriter {
     }
 
     void append(String problemId, String actorUserId, String action, Map<String, Object> detail) {
-        problems.insertAudit(ids.next().toString(), problemId, actorUserId, action, null, writeJson(detail), now());
+        append(ids.next().toString(), problemId, actorUserId, action, DatabaseTime.utcMicros(clock), detail);
     }
 
-    private String writeJson(Object value) {
-        try {
-            return json.writeValueAsString(value);
-        } catch (Exception error) {
-            throw new IllegalStateException("Could not serialize publication audit", error);
-        }
-    }
-
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+    /** 数据切换用同一审计编号和时间，在事务提交结果不明时可以按编号回查。 */
+    void append(
+            String auditId,
+            String problemId,
+            String actorUserId,
+            String action,
+            LocalDateTime at,
+            Map<String, Object> detail) {
+        problems.insertAudit(auditId, problemId, actorUserId, action, null, json.writeValueAsString(detail), at);
     }
 }

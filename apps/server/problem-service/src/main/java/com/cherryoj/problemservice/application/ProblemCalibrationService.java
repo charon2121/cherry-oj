@@ -51,7 +51,7 @@ public class ProblemCalibrationService {
             }
             if (local.languages().stream()
                     .noneMatch(language -> request.languageId().equals(language.languageId()))) {
-                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
+                throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "当前题目不支持这门语言。");
             }
             LanguageRow selected = selected(local, request.languageId());
             if (languageProblem(local, selected) != null) throw state(languageProblem(local, selected));
@@ -171,12 +171,8 @@ public class ProblemCalibrationService {
                 local.problem().limitSetId(),
                 admin,
                 traceparent);
-        if (response == null
-                || response.languages() == null
-                || !response.languages().stream()
-                        .map(JudgingDtos.LanguageLimits::languageId)
-                        .toList()
-                        .equals(ids)) throw invalidResponse();
+        orderedLanguageRows(
+                ids, response == null ? null : response.languages(), JudgingDtos.LanguageLimits::languageId);
         return response;
     }
 
@@ -266,9 +262,5 @@ public class ProblemCalibrationService {
         } catch (RuntimeException error) {
             throw invalidResponse();
         }
-    }
-
-    private static ProblemApiException invalidResponse() {
-        return new ProblemApiException(HttpStatus.BAD_GATEWAY, "JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
     }
 }

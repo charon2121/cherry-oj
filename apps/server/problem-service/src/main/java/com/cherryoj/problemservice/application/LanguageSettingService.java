@@ -4,16 +4,11 @@ import com.cherryoj.problemservice.api.LanguageSettingDtos.LanguageSetting;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.LanguageSettingList;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.UpdateLanguageSettingRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -60,8 +55,7 @@ public class LanguageSettingService {
         if (prefix.equals(current.solutionPrefix())) {
             return view(current);
         }
-        LocalDateTime now =
-                LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime now = DatabaseTime.utcMicros(clock);
         if (mapper.updateLanguagePrefix(languageId, prefix, request.expectedUpdatedAt(), now) != 1) {
             throw new ProblemApiException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT", "前缀已被其他窗口修改，请重新加载。");
         }
@@ -70,8 +64,8 @@ public class LanguageSettingService {
                 .addKeyValue("event", "language.prefix_changed")
                 .addKeyValue("language_id", languageId)
                 .addKeyValue("actor_user_id", actorUserId)
-                .addKeyValue("previous_sha256", sha256(current.solutionPrefix()))
-                .addKeyValue("solution_prefix_sha256", sha256(prefix))
+                .addKeyValue("previous_sha256", Sha256.hex(current.solutionPrefix()))
+                .addKeyValue("solution_prefix_sha256", Sha256.hex(prefix))
                 .log("Language solution prefix changed");
         return view(mapper.findLanguagePrefix(languageId));
     }
@@ -81,15 +75,6 @@ public class LanguageSettingService {
     }
 
     private static ProblemApiException validation(String message) {
-        return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", message);
-    }
-
-    private static String sha256(String value) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+        return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", message);
     }
 }

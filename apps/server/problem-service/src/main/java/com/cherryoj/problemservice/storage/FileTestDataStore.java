@@ -1,7 +1,7 @@
 package com.cherryoj.problemservice.storage;
 
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.storage.TestDataArchiveReader.ValidatedArchive;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.storage.TestDataMetadata.TestcaseEntry;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
@@ -121,26 +121,18 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public Prepared prepareArchive(String problemId, InputStream zip, List<String> order) throws AssetException {
-        requireProblemId(problemId);
         Path staged = temporaryDirectory.resolve(UUID.randomUUID() + ".upload");
-        String generation = problemId + "-" + UUID.randomUUID();
-        Path building = stagingDirectory(generation);
-        boolean prepared = false;
         try {
-            archives.stage(zip, staged);
-            setPermissions(staged, PRIVATE_FILE);
-            ValidatedArchive archive = archives.read(staged);
-            TestDataMetadata.Document document = archive.document(order);
-            materialize(archive, document, building);
-            prepared = true;
-            return new Prepared(problemId, generation, info(document));
-        } catch (AssetException error) {
-            throw error;
-        } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_WRITE_FAILED", error);
+            return prepareDirectory(problemId, building -> {
+                archives.stage(zip, staged);
+                setPermissions(staged, PRIVATE_FILE);
+                var archive = archives.read(staged);
+                var document = archive.document(order);
+                archive.extractTo(building);
+                return document;
+            });
         } finally {
             deletePath(staged);
-            if (!prepared) deleteTree(building);
         }
     }
 
@@ -150,7 +142,7 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     /** 先在私有目录完整写入并校验数据，再按正常流程交付。 */
-    Prepared prepareInline(String problemId, InlineReader reader) throws AssetException {
+    Prepared prepareDirectory(String problemId, Materializer reader) throws AssetException {
         requireProblemId(problemId);
         String generation = problemId + "-" + UUID.randomUUID();
         Path building = stagingDirectory(generation);
@@ -174,8 +166,8 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     @FunctionalInterface
-    interface InlineReader {
-        TestDataMetadata.Document materialize(Path building) throws IOException;
+    interface Materializer {
+        TestDataMetadata.Document materialize(Path building) throws IOException, AssetException;
     }
 
     @Override
@@ -185,7 +177,7 @@ public final class FileTestDataStore implements TestDataStore {
         var entries = new ArrayList<>(original.testcases());
         entries.addAll(candidate.info().testcases());
         validateMergedCases(entries);
-        return prepareInline(candidate.problemId(), building -> {
+        return prepareDirectory(candidate.problemId(), building -> {
             for (var item : original.testcases()) copyCase(current, current, building, item);
             for (var item : candidate.info().testcases()) copyCase(staged, staged, building, item);
             return TestDataMetadata.Document.of(entries);
@@ -217,7 +209,7 @@ public final class FileTestDataStore implements TestDataStore {
             entries.set(index, new TestcaseEntry(name, input, candidateCase.output()));
         }
         validateMergedCases(entries);
-        return prepareInline(candidate.problemId(), building -> {
+        return prepareDirectory(candidate.problemId(), building -> {
             for (var item : entries) {
                 // 输入始终来自原目录，复制时再次核对实际字节数和 SHA-256，保留原始换行和空白。
                 copyCase(current, updated.contains(item.name()) ? staged : current, building, item);
@@ -271,10 +263,7 @@ public final class FileTestDataStore implements TestDataStore {
         var path = candidateDirectory(candidate).resolve(fileName);
         try (var file = openRegularFile(path, entry.sizeBytes())) {
             var bytes = file.readNBytes(maxBytes + 1);
-            if (bytes.length != entry.sizeBytes()
-                    || !HexFormat.of()
-                            .formatHex(TestDataMetadata.sha256().digest(bytes))
-                            .equals(entry.sha256())) {
+            if (bytes.length != entry.sizeBytes() || !Sha256.hex(bytes).equals(entry.sha256())) {
                 throw new IOException("Candidate file does not match the manifest");
             }
             return StandardCharsets.UTF_8
@@ -351,12 +340,7 @@ public final class FileTestDataStore implements TestDataStore {
             }
         }
 
-        String generation = problemId + "-" + UUID.randomUUID();
-        Path building = stagingDirectory(generation);
-        boolean prepared = false;
-        try {
-            Files.createDirectory(building);
-            setPermissions(building, PRIVATE_DIRECTORY);
+        return prepareDirectory(problemId, building -> {
             var entries = new ArrayList<TestDataMetadata.TestcaseEntry>();
             long remainingBytes = properties.maxExpandedSize().toBytes();
             for (var edit : edits) {
@@ -367,15 +351,8 @@ public final class FileTestDataStore implements TestDataStore {
                 remainingBytes -= output.sizeBytes();
                 entries.add(new TestDataMetadata.TestcaseEntry(edit.name(), input, output));
             }
-            var document = TestDataMetadata.Document.of(entries);
-            writeMetadata(building, document);
-            prepared = true;
-            return new Prepared(problemId, generation, info(document));
-        } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_WRITE_FAILED", error);
-        } finally {
-            if (!prepared) deleteTree(building);
-        }
+            return TestDataMetadata.Document.of(entries);
+        });
     }
 
     private TestDataMetadata.FileEntry writeEditFile(
@@ -408,11 +385,8 @@ public final class FileTestDataStore implements TestDataStore {
                 throw invalidEdit("TEST_DATA_EDIT_NOT_UTF8", name);
             }
             Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
-            result = new TestDataMetadata.FileEntry(
-                    bytes.length,
-                    HexFormat.of().formatHex(TestDataMetadata.sha256().digest(bytes)));
+            result = new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
         }
-        sealFile(target);
         return result;
     }
 
@@ -443,7 +417,7 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     private static void copyVerified(Path source, Path target, TestDataMetadata.FileEntry entry) throws IOException {
-        var digest = TestDataMetadata.sha256();
+        var digest = Sha256.newDigest();
         try (var input = new DigestInputStream(openRegularFile(source, entry.sizeBytes()), digest)) {
             long bytes = Files.copy(input, target);
             if (bytes != entry.sizeBytes()
@@ -629,18 +603,6 @@ public final class FileTestDataStore implements TestDataStore {
         int directories = deleteStale(storeDirectory, cutoff, ".tmp", true)
                 + deleteStale(publishedDirectory, cutoff, ".tmp", true);
         return new RecoveryResult(files, directories);
-    }
-
-    private void materialize(ValidatedArchive archive, TestDataMetadata.Document document, Path building)
-            throws IOException, AssetException {
-        Files.createDirectory(building);
-        setPermissions(building, PRIVATE_DIRECTORY);
-        archive.extractTo(building);
-        for (TestDataMetadata.TestcaseEntry testcase : document.testcases()) {
-            sealFile(building.resolve(testcase.name() + ".in"));
-            sealFile(building.resolve(testcase.name() + ".out"));
-        }
-        writeMetadata(building, document);
     }
 
     private void writeMetadata(Path building, TestDataMetadata.Document document) throws IOException {

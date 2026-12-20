@@ -1,11 +1,14 @@
 package com.cherryoj.problemservice;
 
+import com.cherryoj.persistence.PersistenceConfiguration;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
+@Import(PersistenceConfiguration.class)
 @ConfigurationPropertiesScan
 @EnableScheduling
 public class ProblemServiceApplication {

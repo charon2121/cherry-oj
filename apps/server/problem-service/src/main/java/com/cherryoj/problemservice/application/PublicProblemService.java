@@ -8,17 +8,15 @@ import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemLanguage;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemList;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemSample;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemSummary;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.PublicProblemMapper;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.PublicProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.PublicProblemSearch;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -216,22 +214,17 @@ public class PublicProblemService {
             CodeMode codeMode,
             String language,
             Sort sort) {
-        try {
-            String source = String.join(
-                    "\u001f",
-                    value(q),
-                    name(difficulty),
-                    String.join("\u001e", tags),
-                    name(codeMode),
-                    value(language),
-                    sort.name());
-            // 没有 ID 条件时沿用已有游标的指纹。
-            if (problemId != null) source += "\u001f" + problemId.toLowerCase(Locale.ROOT);
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception error) {
-            throw new IllegalStateException("SHA-256 is unavailable", error);
-        }
+        String source = String.join(
+                "\u001f",
+                value(q),
+                name(difficulty),
+                String.join("\u001e", tags),
+                name(codeMode),
+                value(language),
+                sort.name());
+        // 没有 ID 条件时沿用已有游标的指纹。
+        if (problemId != null) source += "\u001f" + problemId.toLowerCase(Locale.ROOT);
+        return Sha256.hex(source);
     }
 
     private static String escapeLike(String value) {

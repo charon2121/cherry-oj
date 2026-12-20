@@ -15,9 +15,11 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
+import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
@@ -30,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
+import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,10 +58,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 @org.springframework.test.context.ActiveProfiles("test")
@@ -68,7 +73,7 @@ class ProblemPublicationIntegrationTests {
     private static final Path STORAGE_ROOT = temporaryRoot();
 
     @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4")
             .withDatabaseName("cherry_oj_problem_publication")
             .withUsername("cherry")
             .withPassword("test-password");
@@ -105,6 +110,12 @@ class ProblemPublicationIntegrationTests {
 
     @Autowired
     AdminProblemMapper mapper;
+
+    @Autowired
+    SqlSession sqlSession;
+
+    @Autowired
+    ProblemJudgeSnapshotService snapshots;
 
     @Autowired
     com.cherryoj.problemservice.application.ProblemLanguagesService languageAvailability;
@@ -605,10 +616,12 @@ class ProblemPublicationIntegrationTests {
         assertThat(judging.revoked).isNull();
     }
 
-    @Test
-    void aRejectedReferenceIsReportedAndAudited() throws Exception {
-        Fixture fixture = fixture("failed");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WA", "PE", "OLE"})
+    void aRejectedReferenceIsReportedAndAudited(String verdict) throws Exception {
+        Fixture fixture = fixture("failed-" + verdict.toLowerCase(java.util.Locale.ROOT));
         judging.calibrationStatus = "FAILED";
+        judging.failedVerdict = verdict;
 
         var result = calibration.calibrate(
                 fixture.problemId(),
@@ -618,6 +631,7 @@ class ProblemPublicationIntegrationTests {
                 ACTOR);
 
         assertThat(result.status()).isEqualTo(AdminProblemDtos.CalibrationStatus.FAILED);
+        assertThat(result.benchmarkSummary().verdict().name()).isEqualTo(verdict);
         assertThat(jdbc.queryForList("""
                 SELECT action FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?) AND action LIKE 'PROBLEM_CALIBRAT%'
                 """, String.class, fixture.problemId()))
@@ -971,6 +985,72 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
+    @Transactional
+    void thirtyTwoCoreLanguagesHaveFixedQueryCountsAndNoFollowUpTemplateWrites() throws Exception {
+        var fixture = coreFixture("many-languages", DRIVER);
+        var inputs = new ArrayList<AdminProblemDtos.ProblemLanguageInput>();
+        for (int i = 31; i >= 0; i--) {
+            var id = "test-" + i;
+            jdbc.update("""
+                    INSERT INTO language (language_id, display_name, solution_prefix, updated_at)
+                    VALUES (?, ?, ?, UTC_TIMESTAMP(6))
+                    """, id, "Language " + i, "prefix " + i + "\n");
+            inputs.add(new AdminProblemDtos.ProblemLanguageInput(id, "starter " + i, i == 0 ? null : "driver " + i));
+        }
+        var updates = sessionCount("Com_update");
+        var saved = admin.replaceLanguages(
+                fixture.problemId(),
+                new AdminProblemDtos.ReplaceProblemLanguagesRequest(fixture.rowVersion(), inputs),
+                ACTOR);
+        assertThat(sessionCount("Com_update") - updates).as("只提升题目版本").isOne();
+
+        sqlSession.clearCache();
+        var selects = sessionCount("Com_select");
+        var detail = admin.getProblem(saved.id());
+        assertThat(sessionCount("Com_select") - selects).as("题面、样例、语言、前缀各一次").isEqualTo(4);
+        assertThat(detail.allowedLanguages()).hasSize(32);
+        assertThat(mapper.findJudgeTarget(saved.id(), "test-31")).isNull();
+        assertThat(detail.allowedLanguages().getFirst())
+                .isEqualTo(new AdminProblemDtos.Language(
+                        "test-31", "Language 31", "starter 31", "driver 31", "prefix 31\n"));
+        assertThatThrownBy(() -> languageAvailability.ready(saved.slug(), null))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("PROBLEM_NOT_FOUND"));
+
+        publication.publish(saved.id(), saved.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        assertThat(judging.readinessCalls.get()).isOne();
+        sqlSession.clearCache();
+        selects = sessionCount("Com_select");
+        var ready = languageAvailability.ready(saved.slug(), null).items();
+        assertThat(sessionCount("Com_select") - selects).as("公开作答语言").isOne();
+        assertThat(judging.readinessCalls.get()).isEqualTo(2);
+        assertThat(ready).hasSize(31);
+        assertThat(ready.getFirst())
+                .isEqualTo(new PublicProblemDtos.ProblemLanguage("test-31", "Language 31", "starter 31"));
+        assertThat(ready.getLast().id()).isEqualTo("test-1");
+
+        selects = sessionCount("Com_select");
+        var target = snapshots.resolve(saved.id(), "test-30");
+        assertThat(sessionCount("Com_select") - selects).as("提交快照").isOne();
+        assertThat(target.judgeTemplate()).isEqualTo("driver 30");
+        assertThat(target.solutionPrefix()).isEqualTo("prefix 30\n");
+        assertThatThrownBy(() -> snapshots.resolve(saved.id(), "cpp"))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("UNSUPPORTED_LANGUAGE"));
+        assertThatThrownBy(() -> snapshots.resolve(saved.id(), "test-0"))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("PROBLEM_NOT_AVAILABLE"));
+    }
+
+    // 测试事务固定 MySQL 连接，统计真实语句次数，无需修改生产环境的日志或驱动。
+    private long sessionCount(String counter) {
+        return jdbc.queryForObject("SHOW SESSION STATUS LIKE ?", (rs, row) -> rs.getLong(2), counter);
+    }
+
+    @Test
     void oneReadyLanguagePublishesAndThePublicSelectorExcludesTheOtherLanguage() throws Exception {
         Fixture fixture = fixture("multi-ready");
         var saved = admin.replaceLanguages(
@@ -987,6 +1067,9 @@ class ProblemPublicationIntegrationTests {
                         .publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null)
                         .ready())
                 .isFalse();
+        assertThat(judging.readinessCalls.get()).isOne();
+        assertThat(judging.admin).isEqualTo(TestCallTokens.ADMIN);
+        assertThat(judging.transactionObserved.get()).isFalse();
         judging.perLanguage.put("c", readiness(true, true, true));
         var check = publication.publishCheck(fixture.problemId(), TestCallTokens.ADMIN, null);
         assertThat(check.ready()).isTrue();
@@ -994,9 +1077,11 @@ class ProblemPublicationIntegrationTests {
                 .extracting(AdminProblemDtos.PublishLanguageCheck::ready)
                 .containsExactly(false, true);
         publication.publish(fixture.problemId(), saved.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
+        assertThat(judging.readinessCalls.get()).isEqualTo(3);
         assertThat(languageAvailability.ready(saved.slug(), null).items())
                 .extracting(com.cherryoj.problemservice.api.PublicProblemDtos.ProblemLanguage::id)
                 .containsExactly("c");
+        assertThat(judging.readinessCalls.get()).isEqualTo(4);
         var override = calibration.calibrate(
                 fixture.problemId(),
                 new CalibrateProblemRequest("c", 1_000_000L, 64_000_000L, null, "reference", "OVERRIDE"),
@@ -1008,6 +1093,39 @@ class ProblemPublicationIntegrationTests {
         judging.perLanguage.put("c", readiness(false, false, true));
         assertThat(languageAvailability.ready(saved.slug(), null).items()).isEmpty();
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PUBLIC);
+    }
+
+    @Test
+    void missingOrReorderedBatchRowsCannotPublishEvenWhenEveryReturnedLanguageIsReady() throws Exception {
+        var fixture = fixture("invalid-batch");
+        var saved = admin.replaceLanguages(
+                fixture.problemId(),
+                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                        fixture.rowVersion(),
+                        List.of(
+                                new AdminProblemDtos.ProblemLanguageInput("cpp", "cpp starter", null),
+                                new AdminProblemDtos.ProblemLanguageInput("c", "c starter", null))),
+                ACTOR);
+        var cpp = new JudgingDtos.AdminLanguageReadiness("cpp", readiness(true, true, true));
+        var c = new JudgingDtos.AdminLanguageReadiness("c", readiness(true, true, true));
+        var conflicts = new java.util.ArrayList<>(cpp.readiness().checks());
+        conflicts.add(new JudgingDtos.ReadinessCheck("CALIBRATION", false, "expired"));
+        var inconsistent =
+                new JudgingDtos.AdminLanguageReadiness("cpp", new JudgingDtos.Readiness(false, conflicts, null));
+        for (var rows : List.of(
+                List.of(inconsistent, c),
+                List.of(cpp),
+                List.of(c, cpp),
+                List.of(cpp, cpp),
+                List.of(cpp, new JudgingDtos.AdminLanguageReadiness("c", null)))) {
+            judging.invalidBatch = new JudgingDtos.AdminReadinessBatch(rows);
+            assertThatThrownBy(() -> publication.publish(
+                            fixture.problemId(), saved.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
+        }
+        assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
     }
 
     @Test
@@ -1081,7 +1199,10 @@ class ProblemPublicationIntegrationTests {
                         new JudgingDtos.ReadinessCheck("LANGUAGE", supported, "language"),
                         new JudgingDtos.ReadinessCheck("CALIBRATION", calibrated, "calibration"),
                         new JudgingDtos.ReadinessCheck("LIMIT_MODEL", true, "model")),
-                null);
+                online && supported && calibrated
+                        ? new JudgingDtos.ResolvedLanguageLimits(
+                                UUID.randomUUID().toString(), 1, 1, null, "BASE", null, null)
+                        : null);
     }
 
     @Test
@@ -1330,20 +1451,22 @@ class ProblemPublicationIntegrationTests {
         }
 
         @Override
+        public JudgingDtos.AdminReadinessBatch adminReadinessBatch(
+                JudgingDtos.ProblemReadinessRequest request, String limitSetId, CallUser admin, String traceparent) {
+            this.admin = admin;
+            this.traceparent = traceparent;
+            if (invalidBatch != null) return invalidBatch;
+            return new JudgingDtos.AdminReadinessBatch(batch(request, limitSetId));
+        }
+
+        @Override
         public JudgingDtos.ProblemReadiness problemReadiness(
                 JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent) {
-            return new JudgingDtos.ProblemReadiness(request.languageIds().stream()
-                    .map(languageId -> {
-                        var value = readiness(
-                                request.problemId(),
-                                languageId,
-                                request.testDataDigest(),
-                                request.maxTestcaseIoBytes(),
-                                limitSetId,
-                                null,
-                                traceparent);
-                        return new JudgingDtos.ProblemLanguageReadiness(languageId, value.ready(), value.checks());
-                    })
+            return new JudgingDtos.ProblemReadiness(batch(request, limitSetId).stream()
+                    .map(row -> new JudgingDtos.ProblemLanguageReadiness(
+                            row.languageId(),
+                            row.readiness().ready(),
+                            row.readiness().checks()))
                     .toList());
         }
 
@@ -1354,7 +1477,9 @@ class ProblemPublicationIntegrationTests {
         volatile JudgingDtos.SetProblemLimitsRequest savedLimits;
         volatile Runnable afterSetLimits;
         volatile String readinessDigest;
+        volatile JudgingDtos.AdminReadinessBatch invalidBatch;
         volatile String calibrationStatus = "VALID";
+        volatile String failedVerdict = "WA";
         volatile RuntimeException calibrationFailure;
         volatile boolean ready = true;
         volatile LocalDateTime calibratedAt;
@@ -1378,6 +1503,7 @@ class ProblemPublicationIntegrationTests {
             savedLimits = null;
             afterSetLimits = null;
             readinessDigest = null;
+            invalidBatch = null;
             calibrationStatus = "VALID";
             calibrationFailure = null;
             ready = true;
@@ -1423,7 +1549,7 @@ class ProblemPublicationIntegrationTests {
             this.admin = admin;
             traceparent = trace;
             LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-            String verdict = "VALID".equals(calibrationStatus) ? "AC" : "WA";
+            String verdict = "VALID".equals(calibrationStatus) ? "AC" : failedVerdict;
             return new JudgingDtos.Calibration(
                     UUID.randomUUID().toString(),
                     request.problemId(),
@@ -1450,11 +1576,15 @@ class ProblemPublicationIntegrationTests {
                 String limitSetId,
                 CallUser admin,
                 String trace) {
+            throw new AssertionError("公开检查应一次查询所有语言");
+        }
+
+        private List<JudgingDtos.AdminLanguageReadiness> batch(
+                JudgingDtos.ProblemReadinessRequest request, String limitSetId) {
             lastLimitSetId = limitSetId;
             readinessCalls.incrementAndGet();
             if (TransactionSynchronizationManager.isActualTransactionActive()) transactionObserved.set(true);
-            readinessDigest = testDataDigest;
-            if (perLanguage.containsKey(languageId)) return perLanguage.get(languageId);
+            readinessDigest = request.testDataDigest();
             if (readinessBarrier != null) {
                 try {
                     readinessBarrier.await(10, TimeUnit.SECONDS);
@@ -1475,7 +1605,9 @@ class ProblemPublicationIntegrationTests {
                                     UUID.randomUUID().toString(), 1, 1, null, "BASE", null, calibratedAt)
                             : null);
             if (afterReadiness != null) afterReadiness.run();
-            return result;
+            return request.languageIds().stream()
+                    .map(id -> new JudgingDtos.AdminLanguageReadiness(id, perLanguage.getOrDefault(id, result)))
+                    .toList();
         }
     }
 }

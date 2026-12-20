@@ -26,5 +26,15 @@ public final class PublicProblemRows {
     public record LanguageRow(
             String problemId, String languageId, String displayName, int displayOrder, String starterCode) {}
 
+    public record AnswerLanguage(
+            String problemId,
+            String testDataLocation,
+            String limitSetId,
+            boolean core,
+            String languageId,
+            String displayName,
+            String starterCode,
+            String judgeTemplate) {}
+
     public record LanguageNameRow(String languageId, String displayName) {}
 }

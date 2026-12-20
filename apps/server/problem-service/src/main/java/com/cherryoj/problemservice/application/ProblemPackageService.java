@@ -3,13 +3,14 @@ package com.cherryoj.problemservice.application;
 import static com.cherryoj.problemservice.application.ProblemPackageMaterials.text;
 
 import com.cherryoj.identity.token.CallUser;
+import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CodeMode;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Difficulty;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Visibility;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.domain.UuidV7;
+import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos.LanguageLimits;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos.LanguageLimitsList;
@@ -27,12 +28,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -147,7 +143,7 @@ public class ProblemPackageService {
 
     public Imported importPackage(InputStream source, String requestedSlug, String key, String actorUserId) {
         String importKey = AuthoringInput.identifier(key);
-        var hash = sha256();
+        var hash = Sha256.newDigest();
         String id = ids.next().toString();
         var decoded = codec.read(id, new DigestInputStream(source, hash));
         try {
@@ -178,7 +174,7 @@ public class ProblemPackageService {
 
     private void restore(String id, String slug, Decoded decoded, String actor) {
         var p = decoded.problem();
-        var now = now();
+        var now = DatabaseTime.utcMicros(clock);
         var row = new ProblemRow(
                 id,
                 slug,
@@ -219,9 +215,8 @@ public class ProblemPackageService {
             if (!lang.get("allowed").asBoolean()) continue;
             String language = text(lang, "id");
             String starter = text(lang, "starterCode");
-            problems.insertLanguage(id, language, ++order, starter);
             String template = text(lang, "judgeTemplate");
-            if (template != null) problems.updateLanguage(id, language, starter, template, now);
+            problems.insertLanguage(id, language, ++order, starter, template, template == null ? null : now);
         }
         assets.save(id, p, decoded.authoring());
         if (decoded.testData() != null) {
@@ -267,7 +262,7 @@ public class ProblemPackageService {
             } catch (org.springframework.dao.DataAccessException error) {
                 throw ProblemPackageDatabaseBudget.translate(error, limit);
             }
-            if (problems.touchProblem(id, now(), version) != 1) throw versionConflict();
+            if (problems.touchProblem(id, DatabaseTime.utcMicros(clock), version) != 1) throw versionConflict();
             audit.append(id, actorUserId, "PROBLEM_PACKAGE_MATERIALS_UPDATED", Map.of());
             return assets.view(version + 1, problem, body.get("authoring"));
         });
@@ -309,11 +304,8 @@ public class ProblemPackageService {
             var location = includeTestData || !materials.hasSavedHints() ? row.testDataLocation() : null;
             try {
                 var info = location == null ? null : store.describeEditable(id, location);
-                var catalog = info != null && !materials.hasSavedHints()
-                        ? problems.findLanguageSettings().stream()
-                                .map(LanguagePrefixRow::languageId)
-                                .toList()
-                        : List.<String>of();
+                var catalog =
+                        info != null && !materials.hasSavedHints() ? problems.findLanguageIds() : List.<String>of();
                 return new PackageSnapshot(row.rowVersion(), materials, location, row.limitSetId(), info, catalog);
             } catch (AssetException error) {
                 throw storageError();
@@ -398,7 +390,7 @@ public class ProblemPackageService {
             String id = text(language, "id");
             if (!catalog.containsKey(id))
                 throw new ProblemApiException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "UNSUPPORTED_LANGUAGE", "目标站缺少语言 " + id + "，请先配置该语言再导入。");
+                        HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "目标站缺少语言 " + id + "，请先配置该语言再导入。");
         }
         return catalog;
     }
@@ -419,25 +411,13 @@ public class ProblemPackageService {
         if (decoded.testData() != null) store.discard(decoded.testData());
     }
 
-    private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
-    }
-
     private static ProblemApiException storageError() {
         return new ProblemApiException(
                 HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "无法完整读写测试数据，请检查存储后重试。");
     }
 
     private static ProblemApiException invalid(String message) {
-        return new ProblemApiException(HttpStatus.UNPROCESSABLE_ENTITY, "VALIDATION_FAILED", message);
+        return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", message);
     }
 
     private static ProblemApiException versionConflict() {

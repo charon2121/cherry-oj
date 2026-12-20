@@ -1,18 +1,17 @@
 package com.cherryoj.problemservice.integration.judging;
 
+import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.JudgingClientProperties;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -36,9 +35,7 @@ public final class HttpJudgingClient implements JudgingClient {
         this.properties = properties;
         this.json = json;
         this.calls = calls;
-        this.http = HttpClient.newBuilder()
-                .connectTimeout(properties.connectTimeout())
-                .build();
+        this.http = LimitedHttpBody.newClient(properties.connectTimeout());
     }
 
     @Override
@@ -71,6 +68,17 @@ public final class HttpJudgingClient implements JudgingClient {
                         .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
                         .build(),
                 JudgingDtos.ProblemReadiness.class);
+    }
+
+    @Override
+    public JudgingDtos.AdminReadinessBatch adminReadinessBatch(
+            JudgingDtos.ProblemReadinessRequest value, String limitSetId, CallUser admin, String traceparent) {
+        return send(
+                request(withLimitSet("/internal/admin/readiness/batch", limitSetId), admin, traceparent)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
+                        .build(),
+                JudgingDtos.AdminReadinessBatch.class);
     }
 
     @Override
@@ -158,30 +166,28 @@ public final class HttpJudgingClient implements JudgingClient {
 
     private <T> T send(HttpRequest request, Class<T> responseType) {
         try {
-            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream body = response.body()) {
-                byte[] bytes = body.readNBytes(MAX_RESPONSE_BYTES + 1);
-                if (bytes.length > MAX_RESPONSE_BYTES) throw downstream("JUDGING_INVALID_RESPONSE", "判题服务响应超限。");
-                if (response.statusCode() < 200 || response.statusCode() >= 300)
-                    throw status(response.statusCode(), bytes);
-                if (responseType == Void.class) {
-                    if (response.statusCode() != 204 || bytes.length != 0)
-                        throw downstream("JUDGING_INVALID_RESPONSE", "判题服务未确认运行限制变更。");
-                    return null;
-                }
-                try {
-                    if (responseType == JsonNode.class) {
-                        if (response.statusCode() != 200) throw downstream("JUDGING_INVALID_RESPONSE", "无法核对测试数据引用。");
-                        return responseType.cast(json.reader()
-                                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
-                                .readTree(bytes));
-                    }
-                    return json.readValue(bytes, responseType);
-                } catch (Exception error) {
-                    throw downstream("JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
-                }
+            var response = LimitedHttpBody.send(http, request, MAX_RESPONSE_BYTES, properties.requestTimeout());
+            byte[] bytes = response.body();
+            if (response.statusCode() < 200 || response.statusCode() >= 300) throw status(response.statusCode(), bytes);
+            if (responseType == Void.class) {
+                if (response.statusCode() != 204 || bytes.length != 0)
+                    throw downstream("JUDGING_INVALID_RESPONSE", "判题服务未确认运行限制变更。");
+                return null;
             }
+            try {
+                if (responseType == JsonNode.class) {
+                    if (response.statusCode() != 200) throw downstream("JUDGING_INVALID_RESPONSE", "无法核对测试数据引用。");
+                    return responseType.cast(json.reader()
+                            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                            .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                            .readTree(bytes));
+                }
+                return json.readValue(bytes, responseType);
+            } catch (Exception error) {
+                throw downstream("JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
+            }
+        } catch (LimitedHttpBody.TooLarge error) {
+            throw downstream("JUDGING_INVALID_RESPONSE", "判题服务响应超限。");
         } catch (HttpTimeoutException error) {
             throw new ProblemApiException(HttpStatus.GATEWAY_TIMEOUT, "JUDGING_TIMEOUT", "判题服务请求超时，请读取状态后重试。");
         } catch (ConnectException error) {

@@ -11,9 +11,9 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -42,11 +42,7 @@ class ProblemReadinessChecks {
             }
         }
         List<LanguageRow> languages = problems.findLanguages(problemId);
-        Map<String, LanguagePrefixRow> prefixes = new LinkedHashMap<>();
-        for (var language : languages) {
-            var prefix = problems.findLanguagePrefix(language.languageId());
-            if (prefix != null) prefixes.put(language.languageId(), prefix);
-        }
+        var prefixes = problems.findCorePrefixes(problem, languages, false);
         return new PublicationSnapshot(
                 problem, problems.findSamples(problemId), languages, prefixes, info, dataProblem);
     }
@@ -73,6 +69,20 @@ class ProblemReadinessChecks {
 
     static void requireActive(ProblemRow problem) {
         if (problem.status() != AdminProblemDtos.ProblemStatus.ACTIVE) throw state("归档题目不能标定或公开。");
+    }
+
+    /** 公开作答和管理端检查都按配置顺序配对。缺行、乱序或重复不能当作该语言暂未就绪。 */
+    static <T> List<T> orderedLanguageRows(List<String> ids, List<T> rows, Function<T, String> languageId) {
+        if (rows == null || rows.size() != ids.size()) throw invalidResponse();
+        for (int i = 0; i < ids.size(); i++) {
+            var row = rows.get(i);
+            if (row == null || !ids.get(i).equals(languageId.apply(row))) throw invalidResponse();
+        }
+        return rows;
+    }
+
+    static ProblemApiException invalidResponse() {
+        return new ProblemApiException(HttpStatus.BAD_GATEWAY, "JUDGING_INVALID_RESPONSE", "判题服务响应格式无效。");
     }
 
     static List<PublishCheckItem> localChecks(PublicationSnapshot local) {
