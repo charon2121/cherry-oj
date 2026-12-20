@@ -156,6 +156,29 @@ class FormalResultTests {
     }
 
     @Test
+    void formalVerdictMustMatchTheWorstExecutedCaseAndScore() {
+        var ac = new JudgeGateway.TestcaseResult(1, "AC", 0L, 0L);
+        var wa = new JudgeGateway.TestcaseResult(1, "WA", 0L, 0L);
+        var re = new JudgeGateway.TestcaseResult(2, "RE", 0L, 0L);
+        var ran = new JudgeGateway.TestcaseResult(1, "RAN", 0L, 0L);
+        for (var invalid : List.of(
+                new JudgeGateway.JudgeResult("AC", 0L, 0L, 100, null, List.of(wa, re)),
+                new JudgeGateway.JudgeResult("AC", 0L, 0L, 100, null, List.of(ac)),
+                new JudgeGateway.JudgeResult("WA", 0L, 0L, 0, null, List.of(wa, re)),
+                new JudgeGateway.JudgeResult("RE", 0L, 0L, 0, null, List.of(ran, re)),
+                new JudgeGateway.JudgeResult("CE", null, null, 0, null, List.of(wa)),
+                new JudgeGateway.JudgeResult("AC", 0L, 0L, 0),
+                new JudgeGateway.JudgeResult("WA", 0L, 0L, 100),
+                new JudgeGateway.JudgeResult("RAN", 0L, 0L, 0))) {
+            assertThrows(FormalFailure.class, () -> FormalResultMapper.toLifecycleResult(invalid, 2, ACM, LANGUAGES));
+        }
+        var early = new JudgeGateway.JudgeResult("RE", 0L, 0L, 0, null, List.of(wa, re));
+        var summary = FormalResultMapper.toLifecycleResult(early, 3, ACM, LANGUAGES);
+        assertEquals("RE", summary.get("verdict"));
+        assertEquals(2, summary.get("executedTestcaseCount"));
+    }
+
+    @Test
     void compilationDiagnosticsAreBoundedAndUnknownVerdictCannotBecomeAc() {
         var ce = new JudgeGateway.JudgeResult(
                 "CE",

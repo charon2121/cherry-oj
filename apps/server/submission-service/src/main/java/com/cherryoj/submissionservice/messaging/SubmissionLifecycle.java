@@ -73,10 +73,7 @@ public class SubmissionLifecycle {
                 if (result.has("executedTestcaseCount")) {
                     executed = Math.toIntExact(number(result, "executedTestcaseCount"));
                     passed = Math.toIntExact(number(result, "passedTestcaseCount"));
-                    // 总数由判题时的测试数据决定，只在判题结果里
-                    if (!result.has("testcaseCount")) throw invalid();
                     total = Math.toIntExact(number(result, "testcaseCount"));
-                    if (passed > executed || executed > total) throw invalid();
                 }
                 if ("CE".equals(verdict) && result.has("message")) message = diagnostic(text(result, "message"));
                 if ("SE".equals(verdict)) message = "平台判题暂时失败，请稍后重新提交。";
@@ -121,7 +118,20 @@ public class SubmissionLifecycle {
         for (String field : Set.of("passedTestcaseCount", "executedTestcaseCount", "testcaseCount"))
             if (result.has(field) && number(result, field) > 1000) throw invalid();
         if (result.has("message") && text(result, "message").length() > 8192) throw invalid();
-        if (result.has("passedTestcaseCount") != result.has("executedTestcaseCount")) throw invalid();
+        if (result.has("passedTestcaseCount") || result.has("executedTestcaseCount")) {
+            Long passed = number(result, "passedTestcaseCount");
+            Long executed = number(result, "executedTestcaseCount");
+            Long total = number(result, "testcaseCount");
+            if (passed == null || executed == null || total == null || passed > executed || executed > total)
+                throw invalid();
+            boolean consistent = switch (text(result, "verdict")) {
+                case "AC" -> passed.equals(total) && total > 0;
+                case "CE" -> executed == 0;
+                case "SE" -> true;
+                default -> passed < executed;
+            };
+            if (!consistent) throw invalid();
+        }
         if (result.has("message") && (!"CE".equals(text(result, "verdict")) && !"SE".equals(text(result, "verdict"))))
             throw invalid();
     }

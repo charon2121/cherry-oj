@@ -414,6 +414,18 @@ class SubmissionPersistenceTests {
                 () -> lifecycle.apply(id, event(id, task, "JudgeCompleted", 2, result)));
         assertEquals("PENDING", service.get(user, id).status());
         result.remove("output");
+        for (String invalid : List.of("AC", "CE", "RAN")) {
+            result.put("verdict", invalid);
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> lifecycle.apply(id, event(id, task, "JudgeCompleted", 2, result)));
+        }
+        result.put("verdict", "WA");
+        result.put("passedTestcaseCount", 3);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> lifecycle.apply(id, event(id, task, "JudgeCompleted", 2, result)));
+        result.put("passedTestcaseCount", 1);
         String completed = event(id, task, "JudgeCompleted", 2, result);
         lifecycle.apply(id, completed);
         lifecycle.apply(id, completed);

@@ -33,7 +33,7 @@ record CalibrationBenchmark(BenchmarkSummary summary, String failureCode) {
                     new BenchmarkSummary(sourceSha, "SE", null, null, null),
                     error.getMessage() == null ? "UNKNOWN_FAILURE" : error.getMessage());
         }
-        boolean valid = result != null && JudgeResult.isProgramVerdict(result.verdict());
+        boolean valid = result != null && result.consistentProgramResult(request.testcaseCount());
         if (valid) lease.markSucceeded();
         else lease.markFailed();
         String verdict = valid ? result.verdict() : "SE";

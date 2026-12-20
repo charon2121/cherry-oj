@@ -1,7 +1,5 @@
 package com.cherryoj.judgingservice.formal;
 
-import static com.cherryoj.judgingservice.judge.JudgeGateway.JudgeResult.isProgramVerdict;
-
 import com.cherryoj.judgingservice.judge.JudgeDiagnostics;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -14,27 +12,17 @@ final class FormalResultMapper {
 
     static Map<String, Object> toLifecycleResult(
             JudgeGateway.JudgeResult result, int testcaseCount, JudgeInput judgeInput, LanguageCatalog languages) {
-        if (result == null || !isProgramVerdict(result.verdict())) throw new FormalFailure("INVALID_JUDGE_RESULT");
+        if (result == null || !result.consistentProgramResult(testcaseCount))
+            throw new FormalFailure("INVALID_JUDGE_RESULT");
         var safe = new LinkedHashMap<String, Object>();
         safe.put("verdict", result.verdict());
-        if (result.cpuNs() != null) {
-            if (result.cpuNs() < 0) throw new FormalFailure("INVALID_JUDGE_RESULT");
-            safe.put("cpuNs", result.cpuNs());
-        }
-        if (result.memoryBytes() != null) {
-            if (result.memoryBytes() < 0) throw new FormalFailure("INVALID_JUDGE_RESULT");
-            safe.put("memoryBytes", result.memoryBytes());
-        }
-        if (result.testcaseResults() != null) {
-            if (result.testcaseResults().size() > testcaseCount) throw new FormalFailure("INVALID_JUDGE_RESULT");
-            int passed = 0, index = 0;
-            for (var test : result.testcaseResults()) {
-                if (test == null || test.idx() != ++index || !isProgramVerdict(test.verdict()))
-                    throw new FormalFailure("INVALID_JUDGE_RESULT");
-                if ("AC".equals(test.verdict())) passed++;
-            }
+        if (result.cpuNs() != null) safe.put("cpuNs", result.cpuNs());
+        if (result.memoryBytes() != null) safe.put("memoryBytes", result.memoryBytes());
+        if (result.testcaseResults() != null && !result.testcaseResults().isEmpty()) {
+            int passed = 0;
+            for (var test : result.testcaseResults()) if ("AC".equals(test.verdict())) passed++;
             safe.put("passedTestcaseCount", passed);
-            safe.put("executedTestcaseCount", index);
+            safe.put("executedTestcaseCount", result.testcaseResults().size());
             safe.put("testcaseCount", testcaseCount);
         }
         if ("CE".equals(result.verdict())

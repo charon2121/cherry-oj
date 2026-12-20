@@ -34,11 +34,42 @@ public interface JudgeGateway {
             String message,
             java.util.List<TestcaseResult> testcaseResults,
             String testDataDigest) {
-        /** 正式判题和标定都使用 submit 模式。程序失败仍是正常返回，SE、自测状态和未知值不能作为程序结论。 */
-        public static boolean isProgramVerdict(String verdict) {
+        /** submit 可省略明细和分数。提供时必须与整体结论一致，只有失败结果可以提前结束。 */
+        public boolean consistentProgramResult(int testcaseCount) {
+            if (verdict == null || (cpuNs != null && cpuNs < 0) || (memoryBytes != null && memoryBytes < 0))
+                return false;
+            boolean accepted = verdict.equals("AC");
+            if (score != null && score != (accepted ? 100 : 0)) return false;
+            if (verdict.equals("CE")) return testcaseResults == null || testcaseResults.isEmpty();
+            int expected = severity(verdict);
+            if (expected < 0) return false;
+            if (testcaseResults == null) return true;
+            int executed = testcaseResults.size();
+            if (executed == 0 || executed > testcaseCount || (accepted && executed != testcaseCount)) return false;
+            int worst = 0;
+            int index = 0;
+            for (var test : testcaseResults) {
+                if (test == null
+                        || test.idx() != ++index
+                        || (test.cpuNs() != null && test.cpuNs() < 0)
+                        || (test.memoryBytes() != null && test.memoryBytes() < 0)) return false;
+                int rank = severity(test.verdict());
+                if (rank < 0) return false;
+                worst = Math.max(worst, rank);
+            }
+            return worst == expected;
+        }
+
+        private static int severity(String verdict) {
             return switch (verdict) {
-                case "AC", "WA", "PE", "TLE", "MLE", "OLE", "RE", "CE" -> true;
-                case null, default -> false;
+                case "AC" -> 0;
+                case "PE" -> 1;
+                case "WA" -> 2;
+                case "TLE" -> 3;
+                case "OLE" -> 4;
+                case "MLE" -> 5;
+                case "RE" -> 6;
+                case null, default -> -1;
             };
         }
 
