@@ -748,7 +748,7 @@ test('the 320px admin problem list keeps long rows readable and clears an empty 
     exact: true,
   });
   await checkedProgress.click();
-  await expect(checkedRow.getByRole('status')).toHaveText('未设置限制');
+  await expect(checkedRow.getByRole('status')).toHaveText('限制待检查');
   await expect(checkedProgress).toBeVisible();
   await expect(checkedProgress).toHaveAccessibleDescription(/^检查于 /);
   await expect(
@@ -1343,6 +1343,9 @@ async function checkMissingSections(page: Page, width: number) {
     }
     await success(route, problem);
   });
+  await page.route(`**/api/admin/problems/${problemId}/authoring/jobs*`, (route) =>
+    success(route, { items: [] }),
+  );
   await page.route(`**/api/admin/problems/${problemId}/publish-check`, (route) => {
     const contentPassed = Boolean(problem.statementMarkdown && problem.inputDescriptionMarkdown);
     const samplesPassed = problem.samples.every(

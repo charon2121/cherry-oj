@@ -62,7 +62,7 @@ function progressText({ problem, check, missing }: ProblemProgressProps) {
     SAMPLES: '样例待补全',
     LANGUAGE: '语言待检查',
     TEST_DATA: '缺少测试数据',
-    CALIBRATION: '未设置限制',
+    CALIBRATION: '限制待检查',
     ONLINE_JUDGE_NODE: '节点待检查',
   };
   if (check.isFetching) return '检查中…';

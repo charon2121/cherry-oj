@@ -43,6 +43,7 @@ type Props = {
   triggerRef: RefObject<HTMLButtonElement | null>;
   editable: boolean;
   dataNotice: ReactNode;
+  limitIssue: string | undefined;
   blockedReason: string | undefined;
   planSource: string | undefined;
   answerSource: string | undefined;
@@ -157,6 +158,7 @@ export function ProblemLimitsPanel(props: Props) {
     editable,
     blockedReason,
     dataNotice,
+    limitIssue,
     onOpenTestData,
     onConfigure,
     onRevoke,
@@ -378,6 +380,17 @@ export function ProblemLimitsPanel(props: Props) {
               {reason}
             </p>
           )}
+          {hasCurrent &&
+            limitIssue &&
+            !dataNotice &&
+            !calibration.draft &&
+            !calibration.stale &&
+            !error &&
+            !success && (
+              <p role="status" className="text-warning-soft-foreground text-sm">
+                {limitIssue}
+              </p>
+            )}
           {calibration.stale ? (
             <p role="alert" className="text-warning-soft-foreground text-sm">
               {error ?? '测试数据或限制已更新，草稿未生效。请重新载入最新值。'}

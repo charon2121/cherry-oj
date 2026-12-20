@@ -524,7 +524,7 @@ export function PublishPanel({
       failure === 'ONLINE_JUDGE_NODE'
         ? '无在线节点'
         : failure === 'CALIBRATION'
-          ? '未设置限制'
+          ? '限制待检查'
           : failure === 'LANGUAGE'
             ? '待配置'
             : status;

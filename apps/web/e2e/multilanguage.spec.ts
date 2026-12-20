@@ -409,6 +409,68 @@ test('publishing can repair a secondary language and return to its check', async
   expect(state.problem.rowVersion).toBe(0);
 });
 
+for (const canPublish of [true, false]) {
+  test(`an over-budget language opens its own limits when publication is ${canPublish ? 'allowed' : 'blocked'}`, async ({
+    page,
+  }) => {
+    const state = await backend(page, 'ADMIN');
+    state.problem.allowedLanguages = [java, cpp];
+    if (state.problem.testData) {
+      state.problem.testData.testcaseCount = 5;
+      state.problem.testData.manifest.testcaseCount = 5;
+    }
+    const reason = '5 个测试点的整题判题预算超过 3 分钟，请调低该语言的时间限制或减少测试点。';
+    const languages = state.problem.allowedLanguages.map(({ id }) => ({
+      languageId: id,
+      ready: id === 'cpp' && canPublish,
+      checks: [
+        {
+          code: 'LANGUAGE',
+          passed: id === 'java' || canPublish,
+          message: canPublish || id === 'java' ? '支持该语言' : '没有在线节点支持该语言',
+        },
+        { code: 'ONLINE_JUDGE_NODE', passed: true, message: '有在线节点' },
+        {
+          code: 'CALIBRATION',
+          passed: id === 'cpp',
+          message: id === 'cpp' ? '已设置基准限制' : reason,
+        },
+      ],
+    }));
+    await page.route('**/publish-check', (route) =>
+      success(route, {
+        ready: canPublish,
+        checks: [
+          ...['CONTENT', 'SAMPLES', 'TEST_DATA'].map((code) => ({
+            code,
+            passed: true,
+            message: '正常',
+          })),
+          ...languages[canPublish ? 1 : 0]!.checks,
+        ],
+        languages,
+      }),
+    );
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.goto(`/admin/problems/${problemId}?panel=publish`);
+    const publish = page.getByRole('button', { name: '公开题目', exact: true });
+    if (canPublish) {
+      await expect(publish).toBeEnabled();
+      await page.getByRole('button', { name: 'Java 21 · 尚未就绪', exact: true }).press('Enter');
+      await expect(page.getByText(reason, { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: '设置 Java 21 限制' }).press('Enter');
+    } else {
+      await expect(publish).toBeDisabled();
+      await page.getByRole('button', { name: '设置运行限制', exact: true }).press('Enter');
+    }
+    await expect(page.getByRole('status').filter({ hasText: reason })).toBeVisible();
+    await expect(page.getByText('未设置限制')).toHaveCount(0);
+    await page.getByRole('textbox', { name: 'CPU 时间' }).fill('500');
+    await expect(page.getByRole('status').filter({ hasText: reason })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '保存覆盖' })).toBeEnabled();
+  });
+}
+
 test('a shared missing base is resolved once with an explicit choice of language', async ({
   page,
 }) => {

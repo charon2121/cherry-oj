@@ -75,6 +75,7 @@ import { type AnswerDraft, newAnswerDraft } from '../lib/answer-plan';
 import { readPlan } from '../lib/build-plan';
 import {
   getEffectivePublishCheck,
+  getPublishCheckLanguage,
   hasLocalLanguageIssue,
   type PublishContentField,
   publishContentLabels,
@@ -402,6 +403,9 @@ function WorkbenchEditor({
   );
   const currentCheck = publication.isChecking || savingData ? undefined : publication.check;
   const check = getEffectivePublishCheck(currentCheck, draftIssues);
+  const selectedCheck = !publication.checkError
+    ? currentCheck?.languages?.find((row) => row.languageId === calibration.language.id)
+    : undefined;
 
   const dataState = upload.isUploading
     ? 'uploading'
@@ -539,7 +543,12 @@ function WorkbenchEditor({
     if (code === 'TEST_DATA') openPrerequisite('test-data');
     else if (code === 'CALIBRATION') {
       calibration.switchMode(false);
-      calibration.selectLanguage(calibrationTarget.id);
+      const candidate =
+        currentCheck && getPublishCheckLanguage(currentCheck, problem.allowedLanguages);
+      const hasLimit = calibration.languageLimits?.some(
+        (limit) => limit.languageId === candidate?.id && limit.limitSource,
+      );
+      calibration.selectLanguage(candidate && hasLimit ? candidate.id : calibrationTarget.id);
       openPrerequisite('calibration');
     } else if (code === 'ONLINE_JUDGE_NODE') inspectNodes();
     else if (code === 'SAMPLES') {
@@ -1362,6 +1371,10 @@ function WorkbenchEditor({
           problem={problem}
           calibration={calibration}
           triggerRef={calibrationLanguage}
+          limitIssue={
+            selectedCheck?.checks.find((item) => item.code === 'CALIBRATION' && !item.passed)
+              ?.message
+          }
           dataNotice={dataNotice}
           onAddLanguages={(ids) => languageEditor.current?.add(ids)}
           onConfigure={() => goToStep(languagesId)}

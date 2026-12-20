@@ -61,7 +61,7 @@ test('grouping missing calibration keeps node failures and incomplete language c
     ],
   };
   expect(languageReadiness(waiting, true)).toBe('');
-  expect(languageReadiness(waiting, false)).toBe('未设置限制');
+  expect(languageReadiness(waiting, false)).toBe('限制待检查');
   waiting.checks[0].passed = false;
   expect(languageReadiness(waiting, true)).toBe('待检查');
   waiting.checks[1].passed = false;
