@@ -284,11 +284,13 @@ def main() -> int:
         csrf = None
         return uid
 
-    def put_test_data(pid: str, cases: Sequence[tuple[str, bytes, bytes]]) -> dict[str, Any]:
+    def put_test_data(pid: str, cases: Sequence[tuple[str, bytes, bytes]], *,
+                      confirmation: dict[str, str] | None = None, expect: int = 200) -> dict[str, Any]:
         b = f"e2e-{uuid.uuid4().hex}"
         upload = f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="finder.zip"\r\nContent-Type: application/zip\r\n\r\n'.encode() + zip_of(cases) + f"\r\n--{b}--\r\n".encode()
-        res = request(f"/api/admin/problems/{pid}/test-data", "PUT", upload, f"multipart/form-data; boundary={b}", 200)
-        sync_assets()
+        res = request(f"/api/admin/problems/{pid}/test-data", "PUT", upload, f"multipart/form-data; boundary={b}", expect, confirmation)
+        if expect == 200:
+            sync_assets()
         return res
 
     def submit(pid: str, code: str, language: str = "cpp", key: str | None = None, expect: int = 201, expected_owner: str | None = None) -> tuple[str, Any]:
@@ -305,7 +307,7 @@ def main() -> int:
         return raw_hex, json.loads(bytes.fromhex(raw_hex).decode())
 
     def finished(sid: str, verdict: str, seconds: int = 90) -> dict[str, Any]:
-        res = wait(lambda: (r := request(f"/api/submissions/{sid}")) if r["status"] == "DONE" else None, f"submission {sid}", seconds)
+        res = wait(lambda: r if (r := request(f"/api/submissions/{sid}"))["status"] == "DONE" else None, f"submission {sid}", seconds)
         assert res["verdict"] == verdict, (sid, res["verdict"], verdict)
         assert not {"testcaseResults", "output", "diff", "source", "completeSource", "testDataDigest", "testDataLocation"}.intersection(res)
         if verdict not in {"CE", "SE"}:
@@ -429,11 +431,57 @@ def main() -> int:
         assert int(sql(f"SELECT attempt_no FROM cherry_judging.judge_task WHERE submission_id='{crash_val['id']}'")) >= 2
         print("Worker crash and lease reclaim: PASS.", flush=True)
 
-        # 替换测试数据：旧标定失效、保留目录仍可读、重新标定后读取新数据、冻结输入不变
+        # 发布期间冻结旧提交。两次切换后再让队列消费，逐次核对实际判题指纹。
         digest_of = lambda sid: sql(f"SELECT a.test_data_digest FROM cherry_judging.judge_attempt a JOIN cherry_judging.judge_task t ON t.id=a.task_id WHERE t.submission_id='{sid}' AND a.status='COMPLETED' ORDER BY a.attempt_no DESC LIMIT 1")
         assert digest_of(first["id"]) == asset["digest"]
-        first_frozen, _ = frozen_input(first["id"])
-        second = put_test_data(pid, [("1", b"1 2\n", b"3\n"), ("2", b"100 -7\n", b"93\n")])
+        first_frozen, first_input = frozen_input(first["id"])
+        assert first_input["testDataDigest"] == asset["digest"]
+        files = [("1", b"1 2\n", b"3\n"), ("2", b"5 7\n", b"12\n")]
+        confirmation = {"X-Test-Data-Base": asset["digest"], "X-Reuse-Limits": calibrated["id"]}
+        assert put_test_data(pid, files, expect=409)["code"] == "TEST_DATA_CHANGED"
+        stale = {**confirmation, "X-Reuse-Limits": str(uuid.uuid4())}
+        assert put_test_data(pid, files, confirmation=stale, expect=409)["code"] == "JUDGING_STATE_CONFLICT"
+        assert request(problem_path)["testData"]["digest"] == asset["digest"]
+        assert request(f"{problem_path}/limits")["languages"][0]["calibrationId"] == calibrated["id"]
+        cpp_only = [{"id": "cpp", "starterCode": request(problem_path)["allowedLanguages"][0]["starterCode"], "judgeTemplate": None}]
+        c_acm = {"id": "c", "starterCode": "int main(void) { return 0; }", "judgeTemplate": None}
+        set_languages(problem_path, [*cpp_only, c_acm])
+        dc("stop", "kafka")
+        _, old_pending = submit(pid, source)
+        assert request(f"/api/submissions/{old_pending['id']}")["status"] == "PENDING"
+        uploaded = put_test_data(pid, files, confirmation=confirmation)
+        copied, derived = request(f"{problem_path}/limits")["languages"]
+        assert derived["limitSource"] == "DERIVED" and derived["calibrationId"] == copied["calibrationId"]
+        assert copied["method"] == "MANUAL" and copied["calibrationId"] != calibrated["id"]
+        assert (copied["cpuNs"], copied["memoryBytes"]) == (1000000000, 268435456)
+        assert request(f"{problem_path}/publish-check")["ready"]
+        _, zip_pending = submit(pid, source)
+        request(f"{problem_path}/limits", "PUT", {
+            "languageId": "c", "kind": "OVERRIDE", "cpuNs": 2000000000, "memoryBytes": 134217728, "clockNs": None,
+            "testDataDigest": uploaded["digest"], "expectedCalibrationId": copied["calibrationId"]}, expect=204)
+        override = request(f"{problem_path}/limits")["languages"][1]
+        edit = {"baseDigest": uploaded["digest"], "testcases": [
+            {"name": "1", "sourceName": "1"}, {"name": "2", "input": "100 -7\n", "output": "93\n"}]}
+        assert request(f"{problem_path}/test-data", "PATCH", edit, expect=409)["code"] == "TEST_DATA_CHANGED"
+        review = {"X-Test-Data-Base": uploaded["digest"], "X-Reuse-Limits": copied["calibrationId"]}
+        assert request(f"{problem_path}/test-data", "PATCH", edit, expect=409, extra_headers=review)["code"] == "JUDGING_STATE_CONFLICT"
+        review["X-Reuse-Limits"] += "," + override["calibrationId"]
+        second = request(f"{problem_path}/test-data", "PATCH", edit, extra_headers=review)
+        sync_assets()
+        assert second["digest"] != uploaded["digest"] and request(f"{problem_path}/publish-check")["ready"]
+        assert put_test_data(pid, files, confirmation=confirmation, expect=409)["code"] == "TEST_DATA_CHANGED"
+        new_base, new_override = request(f"{problem_path}/limits")["languages"]
+        assert new_base["calibrationId"] != copied["calibrationId"] and new_override["calibrationId"] != override["calibrationId"]
+        assert new_override["limitSource"] == "OVERRIDE" and new_override["cpuNs"] == 2000000000
+        request(f"{problem_path}/calibration/overrides/c?calibrationId={new_override['calibrationId']}&testDataDigest={second['digest']}",
+                "DELETE", expect=204)
+        assert request(f"{problem_path}/limits")["languages"][1]["limitSource"] == "DERIVED"
+        set_languages(problem_path, cpp_only)
+        dc("start", "kafka")
+        for pending, pinned in ((old_pending, asset), (zip_pending, uploaded)):
+            assert frozen_input(pending["id"])[1]["testDataDigest"] == pinned["digest"]
+            assert finished(pending["id"], "AC")["testcaseCount"] == pinned["testcaseCount"]
+            assert digest_of(pending["id"]) == pinned["digest"]
         assert second["testcaseCount"] == 2 and second["digest"] != asset["digest"]
         assert sql(f"SELECT test_data_location FROM cherry_problem.problem WHERE id=UUID_TO_BIN('{uuid.UUID(pid)}')") != str(directory)
         retained_req = {"submissionId": str(uuid.uuid4()), "problemId": pid, "mode": "submit", "languageId": "cpp",
@@ -441,13 +489,12 @@ def main() -> int:
         with urllib.request.urlopen(urllib.request.Request(f"{env['JUDGE_ADVERTISE_URL']}/judge", json.dumps(retained_req).encode(), {"Content-Type": "application/json"}), timeout=30) as resp:
             retained = json.load(resp)
         assert retained["verdict"] == "AC" and retained["testDataDigest"] == asset["digest"]
-        assert not check_code(problem_path, "CALIBRATION")["passed"] and submit(pid, source, expect=503)[1]["code"] == "JUDGING_NOT_READY"
-        recalibrated = calibrate(problem_path, "cpp", source, 1000000000, 268435456)
-        assert recalibrated["status"] == "VALID" and recalibrated["testDataDigest"] == second["digest"]
         done = submit_verdict(pid, source, "AC")
         assert done["testcaseCount"] == 2 and done["passedTestcaseCount"] == 2 and digest_of(done["id"]) == second["digest"]
+        recalibrated = calibrate(problem_path, "cpp", source, 1000000000, 268435456)
+        assert recalibrated["status"] == "VALID" and recalibrated["testDataDigest"] == second["digest"]
         assert first_frozen == frozen_input(first["id"])[0] and digest_of(first["id"]) == asset["digest"]
-        print("Test data replaced → stale calibration blocks submissions → recalibrated judging reads the new data; frozen input unchanged: PASS.", flush=True)
+        print("Confirmed ZIP and online edits stay ready, queued submissions use their original data: PASS.", flush=True)
 
         # 公开修改立即生效；取消公开拦提交，重新公开恢复
         request(problem_path, "PATCH", acm_body(request(problem_path), "E2E 加法校验（已修改）"))
@@ -492,13 +539,13 @@ def main() -> int:
         assert rt["status"] == "RUNTIME_ERROR" and "solution.cpp:4" in rt["stderr"]["text"] and "solution.cpp:6" not in rt["stderr"]["text"]
         request(core_path, "PATCH", core_body(request(core_path), judgeTemplate=driver + "// revised\n"))
         cal_chk = check_code(core_path, "CALIBRATION")
-        assert cal_chk["passed"] and "建议重新标定" in cal_chk["message"]
+        assert cal_chk["passed"] and "驱动代码" in cal_chk["message"] and "建议重新检查" in cal_chk["message"]
         submit_verdict(cid, reference, "AC")
         for db in ("submission", "judging"):
             assert canary not in sql(f"SELECT payload FROM cherry_{db}.outbox_event"), db
         for lf in out_dir.glob("*.log"):
             assert canary not in lf.read_text(errors="replace"), lf
-        print("CORE: driver + prefixed solution file, editor line numbers in CE and runtime stderr, driver never exposed, recalibration hint: PASS.", flush=True)
+        print("CORE: driver + prefixed solution file, editor line numbers in CE and runtime stderr, driver never exposed, limit review hint: PASS.", flush=True)
 
         # 同题多语言（C / Java × ACM / CORE）：推导 → 覆盖标定 → 基础标定 → 关闭语言入口 → 历史冻结不变
         def verify_language_lifecycle(spec: dict[str, Any]) -> None:
@@ -555,7 +602,6 @@ def main() -> int:
             assert d_hex == frozen_input(d_sub["id"])[0]
 
         cpp_acm = request(problem_path)["allowedLanguages"][0]
-        c_acm = {"id": "c", "starterCode": "int main(void) { return 0; }", "judgeTemplate": None}
         c_source = '#include <stdio.h>\nint main(void){long long a,b;scanf("%lld%lld",&a,&b);printf("%lld\\n",a+b);}'
         verify_language_lifecycle(dict(
             pid=pid, path=problem_path, lang="c", base_langs=[{"id": "cpp", "starterCode": cpp_acm["starterCode"], "judgeTemplate": None}],
