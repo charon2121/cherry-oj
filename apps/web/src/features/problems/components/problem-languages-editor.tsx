@@ -147,6 +147,7 @@ export function ProblemLanguagesEditor({
   sectionId,
   problem,
   blocked,
+  saveFailed,
   onDirtyChange,
   saveRef,
   onRequestSave,
@@ -168,6 +169,7 @@ export function ProblemLanguagesEditor({
   sectionId: string;
   problem: AdminProblem;
   blocked: boolean;
+  saveFailed: boolean;
   onDirtyChange: (dirty: boolean) => void;
   saveRef: Ref<ProblemLanguagesHandle>;
   onRequestSave: () => void;
@@ -297,7 +299,7 @@ export function ProblemLanguagesEditor({
       !editable ||
       problem.visibility === 'PUBLIC' ||
       save.isPending ||
-      save.isError
+      saveFailed
     )
       return;
     const timer = window.setTimeout(() => requestAutosave(), active ? AUTOSAVE_DELAY_MS : 0);
@@ -311,7 +313,7 @@ export function ProblemLanguagesEditor({
     editable,
     problem.visibility,
     save.isPending,
-    save.isError,
+    saveFailed,
   ]);
 
   function change(field: 'starterCode' | 'judgeTemplate', value: string) {
@@ -395,7 +397,7 @@ export function ProblemLanguagesEditor({
   useEffect(() => onDriverStatus(driverLabel), [driverLabel, onDriverStatus]);
   // 保存结果统一由顶栏播报。公开题的窄屏顶栏只容得下保存图标，在这里补上可见状态。
   const saveStatus =
-    editable && problem.visibility === 'PRIVATE' && dirty && !save.isError ? (
+    editable && problem.visibility === 'PRIVATE' && dirty && !saveFailed ? (
       <Button
         type="button"
         variant="ghost"
@@ -458,7 +460,7 @@ export function ProblemLanguagesEditor({
           </p>
         ) : null}
       </div>
-      {blocked && dirty && problem.visibility === 'PUBLIC' ? (
+      {blocked && dirty && !saveFailed && problem.visibility === 'PUBLIC' ? (
         <p className="text-default-foreground text-sm" role="status">
           请用顶栏「保存题面和语言并生效」。
         </p>

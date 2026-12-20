@@ -65,7 +65,9 @@ export function StatementConflictDialog(props: Comparison) {
           <Modal.Dialog className="gap-4 max-sm:p-4 sm:max-w-3xl">
             <Modal.CloseTrigger aria-label="关闭" />
             <Modal.Header className="pr-7">
-              <Modal.Heading>对比题面修改</Modal.Heading>
+              <Modal.Heading>
+                {props.languagesDirty ? '核对最新版本' : '对比题面修改'}
+              </Modal.Heading>
             </Modal.Header>
             {read.data ? (
               <ComparisonFields {...props} latest={read.data} />
@@ -122,7 +124,7 @@ function ComparisonFields({
           JSON.stringify(latest.allowedLanguages) !== JSON.stringify(problem.allowedLanguages)
         ? '语言配置也有冲突。请先复制本地代码，恢复语言配置后再合并题面。'
         : undefined;
-  const autosave = keepLocal.size > 0 && latest.visibility === 'PRIVATE';
+  const autosave = latest.visibility === 'PRIVATE';
   return (
     <>
       <Modal.Body className="grid min-w-0 gap-5">
@@ -131,8 +133,10 @@ function ComparisonFields({
             {blocked}
           </p>
         )}
-        {!differences.length && (
-          <Typography type="body-sm">题面内容一致，可以同步到最新版本。</Typography>
+        {!blocked && !differences.length && (
+          <Typography type="body-sm">
+            {languagesDirty ? '服务端的题面和语言配置未变。' : '题面内容一致，可以同步到最新版本。'}
+          </Typography>
         )}
         {differences.map(({ field, preferred }) => (
           <RadioGroup
@@ -175,10 +179,11 @@ function ComparisonFields({
         ))}
       </Modal.Body>
       <Modal.Footer className="flex flex-wrap items-center gap-2">
-        {!blocked && !unresolved && keepLocal.size > 0 && (
+        {!blocked && !unresolved && (keepLocal.size > 0 || languagesDirty) && (
           <p className="text-muted w-full text-sm" role="status">
             {overwrite > 0 && '保存将覆盖 ' + overwrite + ' 项服务端修改。'}
-            {autosave ? '合并后按私有题自动保存。' : '合并后需手动保存，修改才会生效。'}
+            {languagesDirty && '将保留本地语言草稿。'}
+            {autosave ? '同步后按私有题自动保存。' : '同步后需手动保存，修改才会生效。'}
           </p>
         )}
         <Button slot="close" variant="outline">

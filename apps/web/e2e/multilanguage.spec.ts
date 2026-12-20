@@ -1292,6 +1292,7 @@ test('a background language autosave can be retried from the basic fields withou
 test('published workbench reports partial saves and retries just the language draft', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
   const state = await backend(page, 'ADMIN');
   state.problem = { ...state.problem, visibility: 'PUBLIC', publishedAt: time };
   const endpoint = `/api/admin/problems/${problemId}`;
@@ -1333,6 +1334,9 @@ test('published workbench reports partial saves and retries just the language dr
 
   const failure = page.getByRole('alert').filter({ hasText: '题面已保存并生效，语言配置保存失败' });
   await expect(failure).toBeVisible();
+  expect(await failure.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+    1,
+  );
   await stageButton(page, '程序').click();
   await expect(editor).toHaveText(starter);
   const published = await page.evaluate(async () => {
@@ -1354,6 +1358,73 @@ test('published workbench reports partial saves and retries just the language dr
   expect(titleWrites).toEqual([0]);
   expect(languageWrites).toEqual([1, 1]);
 });
+
+for (const visibility of ['PRIVATE', 'PUBLIC'] as const) {
+  test(`${visibility} language conflict preserves later edits and requires a version check before saving`, async ({
+    page,
+  }) => {
+    const published = visibility === 'PUBLIC';
+    await page.setViewportSize({ width: published ? 640 : 320, height: 760 });
+    const state = await backend(page, 'ADMIN');
+    state.problem = { ...state.problem, visibility, publishedAt: published ? time : null };
+    const writes: number[] = [];
+    await page.route(`**/api/admin/problems/${problemId}/languages`, (route) => {
+      const body = route.request().postDataJSON() as { rowVersion: number };
+      writes.push(body.rowVersion);
+      if (writes.length > 1) return route.fallback();
+      state.problem = { ...state.problem, rowVersion: 2, hintMarkdown: '来自另一窗口的提示' };
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        json: {
+          type: 'about:blank',
+          title: '题目已更新',
+          status: 409,
+          code: 'ROW_VERSION_CONFLICT',
+          meta: { requestId },
+        },
+      });
+    });
+    await page.goto(`/admin/problems/${problemId}`);
+    const title = page.getByRole('textbox', { name: '题目标题', exact: true });
+    const editor = page.getByRole('textbox', { name: 'C++ 起始代码', exact: true });
+    // 标题未填完时不自动保存，两份修改因此能稳定进入同一轮保存。
+    await title.fill('');
+    await stageButton(page, '程序').click();
+    await editor.fill('int main() { return 1; }');
+    await stageButton(page, '题面').click();
+    await title.fill('更新题面');
+    if (published) await page.getByRole('button', { name: '保存题面和语言并生效' }).click();
+    const failure = page.getByRole('alert').filter({ hasText: '请核对最新版本' });
+    await expect(failure).toContainText(/题面已保存(并生效)?，语言配置保存失败/);
+    await expect(failure.getByRole('button', { name: '重试保存语言' })).toHaveCount(0);
+    expect(state.problem.title).toBe('更新题面');
+    expect(state.problem.allowedLanguages[0]?.starterCode).toBe(cpp.starterCode);
+    if (published)
+      await expect(page.getByRole('button', { name: '保存语言并生效' })).toBeDisabled();
+    await page.keyboard.press('ControlOrMeta+s');
+    await stageButton(page, '程序').click();
+    await expect(editor).toHaveText('int main() { return 1; }');
+    const changed = 'int main() { return 2; }';
+    await editor.fill(changed);
+    await stageButton(page, '题面').click();
+    const compare = failure.getByRole('button', { name: '对比修改' });
+    await compare.click();
+    const dialog = page.getByRole('dialog', { name: '核对最新版本' });
+    await expect(dialog).toContainText('来自另一窗口的提示');
+    await page.keyboard.press('Escape');
+    await expect(compare).toBeFocused();
+    expect(writes).toEqual([1]);
+    await compare.click();
+    await dialog.getByRole('button', { name: '同步最新版本' }).click();
+    await expect(failure).toBeHidden();
+    if (published) await page.getByRole('button', { name: '保存语言并生效' }).click();
+    await expect.poll(() => state.problem.allowedLanguages[0]?.starterCode).toBe(changed);
+    expect(writes).toEqual([1, 2]);
+    expect(state.problem.hintMarkdown).toBe('来自另一窗口的提示');
+  });
+}
 
 test('calibration isolates limit drafts and preserves a failed reference for retry', async ({
   page,

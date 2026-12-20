@@ -151,9 +151,12 @@ export function useProblemWorkbenchSave(
   const [saveError, setSaveError] = useState<unknown>(null);
   const [languagesDirty, setLanguageDraftDirty] = useState(false);
   const [languageSaveFailure, setLanguageSaveFailure] = useState<LanguageSaveFailure | null>(null);
+  const languageConflict = isSaveConflict(languageSaveFailure?.error);
+  const conflict = isSaveConflict(saveError) || languageConflict;
   const setLanguagesDirty = useCallback((dirty: boolean) => {
     setLanguageDraftDirty(dirty);
-    setLanguageSaveFailure(null);
+    // 继续输入不能消除行版本冲突。只有撤回草稿或明确同步最新版本后才能再写入。
+    setLanguageSaveFailure((failure) => (dirty && isSaveConflict(failure?.error) ? failure : null));
   }, []);
   // Query 通知组件重渲染之前，连续保存也必须沿用本次写入返回的行版本。
   const lastWrite = useRef(problem);
@@ -174,7 +177,7 @@ export function useProblemWorkbenchSave(
     defaultValues,
     onSubmit: async ({ value }) => {
       // 标题为空时不保存；提示就在标题下方，不打断输入。
-      if (!editable || composing || !value.title.trim() || isSaveConflict(saveError)) return;
+      if (!editable || composing || !value.title.trim() || conflict) return;
       if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
       const base = lastWrite.current.rowVersion > problem.rowVersion ? lastWrite.current : problem;
       // 合并时最新版本可能已公开。先等工作台切换到新的保存方式，避免沿用旧的自动保存。
@@ -249,8 +252,8 @@ export function useProblemWorkbenchSave(
     setSaveError((previous: unknown) => (isSaveConflict(previous) ? previous : null));
   }, []);
   const requestSave = useCallback(() => {
-    if (!form.state.isSubmitting && !isSaveConflict(saveError)) void form.handleSubmit();
-  }, [form, saveError]);
+    if (!form.state.isSubmitting && !conflict) void form.handleSubmit();
+  }, [form, conflict]);
 
   const hasUnsavedEdits = isDirty || languagesDirty;
   const otherDraft = hasReferenceSource || hasToolDraft;
@@ -339,6 +342,7 @@ export function useProblemWorkbenchSave(
     setSavedValues(latestValues);
     setLastSavedAt(undefined);
     setSaveError(null);
+    setLanguageSaveFailure(null);
     void queryClient.invalidateQueries({ queryKey: problemKeys.publishCheck(problem.id) });
     void queryClient.invalidateQueries({ queryKey: problemKeys.limits(problem.id) });
     void queryClient.invalidateQueries({ queryKey: [...problemKeys.admin, 'list'] });
@@ -383,11 +387,11 @@ export function useProblemWorkbenchSave(
     unsavedReason,
     isSaving: isSubmitting,
     saveError,
-    conflict: isSaveConflict(saveError),
+    conflict,
     languageSaveFailure: languageSaveFailure && {
       error: languageSaveFailure.error,
-      statementSaved: languageSaveFailure.statementSaved,
-      conflict: isSaveConflict(languageSaveFailure.error),
+      statementSaved: languageSaveFailure.statementSaved && !isDirty,
+      conflict: languageConflict,
     },
     lastSavedAt,
     languageEditor,

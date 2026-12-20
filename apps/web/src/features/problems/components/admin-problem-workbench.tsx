@@ -1145,7 +1145,7 @@ function WorkbenchEditor({
               <div
                 ref={statementError}
                 tabIndex={-1}
-                className="bg-danger/10 mt-6 grid gap-2 rounded-md p-4"
+                className="bg-danger/10 mt-6 grid grid-cols-1 gap-2 rounded-md p-4 wrap-anywhere"
                 role="alert"
               >
                 <Typography type="body-sm" weight="medium" className="min-w-0">
@@ -1173,10 +1173,10 @@ function WorkbenchEditor({
               <div
                 ref={languageError}
                 tabIndex={-1}
-                className="bg-danger/10 mt-6 grid gap-2 rounded-md p-4"
+                className="bg-danger/10 mt-6 grid grid-cols-1 gap-2 rounded-md p-4 wrap-anywhere"
                 role="alert"
               >
-                <Typography type="body-sm" weight="medium" className="min-w-0">
+                <Typography type="body-sm" weight="medium" className="min-w-0 text-balance">
                   {languageSaveFailure.statementSaved
                     ? isPublic
                       ? '题面已保存并生效，语言配置保存失败'
@@ -1188,7 +1188,11 @@ function WorkbenchEditor({
                     ? '服务端版本已更新，语言草稿仍保留。请核对最新版本后再保存。'
                     : apiErrorMessage(languageSaveFailure.error, '语言草稿仍保留在此页面。')}
                 </Typography>
-                {languageSaveFailure.conflict ? null : (
+                {languageSaveFailure.conflict ? (
+                  <div>
+                    <StatementConflictDialog {...comparison} />
+                  </div>
+                ) : (
                   <div>
                     <Button
                       variant="outline"
@@ -1224,6 +1228,7 @@ function WorkbenchEditor({
                 sectionId={languagesId}
                 problem={problem}
                 blocked={blockLanguageSave}
+                saveFailed={!!languageSaveFailure}
                 onDirtyChange={setLanguagesDirty}
                 saveRef={languageEditor}
                 onRequestSave={requestSave}
@@ -1464,7 +1469,7 @@ function WorkbenchEditor({
               </Modal.Heading>
               <Typography type="body-sm" color="muted">
                 {hasUnsavedEdits ? '题目修改尚未保存。' : ''}
-                {conflict || languageSaveFailure?.conflict
+                {conflict
                   ? '服务端已有更新，请保留草稿并核对版本。'
                   : saveError || languageSaveFailure
                     ? '保存失败，留在工作台可以重试。'
