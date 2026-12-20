@@ -122,7 +122,7 @@ export function AnswerPlanEditor({
         : undefined;
   function update(change: Partial<AnswerDraft>) {
     setError(undefined);
-    onChange({ ...value, ...change, ...(updating && change.limits && { limitsEdited: true }) });
+    onChange({ ...value, ...change, ...(change.limits && { limitsEdited: true }) });
   }
   function changeSource(source: string) {
     update({ sources: { ...sources, [languageId]: source } });

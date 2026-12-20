@@ -109,6 +109,7 @@ export function ProblemAuthoringDialog({
   setView,
   answerDraft,
   setAnswerDraft,
+  onInputsApplied,
   editedPlan,
   setPlan,
   fromTestData,
@@ -122,6 +123,7 @@ export function ProblemAuthoringDialog({
   setPlan: (next: BuildPlan | string | undefined) => void;
   answerDraft: AnswerDraft | undefined;
   setAnswerDraft: (draft: AnswerDraft | undefined) => void;
+  onInputsApplied: (saved: { cases: AnswerDraft['cases']; digest: string }) => void;
   fromTestData: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -369,7 +371,18 @@ export function ProblemAuthoringDialog({
         await Promise.all([refresh(), compare.refetch()]);
       }
     },
-    onSuccess: async () => {
+    onSuccess: async (data, { id, mode }) => {
+      // 任务列表也能应用历史候选。仅关联当前工作台实际提交、且确实写入输入文件的那一批。
+      const submitted = create.variables;
+      if (
+        mode !== 'UPDATE_OUTPUTS' &&
+        create.data?.job.id === id &&
+        submitted?.kind === 'BUILD' &&
+        'mode' in submitted.input &&
+        submitted.input.mode === 'ANSWERS_ONLY'
+      ) {
+        onInputsApplied({ cases: submitted.input.cases, digest: data.digest });
+      }
       await Promise.all([
         refresh(),
         client.invalidateQueries({ queryKey: problemKeys.limits(problem.id) }),

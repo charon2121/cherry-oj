@@ -247,6 +247,10 @@ function WorkbenchEditor({
   const [hasBuildDraft, setHasPlanDraft] = useState(false);
   const [pendingReference, setPendingReference] = useState<SavedReference>();
   const [answerDraft, setAnswerDraft] = useState<AnswerDraft>();
+  const [appliedInputs, setAppliedInputs] = useState<{
+    cases: AnswerDraft['cases'];
+    digest: string;
+  }>();
   const [updateDraft, setUpdateDraft] = useState<AnswerDraft>();
   const [updatingOutputs, setUpdatingOutputs] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -269,11 +273,15 @@ function WorkbenchEditor({
   const capabilities = jobs.data?.capabilities;
   const [editedPlan, setPlan] = useState<AuthoringPlan | string>();
   const [authoringView, setAuthoringView] = useState<AuthoringView>('jobs');
-  const hasPlanDraft =
-    hasBuildDraft ||
-    !!answerDraft ||
-    (!!updateDraft &&
-      (Object.values(updateDraft.sources).some(Boolean) || updateDraft.limitsEdited === true));
+  // 追加、编辑或删除输入都会产生新数组。只切换选中的测试点不会改变输入。
+  const hasInputDraft =
+    !!answerDraft?.cases.length &&
+    (answerDraft.cases !== appliedInputs?.cases ||
+      appliedInputs.digest !== problem.testData?.digest);
+  const hasAnswerSettings = [answerDraft, updateDraft].some(
+    (draft) => draft && (Object.values(draft.sources).some(Boolean) || draft.limitsEdited),
+  );
+  const hasPlanDraft = hasBuildDraft || hasInputDraft || hasAnswerSettings;
   const [hasMaterialDraft, setHasMaterialDraft] = useState(false);
   const [hasProgramDraft, setHasProgramDraft] = useState(false);
   const [hasProposalDraft, setHasProposalDraft] = useState(false);
@@ -1249,6 +1257,7 @@ function WorkbenchEditor({
         jobs={jobs}
         answerDraft={updatingOutputs ? updateDraft : answerDraft}
         setAnswerDraft={updatingOutputs ? setUpdateDraft : setAnswerDraft}
+        onInputsApplied={setAppliedInputs}
         editedPlan={editedPlan}
         setPlan={setPlan}
         fromTestData={previousTool === 'test-data'}
@@ -1403,7 +1412,10 @@ function WorkbenchEditor({
                 {calibration.hasLimitsDraft ? '运行限制草稿尚未生效。' : ''}
                 {hasTestDataDraft ? '测试数据的修改尚未保存。' : ''}
                 {hasBuildDraft ? '本次构建计划仅保留在当前工作台，离开后会丢失。' : ''}
-                {answerDraft ? '生成答案的输入和标程仅保留在当前工作台，离开后会丢失。' : ''}
+                {hasInputDraft ? '生成答案的输入尚未应用。' : ''}
+                {hasAnswerSettings
+                  ? '离开会丢失生成答案时临时填写的标程或限制，已保存的内容不受影响。'
+                  : ''}
                 {hasMaterialDraft ? '出题材料的修改尚未保存。' : ''}
               </Typography>
             </Modal.Header>

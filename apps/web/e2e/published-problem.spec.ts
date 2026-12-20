@@ -2878,17 +2878,10 @@ test('saved standard programs fill the answer editor without overwriting typing 
   expect(state.requests).toEqual([]);
 });
 
-test('an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
-  page,
-}) => {
-  const cases = [
-    { name: '02', input: ' 2 3\r\n', output: '5\r\n' },
-    { name: '01', input: '', output: '' },
-    { name: '03', input: ' 4 5\n', output: '9\n' },
-    { name: '04', input: '1 0\n', output: '1\n' },
-    { name: '05', input: '2 0\n', output: '2\n' },
-    { name: '06', input: '3 0\n', output: '3\n' },
-  ];
+async function mockAnswerGeneration(
+  page: Page,
+  cases: { name: string; input: string; output: string }[],
+) {
   const state = {
     problem: adminProblem({ visibility: 'PRIVATE', testData: null, publishedAt: null }),
     requests: [] as { method: string; path: string; body: unknown }[],
@@ -2965,6 +2958,60 @@ test('an admin generates answers from input files, reviews, applies and reuses t
     state.problem = adminProblem({ visibility: 'PRIVATE', publishedAt: null, testData: applied });
     return success(route, applied);
   });
+  return { state, job, builds };
+}
+
+test('applied inputs with a saved reference no longer block leaving the workbench', async ({
+  page,
+}) => {
+  const { state } = await mockAnswerGeneration(page, [{ name: '01', input: '2 3', output: '5' }]);
+  await page.route('**/api/admin/problems?**', (route) =>
+    success(
+      route,
+      { items: [{ ...state.problem, hasTestData: !!state.problem.testData }] },
+      { pagination: { kind: 'page', page: 1, size: 20, totalElements: 1, totalPages: 1 } },
+    ),
+  );
+  await page.route('**/package/materials', (route) =>
+    success(route, {
+      rowVersion: 4,
+      references: [{ languageId: 'cpp', referenceSource: 'int main(){}' }],
+      authoring: null,
+      limitHints: [],
+    }),
+  );
+  await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+  await openDataTool(page, '用标程生成答案');
+  const tool = page.getByRole('region', { name: '标程生成答案', exact: true });
+  await tool.getByLabel('选择输入文件').setInputFiles({
+    name: '01.in',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('2 3'),
+  });
+  await tool.getByRole('button', { name: '生成候选答案' }).click();
+  await tool.getByRole('button', { name: '应用到草稿' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '应用到草稿' }).click();
+  await tool.getByRole('button', { name: '设置运行限制' }).click();
+  await backToProblems(page).click();
+  await expect(page).toHaveURL((url) => url.pathname === '/admin/problems');
+  await expect(
+    page.getByRole('main').getByRole('link', { name: state.problem.title, exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('an admin generates answers from input files, reviews, applies and reuses the solution for calibration', async ({
+  page,
+}) => {
+  const cases = [
+    { name: '02', input: ' 2 3\r\n', output: '5\r\n' },
+    { name: '01', input: '', output: '' },
+    { name: '03', input: ' 4 5\n', output: '9\n' },
+    { name: '04', input: '1 0\n', output: '1\n' },
+    { name: '05', input: '2 0\n', output: '2\n' },
+    { name: '06', input: '3 0\n', output: '3\n' },
+  ];
+  const { state, job, builds } = await mockAnswerGeneration(page, cases);
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('/admin/problems/' + problemId);
   await page.getByRole('button', { name: '测试数据', exact: true }).click();
@@ -3068,6 +3115,11 @@ test('an admin generates answers from input files, reviews, applies and reuses t
   await apply.click();
   await confirmation.getByRole('button', { name: '应用到草稿' }).press('Enter');
   await tool.getByRole('button', { name: '设置运行限制' }).click();
+  await backToProblems(page).click();
+  const leave = page.getByRole('dialog', { name: '离开前确认未提交内容' });
+  await expect(leave).toContainText('临时填写的标程或限制');
+  await expect(leave).not.toContainText('输入尚未应用');
+  await leave.getByRole('button', { name: '留在工作台' }).click();
   const calibration = page.getByRole('region', { name: '运行限制', exact: true });
   await calibration.getByRole('button', { name: '用标程标定' }).click();
   const reference = calibration.getByRole('textbox', { name: /参考程序编辑器/ });
@@ -3530,7 +3582,7 @@ test('editing a sample keeps every step in place and data preparation stays inte
   await backToProblems(page).click();
   const leave = page.getByRole('dialog', { name: '离开前确认未提交内容' });
   await expect(leave).toContainText('测试数据的修改尚未保存');
-  await expect(leave).toContainText('生成答案的输入和标程');
+  await expect(leave).toContainText('生成答案的输入尚未应用');
   expect(state.requests.map((item) => item.method)).toEqual(['PATCH']);
   expect(pending.reads()).toBe(1);
 });
