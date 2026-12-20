@@ -235,7 +235,7 @@ ACM 与 CORE 都使用原始文本 stdin/stdout 测试数据。测试数据按[�
 
 - Submission 是用户可见事实：用户原始源码、生命周期、verdict 和允许公开的结果。
 - JudgeInput 是内部执行事实：完整源码、语言、限制记录编号、限制快照和测试数据指纹。判题及重试按题号和冻结指纹取地址，
-  无法匹配时按系统故障处理。仅存量缺少指纹的提交沿用原先的当前数据规则。
+  缺少有效指纹或无法匹配时按系统故障处理。
 - 两者一对一并在同一 submission-service 本地事务中创建。源码不进入 Kafka，judging-service 使用
   受服务身份保护的内部 API 拉取 JudgeInput。
 

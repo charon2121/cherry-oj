@@ -354,7 +354,7 @@ ExecutionProfile {
   limitSource,            // BASE、OVERRIDE 或 DERIVED
   limitDerivation,        // 仅 DERIVED 有推导记录，其他情况为 null
   executionBudgetNs,      // 正式提交按同一份数据的测试点数计，自测按一个测试点计
-  testDataDigest?         // 正式提交必填，自测省略
+  testDataDigest          // 解析限制所用的数据指纹，自测仍使用本次提供的输入
 }
 ```
 
@@ -459,7 +459,7 @@ JudgeInput 与 Submission 一对一，只能由 submission-service 内部读取�
 | `submissionId` | 是 | 主键、本库外键 |
 | `contractVersion` | 是 | JudgeRequest 契约版本 |
 | `problemId` | 是 | 日志与对账，和指纹一起定位测试数据 |
-| `testDataDigest` | 条件 | 新正式提交必填，取自同一执行配置。存量 v2 可缺省 |
+| `testDataDigest` | 是 | 取自同一执行配置，判题与重试按此指纹读取数据 |
 | `languageId` | 是 | language registry token |
 | `completeSource` | 是 | ACM 为用户程序；CORE 为驱动文件（驱动代码） |
 | `sourceSha256` | 是 | completeSource 完整性摘要 |
@@ -637,7 +637,7 @@ CreateSubmissionRequest { problemId, languageId, source }
 7. 当前 leaseToken 匹配时保存 Attempt（含数据指纹），任务置为 DONE 并发布 JudgeCompleted。
 8. 可重试故障进入 RETRY_WAITING。重试耗尽或不可重试错误时，任务置为 DONE 并发布 JudgeFailed。
 
-RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹。仅存量缺少指纹的记录取当前数据。
+RETRY_WAITING 再次领取时，JudgeInput 仍取提交时冻结的记录。每次尝试均须匹配同一数据指纹，缺少指纹时拒绝执行。
 
 ### 8.3 自定义测试
 

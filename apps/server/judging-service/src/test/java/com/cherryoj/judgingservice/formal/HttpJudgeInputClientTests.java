@@ -81,23 +81,29 @@ class HttpJudgeInputClientTests {
     }
 
     @Test
-    void historicalInputMayOmitDigestButNewInputPreservesIt() throws Exception {
+    void acmAndCoreInputsPreserveTheirFrozenDigest() throws Exception {
         var examples = JsonMapper.builder()
                 .build()
                 .readTree(java.nio.file.Files.readString(
                         java.nio.file.Path.of("../../../contracts/judge-input.schema.json")))
                 .get("examples");
-        response = examples.get(0).toString();
-        assertThat(client.get(PROBLEM, null).testDataDigest())
-                .isEqualTo(examples.get(0).get("testDataDigest").asString());
-        response = examples.get(1).toString();
-        assertThat(client.get(PROBLEM, null).testDataDigest()).isNull();
+        assertThat(examples.size()).isGreaterThanOrEqualTo(2);
+        for (var example : examples) {
+            response = example.toString();
+            assertThat(client.get(example.get("submissionId").asString(), null).testDataDigest())
+                    .isEqualTo(example.get("testDataDigest").asString());
+        }
     }
 
     @Test
-    void explicitNullOrNumericDigestCannotBecomeALegacySubmission() {
-        for (String invalid : List.of("null", "1".repeat(64))) {
-            response = "{\"testDataDigest\":" + invalid + "}";
+    void missingNullNumericAndMalformedDigestsAreInvalidInputs() {
+        for (String invalid : List.of(
+                "{}",
+                "{\"testDataDigest\":null}",
+                "{\"testDataDigest\":" + "1".repeat(64) + "}",
+                "{\"testDataDigest\":\"bad\"}",
+                "{\"testDataDigest\":\"" + "A".repeat(64) + "\"}")) {
+            response = invalid;
             assertThatThrownBy(() -> client.get(PROBLEM, null)).hasMessage("INVALID_JUDGE_INPUT");
         }
     }

@@ -34,8 +34,7 @@ public class HttpJudgeInputClient implements JudgeInputClient {
         UUID.fromString(submissionId);
         try {
             var payload = fetch("judge-inputs/" + submissionId, traceParent, 2097152);
-            // 只有历史输入完全没有该字段时才允许走当前数据。显式 null 不能降级为旧协议。
-            if (payload.has("testDataDigest") && !payload.get("testDataDigest").isString())
+            if (!JudgeInputValidator.validDigest(payload.path("testDataDigest").stringValue(null)))
                 throw new FormalFailure("INVALID_JUDGE_INPUT");
             return json.treeToValue(payload, JudgeInput.class);
         } catch (FormalFailure failure) {

@@ -42,19 +42,29 @@ class ContractAlignmentTests {
     }
 
     @Test
-    void theCoreJudgeInputExampleDecodesIntoTheInput() throws Exception {
+    void acmAndCoreInputsCarryTheFrozenDigest() throws Exception {
         JsonNode examples = schema("judge-input.schema.json").get("examples");
-        var core = JsonMapper.builder().build().treeToValue(examples.get(1), JudgeInput.class);
         var json = JsonMapper.builder().build();
+        var core = json.treeToValue(examples.get(1), JudgeInput.class);
         var pinned = json.treeToValue(examples.get(0), JudgeInput.class);
         var profile = json.treeToValue(
                 schema("execution-profile.schema.json").get("examples").get(0), ExecutionProfile.class);
         assertThat(pinned.testDataDigest()).matches("[a-f0-9]{64}").isEqualTo(profile.testDataDigest());
-        assertThat(core.testDataDigest()).isNull();
-        assertThat(json.valueToTree(core).has("testDataDigest")).isFalse();
+        assertThat(core.testDataDigest()).matches("[a-f0-9]{64}");
+        assertThat(json.valueToTree(core).path("testDataDigest").stringValue()).isEqualTo(core.testDataDigest());
 
         assertThat(core.solutionSource()).startsWith("#include <bits/stdc++.h>");
         assertThat(core.solutionPrefixLineCount()).isEqualTo(2);
+    }
+
+    @Test
+    void aNumberCannotSupplyAnExecutionProfileDigest() throws Exception {
+        var json = JsonMapper.builder().build();
+        var example = schema("execution-profile.schema.json").path("examples").get(0);
+        var profile = (tools.jackson.databind.node.ObjectNode) example;
+        profile.set("testDataDigest", json.readTree("1".repeat(64)));
+        assertThat(json.treeToValue(profile, ExecutionProfile.class).testDataDigest())
+                .isNull();
     }
 
     private static Set<String> components(Class<? extends Record> type) {

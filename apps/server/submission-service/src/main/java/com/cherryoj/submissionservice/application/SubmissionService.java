@@ -266,7 +266,7 @@ public class SubmissionService {
                 || !UUID_FORMAT.matcher(problemIds.getFirst()).matches()
                 || digests == null
                 || digests.size() != 1
-                || !TEST_DATA_DIGEST.matcher(digests.getFirst()).matches()) {
+                || !validDigest(digests.getFirst())) {
             throw problem(HttpStatus.BAD_REQUEST, "INVALID_SUBMISSION_REQUEST", "题目编号或测试数据指纹不合法。");
         }
         return new TestDataUsage(
@@ -276,15 +276,15 @@ public class SubmissionService {
     public JudgeInput getJudgeInput(String submissionId) {
         String judgeInputJson = store.getJudgeInputJson(submissionId);
         if (judgeInputJson == null) throw missing();
-        var stored = json.readTree(judgeInputJson);
-        // 旧 v2 只能缺字段。显式 null 若先转 DTO，会被 NON_NULL 隐去并错误退回当前数据。
-        var digest = stored.get("testDataDigest");
-        if (digest != null
-                && (!digest.isString()
-                        || !TEST_DATA_DIGEST.matcher(digest.stringValue()).matches())) {
+        var input = json.readValue(judgeInputJson, JudgeInput.class);
+        if (input == null || !validDigest(input.testDataDigest())) {
             throw new IllegalStateException("冻结的测试数据指纹无效。");
         }
-        return json.treeToValue(stored, JudgeInput.class);
+        return input;
+    }
+
+    private static boolean validDigest(String digest) {
+        return digest != null && TEST_DATA_DIGEST.matcher(digest).matches();
     }
 
     private static void validateProblemJudgeSnapshot(ProblemJudgeSnapshot snapshot, Create request) {
@@ -300,8 +300,7 @@ public class SubmissionService {
                 || !snapshot.problemId().equals(executionProfile.problemId())
                 || !snapshot.languageId().equals(executionProfile.languageId())
                 || executionProfile.languageCalibrationId() == null
-                || executionProfile.testDataDigest() == null
-                || !TEST_DATA_DIGEST.matcher(executionProfile.testDataDigest()).matches()
+                || !validDigest(executionProfile.testDataDigest())
                 || executionProfile.effectiveLimits() == null
                 || !validLimitSource(executionProfile)) throw invalidJudgePrerequisite();
         var limits = executionProfile.effectiveLimits();

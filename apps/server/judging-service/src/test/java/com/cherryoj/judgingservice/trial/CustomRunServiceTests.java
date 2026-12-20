@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 class CustomRunServiceTests {
+    private static final String DIGEST = "a".repeat(64);
 
     @Test
     void trialUsesOnlySuppliedInputAndKeepsIndependentStreams() throws Exception {
@@ -36,8 +37,9 @@ class CustomRunServiceTests {
         server.createContext("/judge", exchange -> {
             var request = json.readTree(exchange.getRequestBody().readAllBytes());
             assertEquals("trial", request.path("mode").asString());
-            // 自测不读测试数据：请求里没有地址，也没有任何版本字段
+            // 指纹只用于确定有效限制，自测不向节点传入正式测试数据。
             assertFalse(request.has("testDataLocation"));
+            assertFalse(request.has("testDataDigest"));
             assertFalse(request.has("problemVersionId"));
             assertFalse(request.has("testDataVersionId"));
             assertEquals(1, request.path("testcases").size());
@@ -58,7 +60,7 @@ class CustomRunServiceTests {
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
                         3000000000L,
-                        null));
+                        DIGEST));
         var node = mock(JudgeNodeRepository.Node.class);
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
@@ -121,7 +123,7 @@ class CustomRunServiceTests {
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
                         3000000000L,
-                        null));
+                        DIGEST));
         var node = mock(JudgeNodeRepository.Node.class);
         when(node.nodeId()).thenReturn("node-1");
         when(node.endpoint())
@@ -181,7 +183,7 @@ class CustomRunServiceTests {
         var accepted = new ExecutionProfileService.ExecutionProfile(
                 new ResolvedLanguageLimits("cal", 2_000_000_000L, 128L << 20, null, "BASE", null, null),
                 51_000_000_000L,
-                null);
+                DIGEST);
         var rejected = mock(ExecutionProfileService.Rejected.class);
         when(rejected.reason()).thenReturn(Reason.TRIAL_BUDGET_EXCEEDED);
         when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
@@ -229,7 +231,7 @@ class CustomRunServiceTests {
             verify(http, times(2))
                     .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
             when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
-                    .thenReturn(new ExecutionProfileService.ExecutionProfile(accepted.limits(), 20_000_000L, null));
+                    .thenReturn(new ExecutionProfileService.ExecutionProfile(accepted.limits(), 20_000_000L, DIGEST));
             var future = new CompletableFuture<java.net.http.HttpResponse<byte[]>>();
             pending.set(future);
             var expired = assertThrows(JudgingApiException.class, () -> service.run(request, null));
@@ -274,7 +276,7 @@ class CustomRunServiceTests {
                         new ResolvedLanguageLimits(
                                 "calibration", 1000000000, 67108864, 2000000000L, "BASE", null, null),
                         3000000000L,
-                        null));
+                        DIGEST));
         var badNode = new JudgeNodeRepository.Node(
                 "node-a",
                 UUID.randomUUID().toString(),

@@ -135,8 +135,8 @@ testdata 是一堆 testcase。「摘要」不指 digest。
 - problem-service 在同一个数据库事务里更新当前地址、上传时间和上传审计。事务提交后，新请求才取得新地址；回滚时继续使用原地址。提交结果不明确时，以已提交的上传审计为准。
 - 公开题更换数据时，按照[运行限制协议](./limits.md)一起切换限制组。曾公开过的题目即使已转私有，切换时仍按题号和旧指纹登记原目录。
 - 判题服务使用 [GET /internal/judging/problems/{id}/test-data](../../contracts/problem-test-data.schema.json) 取地址和元数据。
-  不带查询条件取当前值。新正式提交的每次执行均传 `testDataDigest`，只能读取指定指纹。记录不存在返回 404，
-  地址损坏或读取结果不匹配按故障处理，禁止改用其他数据。只有旧 JudgeInput 缺少指纹字段时沿用当前数据规则。
+  解析执行配置和标定时不带查询条件，取当前值。正式判题和重试均传 `testDataDigest`，只能读取指定指纹。
+  JudgeInput 缺少有效指纹时拒绝执行。指定指纹不存在返回 404，地址损坏或指纹不匹配按故障处理，禁止改用其他数据。
 - 旧目录至少保留 24 小时。题目服务定期经判题服务向提交服务查询
   [GET /internal/judging/test-data-in-use](../../contracts/submission-internal.openapi.json#/paths/~1internal~1judging~1test-data-in-use)，
   两跳都以服务身份传 `problemId` 和 `testDataDigest`。只要存在该指纹的未完成正式提交，`inUse` 即为 true。

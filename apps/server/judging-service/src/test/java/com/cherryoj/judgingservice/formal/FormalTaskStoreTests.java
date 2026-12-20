@@ -102,6 +102,33 @@ class FormalTaskStoreTests {
     }
 
     @Test
+    void invalidFrozenInputFailsWithoutLookingUpCurrentDataOrRetrying() {
+        String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
+        store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
+        var judgeInputs = mock(JudgeInputClient.class);
+        var nodes = mock(JudgeNodeRepository.class);
+        var judge = mock(JudgeGateway.class);
+        var testData = mock(ProblemTestDataClient.class);
+        when(judgeInputs.get(id, null)).thenReturn(input(id, problem, null));
+        var runner = new FormalAttemptRunner(
+                store,
+                judgeInputs,
+                new JudgeNodeRouter(nodes, clock),
+                judge,
+                testData,
+                properties(),
+                clock,
+                new LanguageCatalog(json));
+
+        runner.execute(store.claim(Duration.ofSeconds(30)));
+        verifyNoInteractions(testData, nodes, judge);
+        assertEquals("INVALID_JUDGE_INPUT", jdbc.queryForObject("SELECT error_code FROM judge_attempt", String.class));
+        assertTrue(pendingPayloads().stream().anyMatch(event -> event.contains("JudgeFailed")));
+        clock.advance(30);
+        assertNull(store.claim(Duration.ofSeconds(30)));
+    }
+
+    @Test
     void nodeFailureRetriesBoundedlyThenPublishesSe() {
         String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
         store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
@@ -109,10 +136,10 @@ class FormalTaskStoreTests {
         var nodes = mock(JudgeNodeRepository.class);
         var judge = mock(JudgeGateway.class);
         var testData = mock(ProblemTestDataClient.class);
-        var input = input(id, problem);
+        var input = input(id, problem, "a".repeat(64));
         when(judgeInputs.get(id, null)).thenReturn(input);
-        when(testData.current(eq(problem), any()))
-                .thenReturn(new ProblemTestData("/data/p", "a".repeat(64), 1, 10, 0L, null));
+        when(testData.byDigest(problem, input.testDataDigest(), null))
+                .thenReturn(new ProblemTestData("/data/p", input.testDataDigest(), 1, 10, 0L, null));
         var runner = new FormalAttemptRunner(
                 store,
                 judgeInputs,
@@ -186,36 +213,37 @@ class FormalTaskStoreTests {
     }
 
     @Test
-    void retryKeepsFrozenSourceAndLimitsAndUsesTheCurrentTestData() throws Exception {
+    void missingResultDigestForcesRetryWithFrozenSourceLimitsAndData() throws Exception {
         String id = UUID.randomUUID().toString(), problem = UUID.randomUUID().toString();
         store.receive(UUID.randomUUID().toString(), id, clock.instant(), "a".repeat(32), null);
         var judgeInputs = mock(JudgeInputClient.class);
         var nodes = mock(JudgeNodeRepository.class);
         var judge = mock(JudgeGateway.class);
         var testData = mock(ProblemTestDataClient.class);
-        var input = input(id, problem);
+        String digest = "a".repeat(64);
+        var input = input(id, problem, digest);
         var properties = properties();
         String endpoint = "http://judge.test";
-        String oldDigest = "a".repeat(64), currentDigest = "b".repeat(64);
         when(judgeInputs.get(id, null)).thenReturn(input);
-        when(testData.current(problem, null))
+        when(testData.byDigest(problem, digest, null))
                 .thenReturn(
-                        new ProblemTestData("/data/first", oldDigest, 1, 10, 5L, null),
-                        new ProblemTestData("/data/current", currentDigest, 2, 20, 10L, null));
+                        new ProblemTestData("/data/first", digest, 2, 20, 10L, null),
+                        new ProblemTestData("/data/restored", digest, 2, 20, 10L, null));
         when(nodes.online(eq("cpp"), any()))
                 .thenReturn(List.of(
                         new JudgeNodeRepository.Node("node", UUID.randomUUID().toString(), endpoint, null)));
         var firstRequest = new JudgeGateway.JudgeRequest(
                 id, problem, "/data/first", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
         var retryRequest = new JudgeGateway.JudgeRequest(
-                id, problem, "/data/current", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
-        when(judge.judge(endpoint, firstRequest, null, Duration.ofSeconds(31).plusNanos(3000)))
-                .thenReturn(new JudgeGateway.JudgeResult("SE", null, null, null));
+                id, problem, "/data/restored", "cpp", input.completeSource(), null, input.effectiveLimits(), "submit");
+        var budget = Duration.ofSeconds(32).plusNanos(6000);
         var passed = List.of(
                 new JudgeGateway.TestcaseResult(1, "AC", 10L, 100L),
                 new JudgeGateway.TestcaseResult(2, "AC", 10L, 100L));
-        when(judge.judge(endpoint, retryRequest, null, Duration.ofSeconds(32).plusNanos(6000)))
-                .thenReturn(new JudgeGateway.JudgeResult("AC", 20L, 100L, 100, null, passed, currentDigest));
+        when(judge.judge(endpoint, firstRequest, null, budget))
+                .thenReturn(new JudgeGateway.JudgeResult("AC", 20L, 100L, 100, null, passed, null));
+        when(judge.judge(endpoint, retryRequest, null, budget))
+                .thenReturn(new JudgeGateway.JudgeResult("AC", 20L, 100L, 100, null, passed, digest));
 
         var runner = new FormalAttemptRunner(
                 store,
@@ -227,15 +255,18 @@ class FormalTaskStoreTests {
                 clock,
                 new LanguageCatalog(json));
         runner.execute(store.claim(Duration.ofSeconds(30)));
+        assertEquals("TEST_DATA_INVALID", jdbc.queryForObject("SELECT error_code FROM judge_attempt", String.class));
+        assertTrue(pendingPayloads().stream().noneMatch(event -> event.contains("JudgeCompleted")));
         clock.advance(2);
         runner.execute(store.claim(Duration.ofSeconds(30)));
 
         verify(judgeInputs, times(2)).get(id, null);
-        verify(testData, times(2)).current(problem, null);
-        verify(judge).judge(endpoint, firstRequest, null, Duration.ofSeconds(31).plusNanos(3000));
-        verify(judge).judge(endpoint, retryRequest, null, Duration.ofSeconds(32).plusNanos(6000));
+        verify(testData, times(2)).byDigest(problem, digest, null);
+        verify(testData, never()).current(anyString(), any());
+        verify(judge).judge(endpoint, firstRequest, null, budget);
+        verify(judge).judge(endpoint, retryRequest, null, budget);
         assertEquals(
-                currentDigest,
+                digest,
                 jdbc.queryForObject("SELECT test_data_digest FROM judge_attempt WHERE attempt_no=2", String.class));
         var completion = pendingPayloads().stream()
                 .map(event -> json.readTree(event))
@@ -257,10 +288,11 @@ class FormalTaskStoreTests {
         var nodes = mock(JudgeNodeRepository.class);
         var judge = mock(JudgeGateway.class);
         var testData = mock(ProblemTestDataClient.class);
-        var input = input(id, problem);
         String digest = "c".repeat(64);
+        var input = input(id, problem, digest);
         when(judgeInputs.get(id, null)).thenReturn(input);
-        when(testData.current(problem, null)).thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L, null));
+        when(testData.byDigest(problem, digest, null))
+                .thenReturn(new ProblemTestData("/data/p", digest, 1, 10, 0L, null));
         var nodeA = new JudgeNodeRepository.Node("node-a", UUID.randomUUID().toString(), "http://node-a.test", null);
         var nodeB = new JudgeNodeRepository.Node("node-b", UUID.randomUUID().toString(), "http://node-b.test", null);
         when(nodes.online(eq("cpp"), any())).thenReturn(List.of(nodeA, nodeB));
@@ -410,10 +442,6 @@ class FormalTaskStoreTests {
                 Duration.ofSeconds(30),
                 10,
                 Duration.ofSeconds(1));
-    }
-
-    private JudgeInput input(String id, String problem) {
-        return input(id, problem, null);
     }
 
     private JudgeInput input(String id, String problem, String digest) {

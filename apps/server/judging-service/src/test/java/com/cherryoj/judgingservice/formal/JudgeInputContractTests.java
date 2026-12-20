@@ -10,20 +10,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 class JudgeInputContractTests {
     @Test
-    void readsBothFrozenSourceFilesFromTheExistingCorePayload() throws Exception {
+    void readsTheFrozenDigestAndBothCoreSourceFiles() throws Exception {
         var json = JsonMapper.builder().build();
-        JsonNode example = json.readTree(Files.readString(Path.of("../../../contracts/judge-input.schema.json")))
-                .path("examples")
-                .get(1);
-
-        JudgeInput judgeInput = json.treeToValue(example, JudgeInput.class);
-
-        var formal = json.readTree(Files.readString(Path.of("../../../contracts/judge-input.schema.json")))
-                .get("examples")
-                .get(0);
-        assertThat(json.treeToValue(formal, JudgeInput.class).testDataDigest())
-                .isEqualTo(formal.get("testDataDigest").asString());
-        assertThat(judgeInput.testDataDigest()).isNull();
+        JsonNode schema = json.readTree(Files.readString(Path.of("../../../contracts/judge-input.schema.json")));
+        var acm = schema.get("examples").get(0);
+        assertThat(json.treeToValue(acm, JudgeInput.class).testDataDigest())
+                .isEqualTo(acm.get("testDataDigest").asString());
+        var example = schema.get("examples").get(1);
+        var judgeInput = json.treeToValue(example, JudgeInput.class);
+        assertThat(judgeInput.testDataDigest())
+                .isEqualTo(example.get("testDataDigest").asString());
         assertThat(judgeInput.completeSource())
                 .isEqualTo(example.path("completeSource").asString());
         assertThat(judgeInput.sourceSha256())

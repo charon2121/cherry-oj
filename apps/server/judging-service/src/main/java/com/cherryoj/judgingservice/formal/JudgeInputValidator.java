@@ -16,8 +16,7 @@ final class JudgeInputValidator {
         if (judgeInput == null
                 || !expectedSubmissionId.equals(judgeInput.submissionId())
                 || !"2".equals(judgeInput.contractVersion())
-                || (judgeInput.testDataDigest() != null
-                        && !judgeInput.testDataDigest().matches(JudgingDtos.SHA_PATTERN))
+                || !validDigest(judgeInput.testDataDigest())
                 || judgeInput.languageId() == null
                 || !judgeInput.languageId().matches(JudgingDtos.LANGUAGE_PATTERN)
                 || judgeInput.completeSource() == null
@@ -39,6 +38,11 @@ final class JudgeInputValidator {
             throw new FormalFailure("INVALID_JUDGE_INPUT");
         }
     }
+
+    static boolean validDigest(String digest) {
+        return digest != null && digest.matches(JudgingDtos.SHA_PATTERN);
+    }
+
     /** 推导依据只在 DERIVED 时出现（docs/protocols/limits.md 第 6 节）。 */
     static boolean validLimitSource(JudgeInput judgeInput) {
         if (judgeInput.limitSource() == null) return false;

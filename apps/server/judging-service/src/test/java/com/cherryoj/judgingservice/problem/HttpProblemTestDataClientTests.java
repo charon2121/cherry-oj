@@ -92,9 +92,17 @@ class HttpProblemTestDataClientTests {
     }
 
     @Test
-    void invalidGroupCannotSelectTheLegacyLimits() {
+    void invalidGroupCannotSelectTheInitialLimits() {
         body = body.replace("}", ",\"limitSetId\":null}");
         assertThatThrownBy(() -> client().current(PROBLEM, null)).hasMessage("TEST_DATA_INVALID");
+    }
+
+    @Test
+    void numericDigestCannotBecomeAFrozenFingerprint() {
+        String numeric = "1".repeat(64);
+        body = body.replace("\"" + DIGEST + "\"", numeric);
+        assertThatThrownBy(() -> client().current(PROBLEM, null)).hasMessage("TEST_DATA_INVALID");
+        assertThatThrownBy(() -> client().byDigest(PROBLEM, numeric, null)).hasMessage("TEST_DATA_INVALID");
     }
 
     @Test

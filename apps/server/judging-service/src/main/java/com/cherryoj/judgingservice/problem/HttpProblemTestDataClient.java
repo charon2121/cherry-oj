@@ -60,12 +60,12 @@ public class HttpProblemTestDataClient implements ProblemTestDataClient {
                     .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
                     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .readTree(response.body());
-            if (payload.has("limitSetId") && !payload.get("limitSetId").isString())
+            if (!payload.path("digest").isString()
+                    || (payload.has("limitSetId") && !payload.get("limitSetId").isString()))
                 throw new ProblemTestDataException("TEST_DATA_INVALID");
             var data = json.treeToValue(payload, ProblemTestData.class);
             if (data.location() == null
                     || data.location().isBlank()
-                    || data.digest() == null
                     || !data.digest().matches(JudgingDtos.SHA_PATTERN)
                     || (digest != null && !digest.equals(data.digest()))
                     || (data.limitSetId() != null && !data.limitSetId().matches(JudgingDtos.UUID_PATTERN))

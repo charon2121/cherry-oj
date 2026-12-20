@@ -54,7 +54,7 @@ public class ExecutionProfileService {
         if (trial && budget > customRun.maxExecutionBudget().toNanos()) {
             throw new Rejected(Reason.TRIAL_BUDGET_EXCEEDED);
         }
-        return new ExecutionProfile(limits, budget, trial ? null : data.digest());
+        return new ExecutionProfile(limits, budget, data.digest());
     }
 
     private ProblemTestData currentTestData(String problemId, String trace) {

@@ -110,7 +110,7 @@ class SubmissionPersistenceTests {
     }
 
     @Test
-    void onlyAMissingDigestMayUseTheLegacyLookup() {
+    void frozenInputRequiresAValidTextDigest() {
         var id = service.create(user, UUID.randomUUID().toString(), request("int main() {}"))
                 .view()
                 .id();
@@ -119,7 +119,7 @@ class SubmissionPersistenceTests {
         var reader = new SubmissionService(ids, stored, prerequisites, json, manager, true, true);
         input.remove("testDataDigest");
         when(stored.getJudgeInputJson(id)).thenReturn(input.toString());
-        assertNull(reader.getJudgeInput(id).testDataDigest());
+        assertThrows(IllegalStateException.class, () -> reader.getJudgeInput(id));
         for (var value : List.of("null", "1".repeat(64), "\"invalid\"")) {
             input.set("testDataDigest", json.readTree(value));
             when(stored.getJudgeInputJson(id)).thenReturn(input.toString());

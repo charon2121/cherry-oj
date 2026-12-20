@@ -1,6 +1,7 @@
 package com.cherryoj.submissionservice.judging;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** 判题服务解析的资源限制与执行预算，字段见 contracts/execution-profile.schema.json。 */
 public record ExecutionProfile(
@@ -11,6 +12,8 @@ public record ExecutionProfile(
         String limitSource,
         LimitDerivation limitDerivation,
         long executionBudgetNs,
+
+        @JsonDeserialize(converter = TestDataDigestReader.class)
         String testDataDigest) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

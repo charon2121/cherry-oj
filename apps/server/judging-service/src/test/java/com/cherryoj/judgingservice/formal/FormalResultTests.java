@@ -12,6 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 class FormalResultTests {
+    private static final String DIGEST = "a".repeat(64);
     private static final LanguageCatalog LANGUAGES = new LanguageCatalog(new ObjectMapper());
     private static final String SOLUTION = "#include <bits/stdc++.h>\nusing namespace std;\nclass Solution {};\n";
     private static final JudgeInput CORE = new JudgeInput(
@@ -29,7 +30,7 @@ class FormalResultTests {
             "BASE",
             null,
             java.time.Instant.EPOCH,
-            null);
+            DIGEST);
 
     @Test
     void coreCompileErrorsShowEditorLineNumbers() {
@@ -65,7 +66,7 @@ class FormalResultTests {
                         "BASE",
                         null,
                         java.time.Instant.EPOCH,
-                        null),
+                        DIGEST),
                 LANGUAGES));
         assertFalse(JudgeInputValidator.validSolutionFile(
                 new JudgeInput(
@@ -83,7 +84,7 @@ class FormalResultTests {
                         "BASE",
                         null,
                         java.time.Instant.EPOCH,
-                        null),
+                        DIGEST),
                 LANGUAGES));
         assertFalse(JudgeInputValidator.validSolutionFile(
                 new JudgeInput(
@@ -101,7 +102,7 @@ class FormalResultTests {
                         "BASE",
                         null,
                         java.time.Instant.EPOCH,
-                        null),
+                        DIGEST),
                 LANGUAGES));
     }
 
@@ -120,7 +121,7 @@ class FormalResultTests {
             "BASE",
             null,
             java.time.Instant.EPOCH,
-            null);
+            DIGEST);
 
     @Test
     void runtimeOutputIsDiscardedBeforeLifecycleProjection() {

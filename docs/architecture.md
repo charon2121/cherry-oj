@@ -258,8 +258,8 @@ ResolveExecutionProfile(problemId, languageId, purpose?)
   → languageCalibrationId（直接记录或推导所依赖的基准记录）
   → limitSource + limitDerivation
   → effectiveLimits { cpuNs, memoryBytes, clockNs? }
-  → executionBudgetNs   （按该份数据的测试点数算出的传输预算）
-  → testDataDigest      （正式提交必填）
+  → executionBudgetNs   （正式提交按该份数据的测试点数计算，自测按一组计算）
+  → testDataDigest      （解析运行限制所用数据的指纹，两种执行配置都必填）
 ```
 
 只有同时满足以下条件才成功：
@@ -375,7 +375,7 @@ EventEnvelope {
 暂时不可用，也由 Outbox、租约和重试继续推进，不让 HTTP 请求持有长事务。
 
 首次执行和重试均按同一 JudgeInput 的指纹领取数据，按匹配的测试点数重算预算，并核对 Go judge 实际读取的指纹。
-仅旧 JudgeInput 缺字段时读取当前数据。找不到指定指纹或结果不匹配时不得采用其他数据的判定。
+缺少有效指纹时拒绝执行。找不到指定指纹或结果不匹配时不得采用其他数据的判定。
 
 ---
 

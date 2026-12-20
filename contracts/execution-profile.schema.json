@@ -12,7 +12,8 @@
     "languageCalibrationId",
     "effectiveLimits",
     "limitSource",
-    "limitDerivation"
+    "limitDerivation",
+    "testDataDigest"
   ],
   "properties": {
     "problemId": {
@@ -54,7 +55,7 @@
     "testDataDigest": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$",
-      "description": "与本次限制和预算来自同一数据快照，新正式提交必须提供，缺失不得受理。"
+      "description": "执行配置所用测试数据的指纹，与限制和预算来自同一快照。正式提交和自测均必填。自测仍按用户输入执行。"
     }
   },
   "definitions": {

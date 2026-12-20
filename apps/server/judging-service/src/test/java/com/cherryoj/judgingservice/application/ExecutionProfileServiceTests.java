@@ -64,10 +64,11 @@ class ExecutionProfileServiceTests {
 
         long ten = service.resolve(PROBLEM, "cpp", Purpose.FORMAL, null).executionBudgetNs();
         long twenty = service.resolve(PROBLEM, "cpp", Purpose.FORMAL, null).executionBudgetNs();
-        long trial = service.resolve(PROBLEM, "cpp", Purpose.TRIAL, null).executionBudgetNs();
+        var trial = service.resolve(PROBLEM, "cpp", Purpose.TRIAL, null);
 
         assertEquals(10 * (3000L + 1_000_000_000L), twenty - ten);
-        assertEquals(Duration.ofSeconds(30).plusNanos(3000L + 1_000_000_000L).toNanos(), trial);
+        assertEquals(DIGEST, trial.testDataDigest());
+        assertEquals(Duration.ofSeconds(30).plusNanos(3000L + 1_000_000_000L).toNanos(), trial.executionBudgetNs());
     }
 
     @Test

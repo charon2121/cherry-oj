@@ -213,8 +213,13 @@ class ContractsTest(unittest.TestCase):
             self.assertFalse(any(h.get("required") for h in headers.values()))
             self.assertTrue({"200", "400", "409"}.issubset(web[method]["responses"]))
         for name in ("execution-profile", "judge-input"):
-            fields = load(f"{name}.schema.json")["properties"]
+            schema = load(f"{name}.schema.json")
+            self.assertIn("testDataDigest", schema["required"])
+            fields = schema["properties"]
+            self.assertEqual(fields["testDataDigest"]["type"], "string")
             self.assertEqual(fields["testDataDigest"]["pattern"], digest)
+            for example in schema["examples"]:
+                self.assertRegex(example["testDataDigest"], digest)
             self.assertNotIn("testDataLocation", fields)
         usage = load("submission-internal.openapi.json")["paths"]["/internal/judging/test-data-in-use"]["get"]
         self.assertEqual(usage["x-caller"], "judging-service")

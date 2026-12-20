@@ -52,7 +52,7 @@ class FormalAttemptRunner {
             if (task.attemptNo() > properties.maxAttempts()) throw new FormalFailure("JUDGE_ATTEMPTS_EXHAUSTED");
             JudgeInput judgeInput = judgeInputs.get(task.submissionId(), task.traceParent());
             JudgeInputValidator.validate(judgeInput, task.submissionId(), languages);
-            // 只有旧输入缺少指纹时才使用当前数据。包括重试在内，预算始终按本次解析到的目录重算。
+            // 重试也要按冻结指纹重新解析地址与执行预算。
             var data = resolveTestData(judgeInput, task.traceParent());
             Duration budget;
             try {
@@ -98,8 +98,7 @@ class FormalAttemptRunner {
                     lease.markFailed();
                     throw new FormalFailure("JUDGE_SYSTEM_ERROR");
                 }
-                if (judgeInput.testDataDigest() != null
-                        && !judgeInput.testDataDigest().equals(result.testDataDigest())) {
+                if (!judgeInput.testDataDigest().equals(result.testDataDigest())) {
                     lease.markFailed();
                     throw new FormalFailure("TEST_DATA_INVALID");
                 }
@@ -125,7 +124,6 @@ class FormalAttemptRunner {
 
     private ProblemTestData resolveTestData(JudgeInput input, String trace) {
         try {
-            if (input.testDataDigest() == null) return testData.current(input.problemId(), trace);
             var data = testData.byDigest(input.problemId(), input.testDataDigest(), trace);
             if (!input.testDataDigest().equals(data.digest())) throw new FormalFailure("TEST_DATA_INVALID");
             return data;
