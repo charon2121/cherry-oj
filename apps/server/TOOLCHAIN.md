@@ -36,7 +36,7 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
 
 根 POM 的 `packaging` 是 `pom`，它本身不生成业务服务，主要承担四件事：
 
-- 聚合五个服务与 `logging-support`、`identity-token-support`、`identity-resource-support`、`http-support` 四个基础库，让一条命令能构建全部服务。
+- 聚合五个服务与 `logging-support`、`identity-token-support`、`identity-resource-support`、`http-support`、`persistence-support`、`messaging-support` 六个基础库，让一条命令能构建全部服务。
 - 继承 Spring Boot Parent 的通用版本和 Maven 默认配置。
 - 用 Spring Cloud BOM 统一 Cloud 组件版本。
 - 统一 Java 版本和 Spring Boot 打包插件。
@@ -153,6 +153,18 @@ application-local.example.yaml 提供填写示例，application.yaml 保留公�
 ### `http-support`
 
 提交服务和判题服务的自测入口共用实际请求字节的限长读取。各服务用自己的 Controller Advice 指定适用入口及上限。
+下游 HTTP 读取在接收字节时检查上限，超时覆盖响应头与正文。两个自测入口分别持有并发额度，
+执行结束归还额度后才通知调用方。取消已开始的任务时，等待工作线程真正退出再归还。
+
+### `persistence-support`
+
+四个有数据库的服务显式导入 `PersistenceConfiguration`，复用 UTC 时钟、UUIDv7 生成器和 Flyway 初始化。
+每个服务使用自己的数据源及 `classpath:db/migration`，独立管理迁移、事务与 SQL。
+
+### `messaging-support`
+
+提交与判题服务复用 Kafka 发送、退避、租约交还和死信摘要。两端分别维护自己的事件结构、消费者、
+收件箱去重和发件箱存储。发送超时仍可能送达，消费端必须按事件编号幂等处理。
 
 ### `spring-boot-starter-actuator`
 

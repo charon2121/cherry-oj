@@ -13,6 +13,8 @@ public final class LimitedRequestBody {
     /** 读取实际字节，Content-Length 缺失时也在 JSON 解码前执行同样的上限。 */
     public static HttpInputMessage read(
             HttpInputMessage input, int maxBytes, Supplier<? extends RuntimeException> tooLarge) throws IOException {
+        if (maxBytes <= 0 || maxBytes == Integer.MAX_VALUE)
+            throw new IllegalArgumentException("invalid request body limit");
         byte[] bytes = input.getBody().readNBytes(maxBytes + 1);
         if (bytes.length > maxBytes) {
             throw tooLarge.get();
