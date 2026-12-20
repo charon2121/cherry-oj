@@ -1,12 +1,11 @@
 package com.cherryoj.judgingservice.problem;
 
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.judgingservice.api.JudgingDtos;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -40,17 +39,14 @@ public class HttpProblemTestDataClient implements ProblemTestDataClient {
 
     private ProblemTestData fetch(String problemId, String digest, String traceParent) {
         UUID.fromString(problemId);
-        var builder = HttpRequest.newBuilder(
-                        URI.create(properties.url().replaceAll("/$", "") + "/internal/judging/problems/" + problemId
-                                + "/test-data" + (digest == null ? "" : "?testDataDigest=" + digest)))
-                .timeout(Duration.ofSeconds(5))
+        String path = "/internal/judging/problems/" + problemId + "/test-data"
+                + (digest == null ? "" : "?testDataDigest=" + digest);
+        var request = InternalHttpRequest.builder(properties.url(), path, Duration.ofSeconds(5), traceParent)
                 .header("Authorization", calls.authorization(ServiceNames.PROBLEM, null))
-                .GET();
-        if (traceParent != null && traceParent.matches("[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}")) {
-            builder.header("traceparent", traceParent);
-        }
+                .GET()
+                .build();
         try {
-            var response = LimitedHttpBody.send(http, builder.build(), 65536, Duration.ofSeconds(6));
+            var response = LimitedHttpBody.send(http, request, 65536, Duration.ofSeconds(6));
             if (response.statusCode() == 404) throw new ProblemTestDataException("TEST_DATA_MISSING");
             if (response.statusCode() == 401 || response.statusCode() == 403) {
                 throw new ProblemTestDataException("CALL_REJECTED");

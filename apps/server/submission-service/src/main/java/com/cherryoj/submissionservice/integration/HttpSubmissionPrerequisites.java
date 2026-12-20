@@ -1,14 +1,13 @@
 package com.cherryoj.submissionservice.integration;
 
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.judging.ExecutionProfile;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -57,12 +56,9 @@ public class HttpSubmissionPrerequisites implements SubmissionPrerequisites {
 
     private <T> T post(String base, String path, String audience, Object body, Class<T> type) {
         try {
-            var request = HttpRequest.newBuilder(URI.create(base.replaceAll("/$", "") + path))
-                    .timeout(Duration.ofSeconds(5))
-                    .header("Authorization", calls.authorization(audience, null))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)))
-                    .build();
+            var builder = InternalHttpRequest.builder(base, path, Duration.ofSeconds(5), null)
+                    .header("Authorization", calls.authorization(audience, null));
+            var request = InternalHttpRequest.postJson(builder, json.writeValueAsBytes(body));
             var response = LimitedHttpBody.send(http, request, MAX_RESPONSE_BYTES, Duration.ofSeconds(6));
             if (response.statusCode() == 404)
                 throw new SubmissionException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_AVAILABLE", "题目当前不可提交。");

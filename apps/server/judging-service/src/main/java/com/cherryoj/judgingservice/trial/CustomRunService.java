@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.trial;
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.*;
 
 import com.cherryoj.http.BoundedTasks;
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
@@ -16,9 +17,7 @@ import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Request;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
 import jakarta.annotation.PreDestroy;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -135,14 +134,10 @@ class CustomRunService {
             Integer prefixLines = r.solutionPrefixLineCount();
             Duration wait = Duration.ofNanos(
                     Math.min(profile.executionBudgetNs(), TimeUnit.MILLISECONDS.toNanos(remaining(deadline))));
-            var builder = HttpRequest.newBuilder(URI.create(node.endpoint().replaceAll("/$", "") + "/judge"))
-                    .timeout(wait)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
-            if (trace != null && trace.matches("[a-f0-9]{2}-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}"))
-                builder.header("traceparent", trace);
+            var request = InternalHttpRequest.postJson(
+                    InternalHttpRequest.builder(node.endpoint(), "/judge", wait, trace), json.writeValueAsBytes(body));
             try {
-                var received = LimitedHttpBody.send(http, builder.build(), 2 * 1024 * 1024, wait);
+                var received = LimitedHttpBody.send(http, request, 2 * 1024 * 1024, wait);
                 if (received.statusCode() != 200) throw new JudgeGateway.JudgeCallException(received.statusCode());
                 var tree = json.reader()
                         .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)

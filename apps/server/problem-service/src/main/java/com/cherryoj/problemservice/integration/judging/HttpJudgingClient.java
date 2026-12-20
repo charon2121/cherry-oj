@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.integration.judging;
 
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.CallUser;
@@ -8,7 +9,6 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.JudgingClientProperties;
 import java.io.IOException;
 import java.net.ConnectException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +24,6 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public final class HttpJudgingClient implements JudgingClient {
     private static final int MAX_RESPONSE_BYTES = 1_048_576;
-    private static final String TRACEPARENT_PATTERN = "^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$";
 
     private final JudgingClientProperties properties;
     private final ObjectMapper json;
@@ -40,12 +39,7 @@ public final class HttpJudgingClient implements JudgingClient {
 
     @Override
     public void prepareLimits(JudgingDtos.PrepareLimitsRequest value, CallUser admin, String traceparent) {
-        send(
-                request("/internal/admin/limits/prepare", admin, traceparent)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
-                        .build(),
-                Void.class);
+        post(request("/internal/admin/limits/prepare", admin, traceparent), value, Void.class);
     }
 
     @Override
@@ -62,22 +56,18 @@ public final class HttpJudgingClient implements JudgingClient {
     @Override
     public JudgingDtos.ProblemReadiness problemReadiness(
             JudgingDtos.ProblemReadinessRequest value, String limitSetId, String traceparent) {
-        return send(
-                request(withLimitSet("/internal/problems/readiness", limitSetId), null, traceparent)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
-                        .build(),
+        return post(
+                request(withLimitSet("/internal/problems/readiness", limitSetId), null, traceparent),
+                value,
                 JudgingDtos.ProblemReadiness.class);
     }
 
     @Override
     public JudgingDtos.AdminReadinessBatch adminReadinessBatch(
             JudgingDtos.ProblemReadinessRequest value, String limitSetId, CallUser admin, String traceparent) {
-        return send(
-                request(withLimitSet("/internal/admin/readiness/batch", limitSetId), admin, traceparent)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
-                        .build(),
+        return post(
+                request(withLimitSet("/internal/admin/readiness/batch", limitSetId), admin, traceparent),
+                value,
                 JudgingDtos.AdminReadinessBatch.class);
     }
 
@@ -103,11 +93,10 @@ public final class HttpJudgingClient implements JudgingClient {
     @Override
     public JudgingDtos.Calibration calibrate(
             JudgingDtos.CalibrationRequest value, String limitSetId, CallUser admin, String traceparent) {
-        HttpRequest request = request(withLimitSet("/internal/admin/calibrations", limitSetId), admin, traceparent)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(writeJson(value)))
-                .build();
-        return send(request, JudgingDtos.Calibration.class);
+        return post(
+                request(withLimitSet("/internal/admin/calibrations", limitSetId), admin, traceparent),
+                value,
+                JudgingDtos.Calibration.class);
     }
 
     @Override
@@ -160,12 +149,14 @@ public final class HttpJudgingClient implements JudgingClient {
     }
 
     private HttpRequest.Builder request(String path, CallUser admin, String traceparent) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(resolve(path))
-                .timeout(properties.requestTimeout())
+        return InternalHttpRequest.builder(
+                        properties.baseUrl().toString(), path, properties.requestTimeout(), traceparent)
                 .header("Authorization", calls.authorization(ServiceNames.JUDGING, admin))
                 .header("Accept", "application/json");
-        if (traceparent != null && traceparent.matches(TRACEPARENT_PATTERN)) request.header("traceparent", traceparent);
-        return request;
+    }
+
+    private <T> T post(HttpRequest.Builder builder, Object value, Class<T> responseType) {
+        return send(InternalHttpRequest.postJson(builder, writeJson(value)), responseType);
     }
 
     private <T> T send(HttpRequest request, Class<T> responseType) {
@@ -210,11 +201,6 @@ public final class HttpJudgingClient implements JudgingClient {
         } catch (Exception error) {
             throw new IllegalStateException("Could not encode judging request", error);
         }
-    }
-
-    private URI resolve(String path) {
-        String base = properties.baseUrl().toString();
-        return URI.create((base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + path);
     }
 
     private static String withLimitSet(String path, String id) {

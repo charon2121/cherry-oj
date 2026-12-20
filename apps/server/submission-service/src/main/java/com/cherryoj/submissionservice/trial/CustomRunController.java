@@ -1,6 +1,7 @@
 package com.cherryoj.submissionservice.trial;
 
 import com.cherryoj.http.BoundedTasks;
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
@@ -11,9 +12,7 @@ import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
 import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import java.net.URI;
 import java.net.http.*;
-import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
@@ -126,15 +125,12 @@ public class CustomRunController {
         }
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 0) throw timeout();
-        var builder = HttpRequest.newBuilder(URI.create(url.replaceAll("/$", "") + "/internal/submission/trials"))
-                .timeout(Duration.ofMillis(remaining))
-                .header("Content-Type", "application/json")
-                .header("Authorization", calls.authorization(ServiceNames.JUDGING, null))
-                .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
-        if (trace != null && trace.matches("[a-f0-9]{2}-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}"))
-            builder.header("traceparent", trace);
+        var wait = Duration.ofMillis(remaining);
+        var builder = InternalHttpRequest.builder(url, "/internal/submission/trials", wait, trace)
+                .header("Authorization", calls.authorization(ServiceNames.JUDGING, null));
+        var request = InternalHttpRequest.postJson(builder, json.writeValueAsBytes(body));
         try {
-            var response = LimitedHttpBody.send(http, builder.build(), 1024 * 1024, Duration.ofMillis(remaining));
+            var response = LimitedHttpBody.send(http, request, 1024 * 1024, wait);
             if (response.statusCode() != 200) {
                 org.slf4j.LoggerFactory.getLogger(getClass())
                         .warn("custom.run.failed stage=judging httpStatus={}", response.statusCode());
