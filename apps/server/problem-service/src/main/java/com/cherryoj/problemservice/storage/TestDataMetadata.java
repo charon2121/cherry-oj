@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.storage;
 import com.cherryoj.problemservice.domain.Sha256;
 import java.math.BigInteger;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -47,13 +48,19 @@ public final class TestDataMetadata {
                 return "testcaseCount must be between 1 and " + MAX_CASES + " and match testcases";
             }
             long total = 0;
+            var names = new HashSet<String>();
             for (TestcaseEntry entry : testcases) {
                 if (entry == null
                         || entry.name() == null
                         || !NAME.matcher(entry.name()).matches()
+                        || !names.add(entry.name())
                         || !valid(entry.input())
                         || !valid(entry.output())) {
                     return "a case has an invalid name or file entry";
+                }
+                if (Long.MAX_VALUE - total - entry.input().sizeBytes()
+                        < entry.output().sizeBytes()) {
+                    return "totalBytes exceeds the supported range";
                 }
                 total += entry.input().sizeBytes() + entry.output().sizeBytes();
             }

@@ -8,7 +8,6 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos;
 import com.cherryoj.problemservice.application.AuthoringService.ApplyMode;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
@@ -20,13 +19,9 @@ import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
 import com.cherryoj.problemservice.storage.TestDataStore.OpenFile;
 import com.cherryoj.problemservice.storage.TestDataStore.Prepared;
-import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.security.DigestInputStream;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -325,24 +320,10 @@ public class TestDataService {
     }
 
     private void verifyFiles(ProblemRow row, Info info) {
-        for (var item : info.testcases()) {
-            verifyFile(row, info, item.name() + ".in", item.input().sha256());
-            verifyFile(row, info, item.name() + ".out", item.output().sha256());
-        }
-    }
-
-    private void verifyFile(ProblemRow row, Info info, String name, String expectedHash) {
-        try (var file = access(() -> store.openFile(row.id(), row.testDataLocation(), info, name))) {
-            var hash = Sha256.newDigest();
-            var bytes = new DigestInputStream(file.content(), hash).transferTo(OutputStream.nullOutputStream());
-            if (bytes != file.sizeBytes()
-                    || !HexFormat.of().formatHex(hash.digest()).equals(expectedHash)) {
-                throw new ProblemApiException(
-                        HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据文件「" + name + "」与清单不一致，请核对并重新保存。");
-            }
-        } catch (IOException e) {
-            throw new ProblemApiException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "无法核对测试数据文件。");
+        try {
+            store.verifyFiles(row.id(), row.testDataLocation(), info);
+        } catch (AssetException error) {
+            throw assetProblem(error);
         }
     }
 
@@ -505,6 +486,9 @@ public class TestDataService {
                 new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目的测试数据读取不到，请重新上传。");
             case FILE_NOT_FOUND ->
                 new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND", "当前测试数据中没有这个文件。");
+            case CONTENT_CHANGED ->
+                new ProblemApiException(
+                        HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据文件「" + error.entry() + "」与清单不一致，请核对并重新保存。");
             case STORAGE_UNAVAILABLE ->
                 new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时不可用。");
         };

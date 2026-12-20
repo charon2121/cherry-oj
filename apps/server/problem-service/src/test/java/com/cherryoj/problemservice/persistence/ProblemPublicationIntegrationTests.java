@@ -832,6 +832,32 @@ class ProblemPublicationIntegrationTests {
     }
 
     @Test
+    void publicationChecksTheActualFilesAgainAfterRemoteReadiness() throws Exception {
+        var fixture = fixture("data-integrity");
+        var id = fixture.problemId();
+        var output = Path.of(fixture.location()).resolve("1.out");
+        assertThat(publication.publishCheck(id, TestCallTokens.ADMIN, null).ready())
+                .isTrue();
+        judging.afterReadiness = () -> {
+            try {
+                Files.writeString(output, "9\n");
+            } catch (java.io.IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        };
+        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("已损坏");
+        Files.delete(output);
+        var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
+        assertThat(check.ready()).isFalse();
+        assertThat(check.checks())
+                .anyMatch(item -> item.code() == AdminProblemDtos.PublishCheckCode.TEST_DATA && !item.passed());
+        assertThat(admin.getProblem(id).visibility()).isEqualTo(Visibility.PRIVATE);
+        assertThat(count(id, "PROBLEM_PUBLISHED")).isZero();
+    }
+
+    @Test
     void concurrentPublishHasOneWriterAndOneConflict() throws Exception {
         Fixture fixture = fixture("publish-race");
         judging.readinessBarrier = new CyclicBarrier(2);

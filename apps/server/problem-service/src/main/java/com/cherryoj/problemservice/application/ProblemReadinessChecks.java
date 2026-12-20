@@ -47,6 +47,23 @@ class ProblemReadinessChecks {
                 problem, problems.findSamples(problemId), languages, prefixes, info, dataProblem);
     }
 
+    /** 只在公开检查和正式公开时逐文件校验，避免日常查询和行锁内的全量 I/O。 */
+    PublicationSnapshot verifyData(PublicationSnapshot local) {
+        if (local.info() == null) return local;
+        try {
+            testData.verifyFiles(local.problem().id(), local.problem().testDataLocation(), local.info());
+            return local;
+        } catch (TestDataStore.AssetException error) {
+            return new PublicationSnapshot(
+                    local.problem(),
+                    local.samples(),
+                    local.languages(),
+                    local.prefixes(),
+                    null,
+                    "测试数据文件缺失、无法读取或已损坏，请重新上传。");
+        }
+    }
+
     /** 当前题目、语言和数据在同一条查询中取出。设置限制无需读取题面、样例和各门语言的代码。 */
     record VerifiedLimitTarget(TestDataStore.Info info, String limitSetId) {}
 

@@ -580,6 +580,9 @@ class FileTestDataStoreTests {
                 generation.resolve("testdata.json"), PosixFilePermissions.fromString("rw-------"));
         for (String broken : List.of(
                 "not json",
+                valid + " {}",
+                valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1.5"),
+                valid.replace("\"testcaseCount\":2", "\"testcaseCount\":\"2\""),
                 valid.replace(GOLDEN_DIGEST, "0".repeat(64)),
                 valid.replace("\"schemaVersion\":1", "\"schemaVersion\":2"))) {
             Files.writeString(metadata, broken);
@@ -587,6 +590,31 @@ class FileTestDataStoreTests {
                     .as(broken)
                     .isInstanceOf(AssetException.class);
         }
+    }
+
+    @Test
+    void verifiesAllPublishedFilesAgainstManifestWithoutFollowingSymlinks() throws Exception {
+        var store = store(temporary.resolve("integrity"), 100);
+        var location = store.seal(store.prepare(PROBLEM, new ByteArrayInputStream(zip(goldenEntries()))));
+        var info = store.describe(PROBLEM, location);
+        store.verifyFiles(PROBLEM, location, info);
+        var directory = Path.of(location);
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"));
+        var target = directory.resolve("2.out");
+        Files.delete(target);
+        assertThatThrownBy(() -> store.verifyFiles(PROBLEM, location, info)).isInstanceOf(AssetException.class);
+        Files.createDirectory(target);
+        assertThatThrownBy(() -> store.verifyFiles(PROBLEM, location, info)).isInstanceOf(AssetException.class);
+        Files.delete(target);
+        Files.createSymbolicLink(target, Files.writeString(temporary.resolve("other"), "93\n"));
+        assertThatThrownBy(() -> store.verifyFiles(PROBLEM, location, info)).isInstanceOf(AssetException.class);
+        Files.delete(target);
+        Files.writeString(target, "94\n");
+        assertThatThrownBy(() -> store.verifyFiles(PROBLEM, location, info)).isInstanceOf(AssetException.class);
+        Files.writeString(target, "93\n");
+        store.verifyFiles(PROBLEM, location, info);
+        Files.delete(directory.resolve("1.in"));
+        assertThatThrownBy(() -> store.verifyFiles(PROBLEM, location, info)).isInstanceOf(AssetException.class);
     }
 
     @Test

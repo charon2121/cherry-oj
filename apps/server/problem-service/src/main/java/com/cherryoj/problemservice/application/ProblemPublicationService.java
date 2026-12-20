@@ -58,7 +58,7 @@ public class ProblemPublicationService {
 
     public PublishCheck publishCheck(String problemId, CallUser admin, String traceparent) {
         PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
-        return publishCheck(local, admin, traceparent);
+        return publishCheck(readiness.verifyData(local), admin, traceparent);
     }
 
     private PublishCheck publishCheck(PublicationSnapshot local, CallUser admin, String traceparent) {
@@ -164,11 +164,12 @@ public class ProblemPublicationService {
         if (before.problem().rowVersion() != rowVersion) throw conflict();
         // 远程检查与最终指纹校验必须使用同一份快照。检查期间不持有题目行锁。
         PublishCheck check = publishCheck(before, admin, traceparent);
+        var verified = readiness.verifyData(before);
         var failure = transactions.execute(status -> {
             PublicationSnapshot locked = readiness.load(problemId, true);
             requireActive(locked.problem());
             if (locked.problem().rowVersion() != rowVersion) throw conflict();
-            var blocked = publicationBlocker(before, locked, check);
+            var blocked = publicationBlocker(verified, locked, check);
             // 只记录管理员正式公开时的检查结论。先提交失败审计再返回 409，避免异常回滚审计。
             audit.append(
                     problemId,
@@ -193,8 +194,9 @@ public class ProblemPublicationService {
         for (var item : localChecks(locked)) {
             if (!item.passed()) return item;
         }
-        if (before.info() == null
-                || !locked.info().digest().equals(before.info().digest())) {
+        if (before.info() == null) return item(PublishCheckCode.TEST_DATA, false, before.dataProblem());
+        if (!locked.info().equals(before.info())
+                || !locked.problem().testDataLocation().equals(before.problem().testDataLocation())) {
             return item(PublishCheckCode.TEST_DATA, false, "测试数据已改变，请重新检查。");
         }
         if (check.ready()) return null;

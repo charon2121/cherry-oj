@@ -26,6 +26,9 @@ public interface TestDataStore {
     /** 核对题号和发布目录的归属，读取 testdata.json。 */
     Info describe(String problemId, String location) throws AssetException;
 
+    /** 流式核对清单列出的所有输入与输出，不将整份数据载入内存。 */
+    void verifyFiles(String problemId, String location, Info info) throws AssetException;
+
     Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> testcases)
             throws AssetException;
 
@@ -114,6 +117,7 @@ public interface TestDataStore {
         PAYLOAD_TOO_LARGE,
         INVALID_ARCHIVE,
         INVALID_EDIT,
+        CONTENT_CHANGED,
         STORAGE_UNAVAILABLE,
         NOT_FOUND,
         FILE_NOT_FOUND

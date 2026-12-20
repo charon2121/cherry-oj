@@ -6,6 +6,7 @@ import com.cherryoj.problemservice.storage.TestDataMetadata.TestcaseEntry;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
@@ -42,6 +43,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -87,7 +90,15 @@ public final class FileTestDataStore implements TestDataStore {
         this.properties = properties;
         this.archives = new TestDataArchiveReader(properties);
         this.clock = clock;
-        this.json = json;
+        this.json = json.rebuild()
+                .enable(
+                        DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                        DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                        DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
+                        DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .build();
     }
 
     @PostConstruct
@@ -136,6 +147,19 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public Info describe(String problemId, String location) throws AssetException {
         return describeDirectory(resolvePublishedDirectory(problemId, location));
+    }
+
+    @Override
+    public void verifyFiles(String problemId, String location, Info info) throws AssetException {
+        Path directory = resolvePublishedDirectory(problemId, location);
+        try (var sink = OutputStream.nullOutputStream()) {
+            for (var item : info.testcases()) {
+                verifyFile(directory.resolve(item.name() + ".in"), item.input(), sink);
+                verifyFile(directory.resolve(item.name() + ".out"), item.output(), sink);
+            }
+        } catch (IOException error) {
+            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+        }
     }
 
     /** 先在私有目录完整写入并校验数据，再按正常流程交付。 */
@@ -413,14 +437,30 @@ public final class FileTestDataStore implements TestDataStore {
         return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
     }
 
+    private static void verifyFile(Path source, TestDataMetadata.FileEntry entry, OutputStream sink)
+            throws IOException, AssetException {
+        if (!transferMatches(source, entry, sink))
+            throw new AssetException(
+                    Kind.CONTENT_CHANGED,
+                    "TEST_DATA_CHANGED",
+                    source.getFileName().toString(),
+                    null);
+    }
+
     private static void copyVerified(Path source, Path target, TestDataMetadata.FileEntry entry) throws IOException {
+        try (var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+            if (!transferMatches(source, entry, output))
+                throw new IOException("Test data source file does not match the manifest");
+        }
+    }
+
+    private static boolean transferMatches(Path source, TestDataMetadata.FileEntry entry, OutputStream output)
+            throws IOException {
         var digest = Sha256.newDigest();
         try (var input = new DigestInputStream(openRegularFile(source, entry.sizeBytes()), digest)) {
-            long bytes = Files.copy(input, target);
-            if (bytes != entry.sizeBytes()
-                    || !HexFormat.of().formatHex(digest.digest()).equals(entry.sha256())) {
-                throw new IOException("Test data source file does not match the manifest");
-            }
+            long bytes = input.transferTo(output);
+            return bytes == entry.sizeBytes()
+                    && HexFormat.of().formatHex(digest.digest()).equals(entry.sha256());
         }
     }
 
@@ -531,9 +571,13 @@ public final class FileTestDataStore implements TestDataStore {
 
     private Info describeDirectory(Path directory) throws AssetException {
         byte[] bytes;
-        try (InputStream input =
-                Files.newInputStream(directory.resolve(TestDataMetadata.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
-            bytes = input.readNBytes(MAX_METADATA_BYTES + 1);
+        Path metadata = directory.resolve(TestDataMetadata.FILE_NAME);
+        try {
+            var attributes = Files.readAttributes(metadata, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) throw new IOException("Test data manifest is not a regular file");
+            try (var input = Files.newInputStream(metadata, LinkOption.NOFOLLOW_LINKS)) {
+                bytes = input.readNBytes(MAX_METADATA_BYTES + 1);
+            }
         } catch (NoSuchFileException error) {
             throw new AssetException(Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND");
         } catch (IOException error) {
