@@ -1195,6 +1195,81 @@ test('an admin can take a public problem back to private', async ({ page }) => {
   ).toBeVisible();
 });
 
+test('a public data edit clears the old readiness while the next check is pending or failed', async ({
+  page,
+}, testInfo) => {
+  const state = {
+    problem: adminProblem({ testData: privateProblem(['01'], digest).testData }),
+    requests: [],
+  };
+  await mockBackend(page, state);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fail = false;
+  await page.route('**/test-data/files/*?digest=*', (route) =>
+    route.fulfill({
+      contentType: 'application/octet-stream',
+      headers: { 'X-Request-Id': requestId },
+      body: Buffer.from(route.request().url().includes('.in?') ? '12' : '34'),
+    }),
+  );
+  await page.route('**/publish-check', async (route) => {
+    const ready = state.problem.testData.digest === digest;
+    if (!ready) await pending;
+    if (fail) return route.abort();
+    const checks = [{ code: 'CALIBRATION', passed: ready, message: ready ? '限制有效' : '待设置' }];
+    return success(route, { ready, checks, languages: [{ languageId: 'cpp', ready, checks }] });
+  });
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    state.problem = adminProblem({
+      updatedAt: '2026-10-07T01:01:00Z',
+      testData: privateProblem(['01', '02'], 'b'.repeat(64)).testData,
+    });
+    return success(route, state.problem.testData);
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+  const published = page.getByRole('link', { name: /查看已公开题面/ });
+  const settings = page.getByRole('button', { name: '公开设置', exact: true });
+  await expect(published).toHaveText('已公开');
+  // 题目重读前后分别命中已失效的缓存和新的查询键，两次都不能回显绿色的旧结论。
+  let releaseProblem = () => {};
+  const reading = new Promise<void>((resolve) => {
+    releaseProblem = resolve;
+  });
+  await page.route(`**/api/admin/problems/${problemId}`, async (route) => {
+    await reading;
+    await success(route, state.problem);
+  });
+  await page.getByRole('button', { name: '手写测试点' }).click();
+  await page.getByLabel('测试点名称').press('Enter');
+  await page.getByRole('textbox', { name: '02.in' }).fill('12');
+  await page.getByRole('textbox', { name: '02.out' }).fill('34');
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.getByRole('button', { name: '确认保存' }).click();
+  await expect(published).toHaveText('已公开 · 正在核对');
+  releaseProblem();
+  await expect(page.getByText(/已保存 2 组测试数据/)).toBeVisible();
+  await expect(published).toHaveText('已公开 · 正在核对');
+  await expect(settings).toHaveAccessibleDescription('已公开 · 正在核对');
+  await page.screenshot({ path: testInfo.outputPath('checking.png') });
+  release();
+  await expect(published).toHaveText('已公开 · 暂不可作答');
+  await settings.press('Enter');
+  const recheck = page.getByRole('button', { name: '重新检查' });
+  fail = true;
+  await recheck.press('Enter');
+  await expect(published).toHaveText('已公开 · 检查失败');
+  await expect(published).toHaveAttribute('href', '/problems/published');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect(published).toHaveAccessibleName('查看已公开题面，检查失败');
+  await expect(published).toBeInViewport({ ratio: 1 });
+  fail = false;
+  await recheck.press('Enter');
+  await expect(published).toHaveAccessibleName('查看已公开题面，暂不可作答');
+});
+
 test('replacing the test data uses PUT and warns that the old calibration is stale', async ({
   page,
 }) => {

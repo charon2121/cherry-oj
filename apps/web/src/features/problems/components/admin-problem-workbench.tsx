@@ -48,7 +48,7 @@ import {
 import { CopyButton } from '@/components/copy-button';
 import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
-import type { AdminProblem, PublishCheckItem } from '@/generated/api';
+import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import {
@@ -104,6 +104,20 @@ const testDataStatus = {
   saving: { hint: '保存中', reason: '正在保存测试数据，请稍候。' },
   dirty: { hint: '未保存', reason: '测试数据尚未保存，请先保存或放弃修改。' },
 };
+
+function publishedStatus(check: PublishCheck | undefined, error: string | undefined) {
+  if (error) return { note: '检查失败', color: 'text-warning-soft-foreground' };
+  if (!check) return { note: '正在核对', color: 'text-muted' };
+  if (check.languages?.length) {
+    if (!check.languages.some((row) => row.ready)) {
+      return { note: '暂不可作答', color: 'text-warning-soft-foreground' };
+    }
+  } else if (!check.ready) {
+    // 旧服务不返回逐语言结果，公开检查失败不一定表示无人可作答。
+    return { note: '作答状态待确认', color: 'text-muted' };
+  }
+  return { note: '', color: 'text-success-soft-foreground' };
+}
 
 // 键入时先更新编辑器。仅在延迟值变化后才重新解析分屏预览的 Markdown。
 const LiveStatement = memo(ProblemStatement);
@@ -350,7 +364,8 @@ function WorkbenchEditor({
       calibration.hasLimitsDraft,
     basic || configuring,
   );
-  const check = getEffectivePublishCheck(publication.check, draftIssues);
+  const currentCheck = publication.isChecking ? undefined : publication.check;
+  const check = getEffectivePublishCheck(currentCheck, draftIssues);
 
   const upload = useTestDataUpload(problem.id, refresh);
   const dataState = upload.isUploading
@@ -612,12 +627,9 @@ function WorkbenchEditor({
   }
   const returningToReview = previousTool === 'publish' && panel !== 'authoring';
   const publishLabel = (returningToReview ? '返回' : '') + (isPublic ? '公开设置' : '公开检查');
-  const publishedLanguages = !publication.checkError && publication.check?.languages;
-  const paused =
-    isPublic &&
-    !!publishedLanguages &&
-    publishedLanguages.length > 0 &&
-    !publishedLanguages.some((row) => row.ready);
+  const published = publishedStatus(currentCheck, publication.checkError);
+  const publishedLabel = published.note ? `已公开 · ${published.note}` : '已公开';
+  const publicLinkLabel = published.note ? `查看已公开题面，${published.note}` : '查看已公开题面';
   const limitsDone = calibration.benchmark ? !!calibration.resultMessage : calibration.unchanged;
   const emphasizeReview =
     stage !== 'publish' &&
@@ -807,22 +819,17 @@ function WorkbenchEditor({
                 params={{ slug: problem.slug }}
                 target="_blank"
                 rel="noopener"
-                aria-label={paused ? '查看已公开题面，暂不可作答' : '查看已公开题面'}
-                title={paused ? '题面已公开，暂不可作答' : '查看已公开题面'}
+                aria-label={publicLinkLabel}
+                title={publicLinkLabel}
                 className={buttonVariants({
                   variant: 'ghost',
                   size: 'sm',
                   isIconOnly: true,
-                  class: cn(
-                    '@2xl:w-auto @2xl:px-3',
-                    paused ? 'text-warning-soft-foreground' : 'text-success-soft-foreground',
-                  ),
+                  class: cn('@2xl:w-auto @2xl:px-3', published.color),
                 })}
               >
                 <ExternalLink aria-hidden className="size-3.5" />
-                <span className="hidden @2xl:inline">
-                  {paused ? '已公开 · 暂不可作答' : '已公开'}
-                </span>
+                <span className="hidden @2xl:inline">{publishedLabel}</span>
               </Link>
             ) : (
               <span className="text-muted mr-1 flex shrink-0 items-center gap-1.5 text-xs @lg:pr-2">
@@ -921,11 +928,11 @@ function WorkbenchEditor({
                 {stage === 'publish' ? '返回编辑' : publishLabel}
               </span>
             </Button>
-            <span id={publishId + '-status'} hidden>
-              {publication.checkError
-                ? '检查失败'
-                : isPublic
-                  ? '已公开'
+            <span id={publishId + '-status'} className="sr-only" role="status" hidden={!isPublic}>
+              {isPublic
+                ? publishedLabel
+                : publication.checkError
+                  ? '检查失败'
                   : readyToPublish
                     ? '可以公开'
                     : check

@@ -15,6 +15,12 @@ export function useProblemPublication(
     refetchOnMount: 'always',
     refetchInterval: 10_000,
   });
+  // 保存后失效的缓存不能证明新数据可作答。定时轮询期间保留仍有效的结果，避免每十秒闪动。
+  const isChecking =
+    check.isPending ||
+    (problem.visibility === 'PUBLIC' &&
+      check.fetchStatus !== 'idle' &&
+      (check.isStale || check.isError));
 
   const publishing = useMutation({
     mutationFn: () => publish(problemId, rowVersion),
@@ -30,11 +36,12 @@ export function useProblemPublication(
   });
   return {
     check: check.data,
-    isChecking: check.isPending,
+    isChecking,
     isRefreshingCheck: check.isFetching,
-    checkError: check.isError
-      ? apiErrorMessage(check.error, '公开检查失败，请刷新题目状态。')
-      : undefined,
+    checkError:
+      check.isError && !isChecking
+        ? apiErrorMessage(check.error, '公开检查失败，请刷新题目状态。')
+        : undefined,
     refreshCheck: () => void check.refetch(),
     justPublished:
       publishing.isSuccess &&
