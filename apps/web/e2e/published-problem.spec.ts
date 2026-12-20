@@ -2386,6 +2386,86 @@ test('continuous handwriting skips existing names, follows the input and saves a
   ]);
 });
 
+test('the first test data save unlocks the limits preview only after the server read', async ({
+  page,
+}, testInfo) => {
+  const state = {
+    problem: adminProblem({
+      title: 'A + B',
+      visibility: 'PRIVATE',
+      publishedAt: null,
+      testData: null,
+    }),
+    requests: [],
+  };
+  await mockBackend(page, state);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requests: string[] = [];
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    requests.push(route.request().method());
+    state.problem.testData = privateProblem(['01'], digest).testData;
+    return success(route, state.problem.testData);
+  });
+  await page.route(`**/api/admin/problems/${problemId}/limits`, async (route) => {
+    requests.push(route.request().method());
+    await pending;
+    return success(route, {
+      languages: [
+        {
+          languageId: 'cpp',
+          limitSource: null,
+          cpuNs: null,
+          memoryBytes: null,
+          clockNs: null,
+          calibrationId: null,
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: 'NO_CALIBRATION',
+        },
+      ],
+    });
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+  await page.getByRole('button', { name: '手写测试点' }).click();
+  await page.getByLabel('测试点名称').press('Enter');
+  await page.getByRole('textbox', { name: '01.in' }).fill('1 2');
+  await page.getByRole('textbox', { name: '01.out' }).fill('3');
+  await page.getByRole('button', { name: '运行限制', exact: true }).press('Enter');
+  const limits = page.getByRole('region', { name: '运行限制', exact: true });
+  const language = limits.getByRole('button', { name: /基准语言$/ });
+  const cpu = limits.getByLabel('CPU 时间');
+  const saveData = limits.getByRole('button', { name: '保存 1 组并继续' });
+  await expect(saveData).toBeEnabled();
+  await expect(limits.getByText('初始建议 · 尚未生效')).toBeVisible();
+  await expect(language).toBeDisabled();
+  await expect(cpu).toBeDisabled();
+  await expect(cpu).toHaveValue('1000');
+  await expect(limits.getByLabel('内存')).toHaveValue('256');
+  await expect(limits.getByLabel('墙钟时间')).toBeDisabled();
+  await expect(limits.getByRole('button', { name: '用标程标定' })).toHaveCount(0);
+  await expect(limits.getByRole('button', { name: '保存限制' })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('limits-preview.png') });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await expect(saveData).toBeInViewport({ ratio: 1 });
+  const back = limits.getByRole('button', { name: '返回测试数据' });
+  expect((await back.boundingBox())?.y).toEqual((await saveData.boundingBox())?.y);
+  expect(await limits.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: testInfo.outputPath('limits-preview-mobile.png') });
+  expect(requests).toEqual([]);
+  await saveData.press('Enter');
+  await expect.poll(() => requests).toEqual(['PATCH', 'GET']);
+  await expect(cpu).toBeDisabled();
+  await expect(language).toBeDisabled();
+  release();
+  await expect(language).toBeFocused();
+  await expect(cpu).toBeEditable();
+  await expect(limits.getByRole('button', { name: '保存限制' })).toBeEnabled();
+  expect(requests).toEqual(['PATCH', 'GET']);
+});
+
 test('public data saved from limits needs confirmation on every attempt and survives a failure', async ({
   page,
 }) => {

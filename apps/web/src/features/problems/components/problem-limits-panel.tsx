@@ -257,16 +257,13 @@ export function ProblemLimitsPanel(props: Props) {
       className="studio-panel grid min-w-0 gap-5 pb-8"
     >
       {dataNotice}
-      {!problem.testData ? (
-        !dataNotice && (
-          <div className="bg-surface shadow-surface flex flex-wrap items-center gap-3 rounded-xl p-5">
-            <h2 className="mr-auto text-sm font-medium">添加测试数据后即可设置运行限制</h2>
-            <Button onPress={onOpenTestData}>去准备测试数据</Button>
-          </div>
-        )
-      ) : calibration.readingLimits ? (
-        <Spinner aria-label="读取运行限制" />
-      ) : !currentLimit ? (
+      {!problem.testData && !dataNotice && (
+        <div className="bg-surface shadow-surface flex flex-wrap items-center gap-3 rounded-xl p-5">
+          <h2 className="mr-auto text-sm font-medium">添加测试数据后即可设置运行限制</h2>
+          <Button onPress={onOpenTestData}>去准备测试数据</Button>
+        </div>
+      )}
+      {problem.testData && !calibration.readingLimits && !currentLimit ? (
         <div role="alert" className="flex items-center gap-3 text-sm">
           无法读取当前生效限制。
           <Button variant="outline" onPress={calibration.retry}>
@@ -276,6 +273,7 @@ export function ProblemLimitsPanel(props: Props) {
       ) : (
         <Form
           ref={form}
+          aria-busy={calibration.readingLimits}
           validationBehavior="aria"
           className="bg-surface text-surface-foreground shadow-surface @container/limits grid min-w-0 scroll-mt-[calc(var(--studio-header-height)+1rem)] gap-4 rounded-xl p-4 sm:p-5"
           onSubmit={(event) => {
@@ -287,7 +285,7 @@ export function ProblemLimitsPanel(props: Props) {
             <h2 className={typographyVariants({ type: 'h6' }).base({ class: 'mr-auto' })}>
               {base ? '基准限制' : '单独设置'}
             </h2>
-            {!base && baseChoices.length > 0 && (
+            {currentLimit && !base && baseChoices.length > 0 && (
               <Button
                 type="button"
                 variant="ghost"
@@ -298,7 +296,7 @@ export function ProblemLimitsPanel(props: Props) {
                 返回基准
               </Button>
             )}
-            {editable && (
+            {currentLimit && editable && (
               <Button
                 type="button"
                 size="sm"
@@ -318,7 +316,12 @@ export function ProblemLimitsPanel(props: Props) {
                 {language.displayName} · {limitSummary(limitFields(currentLimit))}
               </p>
             )}
-            {previous ? (
+            {calibration.readingLimits ? (
+              <span className="text-muted flex items-center gap-2">
+                <Spinner size="sm" color="current" />
+                正在读取运行限制…
+              </span>
+            ) : previous ? (
               <p className="text-warning-soft-foreground text-balance wrap-anywhere">
                 {showingPrevious ? '已填入上次' : '上次'}
                 {previous.kind === 'BASE' ? '基准' : '单独设置'}
@@ -338,7 +341,7 @@ export function ProblemLimitsPanel(props: Props) {
               searchLabel="搜索语言"
               value={language.id}
               items={choices.map(({ id, displayName }) => ({ value: id, label: displayName }))}
-              disabled={isRunning || !editable}
+              disabled={!currentLimit || isRunning || !editable}
               onValueChange={(id) => calibration.selectLanguage(id, kind)}
             />
             {fields.map(({ key, label, unit }) => (
@@ -348,7 +351,7 @@ export function ProblemLimitsPanel(props: Props) {
                 fullWidth
                 inputMode="decimal"
                 isDisabled={disabled}
-                value={limits[key]}
+                value={calibration.readingLimits && !calibration.draft ? '' : limits[key]}
                 onChange={(value) => calibration.setLimits({ ...limits, [key]: value })}
                 isInvalid={!!calibration.errors[key]}
                 validationBehavior="aria"
@@ -358,7 +361,7 @@ export function ProblemLimitsPanel(props: Props) {
                   <InputGroup.Input
                     className="tabular-nums"
                     maxLength={32}
-                    placeholder={key === 'clockMs' ? '自动' : ''}
+                    placeholder={key === 'clockMs' && !calibration.readingLimits ? '自动' : ''}
                   />
                   <InputGroup.Suffix className="text-muted">{unit}</InputGroup.Suffix>
                 </InputGroup>
@@ -366,11 +369,11 @@ export function ProblemLimitsPanel(props: Props) {
               </TextField>
             ))}
           </div>
-          {benchmark && <BenchmarkSource {...props} />}
-          {benchmark && calibration.result && (
+          {currentLimit && benchmark && <BenchmarkSource {...props} />}
+          {currentLimit && benchmark && calibration.result && (
             <CalibrationMeasurements result={calibration.result} />
           )}
-          {reason && !dataNotice && (
+          {currentLimit && reason && !dataNotice && (
             <p role="status" className="text-muted text-sm">
               {reason}
             </p>
@@ -386,7 +389,7 @@ export function ProblemLimitsPanel(props: Props) {
               </p>
             )
           )}
-          {editable && (!submitted || success) && (
+          {currentLimit && editable && (!submitted || success) && (
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
               {success && !dataNotice ? (
                 <span

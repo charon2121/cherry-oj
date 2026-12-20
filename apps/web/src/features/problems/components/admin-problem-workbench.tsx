@@ -409,7 +409,7 @@ function WorkbenchEditor({
       </Alert.Content>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onPress={() => resolveCheck('TEST_DATA')}>
-          <ArrowLeft aria-hidden />
+          <ArrowLeft aria-hidden className="hidden sm:block" />
           返回测试数据
         </Button>
         {dataState === 'dirty' && dataSaveState && dataSaveState.count > 0 && (
