@@ -179,6 +179,22 @@ Kafka 与节点故障恢复、公开题连续 ZIP 和在线切换、按原指纹
 结束时清理本次创建的资源，证据保存在打印的临时目录。准备好 Web 构建产物后可用 `--keep` 保留栈供浏览器验证。
 
 
+## 原生 Linux 判题验证
+
+[Benchmark 工作流](../../.github/workflows/benchmark.yml) 在一次性 Linux 主机上安装原生节点，
+用仓库中的 A+B 输入输出重新打包测试数据，再用生产 Java HTTP 客户端核对 AC、WA、CE 与原始清单。
+本地已有可访问的原生测试节点时，在 `apps/server` 设置 `CHERRY_REAL_JUDGE_URL` 和
+`CHERRY_REAL_JUDGE_TEST_DATA_LOCATION`（节点可读的 A+B 数据目录）。
+将 `CHERRY_REAL_JUDGE_MANIFEST` 设为本机对应 `testdata.json` 的绝对路径，可同时核对数据指纹和测试点数。
+
+```bash
+./mvnw -B -ntp -pl judging-service -am -Dtest=RealLinuxJudgeIntegrationTests \
+  -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+未配置节点地址时 JUnit 会跳过该用例。核对 judging-service 的 Surefire 报告，确认实际执行且没有跳过。
+
+
 ## 配置与本地启动
 
 五服务统一使用 `application.yaml`、`application-local.example.yaml` 和不入库的

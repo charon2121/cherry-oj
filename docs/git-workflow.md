@@ -81,14 +81,17 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 
 Go 的依赖检查并入 `go`，契约与文档检查合并为 `checks`。Go 任务仍打印 g++、Python、Java
 版本，方便核对依赖工具链的测试是否跳过。Java 中的单服务 MySQL、Redis、Kafka 测试通过
-Testcontainers 使用 runner 的 Docker；依赖外部真实 Linux 判题节点的测试需另行按需运行。
+Testcontainers 使用 runner 的 Docker。常规 `java` 任务没有配置外部节点，原生判题测试由 Benchmark 单独运行。
 
 可按需通过 `scripts/e2e.py` 在隔离栈里联调业务 API 与 devhost judge。使用 `--keep` 可保留栈供浏览器验证。
 曾用于真实浏览器和原生节点业务联调的 Business 工作流已退役。实际验证范围以各次运行结果为准。
 
 独立的 `.github/workflows/benchmark.yml` 按判题相关路径触发，也支持手动运行。它在一次性托管虚拟机上用正式安装器
 安装原生节点，覆盖 `benchmark/run.py` 的 judge 与 sandbox 入口，并验证 C++ ACM 自动验题可重复构建。
-路径过滤包括 `apps/judge-engine`、`apps/sandbox`、`deploy/sandbox-linux`、`benchmark`、`contracts/judge.schema.json` 和工作流文件本身。
+它还通过生产 Java HTTP 客户端判 A+B，核对 AC、WA、CE、逐点结果和数据指纹。
+如果 Surefire 报告缺失、没有执行用例或存在跳过，验证失败。
+触发范围包含判题机、沙箱、判题服务、HTTP 支持库、服务端父 POM、原生部署、基准语料、测试数据打包脚本、
+判题与结果契约以及工作流本身，完整路径见[工作流](../.github/workflows/benchmark.yml)。
 它**目前不是必过检查**，稳定运行一段时间没有误报后再决定；报告作为构建产物保存 14 天。
 
 ## 4.4 文档与开发记录

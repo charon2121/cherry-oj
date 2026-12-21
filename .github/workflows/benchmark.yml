@@ -2,7 +2,7 @@ name: Benchmark
 
 # benchmark 要在真实的 Linux 内核上跑：MLE、OLE、TLE 等结论依赖 cgroup v2 与 seccomp，
 # 开发用的无隔离后端不能当证据。这个工作流在一次性的 GitHub 托管虚拟机上用正式安装器装一个真实节点
-# （并发数 2，sandbox 入口的并发样本需要至少 2 个 box），再运行 benchmark/run.py 的 judge 与 sandbox 两个入口。
+# （并发数 2，sandbox 入口的并发样本需要至少 2 个 box），再验证 Java 客户端及 benchmark/run.py 的两个入口。
 # 它改动这台虚拟机的用户、/etc 与 cgroup，只能在一次性机器上运行。
 #
 # 只在判题相关路径有改动时触发；先不设为必过检查，稳定运行一段时间没有误报后再另行决定。
@@ -12,17 +12,27 @@ on:
     paths:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
+      - 'apps/server/judging-service/**'
+      - 'apps/server/http-support/**'
+      - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
+      - 'scripts/testdata_pack.py'
       - 'contracts/judge.schema.json'
+      - 'contracts/verdict.json'
       - '.github/workflows/benchmark.yml'
   pull_request:
     paths:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
+      - 'apps/server/judging-service/**'
+      - 'apps/server/http-support/**'
+      - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
+      - 'scripts/testdata_pack.py'
       - 'contracts/judge.schema.json'
+      - 'contracts/verdict.json'
       - '.github/workflows/benchmark.yml'
   workflow_dispatch:
 
@@ -49,6 +59,13 @@ jobs:
         with:
           go-version-file: apps/judge-engine/go.mod
           cache-dependency-path: apps/judge-engine/go.sum
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: apps/server/**/pom.xml
+          overwrite-settings: false
 
       - name: 语料检查与运行者自己的测试
         run: |
@@ -152,6 +169,33 @@ jobs:
           echo '::error::judge 60 秒内没有就绪' >&2
           sudo journalctl -u cherry-sandbox-judge.service -n 60 --no-pager
           exit 1
+
+      - name: Java 生产 HTTP 客户端判 A+B（AC、WA、CE 与数据指纹）
+        env:
+          CHERRY_REAL_JUDGE_URL: ${{ env.JUDGE_URL }}
+          CHERRY_REAL_JUDGE_TEST_DATA_LOCATION: ${{ env.PUBLISHED_ROOT }}/java-a-plus-b
+        run: |
+          set -eu
+          umask 022
+          fixture=benchmark/corpus/judge/a-plus-b/testdata
+          export CHERRY_REAL_JUDGE_MANIFEST="$PWD/$fixture/testdata.json"
+          install -d -m 0755 "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
+          install -m 0644 "$fixture"/*.in "$fixture"/*.out "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION/"
+          python3 scripts/testdata_pack.py "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
+
+          cd apps/server
+          ./mvnw -B -ntp -pl judging-service -am -Dtest=RealLinuxJudgeIntegrationTests \
+            -Dsurefire.failIfNoSpecifiedTests=false clean test
+          # 上游模块可以没有匹配的测试，但 judging-service 必须实际执行，环境变量填错导致的跳过也算失败。
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = Path("judging-service/target/surefire-reports")
+          suite = ET.parse(reports / "TEST-com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests.xml").getroot()
+          if int(suite.attrib["tests"]) < 1 or any(int(suite.attrib[k]) for k in ("skipped", "failures", "errors")):
+              raise SystemExit("真实 Linux 判题测试没有全部执行通过")
+          PY
 
       - name: C++ ACM 自动验题与可重复构建
         run: |
