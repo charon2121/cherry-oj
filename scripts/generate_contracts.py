@@ -105,9 +105,17 @@ def verdict_files() -> dict[str, str]:
     if set(load("web-api.openapi.json")["components"]["schemas"]["JudgeVerdict"]["enum"]) != set(formal):
         raise ValueError("Web 标定结果和判定契约不一致")
     ts = [f"export const {key}Verdicts = {json.dumps(vals)} as const;" for key, vals in scopes.items()]
+    trial = ",\n    ".join(scopes["trial"])
     return {
         "apps/judge-engine/internal/contract/verdict.go": go_verdicts(values, worst),
         f"{JAVA}/JudgeVerdict.java": java_verdicts(formal, program, cases, worst),
+        f"{JAVA}/TrialVerdict.java": f"""// {NOTICE}
+package com.cherryoj.contract;
+
+public enum TrialVerdict {{
+    {trial}
+}}
+""",
         f"{WEB}/verdicts.ts": f"// {NOTICE}\n" + "\n".join(ts) + "\n",
         "scripts/generated_verdicts.py": (
             f"# {NOTICE}\nVERDICTS = {tuple(formal)!r}\nTRIAL_VERDICTS = {tuple(scopes['trial'])!r}\n"

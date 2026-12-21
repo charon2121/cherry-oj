@@ -7,10 +7,23 @@ import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Output;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.ObjectMapper;
 
 class TrialResultMapperTests {
     private static final EffectiveLimits LIMITS = new EffectiveLimits(1000, 2048, 3000);
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AC", "WA", "PE", "SE", "UNKNOWN"})
+    void aRunWithoutAnAnswerCannotReturnAComparisonOrUnknownVerdict(String verdict) {
+        var tree = new ObjectMapper().readTree("""
+                {"verdict":"%1$s","testcaseResults":[{"idx":1,"verdict":"%1$s",
+                  "output":{"excerpt":"","bytes":0},"stderr":{"excerpt":"","bytes":0}}]}
+                """.formatted(verdict));
+        assertThatThrownBy(() -> TrialResultMapper.fromJudge(tree, LIMITS, null, null))
+                .isInstanceOf(JudgingApiException.class);
+    }
 
     @Test
     void preservesTheRawByteCountsWhenTheJudgeStoppedAtAnInvalidByte() {

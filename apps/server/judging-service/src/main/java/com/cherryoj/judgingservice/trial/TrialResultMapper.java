@@ -2,6 +2,8 @@ package com.cherryoj.judgingservice.trial;
 
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.unavailable;
 
+import com.cherryoj.contract.States.RunStatus;
+import com.cherryoj.contract.TrialVerdict;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeDiagnostics;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
@@ -16,16 +18,21 @@ final class TrialResultMapper {
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
         if (tree == null || !tree.path("verdict").isString()) throw unavailable();
-        String verdict = tree.path("verdict").asString();
+        TrialVerdict verdict;
+        try {
+            verdict = TrialVerdict.valueOf(tree.path("verdict").asString());
+        } catch (IllegalArgumentException unknown) {
+            throw unavailable();
+        }
         var testcases = tree.path("testcaseResults");
         if (nonnegative(tree, "score") != 0) throw unavailable();
         nonnegative(tree, "cpuNs");
         nonnegative(tree, "memoryBytes");
-        if ("CE".equals(verdict)) {
+        if (verdict == TrialVerdict.CE) {
             if (tree.has("message") && !tree.get("message").isString()) throw unavailable();
             if (!testcases.isMissingNode() && (!testcases.isArray() || !testcases.isEmpty())) throw unavailable();
             return new Result(
-                    "COMPILE_ERROR",
+                    RunStatus.COMPILE_ERROR.name(),
                     null,
                     null,
                     null,
@@ -33,22 +40,23 @@ final class TrialResultMapper {
                     diagnostic(tree.path("message").asString(""), solutionFile, prefixLines),
                     effective);
         }
-        String status = switch (verdict) {
-            case "RAN" -> "COMPLETED";
-            case "RE" -> "RUNTIME_ERROR";
-            case "TLE" -> "TIME_LIMIT_EXCEEDED";
-            case "MLE" -> "MEMORY_LIMIT_EXCEEDED";
-            case "OLE" -> "OUTPUT_LIMIT_EXCEEDED";
-            default -> throw unavailable();
+        RunStatus status = switch (verdict) {
+            case RAN -> RunStatus.COMPLETED;
+            case RE -> RunStatus.RUNTIME_ERROR;
+            case TLE -> RunStatus.TIME_LIMIT_EXCEEDED;
+            case MLE -> RunStatus.MEMORY_LIMIT_EXCEEDED;
+            case OLE -> RunStatus.OUTPUT_LIMIT_EXCEEDED;
+            case CE, AC, WA, PE, SE -> throw unavailable();
         };
         if (!testcases.isArray() || testcases.size() != 1) throw unavailable();
         var c = testcases.get(0);
-        if (!verdict.equals(c.path("verdict").asString()) || nonnegative(c, "idx") != 1) throw unavailable();
+        if (!verdict.name().equals(c.path("verdict").stringValue(null)) || nonnegative(c, "idx") != 1)
+            throw unavailable();
         // Missing streams indicate an old judge binary; never pretend stderr was
         // empty.
         // 标准输出是程序自己打印的，原样返回；stderr 里的运行错误位置同样换算。
         return new Result(
-                status,
+                status.name(),
                 nonnegative(c, "cpuNs"),
                 nonnegative(c, "memoryBytes"),
                 output(c.path("output")),
