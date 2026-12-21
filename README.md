@@ -28,9 +28,34 @@
 这些应用文档解释“怎样工作、工具为何存在”；全局产品边界见 [`docs/product.md`](./docs/product.md)，
 功能的来由与取舍见对应提交说明。
 
+## 一键启动本地开发环境
+
+在 macOS 或 Linux 准备 Python 3.10+、OpenSSL、JDK 21、Node.js 24、npm、Docker 和支持 `!reset` 的 Compose v2。
+Apple Silicon 上需要能运行 Kafka 的 linux/amd64 镜像。开发节点使用 **无沙箱隔离的 devhost**，仅限可信代码。
+
+```bash
+python3 scripts/dev.py init
+python3 scripts/dev.py status
+python3 scripts/dev.py stop
+python3 scripts/dev.py start
+```
+
+`init` 构建 Java、Web 和判题镜像，准备四个业务库、Redis、Kafka、服务密钥和管理员，等到判题节点注册且题库可读后输出地址。
+请使用输出的专属 `.localhost` 地址登录。只向本机开放 Web，默认端口取自 `ports.env`，首次初始化可用 `--port 15174` 避免冲突。
+账号为 `admin`，初始密码在 `.local/dev/admin-password`。整个 `.local/dev` 包含本机配置、密钥和应用快照，请勿分享或纳入版本控制。
+
+- `stop` 保留数据卷。`start` 使用上次构建的快照。更新代码后先 `stop` 再 `init`，已有管理员和题目会保留。
+  已有可信的本地判题镜像时可在首次 `init` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可再加 `--built`。
+- 新库初始没有题目。运行 `python3 scripts/dev.py examples` 会通过管理 API 创建 ACM 和 CORE 两道私有 A+B，
+  带 C++ 配置、测试数据和手动限制。希望直接公开时，首次创建使用 `python3 scripts/dev.py examples --publish`。
+  公开检查仍生效，重跑会跳过同名标识的题目，已有草稿需在后台公开。
+- 从 `apps/web` 运行一次 `npx playwright install --only-shell chromium`，再回到根目录执行
+  `python3 scripts/dev.py check`。每次都会在这个工作区新建普通账号和公开题，并保留一次正式提交。
+  `check` 和 `examples` 使用本机密码文件，若手动改过管理员密码，需同步更新该文件。
+
 ## 用 Docker Compose 启动开发判题节点
 
-仓库根目录的 Compose 只启动开发用的 judge，需 Docker Engine 或 Docker Desktop 与 Compose v2。
+单独使用仓库根目录的 `compose.yaml` 只启动开发用的 judge，需 Docker Engine 或 Docker Desktop 与 Compose v2。
 联调 Web 和业务接口时，另按[Java 服务开发说明](./apps/server/README.md)准备 MySQL、Redis、Kafka 和五个服务，
 再按 [Web 开发说明](./apps/web/README.md)启动前端。
 

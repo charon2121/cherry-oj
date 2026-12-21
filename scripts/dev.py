@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""在工作区自己的 Docker 项目中初始化、启停并验证 Cherry OJ。"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = ROOT / ".local/dev"
+SETTINGS = HOME / "settings.json"
+DATABASES = ("user", "problem", "submission", "judging")
+SERVICES = (*DATABASES, "gateway")
+
+
+def settings(port: int, image: str | None) -> dict[str, str]:
+    if not 1024 <= port <= 65535:
+        raise ValueError("Web 端口须在 1024 到 65535 之间")
+    name = "cherry-dev-" + secrets.token_hex(5)
+    return {
+        "COMPOSE_PROJECT_NAME": name, "DEV_PORT": str(port), "DEV_ORIGIN": f"http://{name}.localhost:{port}",
+        "DEV_USER": f"{os.getuid()}:{os.getgid()}", "DEV_CLUSTER": secrets.token_urlsafe(16),
+        "DEV_JUDGE_IMAGE": image or f"cherry-oj-judge:{name}",
+        "CHERRY_TEST_DATA_ROOT": "/assets", "CHERRY_JUDGE_CONTROL_TOKEN": secrets.token_urlsafe(32),
+        "JUDGE_CONTROL_PLANE_URL": "http://judging:8080", "JUDGE_ADVERTISE_URL": "http://judge:5051",
+        "JUDGE_NODE_ID": name, "JUDGE_HEARTBEAT_INTERVAL": "3s", "JUDGE_NODE_LANGUAGES": "cpp,c,java",
+        **{f"DB_{db.upper()}_PASSWORD": secrets.token_urlsafe(32) for db in (*DATABASES, "root")},
+    }
+
+
+def build(image: str, prebuilt: bool) -> None:
+    server, web = ROOT / "apps/server", ROOT / "apps/web"
+    subprocess.run(["./mvnw", "-B", "-ntp", "clean", "package", "-DskipTests"], cwd=server, check=True, umask=0o022)
+    subprocess.run(["npm", "ci"], cwd=web, check=True, umask=0o022)
+    subprocess.run(["npm", "run", "build"], cwd=web, check=True, umask=0o022)
+    if not prebuilt:
+        subprocess.run(["docker", "build", "--target", "judge", "-t", image, "apps/judge-engine"],
+                       cwd=ROOT, check=True)
+
+
+def require_free_port(port: int) -> None:
+    with socket.socket() as listener:
+        try:
+            listener.bind(("127.0.0.1", port))
+        except OSError as error:
+            raise RuntimeError(f"无法监听本机端口 {port}，请先释放端口或在首次 init 时指定 --port") from error
+
+
+def snapshot() -> None:
+    # 日常 clean、IDE 重编译与 Vite 构建不能改写正在运行的应用。
+    artifacts = {name: ROOT / f"apps/server/{name}-service/target/{name}-service-0.0.1-SNAPSHOT.jar"
+                 for name in SERVICES}
+    dist = ROOT / "apps/web/dist"
+    for source in (*artifacts.values(), dist / "index.html"):
+        if not source.is_file():
+            raise RuntimeError(f"缺少 {source.name}，请去掉 --built 重新初始化")
+    with tempfile.TemporaryDirectory(dir=HOME) as temp:
+        stage = Path(temp) / "next"
+        stage.mkdir()
+        for name, source in artifacts.items():
+            shutil.copyfile(source, stage / f"{name}.jar")
+        shutil.copytree(dist, stage / "web")
+        current = HOME / "app"
+        if current.exists():
+            current.rename(Path(temp) / "previous")
+        stage.rename(current)
+
+
+def write_cases(path: Path) -> None:
+    cases = ((1, 4), (0, 0), (-4, -1), (-2, 2), (7, 7), (1, 100_000), (-100_000, 100_001))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        # 故意使用 zipfile 的默认 Unix 权限位，无显式 S_IFREG。
+        for index, (left, right) in enumerate(cases, 1):
+            archive.writestr(f"{index}.in", f"{left} {right}\n")
+            archive.writestr(f"{index}.out", f"{sum(range(left, right + 1))}\n")
+
+
+def check(origin: str) -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        archive = Path(temp) / "interval-sum.zip"
+        write_cases(archive)
+        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "e2e/live.config.ts"],
+                       cwd=ROOT / "apps/web", check=True,
+                       env={**os.environ, "CHERRY_LIVE_ORIGIN": origin, "CHERRY_LIVE_ZIP": str(archive)})
+
+
+class Development:
+    def __init__(self, config: dict[str, str]) -> None:
+        name = config["COMPOSE_PROJECT_NAME"]
+        if (not re.fullmatch("cherry-dev-[0-9a-f]{10}", name) or config["JUDGE_NODE_ID"] != name
+                or not re.fullmatch(r"[1-9][0-9]{3,4}", config["DEV_PORT"])
+                or not 1024 <= int(config["DEV_PORT"]) <= 65535
+                or config["DEV_ORIGIN"] != f"http://{name}.localhost:{config['DEV_PORT']}"):
+            raise ValueError("工作区名称、节点或本机地址不一致，请核对 .local/dev/settings.json")
+        self.config = config
+        # 不读取根目录部署 .env，不继承宿主机其他项目的卷名、端口或凭据。
+        self.env = {k: v for k, v in os.environ.items()
+                    if k in ("PATH", "HOME", "TMPDIR", "LANG") or k.startswith("DOCKER_")}
+        self.env.update(config)
+
+    def compose(self, *args: str, data: str | None = None, capture: bool = False) -> str:
+        cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
+               "-f", "compose.yaml", "-f", "compose.dev.yaml", *args]
+        return subprocess.run(cmd, cwd=ROOT, env=self.env, check=True, text=True, input=data,
+                              stdout=subprocess.PIPE if capture else None).stdout or ""
+
+    def sql(self, statement: str) -> str:
+        return self.compose("exec", "-T", "mysql", "sh", "-c",
+                            'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -BN',
+                            data=statement, capture=True).strip()
+
+    def initialize(self) -> None:
+        snapshot()
+        subprocess.run([str(ROOT / "scripts/service-identity-keys.sh"), str(HOME / "keys")],
+                       env=self.env, check=True)
+        self.compose("run", "--rm", "-T", "permissions")
+        self.compose("up", "-d", "--wait", "mysql")
+        for db in DATABASES:
+            name = "cherry_" + db
+            password = self.config[f"DB_{db.upper()}_PASSWORD"]
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", password):
+                raise ValueError(f"开发数据库 {name} 配置损坏")
+            self.sql(f"""CREATE DATABASE IF NOT EXISTS {name};
+                CREATE USER IF NOT EXISTS '{name}'@'%' IDENTIFIED BY '{password}';
+                GRANT ALL ON {name}.* TO '{name}'@'%';""")
+        if not self.sql("SHOW TABLES IN cherry_user LIKE 'user_account'") or self.sql(
+                "SELECT COUNT(*) FROM cherry_user.user_account WHERE role='ADMIN'") == "0":
+            password_file = HOME / "admin-password"
+            if not password_file.exists():
+                password_file.write_text("Aa7-" + secrets.token_urlsafe(24) + "\n")
+            self.compose("run", "--rm", "-T", "--no-deps", "user", "--cherry.auth.mode=bootstrap",
+                         "--cherry.auth.bootstrap-username=admin",
+                         "--management.endpoint.health.validate-group-membership=false",
+                         data=password_file.read_text())
+
+    def start(self) -> None:
+        for name in SERVICES:
+            if not (HOME / f"app/{name}.jar").is_file() or not (HOME / f"keys/{name}-service-private.pem").is_file():
+                raise RuntimeError(f"缺少 {name} 制品或密钥，请先执行 init")
+        if not (HOME / "app/web/index.html").is_file() or not (HOME / "admin-password").is_file():
+            raise RuntimeError("初始化未完成，请先执行 init")
+        self.compose("up", "-d", "--wait", "mysql", "kafka", "redis")
+        self.compose("up", "-d", "--no-build", "--wait", *SERVICES)
+        self.compose("up", "-d", "--no-build", "--wait", "judge", "web")
+        self.wait_ready()
+        print("开发环境已就绪", self.config["DEV_ORIGIN"], flush=True)
+
+    def wait_ready(self) -> None:
+        # 容器健康后，第一次经过代理、网关和题目服务的请求仍可能遇到冷启动。
+        local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        deadline = time.monotonic() + 90
+        node = self.config["JUDGE_NODE_ID"]
+        reason = "判题节点未注册"
+        while time.monotonic() < deadline:
+            leased = self.sql("SELECT COUNT(*) FROM cherry_judging.judge_node "
+                              f"WHERE node_id='{node}' AND lease_expires_at>UTC_TIMESTAMP(6)")
+            if leased != "1":
+                reason = "判题节点未注册，请检查 judge 和 judging 的日志"
+                time.sleep(1)
+                continue
+            try:
+                with local.open(f"http://127.0.0.1:{self.config['DEV_PORT']}/api/problems", timeout=10) as r:
+                    if isinstance(json.load(r)["data"]["items"], list):
+                        return
+                    raise RuntimeError("题库响应缺少列表")
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code not in (502, 503, 504):
+                    raise
+                reason = f"题库请求返回 HTTP {error.code}"
+            except (TimeoutError, ConnectionError, urllib.error.URLError) as error:
+                reason = f"无法从本机读取题库，{error}"
+            time.sleep(1)
+        raise RuntimeError(f"等待开发环境超时，{reason}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["init", "start", "stop", "status", "examples", "check"])
+    parser.add_argument("--publish", action="store_true", help="公开本次新建的示例，保留已有题的可见性")
+    parser.add_argument("--port", type=int, help="首次初始化时指定 Web 端口，默认取 ports.env")
+    parser.add_argument("--judge-image", help="使用已有的可信本地判题镜像")
+    parser.add_argument("--built", action="store_true", help="使用已经构建的 JAR、Web 和判题镜像")
+    args = parser.parse_args()
+    if args.command != "examples" and args.publish:
+        parser.error("--publish 只适用于 examples")
+    if args.command != "init" and (args.built or args.judge_image or args.port is not None):
+        parser.error("--port、--judge-image、--built 只适用于 init")
+    os.umask(0o077)
+    HOME.mkdir(parents=True, exist_ok=True)
+    with (HOME / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not SETTINGS.exists():
+            if args.command != "init":
+                parser.error("此工作区尚未初始化，请先运行 python3 scripts/dev.py init")
+            port = next(line.split("=")[1] for line in (ROOT / "ports.env").read_text().splitlines()
+                        if line.startswith("CHERRY_WEB_PORT="))
+            config = settings(int(port) if args.port is None else args.port, args.judge_image)
+            require_free_port(int(config["DEV_PORT"]))
+            SETTINGS.write_text(json.dumps(config))
+        else:
+            config = json.loads(SETTINGS.read_text())
+            if args.port is not None and str(args.port) != config["DEV_PORT"]:
+                parser.error("请沿用初始化时的端口，或使用新的工作区")
+            if args.judge_image and args.judge_image != config["DEV_JUDGE_IMAGE"]:
+                parser.error("请沿用初始化时的判题镜像，或使用新的工作区")
+        stack = Development(config)
+        if args.command == "init":
+            if stack.compose("ps", "--status", "running", "-q", *SERVICES, "web", capture=True).strip():
+                parser.error("请先执行 stop，再执行 init 更新应用")
+            image = config["DEV_JUDGE_IMAGE"]
+            prebuilt = image != "cherry-oj-judge:" + config["COMPOSE_PROJECT_NAME"]
+            if args.built or prebuilt:
+                subprocess.run(["docker", "image", "inspect", image], env=stack.env, check=True,
+                               stdout=subprocess.DEVNULL)
+            if not args.built:
+                build(image, prebuilt)
+            stack.initialize()
+            stack.start()
+            print("管理员 admin 的初始密码在", HOME / "admin-password")
+        elif args.command == "start":
+            stack.start()
+        elif args.command == "stop":
+            stack.compose("down")
+        elif args.command == "status":
+            stack.compose("ps")
+            print(config["DEV_ORIGIN"])
+        else:
+            if not stack.compose("ps", "--status", "running", "-q", "web", capture=True).strip():
+                parser.error("请先启动本工作区的开发环境")
+            if args.command == "check":
+                check(config["DEV_ORIGIN"])
+            else:
+                from dev_examples import create_examples
+                create_examples(config["DEV_ORIGIN"], (HOME / "admin-password").read_text().strip(), args.publish)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"开发环境操作失败，{error}")

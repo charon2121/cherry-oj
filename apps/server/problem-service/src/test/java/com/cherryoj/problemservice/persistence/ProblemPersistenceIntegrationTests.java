@@ -9,13 +9,13 @@ import com.cherryoj.contract.States.Sort;
 import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageSummary;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemDetail;
 import com.cherryoj.problemservice.application.PublicProblemService;
-import com.cherryoj.problemservice.bootstrap.DevProblemSeed;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,6 +24,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
@@ -58,13 +59,16 @@ class ProblemPersistenceIntegrationTests {
     PublicProblemService problems;
 
     @Autowired
-    DevProblemSeed seed;
-
-    @Autowired
     ObjectMapper json;
 
+    @BeforeAll
+    static void developmentStartsWithoutExamples(@Autowired JdbcTemplate jdbc) {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM problem", Integer.class))
+                .isZero();
+    }
+
     @Test
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     void directoryIncludesRegisteredLanguagesWithoutAnyProblemOrJudge() {
         jdbc.update(
                 "INSERT INTO language (language_id, display_name, solution_prefix, updated_at) VALUES (?, ?, ?, NOW(6))",
@@ -80,7 +84,7 @@ class ProblemPersistenceIntegrationTests {
     }
 
     @Test
-    void migrationSeedQueriesAndPublicWhitelistHoldOnMysql84() throws Exception {
+    void publicQueriesRespectWhitelist() throws Exception {
         Integer tableCount = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
                 WHERE table_schema = DATABASE()
@@ -98,13 +102,7 @@ class ProblemPersistenceIntegrationTests {
                   AND (column_name LIKE '%version_id' OR column_name IN ('test_data_digest', 'manifest_json', 'storage_ref'))
                 """, Integer.class)).isZero();
 
-        seed.run(null);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM problem WHERE slug = 'a-plus-b'", Integer.class))
-                .isEqualTo(1);
-        // 种子题目的测试数据是真实的协议目录：地址指向的目录里有 testdata.json
-        String location =
-                jdbc.queryForObject("SELECT test_data_location FROM problem WHERE slug = 'a-plus-b'", String.class);
-        assertThat(java.nio.file.Path.of(location).resolve("testdata.json")).isRegularFile();
+        ProblemFixtures.insertPublic(jdbc, "a-plus-b", "A+B Problem", "EASY", "入门", LocalDateTime.now(ZoneOffset.UTC));
 
         var page = problems.list(
                 null, "A+B", Difficulty.EASY, List.of("入门"), CodeMode.ACM, "cpp", Sort.UPDATED_DESC, null, 20);
@@ -176,7 +174,7 @@ class ProblemPersistenceIntegrationTests {
                     sharedTime);
         }
 
-        // 分页开始时已经公开的题目：25 道分页题加上 dev 种子题；分页途中新插入的那道更新的题不应出现。
+        // 分页途中插入的新题不应出现在后续页面。
         int publicBeforePaging = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM problem WHERE visibility = 'PUBLIC' AND status = 'ACTIVE'", Integer.class);
         var first = problems.list(null, null, null, null, null, null, Sort.UPDATED_DESC, null, 10);

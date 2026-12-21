@@ -1,0 +1,126 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+import { expect, type Locator, type Page, test } from '@playwright/test';
+
+function button(scope: Page | Locator, name: string) {
+  return scope.getByRole('button', { name, exact: true });
+}
+
+async function login(page: Page, username: string, password: string) {
+  await page.goto('/login');
+  await page.getByLabel('用户名').fill(username);
+  await page.getByLabel('密码', { exact: true }).fill(password);
+  await button(page, '登录').click();
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
+}
+
+async function createLearner(admin: Page, username: string) {
+  await admin.goto('/admin/users');
+  await button(admin, '新建账号').click();
+  const dialog = admin.getByRole('dialog', { name: '新建账号' });
+  await dialog.getByLabel('用户名').fill(username);
+  await button(dialog, '创建账号').click();
+  const credential = admin.getByRole('dialog', { name: '一次性临时密码' });
+  const temporary = await credential.locator('code').innerText();
+  await button(credential, '我已保存，关闭').click();
+  return temporary;
+}
+
+async function publish(page: Page, title: string, slug: string, zip: string) {
+  await page.goto('/admin/problems');
+  await button(page, '新建题目').click();
+  await page.getByLabel('题目标题').fill(title);
+  await page.getByLabel('题目标识').fill(slug);
+  await page.getByRole('button', { name: /初始语言\*?$/ }).click();
+  await page.getByRole('option', { name: 'C++', exact: true }).click();
+  await button(page, '创建题目').click();
+  await page.waitForURL(/admin\/problems\/[0-9a-f-]{36}/);
+  const field = (name: string) => page.getByRole('textbox', { name, exact: true });
+  const write = async (name: string, text: string) => {
+    const editor = field(name);
+    await editor.click();
+    await editor.press('ControlOrMeta+a');
+    await page.keyboard.insertText(text);
+  };
+  await write('题目正文', '给定两个整数 L 和 R，求从 L 到 R 的所有整数之和，包含两个端点。');
+  await write('输入说明', '一行两个整数 L 和 R，用空格分隔。');
+  await write('输出说明', '输出一个整数，表示区间内所有整数的和。');
+  if (!(await field('样例 1输入').isVisible())) await button(page, '添加样例').click();
+  await write('样例 1输入', '1 4');
+  await write('样例 1输出', '10');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByText(/^已保存/).first()).toBeVisible();
+
+  await button(page.getByRole('toolbar', { name: '出题步骤' }), '测试数据').click();
+  const data = page.getByRole('region', { name: '测试数据', exact: true });
+  await button(data, 'ZIP 导入').click();
+  await data.getByLabel('测试数据 ZIP').setInputFiles(zip);
+  await button(data, '设置运行限制').click();
+  const limits = page.getByRole('region', { name: '运行限制', exact: true });
+  await limits.getByLabel('CPU 时间').fill('1000');
+  await limits.getByLabel('内存').fill('256');
+  await button(limits, '保存限制').click();
+  await expect(limits.getByText('运行限制已保存')).toBeVisible();
+  await page
+    .getByRole('button', { name: /公开检查$/ })
+    .first()
+    .click();
+  await button(page, '公开题目').click();
+  await expect(page.getByRole('link', { name: '查看已公开题面' })).toBeVisible();
+}
+
+async function solve(page: Page, title: string, slug: string) {
+  await page.goto('/problems');
+  await page.getByText(title, { exact: true }).first().click();
+  await page.waitForURL((url) => url.pathname === '/problems/' + slug);
+  const editor = page.getByRole('textbox', { name: /^C\+\+ 代码编辑器/ });
+  await expect(editor).toBeVisible();
+  await editor.press('ControlOrMeta+a');
+  await page.keyboard.insertText(
+    '#include <iostream>\nint main() {\n    long long l, r;\n    std::cin >> l >> r;\n    std::cout << (r - l + 1) * (l + r) / 2 << "\\n";\n}\n',
+  );
+  await button(page, '运行').click();
+  await expect(page.getByText('样例全部通过', { exact: true })).toBeVisible({ timeout: 25_000 });
+  await button(page, '提交').click();
+  const result = page.getByRole('region', { name: '本次提交结果' });
+  await expect(result).toContainText('AC', { timeout: 30_000 });
+  await expect(result).toContainText('通过 7 / 7');
+  await page.getByRole('button', { name: /账号菜单，learner/ }).click();
+  await page.getByRole('menuitem', { name: '提交记录' }).click();
+  await page.waitForURL(/\/submissions/);
+  await page.reload();
+  await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
+}
+
+test('真实服务从 ZIP 出题、公开到运行、判题与历史', async ({ page, browser, baseURL }) => {
+  const zip = process.env.CHERRY_LIVE_ZIP;
+  if (!zip || !baseURL || baseURL !== process.env.CHERRY_LIVE_ORIGIN)
+    throw new Error('开发环境未初始化');
+  const id = randomUUID().slice(0, 8);
+  const title = '连续整数求和 ' + id;
+  const slug = 'interval-sum-' + id;
+  const user = 'learner' + id;
+  const password = readFileSync(
+    new URL('../../../.local/dev/admin-password', import.meta.url),
+    'utf8',
+  ).trim();
+  await login(page, 'admin', password);
+  const temporary = await createLearner(page, user);
+  await test.step('管理员通过公开检查', () => publish(page, title, slug, zip));
+
+  const learner = await browser.newPage({ baseURL, viewport: page.viewportSize() });
+  try {
+    await login(learner, user, temporary);
+    const next = randomUUID();
+    await learner.getByLabel('当前密码').fill(temporary);
+    await learner.getByLabel('新密码（至少 12 位）').fill(next);
+    await learner.getByLabel('确认新密码').fill(next);
+    await button(learner, '修改密码并退出').click();
+    await learner.waitForURL(/\/login/);
+    await login(learner, user, next);
+    await test.step('普通账号作答并重新加载提交记录', () => solve(learner, title, slug));
+  } finally {
+    await learner.close();
+  }
+});

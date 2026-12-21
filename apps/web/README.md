@@ -117,7 +117,8 @@ npm run test:e2e
 
 - Storybook 默认运行在 `http://127.0.0.1:6006`，适合脱离完整页面审核按钮、表单及其各种状态。打开「HeroUI / 题目表单 / 排版与按钮尺寸」可在两种主题下对照字号和按钮大小。
 - 日常 Web CI 执行 `npm run check`、`npm run build` 和 `npm run test:e2e -- e2e/development-origin.spec.ts e2e/design-system.spec.ts --workers=2`。开发入口测试使用独立的 Vite 缓存，验证地址跳转和依赖变化前后的首页渲染。登录页与语言管理页使用固定视口及模拟数据，在双主题下运行 axe-core 并比对截图。主动调整布局时先检查差异图，确认变化符合设计后再用 `npm run test:e2e -- e2e/design-system.spec.ts --grep "login and language list" --update-snapshots` 更新基线。
-- 完整 Playwright 回归会启动或复用生产预览服务器。多数场景使用模拟接口，`judge-node.spec.ts` 需要用 `E2E_DIRECTORY` 指向 `scripts/e2e.py --keep` 保留的隔离栈目录。整栈验收范围见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
+- 普通 Playwright 回归会启动或复用生产预览服务器。多数场景使用模拟接口，`judge-node.spec.ts` 需要用 `E2E_DIRECTORY` 指向 `scripts/e2e.py --keep` 保留的隔离栈目录。
+- 真实出题与提交使用独立配置 `e2e/live.config.ts`，默认浏览器套件不会执行写入。按[本地开发说明](../../README.md#一键启动本地开发环境)启动后，在根目录运行 `python3 scripts/dev.py check`。日常门禁见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
 
 ## 目录怎么分工
 

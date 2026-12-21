@@ -790,8 +790,8 @@ apps/server/judging-service/src/main/resources/db/migration/
 - 不在业务 migration 中 `CREATE DATABASE`、`CREATE USER` 或 `GRANT`；这些属于部署层。
 - 建表顺序遵守服务内外键依赖。
 - DDL 明确写 `ENGINE = InnoDB`、字符集敏感列的 collation 和全部约束名。
-- 生产 migration 不夹带演示用户、密码或业务题目。C++ A+B 验收数据使用独立的开发 profile seed，不能
-  混入生产 migration。
+- migration 不夹带演示用户、密码或业务题目。开发服务启动也不写入题目。C++ A+B 示例由
+  [开发命令](../README.md#一键启动本地开发环境)按需调用管理员接口创建，公开时走正常检查。
 - 禁止 `flyway.clean` 连接非临时数据库；测试每次使用 Testcontainers 新实例。
 
 ### 9.2 集成测试最低集合
