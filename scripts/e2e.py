@@ -15,6 +15,7 @@ import io
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import tarfile
@@ -24,6 +25,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -34,10 +36,15 @@ HOST_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "JAVA_HOME", "LANG", "LC_ALL",
                  "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def free_ports() -> dict[str, int]:
+    # 同时占住端口，避免系统把前一个服务刚释放的端口分给下一个服务。
+    ports = {}
+    with ExitStack() as stack:
+        for key in (*SERVICES, "mysql", "redis", "kafka", "judge", "web"):
+            sock = stack.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            ports[key] = sock.getsockname()[1]
+    return ports
 
 
 def sha256_file(path: Path) -> bytes:
@@ -119,10 +126,13 @@ def serve_browser_proxy(dist: Path, base: str, port: int, name: str, out_dir: Pa
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the end-to-end suite on owned temporary databases/ports/volumes.")
-    parser.add_argument("--keep", action="store_true")
-    parser.add_argument("--preflight", action="store_true", help="Check tools, jars and images without starting services")
+    parser = argparse.ArgumentParser(description="在独立的数据库、端口和卷上运行端到端回归。")
+    parser.add_argument("--keep", action="store_true", help="验证后保留环境供浏览器联调")
+    parser.add_argument("--judge-image", default="cherry-oj-judge:local", help="使用本地已构建的判题镜像")
+    parser.add_argument("--preflight", action="store_true", help="只检查工具、应用包和本地镜像，不启动服务")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("端到端验证依赖断言，请关闭 -O 和 PYTHONOPTIMIZE。")
 
     out_dir = Path(tempfile.mkdtemp(prefix="cherry-e2e-")).resolve()
     testdata_root = out_dir / "problem-testdata"
@@ -131,12 +141,13 @@ def main() -> int:
     name, applications = "cherry-e2e-" + uuid.uuid4().hex[:8], out_dir / "applications"
     processes: list[subprocess.Popen[bytes]] = []
     logs: list[Any] = []
-    ports = {k: free_port() for k in ("mysql", "redis", "user", "gateway", "problem", "judging", "submission", "judge", "kafka", "web")}
-    print("E2E output:", out_dir, flush=True)
+    ports = free_ports()
+    print("隔离项目", name, "输出目录", out_dir, flush=True)
 
     env = {k: os.environ[k] for k in HOST_ENV_KEYS if k in os.environ}
     env.update(
-        JUDGE_BIND_ADDRESS="127.0.0.1", CHERRY_JUDGE_CONTROL_TOKEN="e2e-isolated-control", JUDGE_NODE_ID=name,
+        JUDGE_BIND_ADDRESS="127.0.0.1", CHERRY_JUDGE_CONTROL_TOKEN=secrets.token_urlsafe(32), JUDGE_NODE_ID=name,
+        E2E_JUDGE_OVERRIDE=str(out_dir / "judge.json"), JUDGE_CPUS="2",
         JUDGE_TESTDATA_VOLUME=f"{name}-testdata", JUDGE_NODE_LANGUAGES="cpp,c,java", CHERRY_TEST_DATA_ROOT=str(testdata_root),
         JUDGE_STRICT_WHITESPACE="false", JUDGE_PORT=str(ports["judge"]), JUDGE_ADVERTISE_URL=f"http://127.0.0.1:{ports['judge']}",
         JUDGE_CONTROL_PLANE_URL=f"http://host.docker.internal:{ports['judging']}", JUDGE_HEARTBEAT_INTERVAL="1s",
@@ -144,22 +155,20 @@ def main() -> int:
         E2E_REDIS_PORT=str(ports["redis"]), E2E_KAFKA_PORT=str(ports["kafka"]),
     )
 
-    # Docker Desktop 共享目录在原子替换 symlink 后可能返回 EINVAL；macOS 测试节点改读 Linux 卷里的协议目录。
-    mac_assets, asset_volume, compose_file = os.uname().sysname == "Darwin", f"{name}-assets", ROOT / "compose.e2e-test.yaml"
+    # macOS 测试节点读 Linux 卷里的协议目录，Linux 直接使用只读挂载。
+    mac_assets, asset_volume = os.uname().sysname == "Darwin", f"{name}-assets"
+    judge: dict[str, Any] = {"image": args.judge_image, "pull_policy": "never"}
+    override: dict[str, Any] = {"services": {"judge": judge}}
     if mac_assets:
-        override = out_dir / "linux-assets.json"
-        override.write_text(json.dumps({
-            "services": {"judge": {"volumes": [{"type": "volume", "source": "assets", "target": str(testdata_root), "read_only": True}]}},
-            "volumes": {"assets": {"name": asset_volume}},
-        }))
-        compose_file = out_dir / "compose.e2e-test.yaml"
-        compose_file.write_text((ROOT / "compose.e2e-test.yaml").read_text().replace(
-            "path: compose.yaml", "path: " + json.dumps([str(ROOT / "compose.yaml"), str(override)])))
-    compose = ["docker", "compose", "-f", str(compose_file), "-p", name]
+        judge["volumes"] = [{"type": "volume", "source": "assets", "target": str(testdata_root), "read_only": True}]
+        override["volumes"] = {"assets": {"name": asset_volume}}
+    Path(env["E2E_JUDGE_OVERRIDE"]).write_text(json.dumps(override))
+    compose = ["docker", "compose", "--env-file", os.devnull, "-f", str(ROOT / "compose.e2e-test.yaml"), "-p", name]
 
     def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[bytes]:
         kw.setdefault("env", env)
-        return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+        kw.setdefault("stderr", subprocess.PIPE)
+        return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, **kw)
 
     def dc(*cmd: str, **kw: Any) -> subprocess.CompletedProcess[bytes]:
         return run([*compose, *cmd], **kw)
@@ -167,12 +176,12 @@ def main() -> int:
     def sync_assets() -> None:
         if not mac_assets:
             return
-        dc("create", "judge")
+        dc("create", "--no-build", "judge")
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w", dereference=False) as out:
             out.add(testdata_root, arcname=".")
         run(["docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "tar", "-i",
-             "-v", f"{asset_volume}:/assets", "cherry-oj-judge:local", "--no-same-owner", "-xf", "-", "-C", "/assets"], input=archive.getvalue())
+             "-v", f"{asset_volume}:/assets", args.judge_image, "--no-same-owner", "-xf", "-", "-C", "/assets"], input=archive.getvalue())
 
     def sql(statement: str) -> str:
         try:
@@ -220,6 +229,9 @@ def main() -> int:
             CHERRY_SUBMISSION_MESSAGING_ENABLED="true", CHERRY_SUBMISSION_ACCEPTING="true",
             CHERRY_FORMAL_JUDGING_ENABLED="true", CHERRY_SERVICE_IDENTITY_DIR=str(out_dir / "service-identity"),
         )
+        # 仅判题服务需要接受容器经 host.docker.internal 发起的注册和心跳。
+        if service != "judging":
+            cfg["SERVER_ADDRESS"] = "127.0.0.1"
         for db in ("user", "problem", "judging", "submission"):
             cfg.update({f"CHERRY_{db.upper()}_DB_URL": f"jdbc:mysql://127.0.0.1:{ports['mysql']}/cherry_{db}?serverTimezone=UTC",
                         f"CHERRY_{db.upper()}_DB_USERNAME": "root", f"CHERRY_{db.upper()}_DB_PASSWORD": env["E2E_DB_PASSWORD"]})
@@ -242,6 +254,34 @@ def main() -> int:
     def stop_proc(proc: subprocess.Popen[bytes], kill: bool = False) -> None:
         (proc.kill if kill else proc.terminate)()
         proc.wait(timeout=15)
+
+    def stop_services() -> None:
+        for proc in processes:
+            if proc.poll() is None:
+                proc.terminate()
+        for proc in processes:
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                stop_proc(proc, kill=True)
+        for log_handle in logs:
+            log_handle.close()
+
+    def stop_compose() -> None:
+        try:
+            for svc in ("judge", "mysql", "kafka"):
+                try:
+                    (out_dir / f"{svc}.log").write_bytes(dc("logs", "--no-color", svc).stdout)
+                except (OSError, subprocess.CalledProcessError):
+                    print(f"无法保存 {svc} 的日志", flush=True)
+        finally:
+            dc("down", "-v", stderr=None)
+
+    def clear_temporary_files() -> None:
+        (out_dir / "compose.env.json").unlink(missing_ok=True)
+        for directory in (applications, out_dir / "service-identity"):
+            if directory.exists():
+                shutil.rmtree(directory)
 
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     base, csrf, owner = f"http://127.0.0.1:{ports['gateway']}", None, None
@@ -304,6 +344,13 @@ def main() -> int:
         raw_hex = sql(f"SELECT HEX(CAST(payload AS CHAR)) FROM cherry_submission.judge_input WHERE submission_id='{sid}'")
         return raw_hex, json.loads(bytes.fromhex(raw_hex).decode())
 
+    def attempts(sid: str) -> list[str]:
+        return sql(f"""
+            SELECT CONCAT_WS('/', a.status, a.error_code, a.node_id)
+            FROM cherry_judging.judge_attempt a JOIN cherry_judging.judge_task t ON t.id=a.task_id
+            WHERE t.submission_id='{uuid.UUID(sid)}' ORDER BY a.attempt_no
+        """).splitlines()
+
     def finished(sid: str, verdict: str, seconds: int = 90) -> dict[str, Any]:
         res = wait(lambda: r if (r := request(f"/api/submissions/{sid}"))["status"] == "DONE" else None, f"submission {sid}", seconds)
         assert res["verdict"] == verdict, (sid, res["verdict"], verdict)
@@ -329,19 +376,25 @@ def main() -> int:
             body["kind"] = kind
         return request(f"{path}/calibration", "POST", body, expect=expect)
 
-    try:
+    with ExitStack() as cleanup:
         for svc in SERVICES:
             assert (ROOT / f"apps/server/{svc}-service/target/{svc}-service-0.0.1-SNAPSHOT.jar").is_file(), f"Package {svc} first"
         run(["java", "-version"])
-        for img in ("mysql:8.4", "redis:7-alpine", "apache/kafka-native:3.8.0", "cherry-oj-judge:local"):
-            run(["docker", "image", "inspect", img])
-        dc("config", "--quiet")
+        images = dc("config", "--images", stderr=None).stdout.decode().splitlines()
+        if args.judge_image not in images:
+            raise RuntimeError(f"Compose 镜像列表 {images} 中缺少指定的判题镜像 {args.judge_image}")
+        # 仅节点必须由本次构建提供。正常运行时 Compose 可自动拉取缺少的基础镜像。
+        run(["docker", "image", "inspect", *(images if args.preflight else [args.judge_image])], stderr=None)
         if args.preflight:
-            print("Preflight PASS; no services started.", flush=True)
+            print("预检通过，未启动服务。", flush=True)
             return 0
 
+        # 启动到一半也按逆序清理。任一步失败都要继续后面的清理，并使回归失败。
+        cleanup.callback(clear_temporary_files)
         freeze_jars()
-        dc("up", "-d", "mysql", "redis", "kafka")
+        cleanup.callback(stop_compose)
+        cleanup.callback(stop_services)
+        dc("up", "-d", "mysql", "redis", "kafka", stderr=None)
         wait(lambda: sql("SELECT 1") == "1", "MySQL")
         sql("CREATE DATABASE cherry_user; CREATE DATABASE cherry_problem; CREATE DATABASE cherry_judging; CREATE DATABASE cherry_submission;")
         run([str(ROOT / "scripts/service-identity-keys.sh"), str(out_dir / "service-identity")])
@@ -349,8 +402,7 @@ def main() -> int:
         subprocess.run([*cmd, "--cherry.auth.mode=bootstrap", "--cherry.auth.bootstrap-username=e2eadmin",
                         "--management.endpoint.health.validate-group-membership=false"],
                        env=cfg, cwd=out_dir, input=b"E2e-Initial-Password\n", stdout=log, stderr=log, check=True, timeout=60)
-        for svc in SERVICES:
-            launch(svc)
+        initial = {svc: launch(svc) for svc in SERVICES}
         print("Five services healthy; empty judging database, no provision.", flush=True)
 
         for auth in ("", "Bearer wrong-control"):
@@ -395,7 +447,7 @@ def main() -> int:
         assert directory.is_relative_to(testdata_root) and (directory / "testdata.json").is_file() and (directory / "1.in").is_file()
         assert not check_code(problem_path, "ONLINE_JUDGE_NODE")["passed"]
         assert calibrate(problem_path, "cpp", source, 1000000000, 268435456, expect=503)["code"] == "NO_ONLINE_JUDGE_NODE"
-        dc("up", "-d", "--wait", "judge")
+        dc("up", "-d", "--no-build", "--wait", "judge", stderr=None)
         wait_nodes(1, "node registration")
         print("Real Compose node registered.", flush=True)
         calibrated = calibrate(problem_path, "cpp", source, 1000000000, 268435456)
@@ -423,9 +475,16 @@ def main() -> int:
         # Kafka 断连恢复、节点失联 → 有界重试 SE → 恢复、Worker 崩溃接管
         dc("stop", "kafka")
         _, kafka_val = submit(pid, source)
-        assert request(f"/api/submissions/{kafka_val['id']}")["status"] == "PENDING"
+        kafka_id = kafka_val["id"]
+        outbox = f"FROM cherry_submission.outbox_event WHERE message_key='{uuid.UUID(kafka_id)}' AND NOT dead_lettered"
+        # 刚受理的正常请求也是 PENDING。必须观察到真实投递失败，才能恢复 broker。
+        wait(lambda: sql(f"SELECT COUNT(*) {outbox} AND attempts>0 AND NOT published") == "1", "等待提交事件首次投递失败")
+        assert request(f"/api/submissions/{kafka_id}")["status"] == "PENDING"
         dc("start", "kafka")
-        finished(kafka_val["id"], "AC")
+        finished(kafka_id, "AC")
+        assert sql(f"SELECT COUNT(*) {outbox} AND published") == "1"
+        assert attempts(kafka_id) == [f"COMPLETED/{name}"]
+        print("✓ Kafka 投递失败后重投成功，同一提交仅判一次。", flush=True)
 
         dc("stop", "kafka")
         _, node_val = submit(pid, source)
@@ -433,19 +492,24 @@ def main() -> int:
         wait_nodes(0, "node lease expired")
         dc("start", "kafka")
         finished(node_val["id"], "SE")
-        assert int(sql(f"SELECT COUNT(*) FROM cherry_judging.judge_attempt a JOIN cherry_judging.judge_task t ON t.id=a.task_id WHERE t.submission_id='{node_val['id']}'")) <= 3
+        offline = attempts(node_val["id"])
+        assert offline == ["FAILED/NO_MATCHING_JUDGE_NODE"] * 3, offline
         dc("start", "judge")
         wait_nodes(1, "node recovered")
         assert request(f"{problem_path}/publish-check")["ready"]
-        print("Kafka outage and node disappearance → bounded SE → recovery: PASS.", flush=True)
+        submit_verdict(pid, source, "AC")
+        print("✓ 节点离线时三次尝试均因 NO_MATCHING_JUDGE_NODE 失败，最终为 SE，恢复后新提交为 AC。", flush=True)
 
-        _, crash_val = submit(pid, "int main(){volatile unsigned long long x=0;while(true){x=x+1;}}")
-        wait(lambda: sql(f"SELECT status FROM cherry_judging.judge_task WHERE submission_id='{crash_val['id']}'") == "RUNNING", "worker attempt running")
-        stop_proc(processes[1], kill=True)
+        # 给慢速 runner 留出观测窗口；首次尝试已分配节点后才结束进程。
+        _, crash_val = submit(pid, "#include <unistd.h>\nint main(){sleep(3);volatile unsigned long long x=0;while(true){x=x+1;}}")
+        crash_id = crash_val["id"]
+        wait(lambda: attempts(crash_id) == [f"RUNNING/{name}"], "等待首次判题分配节点")
+        stop_proc(initial["judging"], kill=True)
         launch("judging", label="worker successor")
-        finished(crash_val["id"], "TLE", 120)
-        assert int(sql(f"SELECT attempt_no FROM cherry_judging.judge_task WHERE submission_id='{crash_val['id']}'")) >= 2
-        print("Worker crash and lease reclaim: PASS.", flush=True)
+        finished(crash_id, "TLE", 120)
+        recovered = attempts(crash_id)
+        assert recovered == [f"ABANDONED/LEASE_EXPIRED/{name}", f"COMPLETED/{name}"], recovered
+        print("✓ 判题进程中断后旧租约过期，后继进程接管并返回 TLE。", flush=True)
 
         # 发布期间冻结旧提交。两次切换后再让队列消费，逐次核对实际判题指纹。
         digest_of = lambda sid: sql(f"SELECT a.test_data_digest FROM cherry_judging.judge_attempt a JOIN cherry_judging.judge_task t ON t.id=a.task_id WHERE t.submission_id='{sid}' AND a.status='COMPLETED' ORDER BY a.attempt_no DESC LIMIT 1")
@@ -660,7 +724,7 @@ def main() -> int:
         print("Java ACM + CORE, derived/override/base limits, custom run, formal submissions, editor diagnostics and frozen history: PASS.", flush=True)
 
         # 暂停新提交开关 + 第二账号独立会话隔离 + Outbox 安全校验
-        stop_proc(processes[3])
+        stop_proc(initial["submission"])
         paused = launch("submission", {"CHERRY_SUBMISSION_ACCEPTING": "false"}, label="paused submission")
         assert request(f"/api/submissions/{first['id']}")["verdict"] == "AC"
         assert submit(pid, source, key=first_key, expect=200)[1]["id"] == first["id"]
@@ -699,37 +763,13 @@ def main() -> int:
             "webOrigin": f"http://{name}.localhost:{ports['web']}",
         }
         (out_dir / "evidence.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2))
-        compose_env = {k: v for k, v in env.items() if k.startswith("JUDGE_") or k in {"CHERRY_JUDGE_CONTROL_TOKEN", "CHERRY_TEST_DATA_ROOT"}}
-        (out_dir / "compose.env.json").write_text(json.dumps(compose_env))
-        os.chmod(out_dir / "compose.env.json", 0o600)
-        print("E2E PASS:", out_dir / "evidence.json", flush=True)
-
         if args.keep:
+            compose_env = {k: v for k, v in env.items() if k.startswith("JUDGE_") or k in {"CHERRY_JUDGE_CONTROL_TOKEN", "CHERRY_TEST_DATA_ROOT"}}
+            (out_dir / "compose.env.json").write_text(json.dumps(compose_env))
+            os.chmod(out_dir / "compose.env.json", 0o600)
             serve_browser_proxy(ROOT / "apps/web/dist", base, ports["web"], name, out_dir)
-        return 0
-    finally:
-        for proc in processes:
-            if proc.poll() is None:
-                proc.terminate()
-        for proc in processes:
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        if not args.preflight:
-            for svc in ("judge", "mysql"):
-                try:
-                    (out_dir / f"{svc}.log").write_bytes(dc("logs", "--no-color", svc).stdout)
-                except subprocess.CalledProcessError:
-                    pass
-            try:
-                dc("down", "-v")
-            except Exception:
-                print("Cleanup failed; use the recorded project name to inspect owned resources.", flush=True)
-        for log_handle in logs:
-            log_handle.close()
-        print("Isolated E2E resources cleaned; evidence retained at", out_dir, flush=True)
+    print("E2E PASS，隔离服务已清理，验证结果见", out_dir / "evidence.json", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 # Only scripts/e2e.py supplies these mandatory isolated ports/credentials.
 # Java processes use the same allocated loopback ports and a private temporary directory.
 include:
-  - path: compose.yaml
+  - path:
+      - compose.yaml
+      - ${E2E_JUDGE_OVERRIDE:?isolated runner required}
 services:
   mysql:
     image: mysql:8.4
@@ -15,6 +17,7 @@ services:
       - "127.0.0.1:${E2E_REDIS_PORT:?}:6379"
   kafka:
     image: apache/kafka-native:3.8.0
+    platform: linux/amd64
     ports:
       - "127.0.0.1:${E2E_KAFKA_PORT:?}:9092"
     environment:

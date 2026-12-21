@@ -63,7 +63,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 ## 4.3 CI 会检查什么
 
 日常门禁是 `.github/workflows/ci.yml`，push 到 main 和所有 PR 自动运行，也支持手动触发。
-六个任务独立执行，其中 `live` 使用一次性开发环境。
+七个任务独立执行。`live` 和 `recovery` 各自使用一次性环境，故障注入只发生在 `recovery` 内。
 
 | job | 检查 | 要守住什么 |
 |---|---|---|
@@ -72,6 +72,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 | `web` | `npm ci`、`npm run check`、`npm run build`，以及开发入口、设计系统和 `@core` 浏览器回归 | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查开发入口、依赖更新后的首屏、主题、键盘、窄屏、代表页截图与无障碍。核心流程覆盖创建、并发编辑、数据与限制、公开、多语言作答、历史与账号切换 |
 | `java` | JDK 21 与根 Maven wrapper 的 `clean verify` | 所有 Java 模块能编译、测试并打包，不以跳过测试代替验证 |
 | `live` | [开发环境](../README.md#一键启动本地开发环境)与 Chromium | 真实登录、创建账号、Python ZIP 导入、设置限制、公开、首次改密、运行样例、正式提交 7/7 AC 和刷新历史，另核对示例创建和重复执行 |
+| `recovery` | 五个 Java 服务、MySQL、Redis、Kafka 与 devhost 节点 | 强制中断 Kafka、停止节点、杀掉持有租约的判题进程，核对投递重试、故障原因及任务接管。公开题连续换数据后核对排队提交实际使用的指纹 |
 | `sandbox` | 安装 libseccomp 编译依赖、`make -C apps/sandbox` | C 执行器能在目标 Linux 平台编译，保留 `-Werror` |
 
 从 `apps/web` 构建后运行 `npm run test:e2e -- --grep @core --workers=2 --timeout=60000` 可单独复测核心流程。用例名保留 `@core` 标记，断言失败或未匹配到用例会使 Web 检查失败。
@@ -83,8 +84,8 @@ Go 的依赖检查并入 `go`，契约与文档检查合并为 `checks`。Go 任
 版本，方便核对依赖工具链的测试是否跳过。Java 中的单服务 MySQL、Redis、Kafka 测试通过
 Testcontainers 使用 runner 的 Docker。常规 `java` 任务没有配置外部节点，原生判题测试由 Benchmark 单独运行。
 
-可按需通过 `scripts/e2e.py` 在隔离栈里联调业务 API 与 devhost judge。使用 `--keep` 可保留栈供浏览器验证。
-曾用于真实浏览器和原生节点业务联调的 Business 工作流已退役。实际验证范围以各次运行结果为准。
+`recovery` 运行[隔离端到端验证](../apps/server/README.md#隔离端到端验证)，从当前提交构建 judge 镜像，
+只执行脚本内的可信代码。脚本退出时停止临时服务，清理项目卷、私钥和 JAR 副本。清理失败也会使任务失败。
 
 独立的 `.github/workflows/benchmark.yml` 按判题相关路径触发，也支持手动运行。它在一次性托管虚拟机上用正式安装器
 安装原生节点，覆盖 `benchmark/run.py` 的 judge 与 sandbox 入口，并验证 C++ ACM 自动验题可重复构建。

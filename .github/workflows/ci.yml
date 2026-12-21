@@ -143,6 +143,31 @@ jobs:
         run: |
           if [ -f .local/dev/settings.json ]; then python3 scripts/dev.py stop; fi
 
+  recovery:
+    name: 判题故障恢复与公开题数据切换
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: apps/server/**/pom.xml
+          overwrite-settings: false
+      - name: 打包五个服务
+        working-directory: apps/server
+        run: ./mvnw -B -ntp -DskipTests package
+      - name: 构建本次提交的开发判题节点
+        run: docker build --target judge -t cherry-oj-judge:recovery apps/judge-engine
+      - name: 隔离验证 Kafka 重投、节点失联、进程接管和排队提交的数据指纹
+        run: |
+          umask 022
+          python3 scripts/e2e.py --judge-image cherry-oj-judge:recovery
+
   java:
     name: server (Java)
     runs-on: ubuntu-24.04
@@ -162,7 +187,7 @@ jobs:
           cache-dependency-path: apps/server/**/pom.xml
           overwrite-settings: false
       - name: 编译、测试与打包
-        # 单服务数据库/消息测试使用 runner 的 Docker，真实 Linux 判题仍按需验证。
+        # 单服务数据库与消息测试使用 runner 的 Docker，原生 Linux 判题由 Benchmark 验证。
         run: ./mvnw -B -ntp clean verify
       - name: 核对四个服务打包的空库基线
         shell: bash

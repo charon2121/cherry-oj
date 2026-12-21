@@ -172,12 +172,28 @@ Judge 注册前核对进程内执行层的类型并逐门语言试运行。原�
 限制按「题目 × 限制组 × 语言」记录并绑定数据指纹。私有题换数据后需重新设置或标定。
 公开题换数据时管理员核对限制，一次切换到新组，历史标定只沿用数值。详见[运行限制协议](../../docs/protocols/limits.md)。
 
-隔离端到端验证需要预先构建五个 JAR 和 judge 镜像，并准备 `compose.e2e-test.yaml` 指定的依赖镜像。
-运行 `python3 scripts/e2e.py` 会建立隔离的 MySQL、Redis、Kafka、五个 Java 服务和 devhost judge。
-脚本通过上传 ZIP、标定和公开题目验证 AC/WA/CE/TLE、
-Kafka 与节点故障恢复、公开题连续 ZIP 和在线切换、按原指纹处理排队提交、覆盖撤销和再次标定、公开题原地修改与取消公开。
-结束时清理本次创建的资源，证据保存在打印的临时目录。准备好 Web 构建产物后可用 `--keep` 保留栈供浏览器验证。
+## 隔离端到端验证
 
+从仓库根目录复现 CI 的 `recovery` 任务。需要 JDK 21、Python 3、Docker Compose 和 OpenSSL。
+开发节点使用 devhost，只能运行可信代码。
+
+```bash
+(cd apps/server && ./mvnw -B -ntp -DskipTests package)
+docker build --target judge -t cherry-oj-judge:recovery apps/judge-engine
+python3 scripts/e2e.py --judge-image cherry-oj-judge:recovery
+```
+
+默认节点镜像为 `cherry-oj-judge:local`。正常运行时 Compose 会补齐缺少的 MySQL、Redis 和 Kafka 镜像。
+加 `--preflight` 可只检查本地镜像、应用包及配置。脚本会另建一套数据库、端口、卷、服务身份和五个 Java 进程。
+
+- 停下 Kafka，等到提交事件实际投递失败再恢复，核对同一提交仅产生一次判题尝试并通过。
+- 在排队期间停掉节点，核对三次失败都因没有匹配节点，最终返回 SE。节点恢复后再次提交应得 AC。
+- 在首次尝试分配到节点后终止判题进程，核对旧租约过期，后继进程接管同一提交并得到 TLE。
+- 在公开题先上传 ZIP 再在线编辑，核对切换前、中、后三批提交使用各自冻结的数据，原提交仍可追溯。
+
+脚本还覆盖 AC、WA、CE、TLE、多语言、覆盖撤销、重新标定、账号隔离和暂停受理。
+退出时回收本次创建的服务、卷、私钥和应用包副本，日志与 `evidence.json` 保存在打印的临时目录。
+如已构建 Web，可加 `--keep` 保留环境供浏览器验证，在输出目录创建 `stop` 文件即可结束。
 
 ## 原生 Linux 判题验证
 
