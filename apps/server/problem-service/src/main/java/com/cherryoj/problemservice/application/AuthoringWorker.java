@@ -3,9 +3,15 @@ package com.cherryoj.problemservice.application;
 import static com.cherryoj.contract.AuthoringLimits.*;
 
 import com.cherryoj.contract.States.BuildStage;
-import com.cherryoj.problemservice.application.AuthoringService.Outcome;
+import com.cherryoj.contract.States.BuildStatus;
+import com.cherryoj.contract.States.JobError;
+import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
+import com.cherryoj.problemservice.application.AuthoringQueue.Outcome;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,14 +33,20 @@ import tools.jackson.databind.ObjectMapper;
 final class AuthoringWorker {
     private static final Logger LOG = LoggerFactory.getLogger(AuthoringWorker.class);
 
-    private final AuthoringService jobs;
+    private final AuthoringQueue queue;
+    private final TestDataService testData;
     private final AuthoringProperties settings;
     private final OpenAiProblemProposal model;
     private final ObjectMapper json;
 
     AuthoringWorker(
-            AuthoringService jobs, AuthoringProperties settings, OpenAiProblemProposal model, ObjectMapper json) {
-        this.jobs = jobs;
+            AuthoringQueue queue,
+            TestDataService testData,
+            AuthoringProperties settings,
+            OpenAiProblemProposal model,
+            ObjectMapper json) {
+        this.queue = queue;
+        this.testData = testData;
         this.settings = settings;
         this.model = model;
         this.json = json;
@@ -43,27 +55,29 @@ final class AuthoringWorker {
     @Scheduled(fixedDelay = 500)
     void work() {
         if (!settings.buildEnabled() && !settings.modelEnabled()) return;
-        var job = jobs.claim();
+        var job = queue.claim();
         if (job == null) return;
         Outcome outcome;
         try {
-            outcome = job.kind().equals("PROPOSAL")
-                    ? model.generate(job.inputJson(), () -> jobs.running(job))
-                    : build(job);
+            outcome = switch (job.kind()) {
+                case PROPOSAL -> model.generate(job.inputJson(), () -> queue.running(job));
+                case BUILD -> build(job);
+            };
         } catch (InterruptedException interrupted) {
-            outcome = Outcome.failure("AUTHORING_INTERRUPTED");
+            outcome = Outcome.failure(JobError.AUTHORING_INTERRUPTED);
         } catch (IOException | RuntimeException error) {
-            String code =
-                    job.kind().equals("PROPOSAL") ? "AUTHORING_MODEL_UNAVAILABLE" : "AUTHORING_RUNNER_UNAVAILABLE";
+            JobError code = job.kind() == JobKind.PROPOSAL
+                    ? JobError.AUTHORING_MODEL_UNAVAILABLE
+                    : JobError.AUTHORING_RUNNER_UNAVAILABLE;
             LOG.warn("authoring.worker.failed jobId={} attempt={} code={}", job.id(), job.attempt(), code);
             outcome = Outcome.failure(code);
         }
-        jobs.finish(job, outcome);
+        queue.finish(job, outcome);
     }
 
     private Outcome build(Job job) throws IOException, InterruptedException {
-        if (!settings.buildEnabled() || !Files.isExecutable(settings.binary()) || !jobs.running(job)) {
-            return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+        if (!settings.buildEnabled() || !Files.isExecutable(settings.binary()) || !queue.running(job)) {
+            return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
         }
         var privateDirectory = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
         Files.createDirectories(settings.workRoot(), privateDirectory);
@@ -73,7 +87,7 @@ final class AuthoringWorker {
             Path input = workspace.resolve("input.json");
             Path output = workspace.resolve("output");
             var frozen = json.readTree(job.inputJson());
-            if (frozen.has("runner") && !environmentMatches(frozen)) return environmentChanged();
+            if (!PackageBuildEnvironment.matches(settings, frozen)) return environmentChanged();
             var runner = frozen.has("runner") ? frozen.get("runner") : frozen;
             // 私有快照里的原数据指纹和环境信息不进入执行器。
             Files.write(input, json.writeValueAsBytes(runner));
@@ -95,11 +109,11 @@ final class AuthoringWorker {
             long deadline =
                     System.nanoTime() + Duration.ofMinutes(10).plusSeconds(5).toNanos();
             while (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
-                if (!jobs.running(job)) return Outcome.failure("AUTHORING_INTERRUPTED");
-                if (System.nanoTime() >= deadline) return Outcome.failure("AUTHORING_TIMEOUT");
-                readProgress(output, stage -> jobs.progress(job, stage));
+                if (!queue.running(job)) return Outcome.failure(JobError.AUTHORING_INTERRUPTED);
+                if (System.nanoTime() >= deadline) return Outcome.failure(JobError.AUTHORING_TIMEOUT);
+                readProgress(output, stage -> queue.progress(job, stage));
             }
-            if (frozen.has("runner") && !environmentMatches(frozen)) return environmentChanged();
+            if (!PackageBuildEnvironment.matches(settings, frozen)) return environmentChanged();
             return result(job.problemId(), runner, output, process.exitValue());
         } finally {
             try {
@@ -114,50 +128,54 @@ final class AuthoringWorker {
         }
     }
 
-    private void readProgress(Path output, Consumer<String> report) throws IOException {
+    private void readProgress(Path output, Consumer<JobStage> report) throws IOException {
         byte[] data = read(output.resolve("progress.json"), 1024);
         if (data == null) return;
         var progress = json.readTree(data);
-        String stage = progress.path("stage").asString();
-        if (AuthoringArtifact.integerEquals(progress.path("schemaVersion"), 1) && BuildStage.accepts(stage))
-            report.accept(stage);
+        JobStage stage = buildStage(progress);
+        if (AuthoringArtifact.integerEquals(progress.path("schemaVersion"), 1) && stage != null) report.accept(stage);
+    }
+
+    private static JobStage buildStage(JsonNode message) {
+        String stage = message.path("stage").stringValue(null);
+        return BuildStage.accepts(stage) ? JobStage.valueOf(stage) : null;
     }
 
     private static Outcome environmentChanged() {
-        return new Outcome("FAILED", null, null, "AUTHORING_RUNNER_UNAVAILABLE", "冻结方案对应的构建器或工具链已变更，请发起新的重建。", null);
-    }
-
-    private boolean environmentMatches(JsonNode frozen) {
-        return frozen.path("environmentDigest")
-                .asString()
-                .equals(PackageBuildEnvironment.fingerprint(settings, frozen.get("runner")));
+        return new Outcome(
+                JobStatus.FAILED,
+                null,
+                null,
+                JobError.AUTHORING_RUNNER_UNAVAILABLE,
+                "冻结方案对应的构建器或工具链已变更，请发起新的重建。",
+                null);
     }
 
     private Outcome result(String problemId, JsonNode frozen, Path output, int exit) throws IOException {
         byte[] metadata = read(output.resolve("result.json"), MAX_RESULT_BYTES);
-        if (metadata == null) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+        if (metadata == null) return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
         var result = json.readTree(metadata);
         var report = read(output.resolve("report.txt"), MAX_REPORT_BYTES);
+        JobStage stage = buildStage(result);
         if (!frozen.path("mode").equals(result.path("mode"))
                 || !AuthoringArtifact.integerEquals(result.path("schemaVersion"), 1)
-                || !BuildStage.accepts(result.path("stage").asString())
+                || stage == null
                 || !result.path("languages").isArray()
                 || result.path("languages").size() > MAX_BUILD_LANGUAGES
                 || report == null) {
-            return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+            return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
         }
         String details = new String(report, StandardCharsets.UTF_8);
         String data = json.writeValueAsString(result);
-        if (exit != 0 && "FAILED".equals(result.path("status").asString())) {
-            return new Outcome(
-                    "FAILED", result.path("stage").asString(), data, "AUTHORING_BUILD_FAILED", details, null);
+        if (exit != 0 && BuildStatus.FAILED.name().equals(result.path("status").stringValue(null))) {
+            return new Outcome(JobStatus.FAILED, stage, data, JobError.AUTHORING_BUILD_FAILED, details, null);
         }
-        if (exit != 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
+        if (exit != 0) return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
         var artifact = AuthoringArtifact.from(frozen, result);
         byte[] archive = read(output.resolve("testdata.zip"), MAX_ARCHIVE_BYTES);
-        if (archive == null || archive.length == 0) return Outcome.failure("AUTHORING_RUNNER_UNAVAILABLE");
-        jobs.verifyBuild(problemId, artifact, archive);
-        return new Outcome("SUCCEEDED", "COMPLETE", data, null, details, archive);
+        if (archive == null || archive.length == 0) return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
+        testData.inspectArtifact(problemId, new ByteArrayInputStream(archive), artifact, ignored -> null);
+        return Outcome.success(data, details, archive);
     }
 
     private static byte[] read(Path path, int limit) throws IOException {

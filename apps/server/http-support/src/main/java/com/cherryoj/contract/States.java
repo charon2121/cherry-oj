@@ -144,6 +144,15 @@ public final class States {
         STALE
     }
 
+    public enum JobError {
+        AUTHORING_RUNNER_UNAVAILABLE,
+        AUTHORING_BUILD_FAILED,
+        AUTHORING_MODEL_UNAVAILABLE,
+        AUTHORING_MODEL_INVALID_RESULT,
+        AUTHORING_TIMEOUT,
+        AUTHORING_INTERRUPTED
+    }
+
     public enum ReadinessCode {
         ONLINE_JUDGE_NODE,
         LANGUAGE,

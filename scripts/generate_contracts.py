@@ -194,8 +194,6 @@ def state_files() -> dict[str, str]:
             "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};"]
     for name, values in states.items():
         ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")
-        if name == "JobError":
-            continue
         if name in {"UserRole", "UserStatus"}:
             domain = "com.cherryoj.userservice.domain"
             path = f"apps/server/user-service/src/main/java/{domain.replace('.', '/')}/{name}.java"

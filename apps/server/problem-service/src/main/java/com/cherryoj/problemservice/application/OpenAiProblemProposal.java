@@ -2,7 +2,9 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
+import com.cherryoj.contract.States.JobError;
 import com.cherryoj.http.LimitedHttpBody;
+import com.cherryoj.problemservice.application.AuthoringQueue.Outcome;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import java.io.IOException;
 import java.net.URI;
@@ -78,8 +80,8 @@ final class OpenAiProblemProposal {
         }
     }
 
-    AuthoringService.Outcome generate(String prompt, BooleanSupplier running) throws InterruptedException {
-        if (!settings.modelEnabled()) return AuthoringService.Outcome.failure("AUTHORING_MODEL_UNAVAILABLE");
+    Outcome generate(String prompt, BooleanSupplier running) throws InterruptedException {
+        if (!settings.modelEnabled()) return Outcome.failure(JobError.AUTHORING_MODEL_UNAVAILABLE);
         var payload = json.createObjectNode()
                 .put("model", settings.openaiModel())
                 .put("store", false)
@@ -100,15 +102,15 @@ final class OpenAiProblemProposal {
         });
         try {
             var bytes = await(future, deadline, running).body();
-            return new AuthoringService.Outcome("SUCCEEDED", "COMPLETE", proposal(bytes), null, null, null);
+            return Outcome.success(proposal(bytes), null, null);
         } catch (TimeoutException error) {
-            return AuthoringService.Outcome.failure("AUTHORING_TIMEOUT");
+            return Outcome.failure(JobError.AUTHORING_TIMEOUT);
         } catch (ExecutionException error) {
             if (error.getCause() instanceof LimitedHttpBody.TooLarge)
-                return AuthoringService.Outcome.failure("AUTHORING_MODEL_INVALID_RESULT");
-            return AuthoringService.Outcome.failure("AUTHORING_MODEL_UNAVAILABLE");
+                return Outcome.failure(JobError.AUTHORING_MODEL_INVALID_RESULT);
+            return Outcome.failure(JobError.AUTHORING_MODEL_UNAVAILABLE);
         } catch (RuntimeException error) {
-            return AuthoringService.Outcome.failure("AUTHORING_MODEL_INVALID_RESULT");
+            return Outcome.failure(JobError.AUTHORING_MODEL_INVALID_RESULT);
         } finally {
             future.cancel(true);
         }

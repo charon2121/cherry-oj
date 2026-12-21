@@ -15,6 +15,12 @@ import tools.jackson.databind.JsonNode;
 final class PackageBuildEnvironment {
     private PackageBuildEnvironment() {}
 
+    static boolean matches(AuthoringProperties settings, JsonNode frozen) {
+        if (!frozen.has("runner")) return true;
+        String digest = frozen.path("environmentDigest").stringValue(null);
+        return digest != null && digest.equals(fingerprint(settings, frozen.path("runner")));
+    }
+
     static String fingerprint(AuthoringProperties settings, JsonNode runner) {
         if (!settings.buildEnabled()) return null;
         var languages = new TreeSet<String>();

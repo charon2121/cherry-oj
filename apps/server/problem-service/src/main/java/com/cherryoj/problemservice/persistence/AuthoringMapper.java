@@ -1,5 +1,9 @@
 package com.cherryoj.problemservice.persistence;
 
+import com.cherryoj.contract.States.JobError;
+import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Insert;
@@ -22,9 +26,9 @@ public interface AuthoringMapper {
 
     record Summary(
             String id,
-            String kind,
-            String status,
-            String stage,
+            JobKind kind,
+            JobStatus status,
+            JobStage stage,
             long rowVersion,
             int attempt,
             LocalDateTime createdAt,
@@ -35,9 +39,9 @@ public interface AuthoringMapper {
     record Job(
             String id,
             String problemId,
-            String kind,
-            String status,
-            String stage,
+            JobKind kind,
+            JobStatus status,
+            JobStage stage,
             long rowVersion,
             int attempt,
             LocalDateTime createdAt,
@@ -46,10 +50,14 @@ public interface AuthoringMapper {
             String snapshotDigest,
             String inputJson,
             String resultJson,
-            String errorCode,
+            JobError errorCode,
             String appliedJson,
             boolean reportAvailable,
             String jobMode) {
+        public boolean hasResult(JobKind expected) {
+            return kind == expected && status == JobStatus.SUCCEEDED && resultJson != null;
+        }
+
         public Summary summary() {
             return new Summary(id, kind, status, stage, rowVersion, attempt, createdAt, updatedAt, appliedAt, jobMode);
         }
@@ -104,7 +112,7 @@ public interface AuthoringMapper {
             @Param("digest") String digest,
             @Param("snapshot") String snapshot,
             @Param("rowVersion") long rowVersion,
-            @Param("kind") String kind,
+            @Param("kind") JobKind kind,
             @Param("input") String input,
             @Param("now") LocalDateTime now);
 
@@ -115,7 +123,7 @@ public interface AuthoringMapper {
     int start(
             @Param("id") String id,
             @Param("attempt") int attempt,
-            @Param("stage") String stage,
+            @Param("stage") JobStage stage,
             @Param("now") LocalDateTime now);
 
     @Update(
@@ -141,7 +149,7 @@ public interface AuthoringMapper {
     void progress(
             @Param("id") String id,
             @Param("attempt") int attempt,
-            @Param("stage") String stage,
+            @Param("stage") JobStage stage,
             @Param("now") LocalDateTime now);
 
     @Update("""
@@ -153,10 +161,10 @@ public interface AuthoringMapper {
     void finish(
             @Param("id") String id,
             @Param("attempt") int attempt,
-            @Param("status") String status,
-            @Param("stage") String stage,
+            @Param("status") JobStatus status,
+            @Param("stage") JobStage stage,
             @Param("result") String result,
-            @Param("error") String error,
+            @Param("error") JobError error,
             @Param("report") String report,
             @Param("archive") byte[] archive,
             @Param("now") LocalDateTime now);

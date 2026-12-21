@@ -4,6 +4,7 @@ import static com.cherryoj.contract.AuthoringLimits.*;
 
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.JobKind;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
@@ -44,7 +45,11 @@ final class AuthoringInput {
             List<Sample> samples,
             Map<String, Language> languages) {}
 
-    record Frozen(String kind, String snapshotDigest, String json) {}
+    record Frozen(JobKind kind, String snapshotDigest, String json) {
+        String requestDigest() {
+            return Sha256.hex(kind.name() + "\n" + snapshotDigest + "\n" + json);
+        }
+    }
 
     private final AdminProblemMapper problems;
     private final ObjectMapper json;
@@ -99,7 +104,7 @@ final class AuthoringInput {
         var plan = input.has("mode") ? answerInput(input, snapshot) : runnerInput(input, snapshot, false);
         String result = json.writeValueAsString(plan);
         if (bytes(result) > MAX_JOB_BYTES) throw tooLarge();
-        return new Frozen("BUILD", snapshot.digest(), result);
+        return new Frozen(JobKind.BUILD, snapshot.digest(), result);
     }
 
     Frozen proposal(JsonNode request, Snapshot snapshot, Function<String, JsonNode> previous) {
@@ -114,10 +119,8 @@ final class AuthoringInput {
                 "revisionInstructions");
         var prompt = json.createObjectNode();
         prompt.put("knowledgePoint", requiredCharacters(request, "knowledgePoint", 160));
-        String difficulty = requiredText(request, "difficulty", 12);
-        if (!Set.of(Difficulty.values()).stream().anyMatch(value -> value.name().equals(difficulty)))
-            throw invalid("difficulty 无效。");
-        prompt.put("difficulty", difficulty);
+        var difficulty = parseEnum(Difficulty.class, requiredText(request, "difficulty", 12), "difficulty 无效。");
+        prompt.put("difficulty", difficulty.name());
         prompt.put("goal", requiredCharacters(request, "goal", 4000));
         if (request.has("basedOnProposalId") != request.has("revisionInstructions")) {
             throw invalid("修订需同时指定原提案和修订指令。");
@@ -129,7 +132,15 @@ final class AuthoringInput {
         }
         String input = json.writeValueAsString(prompt);
         if (bytes(input) > MAX_JOB_BYTES) throw tooLarge();
-        return new Frozen("PROPOSAL", snapshot.digest(), input);
+        return new Frozen(JobKind.PROPOSAL, snapshot.digest(), input);
+    }
+
+    static <T extends Enum<T>> T parseEnum(Class<T> type, String value, String message) {
+        try {
+            return Enum.valueOf(type, value);
+        } catch (IllegalArgumentException error) {
+            throw invalid(message);
+        }
     }
 
     JsonNode candidate(JsonNode candidate) {

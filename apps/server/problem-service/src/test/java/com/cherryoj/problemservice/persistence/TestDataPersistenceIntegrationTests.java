@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
@@ -136,21 +139,21 @@ class TestDataPersistenceIntegrationTests {
             assertThat(lease.slotId()).isEqualTo(1);
             assertThat(lease.jobId()).isNull();
             authoring.insert(
-                    id, problem.id(), "a".repeat(64), "b".repeat(64), problem.rowVersion(), "BUILD", "{}", now);
-            assertThat(authoring.start(id, 1, "INPUT", now)).isEqualTo(1);
+                    id, problem.id(), "a".repeat(64), "b".repeat(64), problem.rowVersion(), JobKind.BUILD, "{}", now);
+            assertThat(authoring.start(id, 1, JobStage.INPUT, now)).isEqualTo(1);
             authoring.lease(id, 1, now.plusMinutes(12));
             assertThat(authoring.cancel(id, now)).isEqualTo(1);
             assertThat(authoring.retry(id, now)).isEqualTo(1);
-            authoring.finish(id, 1, "SUCCEEDED", "COMPLETE", "{}", null, null, null, now);
+            authoring.finish(id, 1, JobStatus.SUCCEEDED, JobStage.COMPLETE, "{}", null, null, null, now);
             authoring.release(id, 1);
             var current = authoring.get(problem.id(), id);
             assertThat(current.attempt()).isEqualTo(2);
-            assertThat(current.status()).isEqualTo("QUEUED");
+            assertThat(current.status()).isEqualTo(JobStatus.QUEUED);
             assertThat(current.resultJson()).isNull();
             assertThat(authoring.lockQueue().jobId()).isNull();
-            assertThat(authoring.start(id, 2, "INPUT", now)).isEqualTo(1);
+            assertThat(authoring.start(id, 2, JobStage.INPUT, now)).isEqualTo(1);
             byte[] archive = {80, 75, -1, 0};
-            authoring.finish(id, 2, "SUCCEEDED", "COMPLETE", "{}", null, "report", archive, now);
+            authoring.finish(id, 2, JobStatus.SUCCEEDED, JobStage.COMPLETE, "{}", null, "report", archive, now);
             assertThat(authoring.archive(problem.id(), id).archive()).isEqualTo(archive);
         });
     }

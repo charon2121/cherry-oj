@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+import com.cherryoj.contract.States.ComparisonStatus;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.storage.TestDataMetadata;
@@ -60,7 +61,7 @@ class PackageRebuildTests {
         Info baseline = info(entry("a", "1", "2"), entry("b", "3", "4"), entry("d", "5", "6"));
         Info candidate = info(entry("b", "7", "4"), entry("a", "1", "8"), entry("c", "9", "0"));
         var diff = PackageComparison.between(baseline, candidate);
-        assertThat(diff.status()).isEqualTo("DIFFERENT");
+        assertThat(diff.status()).isEqualTo(ComparisonStatus.DIFFERENT);
         assertThat(diff.expectedDigest()).isEqualTo(baseline.digest());
         assertThat(diff.actualDigest()).isEqualTo(candidate.digest());
         assertThat(diff.changes())
@@ -69,8 +70,8 @@ class PackageRebuildTests {
                         new PackageComparison.Change("a", 1, 2, false, true),
                         new PackageComparison.Change("c", null, 3, false, false),
                         new PackageComparison.Change("d", 3, null, false, false));
-        assertThat(PackageComparison.between(null, candidate).status()).isEqualTo("NO_BASELINE");
-        assertThat(PackageComparison.between(candidate, candidate).status()).isEqualTo("MATCH");
+        assertThat(PackageComparison.between(null, candidate).status()).isEqualTo(ComparisonStatus.NO_BASELINE);
+        assertThat(PackageComparison.between(candidate, candidate).status()).isEqualTo(ComparisonStatus.MATCH);
     }
 
     private ObjectNode example() {

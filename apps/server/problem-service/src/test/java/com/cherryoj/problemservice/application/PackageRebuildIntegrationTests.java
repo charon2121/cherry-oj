@@ -4,7 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.ComparisonStatus;
 import com.cherryoj.contract.States.Difficulty;
+import com.cherryoj.contract.States.JobError;
+import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
@@ -73,6 +78,7 @@ class PackageRebuildIntegrationTests {
                     cp "$(dirname "$0")/result.json" "$4/result.json"
                 fi
                 echo 'fixture completed' > "$4/report.txt"
+                if grep -q '"status":"FAILED"' "$4/result.json"; then exit 1; fi
                 """);
         Files.setPosixFilePermissions(runner, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         writeCandidate(root, "-5\n");
@@ -120,6 +126,9 @@ class PackageRebuildIntegrationTests {
     AuthoringService jobs;
 
     @Autowired
+    AuthoringQueue queue;
+
+    @Autowired
     AuthoringProperties runnerSettings;
 
     @Autowired
@@ -144,6 +153,87 @@ class PackageRebuildIntegrationTests {
     }
 
     @Test
+    void cancelAndRetryKeepTheWireStatesAndFenceLateResults() {
+        var problem = admin.create(
+                new CreateProblemRequest("retry-attempts", "Attempts", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var body = answerPlan(problem.rowVersion());
+        assertThatThrownBy(() -> jobs.create(id, body.deepCopy().put("kind", "build"), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        failure -> assertThat(failure.code()).isEqualTo("VALIDATION_FAILED"));
+        var created = jobs.create(id, body, ACTOR);
+        String jobId = created.job().id();
+        var wire = json.valueToTree(created).path("job");
+        assertThat(wire.path("kind").asString()).isEqualTo("BUILD");
+        assertThat(wire.path("status").asString()).isEqualTo("QUEUED");
+        assertThat(wire.path("stage").asString()).isEqualTo("QUEUED");
+        assertThat(jobs.retry(id, jobId, ACTOR)).isEqualTo(created);
+
+        var first = queue.claim();
+        assertThat(first.kind()).isEqualTo(JobKind.BUILD);
+        var running = jobs.retry(id, jobId, ACTOR).job();
+        assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+        assertThat(running.stage()).isEqualTo(JobStage.INPUT);
+        queue.progress(first, JobStage.ANSWERS);
+        assertThat(jobs.get(id, jobId).job().stage()).isEqualTo(JobStage.ANSWERS);
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            var cancelled = jobs.cancel(id, jobId, ACTOR);
+            assertThat(cancelled.job().attempt()).isEqualTo(attempt);
+            assertThat(cancelled.job().status()).isEqualTo(JobStatus.CANCELLED);
+            assertThat(jobs.cancel(id, jobId, ACTOR)).isEqualTo(cancelled);
+            if (attempt == 5) break;
+            var next = jobs.retry(id, jobId, ACTOR).job();
+            assertThat(next.status()).isEqualTo(JobStatus.QUEUED);
+            assertThat(next.stage()).isEqualTo(JobStage.QUEUED);
+            if (attempt == 1) {
+                queue.finish(first, AuthoringQueue.Outcome.failure(JobError.AUTHORING_INTERRUPTED));
+                assertThat(jobs.get(id, jobId).job()).isEqualTo(next);
+            }
+        }
+        assertThatThrownBy(() -> jobs.retry(id, jobId, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        failure -> assertThat(failure.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
+    }
+
+    @Test
+    void failedRunnerStagesMustBelongToTheBuildProtocol() throws Exception {
+        var problem = admin.create(
+                new CreateProblemRequest("failed-stage", "Stages", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var jobId =
+                jobs.create(id, answerPlan(problem.rowVersion()), ACTOR).job().id();
+        var result = runnerSettings.workRoot().resolve("answers.json");
+        String original = Files.readString(result);
+        String failure = """
+                {"schemaVersion":1,"mode":"ANSWERS_ONLY","status":"FAILED","stage":"ANSWERS","languages":[]}
+                """;
+        try {
+            Files.writeString(result, failure);
+            runNext();
+            var failed = jobs.get(id, jobId);
+            assertThat(failed.job().status()).isEqualTo(JobStatus.FAILED);
+            assertThat(failed.job().stage()).isEqualTo(JobStage.ANSWERS);
+            assertThat(failed.errorCode()).isEqualTo(JobError.AUTHORING_BUILD_FAILED);
+            assertThat(json.valueToTree(failed).path("errorCode").asString()).isEqualTo("AUTHORING_BUILD_FAILED");
+            assertThat(failed.reportAvailable()).isTrue();
+
+            jobs.retry(id, jobId, ACTOR);
+            Files.writeString(result, failure.replace("\"ANSWERS\"", "\"MODEL\""));
+            runNext();
+            var invalid = jobs.get(id, jobId);
+            assertThat(invalid.job().status()).isEqualTo(JobStatus.FAILED);
+            assertThat(invalid.job().stage()).isEqualTo(JobStage.INPUT);
+            assertThat(invalid.errorCode()).isEqualTo(JobError.AUTHORING_RUNNER_UNAVAILABLE);
+            assertThat(invalid.reportAvailable()).isFalse();
+            assertThat(invalid.buildResult()).isNull();
+        } finally {
+            Files.writeString(result, original);
+        }
+    }
+
+    @Test
     void malformedOrSubstitutedOutputsNeverBecomeSuccessfulCandidates() throws Exception {
         var root = runnerSettings.workRoot();
         var result = root.resolve("answers.json");
@@ -151,7 +241,16 @@ class PackageRebuildIntegrationTests {
         writeCandidate(root, "-5\n");
         try {
             int index = 0;
-            for (var defect : List.of("version", "countType", "count", "digest", "name", "order", "input")) {
+            for (var defect : List.of(
+                    "unknownStatus",
+                    "invalidLanguageStatus",
+                    "version",
+                    "countType",
+                    "count",
+                    "digest",
+                    "name",
+                    "order",
+                    "input")) {
                 var problem = admin.create(
                         new CreateProblemRequest(
                                 "bad-runner-" + index++, "Answers", Difficulty.EASY, CodeMode.ACM, "cpp"),
@@ -160,6 +259,8 @@ class PackageRebuildIntegrationTests {
                 var first = (ObjectNode) body.at("/input/cases/0");
                 var second = (ObjectNode) body.at("/input/cases/1");
                 String invalid = switch (defect) {
+                    case "unknownStatus" -> valid.replace("SUCCEEDED", "UNKNOWN");
+                    case "invalidLanguageStatus" -> valid.replace("NOT_RUN", "PASSED");
                     case "version" -> valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1.5");
                     case "countType" -> valid.replace("\"testcaseCount\":2", "\"testcaseCount\":\"2\"");
                     case "count" -> valid.replace("\"testcaseCount\":2", "\"testcaseCount\":1");
@@ -181,8 +282,8 @@ class PackageRebuildIntegrationTests {
                 Files.writeString(result, invalid);
                 String id = problem.id();
                 var job = jobs.create(id, body, ACTOR).job().id();
-                new AuthoringWorker(jobs, runnerSettings, null, json).work();
-                assertThat(jobs.get(id, job).job().status()).as(defect).isEqualTo("FAILED");
+                runNext();
+                assertThat(jobs.get(id, job).job().status()).as(defect).isEqualTo(JobStatus.FAILED);
                 assertThatThrownBy(() -> jobs.candidate(id, job, DIGEST, 1)).isInstanceOf(ProblemApiException.class);
             }
         } finally {
@@ -249,7 +350,7 @@ class PackageRebuildIntegrationTests {
         assertThat(json.valueToTree(detail).has("appliedTestDataDigest")).isFalse();
         assertThat(detail.buildResult().path("mode").asString()).isEqualTo("ANSWERS_ONLY");
         assertThat(admin.getProblem(id).testData()).isNull();
-        assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo("NO_BASELINE");
+        assertThat(jobs.comparison(id, task.job().id()).status()).isEqualTo(ComparisonStatus.NO_BASELINE);
         assertThat(jobs.candidate(id, task.job().id(), DIGEST, 2))
                 .isEqualTo(new AuthoringService.Candidate(DIGEST, List.of("sample", "negative"), 2, "-3 -2\n", "-5\n"));
         assertThatThrownBy(() -> jobs.candidate(id, task.job().id(), DIGEST, 3))
@@ -520,7 +621,7 @@ class PackageRebuildIntegrationTests {
                 .isInstanceOfSatisfying(
                         ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
         complete(id, first.job().id());
-        assertThat(jobs.comparison(id, first.job().id()).status()).isEqualTo("NO_BASELINE");
+        assertThat(jobs.comparison(id, first.job().id()).status()).isEqualTo(ComparisonStatus.NO_BASELINE);
         var apply = json.createObjectNode().put("rowVersion", version).put("testDataDigest", DIGEST);
         var receipt = jobs.apply(id, first.job().id(), apply, ACTOR);
         assertThat(receipt.manifest().files())
@@ -531,7 +632,7 @@ class PackageRebuildIntegrationTests {
         var second = jobs.rebuild(id, version, key(), ACTOR);
         assertThat(second.job().id()).isNotEqualTo(first.job().id());
         complete(id, second.job().id());
-        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("MATCH");
+        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo(ComparisonStatus.MATCH);
         assertThat(jobs.candidate(id, second.job().id(), DIGEST, 1).input()).isEqualTo("2 3\n");
         assertThatThrownBy(
                         () -> jobs.apply(id, second.job().id(), apply.deepCopy().put("mode", "UPDATE_OUTPUTS"), ACTOR))
@@ -548,7 +649,7 @@ class PackageRebuildIntegrationTests {
                                 new EditedCase("sample", "sample", null, null),
                                 new EditedCase("negative", "negative", null, "-6\n"))),
                 ACTOR);
-        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo("STALE");
+        assertThat(jobs.comparison(id, second.job().id()).status()).isEqualTo(ComparisonStatus.STALE);
         assertThatThrownBy(() -> jobs.candidate(id, second.job().id(), DIGEST, 1))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
@@ -562,13 +663,13 @@ class PackageRebuildIntegrationTests {
         var third = jobs.rebuild(id, version, key(), ACTOR);
         complete(id, third.job().id());
         var comparison = jobs.comparison(id, third.job().id());
-        assertThat(comparison.status()).isEqualTo("DIFFERENT");
+        assertThat(comparison.status()).isEqualTo(ComparisonStatus.DIFFERENT);
         assertThat(comparison.changes()).containsExactly(new PackageComparison.Change("negative", 2, 2, false, true));
 
         var damaged = jobs.rebuild(id, version, key(), ACTOR);
         writeCandidate(runnerSettings.workRoot(), "-7\n");
-        new AuthoringWorker(jobs, runnerSettings, null, json).work();
-        assertThat(jobs.get(id, damaged.job().id()).job().status()).isEqualTo("FAILED");
+        runNext();
+        assertThat(jobs.get(id, damaged.job().id()).job().status()).isEqualTo(JobStatus.FAILED);
         assertThatThrownBy(() -> jobs.comparison(id, damaged.job().id()))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
@@ -595,9 +696,9 @@ class PackageRebuildIntegrationTests {
         Path result = runnerSettings.workRoot().resolve("result.json");
         String original = Files.readString(result);
         Files.writeString(result, original.replace(DIGEST, sortedDigest));
-        new AuthoringWorker(jobs, runnerSettings, null, json).work();
+        runNext();
         Files.writeString(result, original);
-        assertThat(jobs.comparison(id, oldJob).status()).isEqualTo("DIFFERENT");
+        assertThat(jobs.comparison(id, oldJob).status()).isEqualTo(ComparisonStatus.DIFFERENT);
 
         // 行版本、数据地址、清单指纹与文件长度都不变，模拟审核后的存储损坏。
         Path answer = Path.of(data.forJudging(id).location()).resolve("negative.out");
@@ -612,14 +713,19 @@ class PackageRebuildIntegrationTests {
                             ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("TEST_DATA_CHANGED"));
         }
         Files.writeString(answer, "-5\n");
-        assertThat(jobs.comparison(id, packageJob).status()).isEqualTo("MATCH");
+        assertThat(jobs.comparison(id, packageJob).status()).isEqualTo(ComparisonStatus.MATCH);
+    }
+
+    private void runNext() {
+        new AuthoringWorker(queue, data, runnerSettings, null, json).work();
     }
 
     /** 替身进程只提供确定的执行回执。认领、私有工作目录、验收和持久化均走真实 Worker。 */
     private void complete(String problemId, String jobId) {
-        new AuthoringWorker(jobs, runnerSettings, null, json).work();
+        runNext();
         var result = jobs.get(problemId, jobId);
-        assertThat(result.job().status()).isEqualTo("SUCCEEDED");
+        assertThat(result.job().status()).isEqualTo(JobStatus.SUCCEEDED);
+        assertThat(result.job().stage()).isEqualTo(JobStage.COMPLETE);
         assertThat(result.buildResult().path("testDataDigest").asString()).isEqualTo(DIGEST);
     }
 

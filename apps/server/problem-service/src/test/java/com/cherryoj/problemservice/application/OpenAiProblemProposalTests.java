@@ -7,6 +7,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.JobError;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguagePrefixRow;
@@ -54,8 +57,8 @@ class OpenAiProblemProposalTests {
             var inputs = new AuthoringInput(mock(AdminProblemMapper.class), json);
             var failed = new OpenAiProblemProposal(settings, json, inputs, root.resolve("/error"));
             var large = new OpenAiProblemProposal(settings, json, inputs, root.resolve("/large"));
-            assertThat(failed.generate("{}", () -> true).error()).isEqualTo("AUTHORING_MODEL_UNAVAILABLE");
-            assertThat(large.generate("{}", () -> true).error()).isEqualTo("AUTHORING_MODEL_INVALID_RESULT");
+            assertThat(failed.generate("{}", () -> true).error()).isEqualTo(JobError.AUTHORING_MODEL_UNAVAILABLE);
+            assertThat(large.generate("{}", () -> true).error()).isEqualTo(JobError.AUTHORING_MODEL_INVALID_RESULT);
             assertThatThrownBy(() -> failed.generate("{}", () -> false)).isInstanceOf(InterruptedException.class);
         } finally {
             server.stop(0);
@@ -106,7 +109,8 @@ class OpenAiProblemProposalTests {
                     inputs,
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses"));
             var outcome = adapter.generate(frozen.json(), () -> true);
-            assertThat(outcome.status()).isEqualTo("SUCCEEDED");
+            assertThat(outcome.status()).isEqualTo(JobStatus.SUCCEEDED);
+            assertThat(outcome.stage()).isEqualTo(JobStage.COMPLETE);
             assertThat(outcome.archive()).isNull();
             assertThat(json.readTree(outcome.data()).path("title").asString()).isEqualTo("求和");
             assertThat(sent.get().path("store").asBoolean(true)).isFalse();

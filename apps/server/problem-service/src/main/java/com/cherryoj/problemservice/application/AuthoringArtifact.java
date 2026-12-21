@@ -2,6 +2,11 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
+import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States.BuildStage;
+import com.cherryoj.contract.States.BuildStatus;
+import com.cherryoj.contract.States.LanguageResultStatus;
+import com.cherryoj.contract.TrialVerdict;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import java.util.HashSet;
@@ -18,8 +23,8 @@ record AuthoringArtifact(JsonNode runner, String digest) {
         var digest = result.path("testDataDigest").stringValue("");
         if (!integerEquals(result.path("schemaVersion"), 1)
                 || !runner.path("mode").equals(result.path("mode"))
-                || !"SUCCEEDED".equals(result.path("status").stringValue(null))
-                || !"EXPORT".equals(result.path("stage").stringValue(null))
+                || !BuildStatus.SUCCEEDED.name().equals(result.path("status").stringValue(null))
+                || !BuildStage.EXPORT.name().equals(result.path("stage").stringValue(null))
                 || !digest.matches("[a-f0-9]{64}")
                 || !cases.isArray()
                 || cases.isEmpty()
@@ -42,16 +47,20 @@ record AuthoringArtifact(JsonNode runner, String digest) {
                 return false;
             var language = results.get(0);
             return frozen.path("languageId").equals(language.path("languageId"))
-                    && "RAN".equals(language.path("verdict").stringValue(null))
-                    && "NOT_RUN".equals(language.path("status").stringValue(null));
+                    && TrialVerdict.RAN.name().equals(language.path("verdict").stringValue(null))
+                    && LanguageResultStatus.NOT_RUN
+                            .name()
+                            .equals(language.path("status").stringValue(null));
         }
         var expected = new HashSet<String>();
         frozen.path("languages")
                 .forEach(item -> expected.add(item.path("languageId").stringValue(null)));
         for (var language : results) {
             if (!expected.remove(language.path("languageId").stringValue(null))
-                    || !"AC".equals(language.path("verdict").stringValue(null))
-                    || !"PASSED".equals(language.path("status").stringValue(null))) return false;
+                    || !JudgeVerdict.AC.name().equals(language.path("verdict").stringValue(null))
+                    || !LanguageResultStatus.PASSED
+                            .name()
+                            .equals(language.path("status").stringValue(null))) return false;
         }
         return expected.isEmpty();
     }
