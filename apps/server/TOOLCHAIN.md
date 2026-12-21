@@ -73,6 +73,10 @@ Gateway 的 browser-facing 路由只承载公开业务 API；每条路由都须�
 
 Gateway 不应同时引入 WebMVC Starter。WebFlux 与 WebMVC 是两套不同的服务器模型，入口层保持 WebFlux，业务服务保持 WebMVC。
 
+在 Apple Silicon 上使用原生 JDK 构建 Gateway 时，Maven 自动激活 `macos-arm64-dns`，补充 Netty 的
+`osx-aarch_64` 运行时解析器。版本由 Spring Boot 引入的 Netty BOM 管理。缺少匹配架构的原生库时，
+Netty 会记录加载错误并改用系统默认 DNS。此依赖只读取本机解析配置，不需要新增服务凭据或端口。
+
 ## 四个业务服务使用的依赖
 
 ### `spring-boot-starter-webmvc`

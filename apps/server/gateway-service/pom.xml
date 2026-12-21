@@ -87,6 +87,27 @@
 		</dependency>
 	</dependencies>
 
+	<profiles>
+		<!-- Reactor Netty 默认携带 Intel 版。仅在 Apple Silicon 原生 JVM 补充同版本解析器。 -->
+		<profile>
+			<id>macos-arm64-dns</id>
+			<activation>
+				<os>
+					<family>mac</family>
+					<arch>aarch64</arch>
+				</os>
+			</activation>
+			<dependencies>
+				<dependency>
+					<groupId>io.netty</groupId>
+					<artifactId>netty-resolver-dns-native-macos</artifactId>
+					<classifier>osx-aarch_64</classifier>
+					<scope>runtime</scope>
+				</dependency>
+			</dependencies>
+		</profile>
+	</profiles>
+
 	<build>
 		<plugins>
 			<plugin>
