@@ -476,13 +476,15 @@ def main() -> int:
         dc("stop", "kafka")
         _, kafka_val = submit(pid, source)
         kafka_id = kafka_val["id"]
-        outbox = f"FROM cherry_submission.outbox_event WHERE message_key='{uuid.UUID(kafka_id)}' AND NOT dead_lettered"
+        outbox = (f"SELECT event_id FROM cherry_submission.outbox_event WHERE message_key='{uuid.UUID(kafka_id)}' "
+                  "AND attempts>0 AND NOT dead_lettered")
         # 刚受理的正常请求也是 PENDING。必须观察到真实投递失败，才能恢复 broker。
-        wait(lambda: sql(f"SELECT COUNT(*) {outbox} AND attempts>0 AND NOT published") == "1", "等待提交事件首次投递失败")
+        event_id = str(uuid.UUID(wait(lambda: sql(outbox + " AND NOT published"), "等待提交事件首次投递失败")))
         assert request(f"/api/submissions/{kafka_id}")["status"] == "PENDING"
         dc("start", "kafka")
         finished(kafka_id, "AC")
-        assert sql(f"SELECT COUNT(*) {outbox} AND published") == "1"
+        # Kafka 确认超时后原发送仍可能送达，判题结果可能先于下次投递确认到达。
+        wait(lambda: sql(outbox + " AND published") == event_id, f"等待原事件 {event_id} 重投确认")
         assert attempts(kafka_id) == [f"COMPLETED/{name}"]
         print("✓ Kafka 投递失败后重投成功，同一提交仅判一次。", flush=True)
 
