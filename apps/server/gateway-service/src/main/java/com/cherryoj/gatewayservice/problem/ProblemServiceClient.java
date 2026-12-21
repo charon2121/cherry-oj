@@ -198,8 +198,7 @@ final class ProblemServiceClient {
         return writeProblem(identity, client.put().uri(PROBLEM + "/languages", problemId), body);
     }
 
-    Mono<Void> setLimits(
-            ActingUser identity, String problemId, AdminProblemsController.SetProblemLimitsRequest request) {
+    Mono<Void> setLimits(ActingUser identity, String problemId, LimitRequests.SetProblemLimitsRequest request) {
         return noContent(requests.authenticated(client.put().uri(PROBLEM + "/limits", problemId), identity)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(request));
@@ -322,7 +321,8 @@ final class ProblemServiceClient {
                 ProblemDtos.TestData.class);
     }
 
-    Mono<ProblemDtos.LanguageCalibration> calibrate(ActingUser identity, String problemId, Object body) {
+    Mono<ProblemDtos.LanguageCalibration> calibrate(
+            ActingUser identity, String problemId, LimitRequests.CalibrateProblemRequest body) {
         return streamingJson(
                 requests.authenticated(client.post().uri(PROBLEM + "/calibration", problemId), identity)
                         .bodyValue(body),

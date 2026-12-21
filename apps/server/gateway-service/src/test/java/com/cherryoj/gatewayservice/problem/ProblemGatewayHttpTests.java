@@ -78,6 +78,11 @@ class ProblemGatewayHttpTests {
             values.replace(",\"expectedCalibrationId\":null", ""),
             values.replace(",\"clockNs\":null", ""),
             values.replace("1000000", "1.5"),
+            values.replace("1000000", "9223372036854775808"),
+            values.replace("1000000", "null"),
+            values.replace("\"BASE\"", "false"),
+            values.replace("\"clockNs\":null", "\"clockNs\":\"3\""),
+            values.replace("\"expectedCalibrationId\":null", "\"expectedCalibrationId\":42"),
             values.replace("64000000", "\"64000000\""),
             values.replace("}", ",\"referenceSource\":\"private\"}")
         }) {
@@ -254,6 +259,21 @@ class ProblemGatewayHttpTests {
                 .isOk();
         assertThat(upstreamRequest.get().url().getRawQuery())
                 .contains("tag=C%2B%2B&tag=a%7B1%7D", "cursor=x%2B%7By%7D%25%26", "q=A%2BB");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "42", "\"UNKNOWN\""})
+    void invalidCalibrationKindsStayFieldErrors(String kind) {
+        browser.post()
+                .uri("/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {"languageId":"c","cpuNs":1,"memoryBytes":2,"clockNs":null,"referenceSource":"main","kind":%s}
+                        """.formatted(kind))
+                .exchange()
+                .expectStatus()
+                .isEqualTo(422);
+        assertThat(upstreamRequest.get()).isNull();
     }
 
     @ParameterizedTest

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从仓库契约生成运行时枚举。--check 只检查，不覆盖文件。"""
+"""从仓库契约生成运行时枚举、上限和请求类型。--check 只检查，不覆盖文件。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from authoring_contracts import authoring_files
+from limit_contracts import limit_files
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = "apps/server/http-support/src/main/java/com/cherryoj/contract"
@@ -179,7 +180,7 @@ def state_values() -> tuple[dict[str, list[str]], str]:
 
 def state_files() -> dict[str, str]:
     states, pattern = state_values()
-    output = {}
+    output = limit_files(load("web-api.openapi.json")["components"]["schemas"], states["CalibrationKind"], NOTICE)
     ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});"]
     java = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "public final class States {",
             "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};"]

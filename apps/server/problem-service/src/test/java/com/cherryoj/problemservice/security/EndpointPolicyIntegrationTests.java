@@ -21,7 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.cherryoj.identity.token.CallUser;
-import com.cherryoj.problemservice.api.AdminProblemDtos.SetProblemLimitsRequest;
+import com.cherryoj.problemservice.api.LimitRequests.SetProblemLimitsRequest;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LanguageSettingService;
@@ -129,6 +129,11 @@ class EndpointPolicyIntegrationTests {
                 body.replace(",\"expectedCalibrationId\":null", ""),
                 body.replace(",\"clockNs\":null", ""),
                 body.replace("BASE", "DERIVED"),
+                body.replace("\"BASE\"", "false"),
+                body.replace("\"cpuNs\":1", "\"cpuNs\":9223372036854775808"),
+                body.replace("\"cpuNs\":1", "\"cpuNs\":null"),
+                body.replace("\"clockNs\":null", "\"clockNs\":\"3\""),
+                body.replace("\"expectedCalibrationId\":null", "\"expectedCalibrationId\":42"),
                 body.replace("\"memoryBytes\":2", "\"memoryBytes\":0"),
                 body.replace("\"cpuNs\":1", "\"cpuNs\":1.5"),
                 body.replace("}", ",\"maxTestcaseIoBytes\":999}"))) {

@@ -13,10 +13,11 @@ import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
+import com.cherryoj.problemservice.api.LimitRequests;
+import com.cherryoj.problemservice.api.LimitRequests.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
@@ -187,7 +188,7 @@ class ProblemPublicationIntegrationTests {
                 "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("1 2\n"), "1.out", bytes("3\n"))));
         assertThatThrownBy(() -> calibration.setLimits(
                         id,
-                        new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, "a".repeat(64), null),
+                        new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, "a".repeat(64), null),
                         TestCallTokens.ADMIN,
                         null))
                 .isInstanceOfSatisfying(
@@ -199,7 +200,7 @@ class ProblemPublicationIntegrationTests {
         judging.ready = false;
         calibration.setLimits(
                 id,
-                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1_000_000, 64_000_000, null, digest, null),
+                new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1_000_000, 64_000_000, null, digest, null),
                 TestCallTokens.ADMIN,
                 trace);
 
@@ -259,16 +260,15 @@ class ProblemPublicationIntegrationTests {
         String id = fixture.problemId();
         String expected = UUID.randomUUID().toString();
         for (var stale : List.of(
-                new AdminProblemDtos.SetProblemLimitsRequest("c", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected),
-                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, "a".repeat(64), expected))) {
+                new LimitRequests.SetProblemLimitsRequest("c", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected),
+                new LimitRequests.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, "a".repeat(64), expected))) {
             assertThatThrownBy(() -> calibration.setLimits(id, stale, TestCallTokens.ADMIN, null))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
                             error -> assertThat(error.status().value()).isEqualTo(409));
         }
         assertThat(judging.savedLimits).isNull();
-        var target =
-                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected);
+        var target = new LimitRequests.SetProblemLimitsRequest("cpp", "OVERRIDE", 1, 2, 3L, fixture.digest(), expected);
         judging.calibrationFailure = new ProblemApiException(HttpStatus.CONFLICT, "JUDGING_STATE_CONFLICT", "运行限制已变化。");
         assertThatThrownBy(() -> calibration.setLimits(id, target, TestCallTokens.ADMIN, null))
                 .isSameAs(judging.calibrationFailure);
@@ -313,8 +313,7 @@ class ProblemPublicationIntegrationTests {
 
         judging.onPrepare = () -> {
             assertThat(testData.forJudging(id)).isEqualTo(original);
-            var request =
-                    new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, before.digest(), null);
+            var request = new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, before.digest(), null);
             assertThatThrownBy(() -> calibration.setLimits(id, request, TestCallTokens.ADMIN, null))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
@@ -368,7 +367,7 @@ class ProblemPublicationIntegrationTests {
         judging.lastLimitSetId = null;
         calibration.setLimits(
                 id,
-                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, saved.digest(), null),
+                new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, saved.digest(), null),
                 TestCallTokens.ADMIN,
                 null);
         assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
@@ -609,7 +608,7 @@ class ProblemPublicationIntegrationTests {
     }
 
     private void assertRecordedDespiteConflict(Fixture fixture, String code, String reason) {
-        var target = new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, fixture.digest(), null);
+        var target = new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, fixture.digest(), null);
         assertThatThrownBy(() -> calibration.setLimits(fixture.problemId(), target, TestCallTokens.ADMIN, null))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT);
@@ -1178,7 +1177,7 @@ class ProblemPublicationIntegrationTests {
                 ACTOR);
         calibration.setLimits(
                 id,
-                new AdminProblemDtos.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, current.digest(), null),
+                new LimitRequests.SetProblemLimitsRequest("cpp", "BASE", 1, 2, null, current.digest(), null),
                 TestCallTokens.ADMIN,
                 null);
         assertThat(judging.savedLimits.testDataDigest()).isEqualTo(current.digest());

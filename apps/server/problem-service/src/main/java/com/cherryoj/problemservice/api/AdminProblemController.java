@@ -3,10 +3,10 @@ package com.cherryoj.problemservice.api;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.resource.CurrentCall;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.RowVersionRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
+import com.cherryoj.problemservice.api.LimitRequests.CalibrateProblemRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
@@ -130,7 +130,7 @@ public class AdminProblemController {
     @PutMapping("/{problemId}/limits")
     ResponseEntity<Void> setLimits(
             @PathVariable @Pattern(regexp = ID) String problemId,
-            @Valid @RequestBody AdminProblemDtos.SetProblemLimitsRequest request,
+            @Valid @RequestBody LimitRequests.SetProblemLimitsRequest request,
             @RequestHeader(name = "traceparent", required = false) String traceparent) {
         calibration.setLimits(problemId, request, CurrentCall.requireUser(), traceparent);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();

@@ -8,7 +8,8 @@ import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CalibrateProblemRequest;
+import com.cherryoj.problemservice.api.LimitRequests;
+import com.cherryoj.problemservice.api.LimitRequests.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
@@ -90,7 +91,7 @@ public class ProblemCalibrationService {
     }
 
     public void setLimits(
-            String problemId, AdminProblemDtos.SetProblemLimitsRequest request, CallUser admin, String traceparent) {
+            String problemId, LimitRequests.SetProblemLimitsRequest request, CallUser admin, String traceparent) {
         try (var lease = writes.claim(problemId)) {
             var current = readiness.requireLimitTarget(problemId, request.languageId(), request.testDataDigest());
             var info = current.info();

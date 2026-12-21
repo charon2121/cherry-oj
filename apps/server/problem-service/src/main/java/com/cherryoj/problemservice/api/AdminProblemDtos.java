@@ -8,7 +8,6 @@ import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.PublishCheckCode;
 import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.http.Utf8Size;
-import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -19,7 +18,6 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.hibernate.validator.constraints.CodePointLength;
-import tools.jackson.databind.JsonNode;
 
 public final class AdminProblemDtos {
 
@@ -69,78 +67,6 @@ public final class AdminProblemDtos {
     public record ReplaceProblemLanguagesRequest(
             @NotNull @Min(0) Long rowVersion,
             @NotNull @Size(min = 1, max = 32) List<@NotNull @Valid ProblemLanguageInput> allowedLanguages) {}
-
-    public record SetProblemLimitsRequest(
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
-            String languageId,
-
-            @NotBlank @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind,
-            @Min(1) long cpuNs,
-            @Min(1) long memoryBytes,
-            @Min(1) Long clockNs,
-            @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
-            @Pattern(regexp = UUID_PATTERN) String expectedCalibrationId) {
-
-        // 两个可空字段均须显式提交，尤其不能把漏传的并发前提解释为“尚无限制”。
-        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-        static SetProblemLimitsRequest fromJson(JsonNode body) {
-            if (!body.isObject() || body.size() != 7) throw new IllegalArgumentException("Invalid limit fields");
-            var clock = body.required("clockNs");
-            var expected = body.required("expectedCalibrationId");
-            return new SetProblemLimitsRequest(
-                    text(body.required("languageId")),
-                    text(body.required("kind")),
-                    integer(body.required("cpuNs")),
-                    integer(body.required("memoryBytes")),
-                    clock.isNull() ? null : integer(clock),
-                    text(body.required("testDataDigest")),
-                    expected.isNull() ? null : text(expected));
-        }
-
-        private static String text(JsonNode value) {
-            if (!value.isString()) throw new IllegalArgumentException("Expected a string");
-            return value.asString();
-        }
-
-        private static long integer(JsonNode value) {
-            if (!value.isIntegralNumber() || !value.canConvertToLong())
-                throw new IllegalArgumentException("Expected an integer");
-            return value.longValue();
-        }
-    }
-
-    public record CalibrateProblemRequest(
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
-            String languageId,
-
-            @Min(1) long cpuNs,
-            @Min(1) long memoryBytes,
-            @Min(1) Long clockNs,
-            @NotBlank @Utf8Size(max = 1_048_576) String referenceSource,
-
-            @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind) {
-        @com.fasterxml.jackson.annotation.JsonCreator
-        public static CalibrateProblemRequest fromJson(
-                @com.fasterxml.jackson.annotation.JsonProperty("languageId") String languageId,
-                @com.fasterxml.jackson.annotation.JsonProperty("cpuNs") long cpuNs,
-                @com.fasterxml.jackson.annotation.JsonProperty("memoryBytes") long memoryBytes,
-                @com.fasterxml.jackson.annotation.JsonProperty("clockNs") Long clockNs,
-                @com.fasterxml.jackson.annotation.JsonProperty("referenceSource") String referenceSource,
-                @com.fasterxml.jackson.annotation.JsonProperty("kind") tools.jackson.databind.JsonNode kind) {
-            // JsonNode distinguishes omitted kind from an explicit JSON null; only omission defaults to BASE.
-            String value = kind == null ? "BASE" : kind.isString() ? kind.asString() : "";
-            return new CalibrateProblemRequest(languageId, cpuNs, memoryBytes, clockNs, referenceSource, value);
-        }
-
-        public CalibrateProblemRequest {
-            if (kind == null) kind = "BASE";
-        }
-
-        public CalibrateProblemRequest(
-                String languageId, long cpuNs, long memoryBytes, Long clockNs, String referenceSource) {
-            this(languageId, cpuNs, memoryBytes, clockNs, referenceSource, "BASE");
-        }
-    }
 
     public record SampleInput(
             @Min(1) @Max(100) int ordinal,

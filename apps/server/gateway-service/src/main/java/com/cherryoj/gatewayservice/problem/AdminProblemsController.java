@@ -6,7 +6,6 @@ import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.PagePagination;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
 import com.cherryoj.http.Utf8Size;
-import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -42,7 +41,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/api/admin/problems")
@@ -177,7 +175,7 @@ public class AdminProblemsController {
     @PostMapping("/{problemId}/calibration")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.LanguageCalibration>>> calibrate(
             @PathVariable @Pattern(regexp = UUID) String problemId,
-            @Valid @RequestBody CalibrateProblemRequest request,
+            @Valid @RequestBody LimitRequests.CalibrateProblemRequest request,
             ServerWebExchange exchange) {
         return admin.ok(exchange, identity -> problemService.calibrate(identity, problemId, request));
     }
@@ -212,7 +210,7 @@ public class AdminProblemsController {
     @PutMapping("/{problemId}/limits")
     Mono<ResponseEntity<Void>> setLimits(
             @PathVariable @Pattern(regexp = UUID) String problemId,
-            @Valid @RequestBody SetProblemLimitsRequest request,
+            @Valid @RequestBody LimitRequests.SetProblemLimitsRequest request,
             ServerWebExchange exchange) {
         return admin.noContent(exchange, identity -> problemService.setLimits(identity, problemId, request));
     }
@@ -357,76 +355,4 @@ public class AdminProblemsController {
             @NotNull @Size(max = 1_048_576) String input,
             @NotNull @Size(max = 1_048_576) String output,
             @Size(max = 1_048_576) String explanationMarkdown) {}
-
-    record SetProblemLimitsRequest(
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
-            String languageId,
-
-            @NotBlank @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind,
-            @Min(1) long cpuNs,
-            @Min(1) long memoryBytes,
-            @Min(1) Long clockNs,
-            @NotBlank @Pattern(regexp = TEST_DATA_DIGEST) String testDataDigest,
-            @Pattern(regexp = UUID) String expectedCalibrationId) {
-
-        // 两个可空字段均须显式提交，尤其不能把漏传的并发前提解释为“尚无限制”。
-        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-        static SetProblemLimitsRequest fromJson(JsonNode body) {
-            if (!body.isObject() || body.size() != 7) throw new IllegalArgumentException("Invalid limit fields");
-            var clock = body.required("clockNs");
-            var expected = body.required("expectedCalibrationId");
-            return new SetProblemLimitsRequest(
-                    text(body.required("languageId")),
-                    text(body.required("kind")),
-                    integer(body.required("cpuNs")),
-                    integer(body.required("memoryBytes")),
-                    clock.isNull() ? null : integer(clock),
-                    text(body.required("testDataDigest")),
-                    expected.isNull() ? null : text(expected));
-        }
-
-        private static String text(JsonNode value) {
-            if (!value.isString()) throw new IllegalArgumentException("Expected a string");
-            return value.asString();
-        }
-
-        private static long integer(JsonNode value) {
-            if (!value.isIntegralNumber() || !value.canConvertToLong())
-                throw new IllegalArgumentException("Expected an integer");
-            return value.longValue();
-        }
-    }
-
-    record CalibrateProblemRequest(
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
-            String languageId,
-
-            @Min(1) long cpuNs,
-            @Min(1) long memoryBytes,
-            @Min(1) Long clockNs,
-            @NotBlank @Utf8Size(max = 1_048_576) String referenceSource,
-
-            @Pattern(regexp = "^(BASE|OVERRIDE)$") String kind) {
-        @com.fasterxml.jackson.annotation.JsonCreator
-        public static CalibrateProblemRequest fromJson(
-                @com.fasterxml.jackson.annotation.JsonProperty("languageId") String languageId,
-                @com.fasterxml.jackson.annotation.JsonProperty("cpuNs") long cpuNs,
-                @com.fasterxml.jackson.annotation.JsonProperty("memoryBytes") long memoryBytes,
-                @com.fasterxml.jackson.annotation.JsonProperty("clockNs") Long clockNs,
-                @com.fasterxml.jackson.annotation.JsonProperty("referenceSource") String referenceSource,
-                @com.fasterxml.jackson.annotation.JsonProperty("kind") tools.jackson.databind.JsonNode kind) {
-            // JsonNode distinguishes omitted kind from an explicit JSON null; only omission defaults to BASE.
-            String value = kind == null ? "BASE" : kind.isString() ? kind.asString() : "";
-            return new CalibrateProblemRequest(languageId, cpuNs, memoryBytes, clockNs, referenceSource, value);
-        }
-
-        public CalibrateProblemRequest {
-            if (kind == null) kind = "BASE";
-        }
-
-        public CalibrateProblemRequest(
-                String languageId, long cpuNs, long memoryBytes, Long clockNs, String referenceSource) {
-            this(languageId, cpuNs, memoryBytes, clockNs, referenceSource, "BASE");
-        }
-    }
 }

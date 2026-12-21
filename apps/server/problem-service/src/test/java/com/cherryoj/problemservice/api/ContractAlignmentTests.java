@@ -151,7 +151,9 @@ class ContractAlignmentTests {
         var internal = schema("calibration.schema.json").get("definitions");
         var request = web.get("SetProblemLimitsRequest");
         var forwarded = internal.get("SetProblemLimitsRequest");
-        assertThat(components(AdminProblemDtos.SetProblemLimitsRequest.class))
+        assertThat(components(LimitRequests.CalibrateProblemRequest.class))
+                .isEqualTo(fieldNames(web.at("/CalibrateProblemRequest/properties")));
+        assertThat(components(LimitRequests.SetProblemLimitsRequest.class))
                 .isEqualTo(fieldNames(request.get("properties")))
                 .isEqualTo(required(request));
         assertThat(components(JudgingDtos.SetProblemLimitsRequest.class))

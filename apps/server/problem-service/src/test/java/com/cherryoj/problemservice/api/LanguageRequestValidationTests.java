@@ -48,26 +48,23 @@ class LanguageRequestValidationTests {
     }
 
     @Test
-    void legacyCalibrationDefaultsToBaseButExplicitNullAndUnknownKindsAreRejected() throws Exception {
+    void onlyMissingCalibrationKindDefaultsToBase() throws Exception {
         var json = JsonMapper.builder().build();
-        String body =
-                "{\"languageId\":\"c\",\"cpuNs\":1,\"memoryBytes\":1,\"clockNs\":null,\"referenceSource\":\"reference\"}";
-        assertThat(json.readValue(body, AdminProblemDtos.CalibrateProblemRequest.class)
-                        .kind())
-                .isEqualTo("BASE");
+        var request = LimitRequests.CalibrateProblemRequest.class;
+        String body = """
+                {"languageId":"c","cpuNs":1,"memoryBytes":1,"clockNs":null,"referenceSource":"reference"}
+                """;
+        assertThat(json.readValue(body, request).kind()).isEqualTo("BASE");
+        String withKind = body.replace("}", ",\"kind\":%s}");
+        assertThat(json.readValue(withKind.formatted("\"OVERRIDE\""), request).kind())
+                .isEqualTo("OVERRIDE");
         try (var factory = Validation.buildDefaultValidatorFactory()) {
-            var explicitNull = json.readValue(
-                    body.replace("\"languageId\"", "\"kind\":null,\"languageId\""),
-                    AdminProblemDtos.CalibrateProblemRequest.class);
-            assertThat(factory.getValidator().validate(explicitNull))
-                    .anyMatch(
-                            violation -> violation.getPropertyPath().toString().equals("kind"));
-            var value = json.readValue(
-                    body.replace("\"languageId\"", "\"kind\":\"OTHER\",\"languageId\""),
-                    AdminProblemDtos.CalibrateProblemRequest.class);
-            assertThat(factory.getValidator().validate(value))
-                    .anyMatch(
-                            violation -> violation.getPropertyPath().toString().equals("kind"));
+            for (String invalid : List.of("null", "1", "false", "{}", "\"OTHER\"")) {
+                var value = json.readValue(withKind.formatted(invalid), request);
+                assertThat(factory.getValidator().validate(value))
+                        .anyMatch(violation ->
+                                violation.getPropertyPath().toString().equals("kind"));
+            }
         }
     }
 
@@ -101,7 +98,7 @@ class LanguageRequestValidationTests {
         return new AdminProblemDtos.CreateProblemRequest("a-plus-b", "A+B", Difficulty.EASY, CodeMode.ACM, languageId);
     }
 
-    private static AdminProblemDtos.CalibrateProblemRequest calibrate(String languageId) {
-        return new AdminProblemDtos.CalibrateProblemRequest(languageId, 1_000_000L, 64_000_000L, null, "reference");
+    private static LimitRequests.CalibrateProblemRequest calibrate(String languageId) {
+        return new LimitRequests.CalibrateProblemRequest(languageId, 1_000_000L, 64_000_000L, null, "reference");
     }
 }
