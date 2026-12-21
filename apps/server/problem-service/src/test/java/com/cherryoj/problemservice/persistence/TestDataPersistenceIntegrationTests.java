@@ -39,6 +39,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import org.apache.commons.compress.archivers.zip.UnixStat;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.junit.jupiter.api.Test;
@@ -614,22 +615,16 @@ class TestDataPersistenceIntegrationTests {
         };
     }
 
-    /** 2026-10-18 出题时真实遇到的两种拒绝：报错要指出是哪个文件、什么原因、上限多少，而不是一句笼统的规则。 */
     @Test
-    void rejectionsNameTheFileTheReasonAndTheLimit() throws Exception {
+    void permissionOnlyEntriesAreAcceptedAndRejectedReplacementsKeepTheOriginalData() throws Exception {
         var problem = createProblem("explained");
+        var pair = Map.of("1.in", bytes("1\n"), "1.out", bytes("1\n"));
+        var accepted = testData.upload(problem.id(), multipart(zip(pair, 0600)), ACTOR);
+        var original = testData.forJudging(problem.id());
+        assertThat(original.digest()).isEqualTo(accepted.digest());
 
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (ZipArchiveOutputStream archive = new ZipArchiveOutputStream(output)) {
-            for (String name : new String[] {"1.in", "1.out"}) {
-                ZipArchiveEntry entry = new ZipArchiveEntry(name);
-                entry.setUnixMode(0600);
-                archive.putArchiveEntry(entry);
-                archive.write(bytes("1\n"));
-                archive.closeArchiveEntry();
-            }
-        }
-        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(output.toByteArray()), ACTOR))
+        byte[] link = zip(Map.of("1.in", bytes("target")), UnixStat.LINK_FLAG | 0600);
+        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(link), ACTOR))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("INVALID_TEST_DATA_ARCHIVE");
                     assertThat(error.getMessage())
@@ -644,6 +639,7 @@ class TestDataPersistenceIntegrationTests {
                     assertThat(error.getMessage())
                             .isEqualTo("「1.in」的压缩比超过 100 倍的上限：内容重复度太高，" + "会被当作压缩炸弹拦下。请让这组数据不那么重复后重试。");
                 });
+        assertThat(testData.forJudging(problem.id())).isEqualTo(original);
     }
 
     private static byte[] goldenZip() throws Exception {
@@ -652,10 +648,16 @@ class TestDataPersistenceIntegrationTests {
     }
 
     private static byte[] zip(Map<String, byte[]> entries) throws Exception {
+        return zip(entries, null);
+    }
+
+    private static byte[] zip(Map<String, byte[]> entries, Integer mode) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZipArchiveOutputStream archive = new ZipArchiveOutputStream(output)) {
             for (var entry : entries.entrySet()) {
-                archive.putArchiveEntry(new ZipArchiveEntry(entry.getKey()));
+                var file = new ZipArchiveEntry(entry.getKey());
+                if (mode != null) file.setUnixMode(mode);
+                archive.putArchiveEntry(file);
                 archive.write(entry.getValue());
                 archive.closeArchiveEntry();
             }

@@ -40,7 +40,7 @@ class ProblemJudgeSnapshotServiceTests {
 
         when(problems.findJudgeTarget("p", "cpp")).thenReturn(ACM);
         when(data.describe("p", LOCATION))
-                .thenThrow(new TestDataStore.AssetException(TestDataStore.Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND"))
+                .thenThrow(new TestDataStore.AssetException(TestDataStore.Reason.NOT_FOUND))
                 .thenReturn(new TestDataStore.Info("a".repeat(64), 3, 10L, 4L, null));
         assertThrows(ProblemApiException.class, () -> service.resolve("p", "cpp"));
         var snapshot = service.resolve("p", "cpp");

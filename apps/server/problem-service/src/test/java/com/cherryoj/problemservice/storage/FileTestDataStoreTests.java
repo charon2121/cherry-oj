@@ -8,6 +8,8 @@ import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -21,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
 import org.apache.commons.compress.archivers.zip.UnixStat;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
@@ -79,6 +82,44 @@ class FileTestDataStoreTests {
         assertThat(described.testcases())
                 .extracting(TestDataMetadata.TestcaseEntry::name)
                 .containsExactly("1", "2");
+    }
+
+    @Test
+    void uploadsAndOrderedArtifactsAcceptPermissionsWithoutAFileTypeAndNeverApplyThem() throws Exception {
+        var store = store(temporary.resolve("permissions"), 100);
+        // Python zipfile.writestr 直接传文件名时只写权限位 0600。
+        for (int mode : List.of(0600, 0777, UnixStat.FILE_FLAG | 0755)) {
+            byte[] zip = zipWithMode(goldenEntries(), mode);
+            var uploaded = store.prepare(PROBLEM, new ByteArrayInputStream(zip));
+            var path = Path.of(store.seal(uploaded)).resolve("1.in");
+            assertThat(uploaded.info().digest()).isEqualTo(GOLDEN_DIGEST);
+            assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(path)))
+                    .isEqualTo("rw-r--r--");
+            var candidate = store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "1"));
+            assertThat(candidate.info().testcases())
+                    .extracting(TestDataMetadata.TestcaseEntry::name)
+                    .containsExactly("2", "1");
+            assertThat(store.readCandidateFile(candidate, "2.out", 64)).isEqualTo("93\n");
+            store.discard(candidate);
+        }
+    }
+
+    @Test
+    void utf8SplitBetweenChunksIsPreservedAndAnIncompleteLastCharacterIsRejected() throws Exception {
+        var store = store(temporary.resolve("split-utf8"), 1000);
+        String text = "a".repeat(8191) + "中🙂\r\n";
+        byte[] zip = zip(Map.of("one.in", bytes(text), "one.out", new byte[0]));
+        var prepared = store.prepare(PROBLEM, new ByteArrayInputStream(zip));
+        var location = store.seal(prepared);
+        assertThat(Files.readAllBytes(Path.of(location).resolve("one.in"))).isEqualTo(bytes(text));
+        store.verifyFiles(PROBLEM, location, prepared.info());
+
+        byte[] partial = bytes("a".repeat(8192));
+        partial[8191] = (byte) 0xe4;
+        byte[] invalid = zip(Map.of("one.in", partial, "one.out", new byte[0]));
+        assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(invalid)))
+                .isInstanceOf(AssetException.class)
+                .hasMessage("TEST_DATA_FILE_NOT_UTF8");
     }
 
     @Test
@@ -300,10 +341,34 @@ class FileTestDataStoreTests {
                         zipWithMode("1.in", bytes("target"), UnixStat.LINK_FLAG | 0700),
                         "TEST_DATA_ENTRY_NOT_REGULAR_FILE",
                         "1.in"));
-        // Python zipfile.writestr 直接传文件名时只写权限位 0600、不写文件类型。
         archives.put(
-                "permission-bits-without-file-type",
-                new Rejection(zipWithMode("1.in", bytes("1"), 0600), "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "1.in"));
+                "setuid-without-type",
+                new Rejection(zipWithMode("1.in", bytes("1"), 04600), "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "1.in"));
+        archives.put(
+                "fifo",
+                new Rejection(zipWithMode("1.in", bytes("1"), 010600), "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "1.in"));
+        archives.put(
+                "special-file-as-directory",
+                new Rejection(
+                        zipWithMode("folder/", new byte[0], 010600), "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "folder/"));
+        archives.put(
+                "metadata-link",
+                new Rejection(
+                        zipWithMode(".DS_Store", bytes("target"), UnixStat.LINK_FLAG | 0600),
+                        "TEST_DATA_ENTRY_NOT_REGULAR_FILE",
+                        ".DS_Store"));
+        byte[] encrypted = zipWithMode(goldenEntries(), 0600);
+        encrypted[firstCentralHeader(encrypted) + ZipEntry.CENFLG] |= 1;
+        archives.put("encrypted", new Rejection(encrypted, "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "2.out"));
+        byte[] directory = zipWithMode(goldenEntries(), 0600);
+        directory[firstCentralHeader(directory) + ZipEntry.CENATX] |= 0x10;
+        archives.put("dos-directory", new Rejection(directory, "TEST_DATA_ENTRY_NOT_REGULAR_FILE", "2.out"));
+        byte[] brokenCrc = zipWithMode(goldenEntries(), 0600);
+        brokenCrc[firstCentralHeader(brokenCrc) + ZipEntry.CENCRC] ^= 1;
+        archives.put("crc-mismatch", new Rejection(brokenCrc, "TEST_DATA_INVALID_ZIP", "2.out"));
+        byte[] brokenSize = zipWithMode(goldenEntries(), 0600);
+        brokenSize[firstCentralHeader(brokenSize) + ZipEntry.CENLEN] ^= 1;
+        archives.put("size-mismatch", new Rejection(brokenSize, "TEST_DATA_INVALID_ZIP", "2.out"));
         archives.put(
                 "unicode",
                 new Rejection(
@@ -388,11 +453,17 @@ class FileTestDataStoreTests {
             assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(expected.zip())))
                     .as(candidate.getKey())
                     .isInstanceOfSatisfying(AssetException.class, error -> {
+                        assertThat(error.kind()).isEqualTo(TestDataStore.Kind.INVALID_ARCHIVE);
                         assertThat(error.getMessage()).as(candidate.getKey()).isEqualTo(expected.code());
                         if (expected.entry() != null) {
                             assertThat(error.entry()).as(candidate.getKey()).isEqualTo(expected.entry());
                         }
                     });
+            assertThatThrownBy(() ->
+                            store.prepareArchive(PROBLEM, new ByteArrayInputStream(expected.zip()), List.of("1", "2")))
+                    .as("candidate: %s", candidate.getKey())
+                    .isInstanceOf(AssetException.class)
+                    .hasMessage(expected.code());
         }
         // 失败不留任何残留：没有暂存文件，没有数据目录，没有地址
         try (var staged = Files.list(root.resolve("tmp"));
@@ -420,7 +491,7 @@ class FileTestDataStoreTests {
                 });
 
         // 报出是哪个文件、上限是多少，管理员才知道该改哪一组数据。
-        byte[] compressed = zip(Map.of("1.in", "a".repeat(100).getBytes(), "1.out", bytes("1")));
+        byte[] compressed = zip(Map.of("1.in", bytes("a".repeat(100))));
         assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(compressed)))
                 .isInstanceOfSatisfying(AssetException.class, error -> {
                     assertThat(error.kind()).isEqualTo(TestDataStore.Kind.PAYLOAD_TOO_LARGE);
@@ -429,10 +500,30 @@ class FileTestDataStoreTests {
                     assertThat(error.entry()).isEqualTo("1.in");
                 });
 
-        // 三个条目的 ZIP 本身就超过这里 300 字节的上传上限，先被那一条拦下；文件数上限由下面的 entryLimitStore 单独验证。
-        byte[] tooMany = zip(Map.of("1.in", bytes("1"), "1.out", bytes("1"), "2.in", bytes("2")));
-        assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(tooMany)))
-                .isInstanceOf(AssetException.class);
+        // 声明的大小比实际小，也不能绕过单文件上限。
+        compressed[firstCentralHeader(compressed) + ZipEntry.CENLEN] = 1;
+        assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(compressed)))
+                .isInstanceOf(AssetException.class)
+                .hasMessage("TEST_DATA_ENTRY_TOO_LARGE");
+
+        byte[] data = bytes("1234567890abcdef");
+        byte[] expanded = zip(Map.of("1.in", data, "1.out", data));
+        assertThatThrownBy(() -> store.prepare(PROBLEM, new ByteArrayInputStream(expanded)))
+                .isInstanceOf(AssetException.class)
+                .hasMessage("TEST_DATA_EXPANDED_SIZE_EXCEEDED");
+        assertThat(root.resolve(".store/published")).isEmptyDirectory();
+
+        // 文件系统拒绝写入要报存储故障，不能覆盖原文件或误报包损坏。
+        var reader = new TestDataArchiveReader(properties);
+        Path staged = Files.write(root.resolve("test.zip"), expanded);
+        Path blocked = Files.createDirectory(root.resolve("blocked"));
+        Files.writeString(blocked.resolve("1.in"), "original");
+        assertThatThrownBy(() -> reader.extract(staged, blocked, null))
+                .isInstanceOfSatisfying(AssetException.class, error -> {
+                    assertThat(error.kind()).isEqualTo(TestDataStore.Kind.STORAGE_UNAVAILABLE);
+                    assertThat(error.getMessage()).isEqualTo("TEST_DATA_STORAGE_WRITE_FAILED");
+                });
+        assertThat(Files.readString(blocked.resolve("1.in"))).isEqualTo("original");
 
         byte[] metadataCounts = zip(Map.of("1.in", bytes("1"), "1.out", bytes("1"), ".DS_Store", bytes("metadata")));
         var entryLimitProperties = new TestDataStorageProperties(
@@ -708,10 +799,20 @@ class FileTestDataStoreTests {
     }
 
     private static byte[] zip(Map<String, byte[]> entries) throws Exception {
+        return zipWithMode(entries, null);
+    }
+
+    private static byte[] zipWithMode(String name, byte[] content, int mode) throws Exception {
+        return zipWithMode(Map.of(name, content), mode);
+    }
+
+    private static byte[] zipWithMode(Map<String, byte[]> entries, Integer mode) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZipArchiveOutputStream archive = new ZipArchiveOutputStream(output)) {
             for (var value : entries.entrySet()) {
-                archive.putArchiveEntry(new ZipArchiveEntry(value.getKey()));
+                var entry = new ZipArchiveEntry(value.getKey());
+                if (mode != null) entry.setUnixMode(mode);
+                archive.putArchiveEntry(entry);
                 archive.write(value.getValue());
                 archive.closeArchiveEntry();
             }
@@ -719,16 +820,11 @@ class FileTestDataStoreTests {
         return output.toByteArray();
     }
 
-    private static byte[] zipWithMode(String name, byte[] content, int mode) throws Exception {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (ZipArchiveOutputStream archive = new ZipArchiveOutputStream(output)) {
-            ZipArchiveEntry entry = new ZipArchiveEntry(name);
-            entry.setUnixMode(mode);
-            archive.putArchiveEntry(entry);
-            archive.write(content);
-            archive.closeArchiveEntry();
-        }
-        return output.toByteArray();
+    private static int firstCentralHeader(byte[] zip) {
+        // 测试 ZIP 不含注释，中央目录位置记录在固定长度的尾部。
+        return ByteBuffer.wrap(zip)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .getInt(zip.length - ZipEntry.ENDHDR + ZipEntry.ENDOFF);
     }
 
     private static byte[] zipEntries(String... names) throws Exception {

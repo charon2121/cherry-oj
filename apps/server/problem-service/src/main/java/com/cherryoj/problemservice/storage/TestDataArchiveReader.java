@@ -2,22 +2,20 @@ package com.cherryoj.problemservice.storage;
 
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.Sha256;
+import com.cherryoj.problemservice.storage.TestDataMetadata.FileEntry;
 import com.cherryoj.problemservice.storage.TestDataStore.AssetException;
-import com.cherryoj.problemservice.storage.TestDataStore.Kind;
+import com.cherryoj.problemservice.storage.TestDataStore.Reason;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Enumeration;
+import java.security.DigestOutputStream;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -27,6 +25,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 import org.apache.commons.compress.archivers.zip.UnixStat;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipFile;
@@ -34,7 +34,8 @@ import org.springframework.util.unit.DataSize;
 
 /** 读取上传的 ZIP，产出已校验的测试点。目录发布由存储负责。 */
 final class TestDataArchiveReader {
-    private static final Pattern FILE_NAME = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9._-]{0,123})\\.(in|out)$");
+    private static final int DOS_DIRECTORY = 0x10;
+
     private static final Pattern WRAPPER_NAME = Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N} ._-]{0,127}$");
 
     private final TestDataStorageProperties properties;
@@ -43,157 +44,163 @@ final class TestDataArchiveReader {
         this.properties = properties;
     }
 
-    ValidatedArchive read(Path path) throws AssetException {
-        List<ValidatedFile> files = new ArrayList<>();
-        Map<String, Set<String>> pairs = new HashMap<>();
-        Set<String> physicalNames = new HashSet<>();
-        Set<String> logicalNames = new HashSet<>();
-        Set<String> directoryMarkers = new HashSet<>();
-        Set<String> metadataPrefixes = new HashSet<>();
-        long totalBytes = 0;
-        int entryCount = 0;
-        String wrapper = null;
-        boolean logicalRootSelected = false;
+    /** 每个文件只解压一次。校验未完成的目录由调用方丢弃。 */
+    TestDataMetadata.Document extract(Path path, Path directory, List<String> order) throws AssetException {
         try (ZipFile archive = ZipFile.builder()
                 .setPath(path)
                 .setCharset(StandardCharsets.UTF_8)
                 .get()) {
-            Enumeration<ZipArchiveEntry> entries = archive.getEntries();
-            while (entries.hasMoreElements()) {
-                ZipArchiveEntry entry = entries.nextElement();
-                if (++entryCount > properties.maxFiles()) {
-                    throw invalid("TEST_DATA_TOO_MANY_FILES", null, String.valueOf(properties.maxFiles()));
-                }
-                String name = entry.getName();
-                if (!isSafeEntryPath(name)) {
-                    throw invalid("TEST_DATA_UNSAFE_ENTRY_PATH", null, null);
-                }
-                if (!physicalNames.add(name)) {
-                    throw invalid("TEST_DATA_DUPLICATE_ENTRY", name, null);
-                }
-                MetadataPath metadata = metadataPath(name);
-                if (metadata != null) {
-                    if ((!entry.isDirectory() && (!isRegularFile(entry) || !archive.canReadEntryData(entry)))
-                            || entry.isUnixSymlink()) {
-                        throw invalid("TEST_DATA_ENTRY_NOT_REGULAR_FILE", name, null);
-                    }
-                    if (metadata.wrapper() != null) metadataPrefixes.add(metadata.wrapper());
-                    continue;
-                }
-                if (entry.isDirectory()) {
-                    if (entry.isUnixSymlink()) throw invalid("TEST_DATA_ENTRY_NOT_REGULAR_FILE", name, null);
-                    directoryMarkers.add(trimTrailingSlash(name));
-                    continue;
-                }
-                TestcasePath testcasePath = testcasePath(name);
-                if (testcasePath == null) {
-                    throw invalid("TEST_DATA_UNEXPECTED_ENTRY", name, null);
-                }
-                if (!isRegularFile(entry) || !archive.canReadEntryData(entry)) {
-                    throw invalid("TEST_DATA_ENTRY_NOT_REGULAR_FILE", name, null);
-                }
-                if (!logicalRootSelected) {
-                    wrapper = testcasePath.wrapper();
-                    logicalRootSelected = true;
-                } else if (!Objects.equals(wrapper, testcasePath.wrapper())) {
-                    throw invalid("TEST_DATA_MIXED_ROOTS", name, null);
-                }
-                if (!logicalNames.add(testcasePath.logicalName())) {
-                    throw invalid("TEST_DATA_DUPLICATE_ENTRY", testcasePath.logicalName(), null);
-                }
-                if (entry.getSize() > properties.maxEntrySize().toBytes()) {
-                    throw tooLarge("TEST_DATA_ENTRY_TOO_LARGE", name, size(properties.maxEntrySize()));
-                }
-                EntryDigest digest = digestEntry(archive, entry);
-                totalBytes = Math.addExact(totalBytes, digest.size());
-                if (totalBytes > properties.maxExpandedSize().toBytes()) {
-                    throw tooLarge("TEST_DATA_EXPANDED_SIZE_EXCEEDED", null, size(properties.maxExpandedSize()));
-                }
-                long compressed = entry.getCompressedSize();
-                if (digest.size() > 0
-                        && (compressed <= 0
-                                || (double) digest.size() / compressed > properties.maxCompressionRatio())) {
-                    throw tooLarge(
-                            "TEST_DATA_COMPRESSION_RATIO_EXCEEDED",
-                            name,
-                            new java.math.BigDecimal(String.valueOf(properties.maxCompressionRatio()))
-                                    .stripTrailingZeros()
-                                    .toPlainString());
-                }
-                files.add(new ValidatedFile(testcasePath.logicalName(), name, digest.size(), digest.sha256()));
-                pairs.computeIfAbsent(testcasePath.testcaseName(), ignored -> new HashSet<>())
-                        .add(testcasePath.extension());
-            }
-        } catch (AssetException error) {
-            throw error;
-        } catch (ArithmeticException error) {
-            throw tooLarge("TEST_DATA_EXPANDED_SIZE_EXCEEDED", null, size(properties.maxExpandedSize()));
+            return extractEntries(archive, directory, order);
         } catch (IOException | RuntimeException error) {
-            throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_INVALID_ZIP", error);
+            throw invalidZip(error);
         }
-        String selectedWrapper = wrapper;
-        if (files.isEmpty()) {
-            throw invalid("TEST_DATA_NO_TESTCASES", null, null);
+    }
+
+    private TestDataMetadata.Document extractEntries(ZipFile archive, Path directory, List<String> order)
+            throws IOException, AssetException {
+        Map<String, Map<String, FileEntry>> pairs = new HashMap<>();
+        Set<String> physicalNames = new HashSet<>();
+        Set<String> wrappers = new HashSet<>();
+        long remaining = properties.maxExpandedSize().toBytes();
+        String wrapper = null;
+        var entries = archive.getEntries();
+        while (entries.hasMoreElements()) {
+            ZipArchiveEntry entry = entries.nextElement();
+            if (physicalNames.size() >= properties.maxFiles()) {
+                throw new AssetException(Reason.TOO_MANY_FILES, null, String.valueOf(properties.maxFiles()));
+            }
+            String name = entry.getName();
+            if (!isSafeEntryPath(name)) {
+                throw new AssetException(Reason.UNSAFE_ENTRY_PATH);
+            }
+            if (!physicalNames.add(name)) {
+                throw new AssetException(Reason.DUPLICATE_ENTRY, name);
+            }
+            if (!archive.canReadEntryData(entry) || !allowedType(entry)) {
+                throw new AssetException(Reason.ENTRY_NOT_REGULAR_FILE, name);
+            }
+            MetadataPath metadata = metadataPath(name);
+            if (metadata != null) {
+                if (metadata.wrapper() != null) wrappers.add(metadata.wrapper());
+                continue;
+            }
+            if (entry.isDirectory()) {
+                wrappers.add(trimTrailingSlash(name));
+                continue;
+            }
+            TestcasePath file = testcasePath(name);
+            if (file == null) {
+                throw new AssetException(Reason.UNEXPECTED_ENTRY, name);
+            }
+            if (pairs.isEmpty()) {
+                wrapper = file.wrapper();
+            } else if (!Objects.equals(wrapper, file.wrapper())) {
+                throw new AssetException(Reason.MIXED_ROOTS, name);
+            }
+            var pair = pairs.computeIfAbsent(file.testcaseName(), ignored -> new HashMap<>());
+            if (pair.containsKey(file.extension())) {
+                throw new AssetException(Reason.DUPLICATE_ENTRY, file.logicalName());
+            }
+            var extracted = extractEntry(archive, entry, directory.resolve(file.logicalName()), remaining);
+            remaining -= extracted.sizeBytes();
+            pair.put(file.extension(), extracted);
         }
-        var strayDirectory = directoryMarkers.stream()
-                .filter(directory -> !Objects.equals(directory, selectedWrapper))
-                .sorted()
-                .findFirst();
-        if (strayDirectory.isPresent()) {
-            throw invalid("TEST_DATA_MIXED_ROOTS", strayDirectory.get() + "/", null);
+        if (pairs.isEmpty()) {
+            throw new AssetException(Reason.NO_TESTCASES);
         }
-        var strayMetadata = metadataPrefixes.stream()
-                .filter(prefix -> !prefix.isEmpty() && !Objects.equals(prefix, selectedWrapper))
-                .sorted()
-                .findFirst();
-        if (strayMetadata.isPresent()) {
-            throw invalid("TEST_DATA_MIXED_ROOTS", strayMetadata.get() + "/", null);
+        wrappers.remove(wrapper);
+        var stray = wrappers.stream().sorted().findFirst();
+        if (stray.isPresent()) {
+            throw new AssetException(Reason.MIXED_ROOTS, stray.get() + "/");
         }
+        return documentFor(pairs, order);
+    }
+
+    private static TestDataMetadata.Document documentFor(Map<String, Map<String, FileEntry>> pairs, List<String> order)
+            throws AssetException {
         // 报出排在最前的那个缺失文件，例如只有 3.in 时是 3.out。
         var missing = pairs.entrySet().stream()
-                .filter(pair -> !pair.getValue().equals(Set.of("in", "out")))
-                .map(pair -> pair.getKey() + (pair.getValue().contains("in") ? ".out" : ".in"))
+                .filter(pair -> pair.getValue().size() != 2)
+                .map(pair -> pair.getKey() + (pair.getValue().containsKey("in") ? ".out" : ".in"))
                 .sorted()
                 .findFirst();
         if (missing.isPresent()) {
-            throw invalid("TEST_DATA_CASE_PAIR_REQUIRED", missing.get(), null);
+            throw new AssetException(Reason.CASE_PAIR_REQUIRED, missing.get());
         }
         if (pairs.size() > TestDataMetadata.MAX_CASES) {
-            throw invalid("TEST_DATA_TOO_MANY_CASES", null, String.valueOf(TestDataMetadata.MAX_CASES));
+            throw new AssetException(Reason.TOO_MANY_CASES, null, String.valueOf(TestDataMetadata.MAX_CASES));
         }
-        return new ValidatedArchive(path, List.copyOf(files));
+        if (order != null && (order.size() != pairs.size() || !new HashSet<>(order).equals(pairs.keySet()))) {
+            throw new AssetException(Reason.ARCHIVE_CHANGED);
+        }
+        var names = order == null ? pairs.keySet().stream().sorted(TestDataMetadata.defaultOrder()) : order.stream();
+        return TestDataMetadata.Document.of(names.map(name -> new TestDataMetadata.TestcaseEntry(
+                        name, pairs.get(name).get("in"), pairs.get(name).get("out")))
+                .toList());
     }
 
-    private EntryDigest digestEntry(ZipFile archive, ZipArchiveEntry entry) throws IOException, AssetException {
-        MessageDigest digest = Sha256.newDigest();
-        var decoder = StandardCharsets.UTF_8
-                .newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        byte[] bytes = new byte[8192];
-        ByteBuffer encoded = ByteBuffer.allocate(16384);
-        CharBuffer decoded = CharBuffer.allocate(8192);
+    private FileEntry extractEntry(ZipFile archive, ZipArchiveEntry entry, Path target, long remaining)
+            throws IOException, AssetException {
+        if (entry.getSize() > properties.maxEntrySize().toBytes()) {
+            throw new AssetException(Reason.ENTRY_TOO_LARGE, entry.getName(), size(properties.maxEntrySize()));
+        }
+        var digest = Sha256.newDigest();
+        var crc = new CRC32();
+        var decoder = StandardCharsets.UTF_8.newDecoder();
+        ByteBuffer encoded = ByteBuffer.allocate(8192);
+        CharBuffer decoded = CharBuffer.allocate(encoded.capacity());
         long size = 0;
-        try (InputStream input = archive.getInputStream(entry)) {
-            int read;
-            while ((read = input.read(bytes)) != -1) {
-                size += read;
-                if (size > properties.maxEntrySize().toBytes()) {
-                    throw tooLarge("TEST_DATA_ENTRY_TOO_LARGE", entry.getName(), size(properties.maxEntrySize()));
-                }
-                digest.update(bytes, 0, read);
-                if (encoded.remaining() < read) {
+        try (var input = new CheckedInputStream(archive.getInputStream(entry), crc)) {
+            try (var output =
+                    new DigestOutputStream(Files.newOutputStream(target, StandardOpenOption.CREATE_NEW), digest)) {
+                while (true) {
+                    int offset = encoded.position();
+                    int read = readEntry(input, encoded);
+                    if (read == -1) break;
+                    size += read;
+                    checkSize(entry, size, remaining);
+                    encoded.position(offset + read);
+                    output.write(encoded.array(), offset, read);
                     decode(decoder, encoded, decoded, false);
                 }
-                encoded.put(bytes, 0, read);
-                decode(decoder, encoded, decoded, false);
+                decode(decoder, encoded, decoded, true);
+            } catch (CharacterCodingException error) {
+                throw new AssetException(Reason.FILE_NOT_UTF8, entry.getName());
+            } catch (IOException error) {
+                throw new AssetException(Reason.STORAGE_WRITE_FAILED, error);
             }
-            decode(decoder, encoded, decoded, true);
-            decoder.flush(decoded.clear());
-        } catch (CharacterCodingException error) {
-            throw invalid("TEST_DATA_FILE_NOT_UTF8", entry.getName(), null);
         }
-        return new EntryDigest(size, HexFormat.of().formatHex(digest.digest()));
+        if (size != entry.getSize() || crc.getValue() != entry.getCrc()) {
+            throw new AssetException(Reason.INVALID_ZIP, entry.getName());
+        }
+        return new FileEntry(size, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    // 解压失败属于 ZIP 无效，不能与暂存目录写入失败混淆。
+    private static int readEntry(InputStream input, ByteBuffer buffer) throws AssetException {
+        try {
+            return input.read(buffer.array(), buffer.position(), buffer.remaining());
+        } catch (IOException error) {
+            throw invalidZip(error);
+        }
+    }
+
+    private void checkSize(ZipArchiveEntry entry, long bytes, long remaining) throws AssetException {
+        if (bytes > properties.maxEntrySize().toBytes()) {
+            throw new AssetException(Reason.ENTRY_TOO_LARGE, entry.getName(), size(properties.maxEntrySize()));
+        }
+        if (bytes > remaining) {
+            throw new AssetException(Reason.EXPANDED_SIZE_EXCEEDED, null, size(properties.maxExpandedSize()));
+        }
+        long compressed = entry.getCompressedSize();
+        if (bytes > 0 && (compressed <= 0 || (double) bytes / compressed > properties.maxCompressionRatio())) {
+            throw new AssetException(
+                    Reason.COMPRESSION_RATIO_EXCEEDED,
+                    entry.getName(),
+                    new java.math.BigDecimal(String.valueOf(properties.maxCompressionRatio()))
+                            .stripTrailingZeros()
+                            .toPlainString());
+        }
     }
 
     private static void decode(
@@ -208,10 +215,12 @@ final class TestDataArchiveReader {
         encoded.compact();
     }
 
-    private static boolean isRegularFile(ZipArchiveEntry entry) {
-        if (entry.isDirectory() || entry.isUnixSymlink()) return false;
+    private static boolean allowedType(ZipArchiveEntry entry) {
         int mode = entry.getUnixMode();
-        return mode == 0 || (mode & UnixStat.FILE_TYPE_FLAG) == UnixStat.FILE_FLAG;
+        // Python zipfile.writestr 可能只写入 0600，不携带文件类型。落盘时不应用这些权限。
+        int type = mode & UnixStat.FILE_TYPE_FLAG;
+        if (!entry.isDirectory() && (entry.getExternalAttributes() & DOS_DIRECTORY) != 0) return false;
+        return (mode & ~0777) == 0 || type == (entry.isDirectory() ? UnixStat.DIR_FLAG : UnixStat.FILE_FLAG);
     }
 
     private static boolean isSafeEntryPath(String name) {
@@ -245,7 +254,7 @@ final class TestDataArchiveReader {
         if (slash >= 0 && candidate.indexOf('/', slash + 1) >= 0) return null;
         String leaf = slash < 0 ? candidate : candidate.substring(slash + 1);
         if (!leaf.equals(".DS_Store") && !leaf.startsWith("._")) return null;
-        return new MetadataPath(slash < 0 ? "" : candidate.substring(0, slash));
+        return new MetadataPath(slash < 0 ? null : candidate.substring(0, slash));
     }
 
     private static TestcasePath testcasePath(String name) {
@@ -254,7 +263,7 @@ final class TestDataArchiveReader {
         String wrapper = slash < 0 ? null : name.substring(0, slash);
         String logicalName = slash < 0 ? name : name.substring(slash + 1);
         if (wrapper != null && !WRAPPER_NAME.matcher(wrapper).matches()) return null;
-        Matcher matcher = FILE_NAME.matcher(logicalName);
+        Matcher matcher = TestDataMetadata.CASE_FILE.matcher(logicalName);
         return matcher.matches() ? new TestcasePath(wrapper, logicalName, matcher.group(1), matcher.group(2)) : null;
     }
 
@@ -264,104 +273,26 @@ final class TestDataArchiveReader {
 
     void stage(InputStream input, Path staged) throws IOException, AssetException {
         long limit = properties.maxArchiveSize().toBytes();
-        try (OutputStream output = Files.newOutputStream(staged)) {
+        try (OutputStream output = Files.newOutputStream(staged, StandardOpenOption.CREATE_NEW)) {
             byte[] buffer = new byte[8192];
             long totalBytes = 0;
             int read;
             while ((read = input.read(buffer)) != -1) {
                 totalBytes += read;
                 if (totalBytes > limit)
-                    throw tooLarge("TEST_DATA_ARCHIVE_TOO_LARGE", null, size(properties.maxArchiveSize()));
+                    throw new AssetException(Reason.ARCHIVE_TOO_LARGE, null, size(properties.maxArchiveSize()));
                 output.write(buffer, 0, read);
             }
         }
     }
 
-    private static void extract(Path archivePath, List<ValidatedFile> files, Path directory)
-            throws AssetException, IOException {
-        try (ZipFile archive = ZipFile.builder()
-                .setPath(archivePath)
-                .setCharset(StandardCharsets.UTF_8)
-                .get()) {
-            for (ValidatedFile file : files) {
-                ZipArchiveEntry entry = archive.getEntry(file.entryName());
-                if (entry == null) {
-                    throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_ARCHIVE_CHANGED");
-                }
-                Path output = directory.resolve(file.name());
-                MessageDigest digest = Sha256.newDigest();
-                long size = 0;
-                try (InputStream input = archive.getInputStream(entry);
-                        OutputStream out = Files.newOutputStream(output, StandardOpenOption.CREATE_NEW)) {
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = input.read(buffer)) != -1) {
-                        size += read;
-                        digest.update(buffer, 0, read);
-                        out.write(buffer, 0, read);
-                    }
-                }
-                // 校验时读到的内容与这里写出的必须一致，否则不能当作已校验的数据。
-                if (size != file.size()
-                        || !HexFormat.of().formatHex(digest.digest()).equals(file.sha256())) {
-                    throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_ARCHIVE_CHANGED");
-                }
-            }
-        }
-    }
-
-    private static TestDataMetadata.Document documentFor(List<ValidatedFile> files, List<String> order)
-            throws AssetException {
-        Map<String, Map<String, ValidatedFile>> byTestcase = new HashMap<>();
-        for (ValidatedFile file : files) {
-            int dot = file.name().lastIndexOf('.');
-            byTestcase
-                    .computeIfAbsent(file.name().substring(0, dot), ignored -> new HashMap<>())
-                    .put(file.name().substring(dot + 1), file);
-        }
-        if (order != null && (order.size() != byTestcase.size() || !new HashSet<>(order).equals(byTestcase.keySet()))) {
-            throw invalid("TEST_DATA_ARCHIVE_CHANGED", null, null);
-        }
-        var names =
-                order == null ? byTestcase.keySet().stream().sorted(TestDataMetadata.defaultOrder()) : order.stream();
-        List<TestDataMetadata.TestcaseEntry> testcases = names.map(name -> new TestDataMetadata.TestcaseEntry(
-                        name,
-                        entry(byTestcase.get(name).get("in")),
-                        entry(byTestcase.get(name).get("out"))))
-                .toList();
-        return TestDataMetadata.Document.of(testcases);
-    }
-
-    private static TestDataMetadata.FileEntry entry(ValidatedFile file) {
-        return new TestDataMetadata.FileEntry(file.size(), file.sha256());
-    }
-
-    private static AssetException invalid(String code, String entry, String limit) {
-        return new AssetException(Kind.INVALID_ARCHIVE, code, entry, limit);
-    }
-
-    private static AssetException tooLarge(String code, String entry, String limit) {
-        return new AssetException(Kind.PAYLOAD_TOO_LARGE, code, entry, limit);
+    private static AssetException invalidZip(Exception cause) {
+        return new AssetException(Reason.INVALID_ZIP, cause);
     }
 
     private static String size(DataSize size) {
         return TestDataStorageProperties.readable(size);
     }
-
-    record ValidatedArchive(Path path, List<ValidatedFile> files) {
-        TestDataMetadata.Document document(List<String> order) throws AssetException {
-            return documentFor(files, order);
-        }
-
-        void extractTo(Path directory) throws AssetException, IOException {
-            extract(path, files, directory);
-        }
-    }
-
-    /** name 是协议里的文件名（不含包装目录），entryName 是它在 ZIP 里的完整条目名。 */
-    private record ValidatedFile(String name, String entryName, long size, String sha256) {}
-
-    private record EntryDigest(long size, String sha256) {}
 
     private record MetadataPath(String wrapper) {}
 

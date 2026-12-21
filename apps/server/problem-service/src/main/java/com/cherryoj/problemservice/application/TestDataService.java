@@ -258,7 +258,7 @@ public class TestDataService {
             // 并发请求可能已经应用了这份候选。先查回执和快照，不能把重放误报为合并冲突。
             var replay = transactions.execute(tx -> verify.apply(requireProblem(problemId, true)));
             if (replay != null) return replay;
-            throw assetProblem(error);
+            throw TestDataProblems.from(error);
         } finally {
             store.discard(candidate);
         }
@@ -297,7 +297,7 @@ public class TestDataService {
             return prepared;
         } catch (AssetException error) {
             if (prepared != null) store.discard(prepared);
-            if (error.kind() == TestDataStore.Kind.STORAGE_UNAVAILABLE) throw assetProblem(error);
+            if (error.kind() == TestDataStore.Kind.STORAGE_UNAVAILABLE) throw TestDataProblems.from(error);
             throw AuthoringArtifact.changed();
         } catch (RuntimeException error) {
             if (prepared != null) store.discard(prepared);
@@ -329,7 +329,7 @@ public class TestDataService {
         try {
             store.verifyFiles(row.id(), row.testDataLocation(), info);
         } catch (AssetException error) {
-            throw assetProblem(error);
+            throw TestDataProblems.from(error);
         }
     }
 
@@ -342,7 +342,7 @@ public class TestDataService {
         try {
             return operation.run();
         } catch (AssetException error) {
-            throw assetProblem(error);
+            throw TestDataProblems.from(error);
         }
     }
 
@@ -476,78 +476,6 @@ public class TestDataService {
             LOG.warn("testdata.upload.outcome_unknown auditId={}", auditId);
             return null;
         }
-    }
-
-    private static ProblemApiException assetProblem(AssetException error) {
-        return switch (error.kind()) {
-            case PAYLOAD_TOO_LARGE ->
-                new ProblemApiException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", tooLargeDetail(error));
-            case INVALID_ARCHIVE ->
-                new ProblemApiException(
-                        HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_TEST_DATA_ARCHIVE", invalidArchiveDetail(error));
-            case INVALID_EDIT ->
-                new ProblemApiException(
-                        HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", invalidEditDetail(error));
-            case NOT_FOUND ->
-                new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_NOT_FOUND", "题目的测试数据读取不到，请重新上传。");
-            case FILE_NOT_FOUND ->
-                new ProblemApiException(HttpStatus.NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND", "当前测试数据中没有这个文件。");
-            case CONTENT_CHANGED ->
-                new ProblemApiException(
-                        HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "测试数据文件「" + error.entry() + "」与清单不一致，请核对并重新保存。");
-            case STORAGE_UNAVAILABLE ->
-                new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时不可用。");
-        };
-    }
-
-    private static String invalidEditDetail(AssetException error) {
-        return switch (error.getMessage()) {
-            case "TEST_DATA_DUPLICATE_CASES" -> "测试点名称「" + error.entry() + "」重复，请更换名称。";
-            case "TEST_DATA_DUPLICATE_SOURCES" -> "同一旧测试点只能引用一次。";
-            case "TEST_DATA_SOURCE_CASE_NOT_FOUND" -> "原测试点「" + error.entry() + "」不存在。";
-            case "TEST_DATA_INPUT_MISMATCH" -> "测试点「" + error.entry() + "」的输入不一致，无法仅更新输出。";
-            case "TEST_DATA_EDIT_PAIR_REQUIRED" -> "新测试点「" + error.entry() + "」需要同时提供输入和输出。";
-            case "TEST_DATA_EDIT_NOT_UTF8" -> "「" + error.entry() + "」不能编码为 UTF-8 文本。";
-            case "TEST_DATA_TOO_MANY_FILES" -> "测试数据的文件数量超过上限。";
-            default -> "测试点清单无效。";
-        };
-    }
-
-    // 每条都说清是哪一个文件、哪一条规则或哪一个上限，以及怎么改；原因代码见 TestDataArchiveReader。
-    private static String invalidArchiveDetail(AssetException error) {
-        String entry = error.entry();
-        String limit = error.limit();
-        return switch (error.getMessage()) {
-            case "TEST_DATA_INVALID_ZIP" -> "无法读取该 ZIP，请确认文件没有损坏后重试。";
-            case "TEST_DATA_UNSAFE_ENTRY_PATH" -> "ZIP 里有不安全的路径（绝对路径、上级目录 ..、反斜杠或超长名字），请重新打包。";
-            case "TEST_DATA_DUPLICATE_ENTRY" -> "「" + entry + "」在 ZIP 里出现了不止一次，请只保留一份。";
-            case "TEST_DATA_ENTRY_NOT_REGULAR_FILE" ->
-                "「" + entry + "」不是可读取的普通文件：可能是符号链接、加密条目，或打包工具没有把它标记为普通文件。" + "请用系统自带的压缩功能或 zip 命令重新打包。";
-            case "TEST_DATA_UNEXPECTED_ENTRY" ->
-                "「" + entry + "」不是测试数据文件。只接受「名字.in」「名字.out」，名字由英文字母、数字、点、下划线或连字符组成，" + "放在根目录或一个外层文件夹里。";
-            case "TEST_DATA_MIXED_ROOTS" -> "测试数据要么都在根目录，要么都在同一个外层文件夹里；「" + entry + "」和其他文件不在同一处。";
-            case "TEST_DATA_NO_TESTCASES" -> "ZIP 里没有找到 .in/.out 文件。";
-            case "TEST_DATA_CASE_PAIR_REQUIRED" -> "缺少「" + entry + "」：每个测试点都必须同时有同名的 .in 和 .out 文件。";
-            case "TEST_DATA_FILE_NOT_UTF8" -> "「" + entry + "」不是 UTF-8 文本，请转换编码后重新打包。";
-            case "TEST_DATA_TOO_MANY_FILES" -> "ZIP 里的文件超过 " + limit + " 个的上限。";
-            case "TEST_DATA_TOO_MANY_CASES" -> "测试点超过 " + limit + " 个的上限。";
-            default -> "测试数据 ZIP 格式无效。";
-        };
-    }
-
-    private static String tooLargeDetail(AssetException error) {
-        String entry = error.entry();
-        String limit = error.limit();
-        return switch (error.getMessage()) {
-            case "TEST_DATA_ARCHIVE_TOO_LARGE" -> "ZIP 超过 " + limit + " 的上传上限。";
-            case "TEST_DATA_ENTRY_TOO_LARGE" -> "「" + entry + "」解压后超过单个文件 " + limit + " 的上限。";
-            case "TEST_DATA_EXPANDED_SIZE_EXCEEDED" -> "解压后的总大小超过 " + limit + " 的上限。";
-            case "TEST_DATA_COMPRESSION_RATIO_EXCEEDED" ->
-                "「" + entry + "」的压缩比超过 " + limit + " 倍的上限：内容重复度太高，会被当作压缩炸弹拦下。请让这组数据不那么重复后重试。";
-            case "TEST_DATA_EDIT_ENTRY_TOO_LARGE" -> "「" + entry + "」超过单个在线编辑文件 " + limit + " 的上限。";
-            case "TEST_DATA_EDIT_SIZE_EXCEEDED" -> "测试数据总大小超过 " + limit + " 的上限。";
-            default -> "测试数据 ZIP 超过安全限额。";
-        };
     }
 
     private static ProblemApiException state(String message) {

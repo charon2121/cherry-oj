@@ -15,7 +15,10 @@ public final class TestDataMetadata {
     public static final int MAX_CASES = 1000;
 
     /** 测试点名字会拼进路径和 URL；加上 .in / .out 后不超过 128 个字符。 */
-    public static final Pattern NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$");
+    private static final String CASE_NAME = "[A-Za-z0-9][A-Za-z0-9._-]{0,123}";
+
+    public static final Pattern NAME = Pattern.compile("^" + CASE_NAME + "$");
+    static final Pattern CASE_FILE = Pattern.compile("^(" + CASE_NAME + ")\\.(in|out)$");
 
     private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
 

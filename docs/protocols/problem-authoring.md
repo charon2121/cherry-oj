@@ -54,7 +54,7 @@ Gateway 和题目服务均返回 `Cache-Control: no-store`。内部请求使用�
 
 普通自动出题对相同构建快照和输入复用任务。题包重建按管理员提供的幂等键重放同一次请求，更换幂等键会重新执行。后台一次执行一个任务，最多等候 16 个。取消会终止正在执行的尝试，迟到的结果不能覆盖当前尝试。失败或取消后可重试同一冻结输入，最多 5 次。执行器失联的任务在租约到期后标记中断。
 
-成功构建绑定产物指纹。应用需要管理员操作，提交审核时的 `rowVersion` 和该指纹。服务持题目行锁检查私有状态、行版本、原有数据地址、样例与语言配置。发布 ZIP 按既有 [测试数据协议](./testdata.md) 核对指纹，应用、当前地址与审计在同一事务生效。重复应用返回原收据。设置运行限制和公开继续走各自的接口。
+成功构建绑定产物指纹。候选 ZIP 按[测试数据协议](./testdata.md)与管理端上传共用文件校验规则，保留审核过的测试点顺序。应用需要管理员操作，提交审核时的 `rowVersion` 和该指纹。服务持题目行锁检查私有状态、行版本、原有数据地址、样例与语言配置。发布时核对指纹，应用、当前地址与审计在同一事务生效。重复应用返回原收据。设置运行限制和公开继续走各自的接口。
 
 向 `POST /api/admin/problems/{problemId}/authoring/jobs/{jobId}/apply` 提交 [ProblemAuthoringApplyRequest](../../contracts/web-api.openapi.json#/components/schemas/ProblemAuthoringApplyRequest)。可选的 `mode` 决定应用方式。
 

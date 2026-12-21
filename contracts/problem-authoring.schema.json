@@ -562,7 +562,7 @@
     ],
     "input": "input.json 使用 RunnerInput。运行目录与节点均由部署方指定。节点须为原生 Linux sandbox，默认不启用在线构建。工具链清单按 <toolchain-root>/<languageId>/manifest.json 选择。",
     "progress": "每进入新阶段，以原子替换写 progress.json。内容符合 RunnerProgress；服务可用它显示当前运行阶段。",
-    "result": "以原子替换写 result.json。进程退出 0 且结果 SUCCEEDED 时才接受 testdata.zip。程序失败返回非零，能形成结构化失败结果时写 result.json 和 report.txt。无有效结果属于执行器故障。超时或取消发送 SIGTERM，超时未退出则终止进程；不得把迟到的尝试当成当前尝试。",
+    "result": "以原子替换写 result.json。进程退出 0 且结果 SUCCEEDED 时才接受 testdata.zip。候选 ZIP 与管理端上传共用文件规则，未声明 Unix 文件类型、至多含 rwx 权限位的可读非目录条目也按普通文件接收。拒绝链接、特殊文件和加密条目，服务端新建文件，不沿用包内权限。程序失败返回非零，能形成结构化失败结果时写 result.json 和 report.txt。无有效结果属于执行器故障。超时或取消发送 SIGTERM，超时未退出则终止进程；不得把迟到的尝试当成当前尝试。",
     "limits": "执行器单次任务最多 600000000000 ns。生成器、校验器和独立核对解每点固定 cpuNs 1000000000、clockNs 3000000000、memoryBytes 268435456。报告中的运行限制、已测资源与正式标定分别记录。"
   }
 }

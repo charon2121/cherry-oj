@@ -16,7 +16,6 @@ import json
 import os
 import secrets
 import socket
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -54,10 +53,7 @@ def zip_of(cases: Sequence[tuple[str, bytes, bytes]]) -> bytes:
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
         items = [("测试数据/", b""), *((f"测试数据/{n}.{e}", c) for n, i, o in cases for e, c in (("in", i), ("out", o))), ("__MACOSX/._data", b"\xff")]
         for name, content in items:
-            info = zipfile.ZipInfo(name)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = ((stat.S_IFDIR | 0o700) if name.endswith("/") else (stat.S_IFREG | 0o600)) << 16
-            archive.writestr(info, content)
+            archive.writestr(name, content)
     return data.getvalue()
 
 

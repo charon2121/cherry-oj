@@ -82,35 +82,98 @@ public interface TestDataStore {
 
     record RecoveryResult(int temporaryFilesDeleted, int temporaryDirectoriesDeleted) {}
 
-    /**
-     * message 是原因代码（如 TEST_DATA_COMPRESSION_RATIO_EXCEEDED）；entry 是出问题的 ZIP 条目名，limit 是触发的上限
-     * （已格式化，如"64 MiB"），都可能为 null。面向管理员的文字由 TestDataService 按代码拼出。
-     */
-    final class AssetException extends Exception {
+    /** 原因决定分类，避免存储层把同一故障报成不同的 HTTP 错误。 */
+    enum Reason {
+        ARCHIVE_TOO_LARGE(Kind.PAYLOAD_TOO_LARGE),
+        ENTRY_TOO_LARGE(Kind.PAYLOAD_TOO_LARGE),
+        EXPANDED_SIZE_EXCEEDED(Kind.PAYLOAD_TOO_LARGE),
+        COMPRESSION_RATIO_EXCEEDED(Kind.PAYLOAD_TOO_LARGE),
+        EDIT_ENTRY_TOO_LARGE(Kind.PAYLOAD_TOO_LARGE),
+        EDIT_SIZE_EXCEEDED(Kind.PAYLOAD_TOO_LARGE),
+
+        INVALID_ZIP(Kind.INVALID_ARCHIVE),
+        UNSAFE_ENTRY_PATH(Kind.INVALID_ARCHIVE),
+        DUPLICATE_ENTRY(Kind.INVALID_ARCHIVE),
+        ENTRY_NOT_REGULAR_FILE(Kind.INVALID_ARCHIVE),
+        UNEXPECTED_ENTRY(Kind.INVALID_ARCHIVE),
+        MIXED_ROOTS(Kind.INVALID_ARCHIVE),
+        NO_TESTCASES(Kind.INVALID_ARCHIVE),
+        CASE_PAIR_REQUIRED(Kind.INVALID_ARCHIVE),
+        FILE_NOT_UTF8(Kind.INVALID_ARCHIVE),
+        TOO_MANY_FILES(Kind.INVALID_ARCHIVE),
+        TOO_MANY_CASES(Kind.INVALID_ARCHIVE),
+        ARCHIVE_CHANGED(Kind.INVALID_ARCHIVE),
+
+        EDIT_TOO_MANY_FILES(Kind.INVALID_EDIT),
+        DUPLICATE_CASES(Kind.INVALID_EDIT),
+        DUPLICATE_SOURCES(Kind.INVALID_EDIT),
+        SOURCE_CASE_NOT_FOUND(Kind.INVALID_EDIT),
+        INPUT_MISMATCH(Kind.INVALID_EDIT),
+        EDIT_PAIR_REQUIRED(Kind.INVALID_EDIT),
+        EDIT_NOT_UTF8(Kind.INVALID_EDIT),
+        EDIT_CASE_NAME_INVALID(Kind.INVALID_EDIT),
+        CASE_COUNT_INVALID(Kind.INVALID_EDIT),
+
+        STORAGE_READ_FAILED(Kind.STORAGE_UNAVAILABLE),
+        STORAGE_WRITE_FAILED(Kind.STORAGE_UNAVAILABLE),
+        GENERATION_INVALID(Kind.STORAGE_UNAVAILABLE),
+        GENERATION_UNAVAILABLE(Kind.STORAGE_UNAVAILABLE),
+        METADATA_INVALID(Kind.STORAGE_UNAVAILABLE),
+        METADATA_TOO_LARGE(Kind.STORAGE_UNAVAILABLE),
+        LOCATION_INVALID(Kind.STORAGE_UNAVAILABLE),
+        PROBLEM_ID_INVALID(Kind.STORAGE_UNAVAILABLE),
+        SEAL_FAILED(Kind.STORAGE_UNAVAILABLE),
+
+        CHANGED(Kind.CONTENT_CHANGED),
+        NOT_FOUND(Kind.NOT_FOUND),
+        FILE_NOT_FOUND(Kind.FILE_NOT_FOUND);
+
         private final Kind kind;
+
+        Reason(Kind kind) {
+            this.kind = kind;
+        }
+
+        private String logCode() {
+            // 上传和编辑各有独立提示，诊断日志沿用同一个文件数超限代码。
+            return "TEST_DATA_" + (this == EDIT_TOO_MANY_FILES ? TOO_MANY_FILES : this).name();
+        }
+    }
+
+    /** entry 和 limit 是可选的展示参数，不传入底层异常文本或服务器路径。 */
+    final class AssetException extends Exception {
+        private final Reason reason;
         private final String entry;
         private final String limit;
 
-        public AssetException(Kind kind, String message) {
-            this(kind, message, null, null);
+        public AssetException(Reason reason) {
+            this(reason, null, null);
         }
 
-        public AssetException(Kind kind, String message, String entry, String limit) {
-            super(message);
-            this.kind = kind;
+        public AssetException(Reason reason, String entry) {
+            this(reason, entry, null);
+        }
+
+        public AssetException(Reason reason, String entry, String limit) {
+            super(reason.logCode());
+            this.reason = reason;
             this.entry = entry;
             this.limit = limit;
         }
 
-        public AssetException(Kind kind, String message, Throwable cause) {
-            super(message, cause);
-            this.kind = kind;
+        public AssetException(Reason reason, Throwable cause) {
+            super(reason.logCode(), cause);
+            this.reason = reason;
             this.entry = null;
             this.limit = null;
         }
 
+        public Reason reason() {
+            return reason;
+        }
+
         public Kind kind() {
-            return kind;
+            return reason.kind;
         }
 
         public String entry() {

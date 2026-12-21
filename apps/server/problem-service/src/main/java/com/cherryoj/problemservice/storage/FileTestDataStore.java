@@ -64,7 +64,6 @@ public final class FileTestDataStore implements TestDataStore {
     private static final String UUID_FORMAT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final Pattern PROBLEM_ID = Pattern.compile(UUID_FORMAT);
     private static final Pattern PUBLISHED_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-" + UUID_FORMAT);
-    private static final Pattern EDIT_FILE_NAME = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9._-]{0,123})\\.(in|out)$");
     private static final String STORE_DIRECTORY = ".store";
     private static final String TEMPORARY_DIRECTORY = "tmp";
     // 覆盖正式判题和标定的最长调用预算。计时始于在题目行锁内首次确认地址已退役。
@@ -134,10 +133,7 @@ public final class FileTestDataStore implements TestDataStore {
             return prepareDirectory(problemId, building -> {
                 archives.stage(zip, staged);
                 setPermissions(staged, PRIVATE_FILE);
-                var archive = archives.read(staged);
-                var document = archive.document(order);
-                archive.extractTo(building);
-                return document;
+                return archives.extract(staged, building, order);
             });
         } finally {
             deletePath(staged);
@@ -158,7 +154,7 @@ public final class FileTestDataStore implements TestDataStore {
                 verifyFile(directory.resolve(item.name() + ".out"), item.output(), sink);
             }
         } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
         }
     }
 
@@ -180,7 +176,7 @@ public final class FileTestDataStore implements TestDataStore {
             prepared = true;
             return new Prepared(problemId, generation, info(document));
         } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_WRITE_FAILED", error);
+            throw new AssetException(Reason.STORAGE_WRITE_FAILED, error);
         } finally {
             if (!prepared) deleteTree(building);
         }
@@ -208,8 +204,8 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public Prepared prepareOutputUpdate(String location, Info original, Prepared candidate) throws AssetException {
         if (original == null) {
-            throw invalidEdit(
-                    "TEST_DATA_SOURCE_CASE_NOT_FOUND",
+            throw new AssetException(
+                    Reason.SOURCE_CASE_NOT_FOUND,
                     candidate.info().testcases().getFirst().name());
         }
         Path current = resolvePublishedDirectory(candidate.problemId(), location);
@@ -223,10 +219,10 @@ public final class FileTestDataStore implements TestDataStore {
         for (var candidateCase : candidate.info().testcases()) {
             String name = candidateCase.name();
             Integer index = ordinals.get(name);
-            if (index == null) throw invalidEdit("TEST_DATA_SOURCE_CASE_NOT_FOUND", name);
-            if (!updated.add(name)) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", name);
+            if (index == null) throw new AssetException(Reason.SOURCE_CASE_NOT_FOUND, name);
+            if (!updated.add(name)) throw new AssetException(Reason.DUPLICATE_CASES, name);
             var input = entries.get(index).input();
-            if (!input.equals(candidateCase.input())) throw invalidEdit("TEST_DATA_INPUT_MISMATCH", name);
+            if (!input.equals(candidateCase.input())) throw new AssetException(Reason.INPUT_MISMATCH, name);
             entries.set(index, new TestcaseEntry(name, input, candidateCase.output()));
         }
         validateMergedCases(entries);
@@ -241,23 +237,23 @@ public final class FileTestDataStore implements TestDataStore {
 
     private Path candidateDirectory(Prepared candidate) throws AssetException {
         if (!belongsTo(candidate.problemId(), candidate.generation())) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
+            throw new AssetException(Reason.GENERATION_INVALID);
         }
         return stagingDirectory(candidate.generation());
     }
 
     private void validateMergedCases(List<TestcaseEntry> entries) throws AssetException {
         if (entries.size() > TestDataMetadata.MAX_CASES || entries.size() * 2 > properties.maxFiles()) {
-            throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
+            throw new AssetException(Reason.EDIT_TOO_MANY_FILES);
         }
         var names = new HashSet<String>();
         long remaining = properties.maxExpandedSize().toBytes();
         long maxFileBytes = properties.maxEntrySize().toBytes();
         for (var item : entries) {
             if (!TestDataMetadata.NAME.matcher(item.name()).matches()) {
-                throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+                throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
             }
-            if (!names.add(item.name())) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", item.name());
+            if (!names.add(item.name())) throw new AssetException(Reason.DUPLICATE_CASES, item.name());
             checkEditSize(item.name() + ".in", item.input().sizeBytes(), maxFileBytes, remaining);
             remaining -= item.input().sizeBytes();
             checkEditSize(item.name() + ".out", item.output().sizeBytes(), maxFileBytes, remaining);
@@ -277,10 +273,7 @@ public final class FileTestDataStore implements TestDataStore {
         var entry = fileEntry(candidate.info(), fileName);
         if (entry.sizeBytes() > maxBytes)
             throw new AssetException(
-                    Kind.PAYLOAD_TOO_LARGE,
-                    "TEST_DATA_ENTRY_TOO_LARGE",
-                    fileName,
-                    TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
+                    Reason.ENTRY_TOO_LARGE, fileName, TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
         var path = candidateDirectory(candidate).resolve(fileName);
         try (var file = openRegularFile(path, entry.sizeBytes())) {
             var bytes = file.readNBytes(maxBytes + 1);
@@ -292,19 +285,19 @@ public final class FileTestDataStore implements TestDataStore {
                     .decode(ByteBuffer.wrap(bytes))
                     .toString();
         } catch (CharacterCodingException error) {
-            throw new AssetException(Kind.INVALID_ARCHIVE, "TEST_DATA_FILE_NOT_UTF8", fileName, null);
+            throw new AssetException(Reason.FILE_NOT_UTF8, fileName);
         } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
         }
     }
 
     private static TestDataMetadata.FileEntry fileEntry(Info info, String fileName) throws AssetException {
-        var name = EDIT_FILE_NAME.matcher(fileName);
-        if (!name.matches()) throw new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND");
+        var name = TestDataMetadata.CASE_FILE.matcher(fileName);
+        if (!name.matches()) throw new AssetException(Reason.FILE_NOT_FOUND);
         var testcase = info.testcases().stream()
                 .filter(entry -> entry.name().equals(name.group(1)))
                 .findFirst()
-                .orElseThrow(() -> new AssetException(Kind.FILE_NOT_FOUND, "TEST_DATA_FILE_NOT_FOUND"));
+                .orElseThrow(() -> new AssetException(Reason.FILE_NOT_FOUND));
         return name.group(2).equals("in") ? testcase.input() : testcase.output();
     }
 
@@ -315,7 +308,7 @@ public final class FileTestDataStore implements TestDataStore {
         try {
             return new OpenFile(openRegularFile(file, size), size);
         } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
         }
     }
 
@@ -324,17 +317,17 @@ public final class FileTestDataStore implements TestDataStore {
             throws AssetException {
         requireProblemId(problemId);
         if (edits.isEmpty() || edits.size() > TestDataMetadata.MAX_CASES) {
-            throw invalidEdit("TEST_DATA_CASE_COUNT_INVALID", null);
+            throw new AssetException(Reason.CASE_COUNT_INVALID);
         }
         if (edits.size() * 2 > properties.maxFiles()) {
-            throw invalidEdit("TEST_DATA_TOO_MANY_FILES", null);
+            throw new AssetException(Reason.EDIT_TOO_MANY_FILES);
         }
         var originalCases = new HashMap<String, TestDataMetadata.TestcaseEntry>();
         Path sourceDirectory = original == null ? null : resolvePublishedDirectory(problemId, location);
         if (original != null) {
             for (var testcase : original.testcases()) {
                 if (originalCases.put(testcase.name(), testcase) != null) {
-                    throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID");
+                    throw new AssetException(Reason.METADATA_INVALID);
                 }
             }
         }
@@ -342,22 +335,22 @@ public final class FileTestDataStore implements TestDataStore {
         var sources = new HashSet<String>();
         for (var edit : edits) {
             if (!TestDataMetadata.NAME.matcher(edit.name()).matches()) {
-                throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+                throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
             }
-            if (!names.add(edit.name())) throw invalidEdit("TEST_DATA_DUPLICATE_CASES", edit.name());
+            if (!names.add(edit.name())) throw new AssetException(Reason.DUPLICATE_CASES, edit.name());
             if (edit.sourceName() == null) {
                 if (edit.input() == null || edit.output() == null) {
-                    throw invalidEdit("TEST_DATA_EDIT_PAIR_REQUIRED", edit.name());
+                    throw new AssetException(Reason.EDIT_PAIR_REQUIRED, edit.name());
                 }
             } else {
                 if (!TestDataMetadata.NAME.matcher(edit.sourceName()).matches()) {
-                    throw invalidEdit("TEST_DATA_EDIT_CASE_NAME_INVALID", null);
+                    throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
                 }
                 if (!originalCases.containsKey(edit.sourceName())) {
-                    throw invalidEdit("TEST_DATA_SOURCE_CASE_NOT_FOUND", edit.sourceName());
+                    throw new AssetException(Reason.SOURCE_CASE_NOT_FOUND, edit.sourceName());
                 }
                 if (!sources.add(edit.sourceName()))
-                    throw invalidEdit("TEST_DATA_DUPLICATE_SOURCES", edit.sourceName());
+                    throw new AssetException(Reason.DUPLICATE_SOURCES, edit.sourceName());
             }
         }
 
@@ -403,7 +396,7 @@ public final class FileTestDataStore implements TestDataStore {
                 bytes = new byte[encoded.remaining()];
                 encoded.get(bytes);
             } catch (CharacterCodingException error) {
-                throw invalidEdit("TEST_DATA_EDIT_NOT_UTF8", name);
+                throw new AssetException(Reason.EDIT_NOT_UTF8, name);
             }
             Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
             result = new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
@@ -415,17 +408,13 @@ public final class FileTestDataStore implements TestDataStore {
             throws AssetException {
         if (fileBytes > maxBytes) {
             throw new AssetException(
-                    Kind.PAYLOAD_TOO_LARGE,
-                    "TEST_DATA_EDIT_ENTRY_TOO_LARGE",
+                    Reason.EDIT_ENTRY_TOO_LARGE,
                     fileName,
                     TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
         }
         if (fileBytes > remainingBytes) {
             throw new AssetException(
-                    Kind.PAYLOAD_TOO_LARGE,
-                    "TEST_DATA_EDIT_SIZE_EXCEEDED",
-                    null,
-                    TestDataStorageProperties.readable(properties.maxExpandedSize()));
+                    Reason.EDIT_SIZE_EXCEEDED, null, TestDataStorageProperties.readable(properties.maxExpandedSize()));
         }
     }
 
@@ -440,11 +429,7 @@ public final class FileTestDataStore implements TestDataStore {
     private static void verifyFile(Path source, TestDataMetadata.FileEntry entry, OutputStream sink)
             throws IOException, AssetException {
         if (!transferMatches(source, entry, sink))
-            throw new AssetException(
-                    Kind.CONTENT_CHANGED,
-                    "TEST_DATA_CHANGED",
-                    source.getFileName().toString(),
-                    null);
+            throw new AssetException(Reason.CHANGED, source.getFileName().toString());
     }
 
     private static void copyVerified(Path source, Path target, TestDataMetadata.FileEntry entry) throws IOException {
@@ -464,14 +449,10 @@ public final class FileTestDataStore implements TestDataStore {
         }
     }
 
-    private static AssetException invalidEdit(String reason, String entry) {
-        return new AssetException(Kind.INVALID_EDIT, reason, entry, null);
-    }
-
     @Override
     public String seal(Prepared prepared) throws AssetException {
         if (!belongsTo(prepared.problemId(), prepared.generation())) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_INVALID");
+            throw new AssetException(Reason.GENERATION_INVALID);
         }
         Path building = stagingDirectory(prepared.generation());
         Path target = publishedDirectory.resolve(prepared.generation());
@@ -479,14 +460,14 @@ public final class FileTestDataStore implements TestDataStore {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
                     || !Files.isDirectory(building, LinkOption.NOFOLLOW_LINKS)
                     || !Files.isRegularFile(building.resolve(TestDataMetadata.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
-                throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_GENERATION_UNAVAILABLE");
+                throw new AssetException(Reason.GENERATION_UNAVAILABLE);
             }
             setPermissions(building, SHARED_DIRECTORY);
             forceDirectory(building);
             Files.move(building, target, StandardCopyOption.ATOMIC_MOVE);
             forceDirectory(publishedDirectory);
         } catch (IOException | UnsupportedOperationException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_SEAL_FAILED", error);
+            throw new AssetException(Reason.SEAL_FAILED, error);
         }
         return target.toString();
     }
@@ -559,14 +540,14 @@ public final class FileTestDataStore implements TestDataStore {
             }
             return directory;
         } catch (NoSuchFileException missing) {
-            throw new AssetException(Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND");
+            throw new AssetException(Reason.NOT_FOUND);
         } catch (InvalidPathException | IOException error) {
             throw invalidLocation();
         }
     }
 
     private static AssetException invalidLocation() {
-        return new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_LOCATION_INVALID");
+        return new AssetException(Reason.LOCATION_INVALID);
     }
 
     private Info describeDirectory(Path directory) throws AssetException {
@@ -579,21 +560,21 @@ public final class FileTestDataStore implements TestDataStore {
                 bytes = input.readNBytes(MAX_METADATA_BYTES + 1);
             }
         } catch (NoSuchFileException error) {
-            throw new AssetException(Kind.NOT_FOUND, "TEST_DATA_NOT_FOUND");
+            throw new AssetException(Reason.NOT_FOUND);
         } catch (IOException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_STORAGE_READ_FAILED", error);
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
         }
         if (bytes.length > MAX_METADATA_BYTES) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_TOO_LARGE");
+            throw new AssetException(Reason.METADATA_TOO_LARGE);
         }
         TestDataMetadata.Document document;
         try {
             document = json.readValue(bytes, TestDataMetadata.Document.class);
         } catch (RuntimeException error) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID", error);
+            throw new AssetException(Reason.METADATA_INVALID, error);
         }
         if (document == null || document.problem() != null) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_METADATA_INVALID");
+            throw new AssetException(Reason.METADATA_INVALID);
         }
         return info(document);
     }
@@ -684,7 +665,7 @@ public final class FileTestDataStore implements TestDataStore {
 
     private static void requireProblemId(String problemId) throws AssetException {
         if (problemId == null || !PROBLEM_ID.matcher(problemId).matches()) {
-            throw new AssetException(Kind.STORAGE_UNAVAILABLE, "TEST_DATA_PROBLEM_ID_INVALID");
+            throw new AssetException(Reason.PROBLEM_ID_INVALID);
         }
     }
 
