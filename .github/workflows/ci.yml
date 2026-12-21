@@ -107,6 +107,42 @@ jobs:
       - name: 出题、作答、草稿归属与提交历史
         run: npm run test:e2e -- --grep '@core' --workers=2 --timeout=60000
 
+  live:
+    name: 真实服务出题与作答
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: apps/server/**/pom.xml
+          overwrite-settings: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: 构建并启动隔离环境
+        run: python3 scripts/dev.py init
+      - name: 安装无头 Chromium 与浏览器依赖
+        working-directory: apps/web
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: 浏览器上传 ZIP、公开、运行、提交并检查历史
+        run: python3 scripts/dev.py check
+      - name: 核对示例创建与重复执行
+        run: |
+          python3 scripts/dev.py examples --publish
+          python3 scripts/dev.py examples
+      - name: 停止本次运行的服务
+        if: always()
+        run: |
+          if [ -f .local/dev/settings.json ]; then python3 scripts/dev.py stop; fi
+
   java:
     name: server (Java)
     runs-on: ubuntu-24.04

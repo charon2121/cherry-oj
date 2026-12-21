@@ -63,7 +63,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 ## 4.3 CI 会检查什么
 
 日常门禁是 `.github/workflows/ci.yml`，push 到 main 和所有 PR 自动运行，也支持手动触发。
-五个任务独立执行，不再准备整套部署环境或汇总多份验收报告：
+六个任务独立执行，其中 `live` 使用一次性开发环境。
 
 | job | 检查 | 要守住什么 |
 |---|---|---|
@@ -71,6 +71,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 | `go` | gofmt、依赖同步、vet、build、`test -race -count=1 -p=1 ./...` | 判题机能编译，基础行为与并发安全不退化 |
 | `web` | `npm ci`、`npm run check`、`npm run build`，以及开发入口、设计系统和 `@core` 浏览器回归 | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查开发入口、依赖更新后的首屏、主题、键盘、窄屏、代表页截图与无障碍。核心流程覆盖创建、并发编辑、数据与限制、公开、多语言作答、历史与账号切换 |
 | `java` | JDK 21 与根 Maven wrapper 的 `clean verify` | 所有 Java 模块能编译、测试并打包，不以跳过测试代替验证 |
+| `live` | [开发环境](../README.md#一键启动本地开发环境)与 Chromium | 真实登录、创建账号、Python ZIP 导入、设置限制、公开、首次改密、运行样例、正式提交 7/7 AC 和刷新历史，另核对示例创建和重复执行 |
 | `sandbox` | 安装 libseccomp 编译依赖、`make -C apps/sandbox` | C 执行器能在目标 Linux 平台编译，保留 `-Werror` |
 
 从 `apps/web` 构建后运行 `npm run test:e2e -- --grep @core --workers=2 --timeout=60000` 可单独复测核心流程。用例名保留 `@core` 标记，断言失败或未匹配到用例会使 Web 检查失败。
