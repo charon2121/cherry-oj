@@ -12,6 +12,7 @@ from typing import Any
 from authoring_contracts import authoring_files
 from execution_contracts import execution_files
 from limit_contracts import limit_files
+from problem_contracts import problem_files
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = "apps/server/http-support/src/main/java/com/cherryoj/contract"
@@ -89,6 +90,20 @@ public enum JudgeVerdict {{
 """
 
 
+def judge_result_fields() -> str:
+    schema = load("judge.schema.json")["definitions"]
+    lines = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "import java.util.Set;", "",
+             "public final class JudgeResultFields {", "    private JudgeResultFields() {}", ""]
+    for name, field in (("JudgeResult", "RESULT"), ("TestcaseResult", "TESTCASE"), ("Output", "OUTPUT"), ("Diff", "DIFF")):
+        if schema[name]["additionalProperties"] is not False:
+            raise ValueError(f"请核对 {name} 返回字段范围")
+        names = ", ".join(json.dumps(key) for key in schema[name]["properties"])
+        declaration = f"    public static final Set<String> {field} ="
+        value = f"Set.of({names});"
+        lines.append(declaration + (" " if len(declaration + value) < 120 else "\n            ") + value)
+    return "\n".join([*lines, "}", ""])
+
+
 def verdict_files() -> dict[str, str]:
     doc = load("verdict.json")
     values = symbols(doc["enum"])
@@ -109,6 +124,7 @@ def verdict_files() -> dict[str, str]:
     trial = ",\n    ".join(scopes["trial"])
     return {
         "apps/judge-engine/internal/contract/verdict.go": go_verdicts(values, worst),
+        f"{JAVA}/JudgeResultFields.java": judge_result_fields(),
         f"{JAVA}/JudgeVerdict.java": java_verdicts(formal, program, cases, worst),
         f"{JAVA}/TrialVerdict.java": f"""// {NOTICE}
 package com.cherryoj.contract;
@@ -187,21 +203,56 @@ def state_values() -> tuple[dict[str, list[str]], str]:
     return states, error
 
 
+def test_data_headers(api: dict[str, Any]) -> list[str]:
+    methods = api["paths"]["/api/admin/problems/{problemId}/test-data"]
+
+    def header(method: str, name: str) -> dict[str, Any]:
+        return next(p["schema"] for p in methods[method]["parameters"]
+                    if p.get("in") == "header" and p["name"] == name)
+
+    reuse = header("put", "X-Reuse-Limits")
+    if header("patch", "X-Reuse-Limits") != reuse:
+        raise ValueError("在线编辑与 ZIP 的限制确认格式不一致")
+    digest = header("patch", "X-Test-Data-Base")["pattern"]
+    upload = header("put", "X-Test-Data-Base")["pattern"]
+    uuid = load("judge-node.schema.json")["$defs"]["Registration"]["properties"]["sessionId"]["pattern"]
+    if not reuse["pattern"].startswith(uuid[:-1] + "(," + uuid[1:-1] + ")"):
+        raise ValueError("运行限制确认与节点使用的 UUID 格式不一致")
+    if digest != api["components"]["schemas"]["SetProblemLimitsRequest"]["properties"]["testDataDigest"]["pattern"]:
+        raise ValueError("测试数据与手动限制的指纹格式不一致")
+    return [f"    public static final String UUID_PATTERN = {json.dumps(uuid)};",
+            f"    public static final String TEST_DATA_DIGEST = {json.dumps(digest)};",
+            f"    public static final String ZIP_BASE = {json.dumps(upload)};",
+            f"    public static final String REUSE_LIMITS =\n            {json.dumps(reuse['pattern'])};",
+            f"    public static final int REUSE_MAX_LENGTH = {reuse['maxLength']};"]
+
+
 def state_files() -> dict[str, str]:
     states, pattern = state_values()
-    web = load("web-api.openapi.json")["components"]["schemas"]
-    output = limit_files(web, states["CalibrationKind"], NOTICE)
+    api = load("web-api.openapi.json")
+    web = api["components"]["schemas"]
+    output = limit_files(web, states["CalibrationKind"], NOTICE) | problem_files(web, NOTICE)
     default_sort = web["ProblemSort"]["default"]
     if default_sort not in states["Sort"]:
         raise ValueError("题目默认排序必须属于 ProblemSort")
     if field(web, "UpdateUserStatusRequest.status").get("$ref") != "#/components/schemas/UserStatus":
         raise ValueError("用户状态更新必须沿用 UserStatus")
-    language_pattern = json.dumps(web["LanguageId"]["pattern"])
+    pattern_text = web["LanguageId"]["pattern"]
+    if not pattern_text.startswith("^") or not pattern_text.endswith("$"):
+        raise ValueError("语言编号必须完整匹配")
+    language_pattern = json.dumps(pattern_text)
+    output["apps/judge-engine/internal/contract/language.go"] = (
+        f'// {NOTICE}\n\npackage contract\n\nimport "regexp"\n\n'
+        f'const LanguageIDExpr = {json.dumps(pattern_text[1:-1])}\n\n'
+        'var languageID = regexp.MustCompile("^" + LanguageIDExpr + "$")\n\n'
+        'func ValidLanguageID(id string) bool { return languageID.MatchString(id) }\n'
+    )
     ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});",
           f"export const languageIdPattern = new RegExp({language_pattern});"]
     java = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "public final class States {",
             "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};",
             f"    public static final String LANGUAGE_ID_PATTERN = {language_pattern};",
+            *test_data_headers(api),
             f'    public static final String USER_STATUS_PATTERN = "^({"|".join(states["UserStatus"])})$";']
     for name, values in states.items():
         ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")
@@ -222,6 +273,11 @@ def state_files() -> dict[str, str]:
             # Gateway 接受字符串以保留逐字段的校验反馈，注解参数必须是编译期常量。
             java[-1] += ";"
             java.extend(["", f'        public static final String PATTERN = "^({"|".join(values)})$";'])
+            if name in {"Difficulty", "CodeMode"}:
+                # Jackson 的默认枚举读取会 trim，与网关按原值校验的请求不一致。
+                java.extend(["", "        @com.fasterxml.jackson.annotation.JsonCreator",
+                             f"        public static {name} fromJson(String value) {{",
+                             "            return valueOf(value);", "        }"])
             if name == "Sort":
                 java.append(f'        public static final String DEFAULT = {json.dumps(default_sort)};')
         java.append("    }")

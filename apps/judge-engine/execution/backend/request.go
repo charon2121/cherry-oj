@@ -7,14 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
-)
 
-// toolchainPattern 与执行器、语言编号的格式一致。
-var toolchainPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	"cherry-oj/judge-engine/internal/contract"
+)
 
 // writeRequest 按执行器的请求格式写 box：NUL 结尾的 key=value 记录，输入按序号放进 in/。
 func writeRequest(dir string, j Job) error {
@@ -27,7 +25,7 @@ func writeRequest(dir string, j Job) error {
 		return nil
 	}
 	// 工具链只给语言编号，由执行器在受信目录下解析；格式不对就别交给执行器。
-	if !toolchainPattern.MatchString(j.Toolchain) {
+	if !contract.ValidLanguageID(j.Toolchain) {
 		return fmt.Errorf("invalid toolchain: %q", j.Toolchain)
 	}
 	if err := record("toolchain", j.Toolchain); err != nil {

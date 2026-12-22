@@ -19,7 +19,6 @@ import (
 	"cherry-oj/judge-engine/judge/language"
 )
 
-var languageIDPattern = regexp.MustCompile("^[a-z][a-z0-9-]{0,31}$")
 var digestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type runnerInput struct {
@@ -234,7 +233,7 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		id := item.LanguageID
 		lang, known := language.Get(id)
 		coreMode := item.Reference.SolutionSource != nil
-		if !languageIDPattern.MatchString(id) || !known || seenLanguages[id] || (core != nil && *core != coreMode) ||
+		if !contract.ValidLanguageID(id) || !known || seenLanguages[id] || (core != nil && *core != coreMode) ||
 			(coreMode && (!lang.SupportsSolution() || item.Starter == nil)) || (!coreMode && item.Starter != nil) ||
 			!validBuildLimits(item.Limits) || len(item.WrongSolutions) < 1 || len(item.WrongSolutions) > maxWrongSolutions {
 			return input, fmt.Errorf("作答语言 %q 的程序、限制或错误解数量不合法", id)

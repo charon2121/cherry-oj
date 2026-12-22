@@ -3,8 +3,9 @@
 import unittest
 from unittest.mock import patch
 
-from generate_contracts import load, state_files, state_values, verdict_files
+from generate_contracts import ROOT, load, state_files, state_values, verdict_files
 from limit_contracts import limit_files
+from problem_contracts import problem_files
 
 
 class GeneratedContractsTest(unittest.TestCase):
@@ -65,11 +66,42 @@ class GeneratedContractsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ProblemSort"):
                 state_files()
 
+    def test_problem_writes_share_version_and_keep_required_fields(self) -> None:
+        for name, key in (("UpdateProblemRequest", "hintMarkdown"), ("ProblemLanguageInput", "judgeTemplate"),
+                          ("AdminProblemSample", "explanationMarkdown"), ("RowVersionRequest", "rowVersion")):
+            with self.subTest(schema=name):
+                web = load("web-api.openapi.json")["components"]["schemas"]
+                web[name]["required"].remove(key)
+                with self.assertRaises(ValueError):
+                    problem_files(web, "test")
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        web["ReplaceProblemLanguagesRequest"]["properties"]["rowVersion"]["minimum"] = 1
+        with self.assertRaisesRegex(ValueError, "rowVersion"):
+            problem_files(web, "test")
+
+    def test_problem_validation_tracks_nested_web_limits_in_both_services(self) -> None:
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        web["ProblemSample"]["properties"]["ordinal"]["maximum"] = 77
+        web["ProblemTag"]["maxLength"] = 11
+        web["ReplaceProblemLanguagesRequest"]["properties"]["allowedLanguages"]["maxItems"] = 26
+        with self.assertRaisesRegex(ValueError, "语言数量"):
+            problem_files(web, "test")
+        for name in ("AdminProblem", "ProblemDetail"):
+            web[name]["properties"]["allowedLanguages"]["maxItems"] = 26
+        files = problem_files(web, "test")
+        self.assertEqual(len(files), 2)
+        for dto in files.values():
+            self.assertIn("@Max(77) int ordinal", dto)
+            self.assertIn("@CodePointLength(max = 11)", dto)
+            self.assertIn("MAX_LANGUAGES = 26;", dto)
+            self.assertIn("@Size(min = 1, max = MAX_LANGUAGES)", dto)
+
     def test_language_pattern_has_one_web_and_java_source(self) -> None:
         doc = load("web-api.openapi.json")
         web = doc["components"]["schemas"]
         web["LanguageId"]["pattern"] = "^sample$"
         web["CalibrateProblemRequest"]["properties"]["languageId"]["pattern"] = "^sample$"
+        web["CreateProblemRequest"]["properties"]["languageId"]["pattern"] = "^sample$"
         with patch("generate_contracts.load", side_effect=lambda key: (
                 doc if key == "web-api.openapi.json" else load(key))):
             files = state_files()

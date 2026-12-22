@@ -13,8 +13,6 @@ public final class LimitRequests {
     private LimitRequests() {}
 
     private static final String DEFAULT_KIND = "BASE";
-    private static final String DIGEST = "^[a-f0-9]{64}$";
-    private static final String UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 
     public record SetProblemLimitsRequest(
             @NotBlank @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
@@ -26,8 +24,11 @@ public final class LimitRequests {
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
-            @NotBlank @Pattern(regexp = DIGEST) String testDataDigest,
-            @Pattern(regexp = UUID) String expectedCalibrationId) {
+
+            @NotBlank @Pattern(regexp = States.TEST_DATA_DIGEST)
+            String testDataDigest,
+
+            @Pattern(regexp = States.UUID_PATTERN) String expectedCalibrationId) {
 
         // 两个可空字段均须显式提交，尤其不能把漏传的并发前提解释为“尚无限制”。
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)

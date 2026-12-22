@@ -6,6 +6,12 @@ public final class States {
 
     public static final String ERROR_CODE_PATTERN = "^[A-Z][A-Z0-9_]{0,63}$";
     public static final String LANGUAGE_ID_PATTERN = "^[a-z][a-z0-9-]{0,31}$";
+    public static final String UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+    public static final String TEST_DATA_DIGEST = "^[a-f0-9]{64}$";
+    public static final String ZIP_BASE = "^(NONE|[a-f0-9]{64})$";
+    public static final String REUSE_LIMITS =
+            "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,31}$";
+    public static final int REUSE_MAX_LENGTH = 1183;
     public static final String USER_STATUS_PATTERN = "^(ACTIVE|DISABLED)$";
 
     public enum Difficulty {
@@ -15,6 +21,11 @@ public final class States {
         HARD;
 
         public static final String PATTERN = "^(UNRATED|EASY|MEDIUM|HARD)$";
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static Difficulty fromJson(String value) {
+            return valueOf(value);
+        }
     }
 
     public enum CodeMode {
@@ -22,6 +33,11 @@ public final class States {
         CORE;
 
         public static final String PATTERN = "^(ACM|CORE)$";
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static CodeMode fromJson(String value) {
+            return valueOf(value);
+        }
     }
 
     public enum Sort {

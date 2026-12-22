@@ -38,7 +38,7 @@ func (wire runnerAnswerInput) prepare(root string) (buildInput, error) {
 	lang, ok := language.Get(id)
 	core := wire.Reference.SolutionSource != nil
 	limits := wire.Limits
-	if !ok || !languageIDPattern.MatchString(id) || (core && !lang.SupportsSolution()) ||
+	if !ok || !contract.ValidLanguageID(id) || (core && !lang.SupportsSolution()) ||
 		!validBuildLimits(limits) {
 		return input, fmt.Errorf("标程语言 %q 或运行限制无效", id)
 	}

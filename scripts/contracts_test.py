@@ -225,7 +225,10 @@ class ContractsTest(unittest.TestCase):
             headers = {p["name"]: p for p in web[method]["parameters"] if p.get("in") == "header"}
             expected = f"^(NONE|{digest[1:-1]})$" if method == "put" else digest
             self.assertEqual(headers["X-Test-Data-Base"]["schema"]["pattern"], expected)
-            self.assertEqual(headers["X-Reuse-Limits"]["schema"]["maxLength"], 37 * ids["maxItems"] - 1)
+            reuse = headers["X-Reuse-Limits"]["schema"]
+            self.assertEqual(reuse["maxLength"], 37 * ids["maxItems"] - 1)
+            uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+            self.assertEqual(reuse["pattern"], f"^{uuid}(,{uuid}){{0,{ids['maxItems'] - 1}}}$")
             self.assertFalse(any(h.get("required") for h in headers.values()))
             self.assertTrue({"200", "400", "409"}.issubset(web[method]["responses"]))
         for name in ("execution-profile", "judge-input"):
@@ -243,6 +246,24 @@ class ContractsTest(unittest.TestCase):
         result = usage["responses"]["200"]["content"]["application/json"]["schema"]
         self.assertEqual(result["properties"], {"inUse": {"type": "boolean"}})
         self.assertFalse(result["additionalProperties"])
+
+    def test_language_id_pattern_across_protocols(self) -> None:
+        pattern = load("web-api.openapi.json")["components"]["schemas"]["LanguageId"]["pattern"]
+        for name, doc in all_contracts():
+            for node in walk(doc):
+                if not isinstance(node, dict):
+                    continue
+                for field in ("languageId", "baseLanguageId", "LanguageId", "languageIds", "languages"):
+                    spec = node.get(field)
+                    if not isinstance(spec, dict):
+                        continue
+                    field_type = spec.get("items", spec)
+                    if "pattern" in field_type:
+                        self.assertEqual(field_type["pattern"], pattern, (name, field))
+        # 部署工具在没有应用依赖的独立机器运行，仍需与节点使用相同的白名单。
+        for file in ("install/render.py", "rootfs/artifacts.py"):
+            source = (ROOT / "deploy/sandbox-linux" / file).read_text(encoding="utf-8")
+            self.assertIn(f"LANGUAGE = re.compile(r'{pattern[1:-1]}')", source, file)
 
     def test_language_files_and_core_dependencies(self) -> None:
         for lang, entry in load("languages.json")["languages"].items():

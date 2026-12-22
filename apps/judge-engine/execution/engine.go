@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"runtime"
 	"time"
 
@@ -77,7 +76,6 @@ func DefaultEngineSettings() EngineSettings {
 
 // Validate 把「配错了」挡在启动时：宁可起不来，也别悄悄跑错。prefix 是这段配置在装配方
 // 配置里的路径，只用于让错误信息指向用户实际要改的键。
-var probeToolchainPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 func (s EngineSettings) Validate(prefix string) error {
 	if s.Parallelism <= 0 || s.Parallelism > 256 {
@@ -95,7 +93,7 @@ func (s EngineSettings) Validate(prefix string) error {
 	if s.Backend == backend.NameLinux && (s.ExecutorPath == "" || s.BoxesRoot == "" || s.Store.Root == "") {
 		return fmt.Errorf("the linux backend requires %s.executorPath, boxesRoot and store.root", prefix)
 	}
-	if s.Backend == backend.NameLinux && !probeToolchainPattern.MatchString(s.ProbeToolchain) {
+	if s.Backend == backend.NameLinux && !contract.ValidLanguageID(s.ProbeToolchain) {
 		return fmt.Errorf("the linux backend requires %s.probeToolchain to be a language id, got %q", prefix, s.ProbeToolchain)
 	}
 	if s.QueueSize <= 0 || s.QueueSize > 1024 {
