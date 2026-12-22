@@ -143,6 +143,37 @@ jobs:
         run: |
           if [ -f .local/dev/settings.json ]; then python3 scripts/dev.py stop; fi
 
+  restore:
+    name: 联合恢复发布包、四个业务库与测试数据
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: apps/server/**/pom.xml
+          overwrite-settings: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: 从当前提交构建并核验完整发布
+        run: |
+          python3 deploy/app/release.py build --ref "$GITHUB_SHA" --output "$RUNNER_TEMP/app"
+          docker build --target judge -t cherry-oj-judge:restore apps/judge-engine
+      - name: 停写并备份，销毁源栈，在新卷中恢复后核对历史和新判题
+        run: |
+          sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$RUNNER_TEMP/app/package.json")
+          python3 deploy/app/restore_drill.py --judge-image cherry-oj-judge:restore \
+            --package "$RUNNER_TEMP/app/app.tar.gz" --sha256 "$sha"
+
   recovery:
     name: 判题故障恢复与公开题数据切换
     runs-on: ubuntu-24.04
