@@ -49,8 +49,25 @@ class RestoreDrillTest(unittest.TestCase):
             stack.sql.side_effect = values
             with patch("restore_drill.time.sleep"), patch("restore_drill.database") as database, \
                     self.assertRaisesRegex(RuntimeError, "任务或事件"):
-                drill.backup(stack)
+                drill.backup(stack, [])
             database.assert_not_called()
+
+    def test_old_answers_must_survive_the_switch_before_the_backup(self) -> None:
+        stack = MagicMock()
+        original = [f"hash  .store/published/{version}/{name}"
+                    for version in ("old", "core") for name in ("testdata.json", "1.in", "1.out")]
+        stack.compose.return_value = "\n".join(original)
+        before = drill.files(stack, versions=2)
+        current = original + [line.replace("/old/", "/new/") for line in original[:3]]
+        stack.compose.return_value = "\n".join(current)
+        self.assertEqual(drill.files(stack, versions=3, retained=before), sorted(current))
+        for replacement in ("", "changed  .store/published/old/1.out"):
+            stack.compose.return_value = "\n".join(current).replace(original[2], replacement)
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(RuntimeError, "原测试文件"):
+                drill.files(stack, versions=3, retained=before)
+        stack.compose.return_value = "\n".join(current[:-1])
+        with self.assertRaisesRegex(RuntimeError, "配对"):
+            drill.files(stack, versions=3, retained=before)
 
     def test_tampered_backup_rejected_before_database_or_file_import(self) -> None:
         sql, assets = self.root / "databases.sql.gz", self.root / "assets.tar.gz"

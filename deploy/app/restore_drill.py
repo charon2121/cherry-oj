@@ -50,6 +50,7 @@ class Example:
     original: str
     current: str
     calibration: str
+    initial_files: list[str]
 
 
 @dataclass(frozen=True)
@@ -117,11 +118,18 @@ def logical_data(host: Host) -> str:
     return hashlib.sha256(rows).hexdigest()
 
 
-def files(stack: Development) -> list[str]:
+def files(stack: Development, *, versions: int, retained: list[str] | None = None) -> list[str]:
     result = stack.compose("run", "--rm", "-T", "--entrypoint", "sh", "permissions", "-ec",
                            "cd /assets && find .store/published -type f -exec sha256sum {} +", capture=True)
     entries = sorted(result.splitlines())
-    require(sum(row.endswith("/testdata.json") for row in entries) == 3, "缺少两道题的当前数据或历史数据")
+    if retained is not None:
+        require(set(retained).issubset(entries), "换数据后原测试文件丢失或内容已变化")
+    paths = {Path(row.split(maxsplit=1)[1]) for row in entries}
+    manifests = {path.parent for path in paths if path.name == "testdata.json"}
+    require(len(manifests) == versions, f"应有 {versions} 份测试数据清单，实际 {len(manifests)} 份")
+    inputs = {path.with_suffix("") for path in paths if path.suffix == ".in"}
+    outputs = {path.with_suffix("") for path in paths if path.suffix == ".out"}
+    require(inputs == outputs and {path.parent for path in inputs} == manifests, "测试数据缺少配对文件或清单")
     return entries
 
 
@@ -132,7 +140,7 @@ def asset_command(stack: Development, *, restore: bool) -> list[str]:
                 "test ! -e .store && tar -xzf -" if restore else "tar -czf - .store")]
 
 
-def backup(stack: Development) -> Backup:
+def backup(stack: Development, initial_files: list[str]) -> Backup:
     stack.compose("stop", "web", "gateway")
     for _ in range(30):
         if stack.sql(PENDING) == "0":
@@ -142,6 +150,7 @@ def backup(stack: Development) -> Backup:
         raise RuntimeError("未排空任务或事件，不能以空消息队列恢复")
     stack.compose("stop", "judge", *DATABASES)
     require(stack.sql(PENDING) == "0", "停机时仍有待处理任务或事件")
+    snapshot = files(stack, versions=3, retained=initial_files)
     host = database(stack)
     history = host.history()
     sql = host.backup()
@@ -149,7 +158,7 @@ def backup(stack: Development) -> Backup:
     with archive.open("xb") as target:
         subprocess.run(asset_command(stack, restore=False), env=stack.env, stdout=target,
                        stdin=subprocess.DEVNULL, check=True, timeout=60)
-    return Backup(history, logical_data(host), sql, digest(archive), files(stack))
+    return Backup(history, logical_data(host), sql, digest(archive), snapshot)
 
 
 def restore(stack: Development, directory: Path, point: Backup) -> None:
@@ -166,7 +175,7 @@ def restore(stack: Development, directory: Path, point: Backup) -> None:
         subprocess.run(asset_command(stack, restore=True), env=stack.env, stdin=source, check=True, timeout=60)
     require(host.history() == point.history, "恢复后 Flyway 历史不一致")
     require(logical_data(host) == point.rows, "恢复后业务数据不一致")
-    require(files(stack) == point.files, "恢复后测试数据文件不一致")
+    require(files(stack, versions=3) == point.files, "恢复后测试数据文件不一致")
     print(f"四库迁移历史、全部业务记录和 {len(point.files)} 个测试数据文件核对通过", flush=True)
 
 
@@ -202,13 +211,14 @@ def seed(stack: Development, password: str) -> Example:
         original = admin.request("GET", path)["testData"]["digest"]
         submission = accepted(admin, problem)
         evidence(stack, submission, original)
+        initial_files = files(stack, versions=2)
         base = admin.request("GET", path + "/limits")["languages"][0]["calibrationId"]
         updated = admin.request("PATCH", path + "/test-data", {
             "baseDigest": original, "testcases": [{"name": "1", "input": "120 -9\n", "output": "111\n"}],
         }, headers={"X-Test-Data-Base": original, "X-Reuse-Limits": base})
         limit = admin.request("GET", path + "/limits")["languages"][0]["calibrationId"]
         require(original != updated["digest"] and base != limit, "换数据未切换限制组")
-        return Example(problem, submission, original, updated["digest"], limit)
+        return Example(problem, submission, original, updated["digest"], limit, initial_files)
 
 
 def verify(stack: Development, password: str, example: Example) -> None:
@@ -237,7 +247,7 @@ def drill(archive: Path, expected: str, image: str) -> None:
             source.start()
             password = (source.home / "admin-password").read_text().strip()
             example = seed(source, password)
-            point = backup(source)
+            point = backup(source, example.initial_files)
         # 源容器和卷已销毁，恢复只能依赖这一份发布包、数据库备份和测试文件。
         with isolated(root / "target", image, archive, expected) as target:
             restore(target, source.root, point)
