@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.formal;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import java.util.ArrayList;
@@ -25,7 +26,7 @@ class FormalResultTests {
             "#include \"solution.cpp\"\n",
             "x",
             SOLUTION,
-            JudgeInputValidator.sha256(SOLUTION),
+            Utf8.sha256(SOLUTION),
             2,
             "c",
             new JudgeGateway.JudgeLimits(1, 1, null),
@@ -146,7 +147,7 @@ class FormalResultTests {
                         "d",
                         "x",
                         SOLUTION,
-                        JudgeInputValidator.sha256(SOLUTION),
+                        Utf8.sha256(SOLUTION),
                         null,
                         "c",
                         new JudgeGateway.JudgeLimits(1, 1, null),

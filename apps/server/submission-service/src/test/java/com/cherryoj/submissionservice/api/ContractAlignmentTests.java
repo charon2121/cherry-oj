@@ -66,6 +66,10 @@ class ContractAlignmentTests {
         assertThat(schema.at("/properties/executionBudgetNs/maximum").longValue())
                 .isEqualTo(ExecutionProfile.MAX_EXECUTION_BUDGET_NS);
         var example = (tools.jackson.databind.node.ObjectNode) schema.at("/examples/0");
+        var missing = example.deepCopy();
+        missing.remove("limitDerivation");
+        assertThatThrownBy(() -> json.treeToValue(missing, ExecutionProfile.class))
+                .hasMessageContaining("limitDerivation");
         example.remove("executionBudgetNs");
         assertThatThrownBy(() -> json.treeToValue(example, ExecutionProfile.class))
                 .isInstanceOf(tools.jackson.core.JacksonException.class);

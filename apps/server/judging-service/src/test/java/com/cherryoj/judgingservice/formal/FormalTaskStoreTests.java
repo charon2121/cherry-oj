@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.formal;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
@@ -780,7 +781,7 @@ class FormalTaskStoreTests {
                 problem,
                 "cpp",
                 "source",
-                JudgeInputValidator.sha256("source"),
+                Utf8.sha256("source"),
                 null,
                 null,
                 null,

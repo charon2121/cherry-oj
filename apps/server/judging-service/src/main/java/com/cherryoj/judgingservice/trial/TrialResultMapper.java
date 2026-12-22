@@ -3,6 +3,7 @@ package com.cherryoj.judgingservice.trial;
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.unavailable;
 
 import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.JudgeResultFields;
 import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.contract.TrialVerdict;
 import com.cherryoj.http.Utf8;
@@ -10,13 +11,15 @@ import com.cherryoj.judgingservice.judge.JudgeDiagnostics;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.EffectiveLimits;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Output;
 import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 
 final class TrialResultMapper {
     private TrialResultMapper() {}
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
-        if (tree == null || !tree.path("verdict").isString()) throw unavailable();
+        checkFields(tree, JudgeResultFields.RESULT);
+        if (!tree.path("verdict").isString()) throw unavailable();
         TrialVerdict verdict;
         try {
             verdict = TrialVerdict.valueOf(tree.path("verdict").asString());
@@ -49,6 +52,8 @@ final class TrialResultMapper {
         };
         if (!testcases.isArray() || testcases.size() != 1) throw unavailable();
         var c = testcases.get(0);
+        checkFields(c, JudgeResultFields.TESTCASE);
+        if (c.has("diff")) checkFields(c.get("diff"), JudgeResultFields.DIFF);
         if (!verdict.name().equals(c.path("verdict").stringValue(null)) || nonnegative(c, "idx") != 1)
             throw unavailable();
         // Missing streams indicate an old judge binary; never pretend stderr was
@@ -64,6 +69,10 @@ final class TrialResultMapper {
                 effective);
     }
 
+    private static void checkFields(JsonNode value, Set<String> allowed) {
+        if (value == null || !value.isObject() || !allowed.containsAll(value.propertyNames())) throw unavailable();
+    }
+
     private static long nonnegative(JsonNode n, String field) {
         var v = n.path(field);
         if (v.isMissingNode()) return 0;
@@ -72,7 +81,8 @@ final class TrialResultMapper {
     }
 
     private static Output output(JsonNode n) {
-        if (!n.isObject() || !n.path("excerpt").isString() || !n.path("bytes").isIntegralNumber()) throw unavailable();
+        checkFields(n, JudgeResultFields.OUTPUT);
+        if (!n.path("excerpt").isString() || !n.path("bytes").isIntegralNumber()) throw unavailable();
         if (n.has("truncated") && !n.get("truncated").isBoolean()) throw unavailable();
         String text = n.path("excerpt").asString();
         long bytes = nonnegative(n, "bytes");

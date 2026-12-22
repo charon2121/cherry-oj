@@ -5,9 +5,6 @@ import com.cherryoj.http.ContractDefinition;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.api.JudgingDtos;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,7 +25,7 @@ final class JudgeInputValidator {
                 || judgeInput.completeSource() == null
                 || !Utf8.fits(judgeInput.completeSource(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || judgeInput.sourceSha256() == null
-                || !sha256(judgeInput.completeSource()).equals(judgeInput.sourceSha256())
+                || !Utf8.sha256(judgeInput.completeSource()).equals(judgeInput.sourceSha256())
                 || !validSolutionFile(judgeInput, languages)
                 || judgeInput.effectiveLimits() == null
                 || judgeInput.effectiveLimits().cpuNs() <= 0
@@ -70,19 +67,10 @@ final class JudgeInputValidator {
         if (solutionFileSource == null)
             return judgeInput.solutionSha256() == null && judgeInput.solutionPrefixLineCount() == null;
         return judgeInput.solutionSha256() != null
-                && sha256(solutionFileSource).equals(judgeInput.solutionSha256())
+                && Utf8.sha256(solutionFileSource).equals(judgeInput.solutionSha256())
                 && judgeInput.solutionPrefixLineCount() != null
                 && judgeInput.solutionPrefixLineCount() >= 0
                 && languages.coreFiles(judgeInput.languageId()) != null
                 && Utf8.fits(solutionFileSource, ExecutionLimits.MAX_SOLUTION_BYTES);
-    }
-
-    static String sha256(String text) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
     }
 }

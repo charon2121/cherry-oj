@@ -1,14 +1,13 @@
 package com.cherryoj.judgingservice.formal;
 
 import com.cherryoj.http.ExecutionJsonLimits;
+import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos;
-import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -35,7 +34,9 @@ public class HttpJudgeInputClient implements JudgeInputClient {
         UUID.fromString(submissionId);
         try {
             var payload = fetch("judge-inputs/" + submissionId, traceParent, ExecutionJsonLimits.JUDGE_INPUT_BYTES);
-            if (!JudgeInputValidator.validDigest(payload.path("testDataDigest").stringValue(null)))
+            if (!payload.has("limitDerivation")
+                    || !JudgeInputValidator.validDigest(
+                            payload.path("testDataDigest").stringValue(null)))
                 throw new FormalFailure("INVALID_JUDGE_INPUT");
             return json.treeToValue(payload, JudgeInput.class);
         } catch (FormalFailure failure) {
@@ -66,12 +67,10 @@ public class HttpJudgeInputClient implements JudgeInputClient {
     }
 
     private JsonNode fetch(String resource, String traceParent, int maxBytes) {
-        var builder = HttpRequest.newBuilder(
-                        URI.create(properties.submissionUrl().replaceAll("/$", "") + "/internal/judging/" + resource))
-                .timeout(Duration.ofSeconds(5))
+        var builder = InternalHttpRequest.builder(
+                        properties.submissionUrl(), "/internal/judging/" + resource, Duration.ofSeconds(5), traceParent)
                 .header("Authorization", calls.authorization(ServiceNames.SUBMISSION, null))
                 .GET();
-        if (traceParent != null) builder.header("traceparent", traceParent);
         try {
             var response = LimitedHttpBody.send(http, builder.build(), maxBytes, Duration.ofSeconds(6));
             if (response.statusCode() != 200) throw new FormalFailure("JUDGE_INPUT_UNAVAILABLE");

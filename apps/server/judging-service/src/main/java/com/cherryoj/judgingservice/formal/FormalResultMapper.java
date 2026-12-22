@@ -14,17 +14,15 @@ final class FormalResultMapper {
 
     static Map<String, Object> toLifecycleResult(
             JudgeGateway.JudgeResult result, int testcaseCount, JudgeInput judgeInput, LanguageCatalog languages) {
-        if (result == null || !result.consistentProgramResult(testcaseCount))
-            throw new FormalFailure("INVALID_JUDGE_RESULT");
+        var tests = result == null ? null : result.checkedTests(testcaseCount);
+        if (tests == null) throw new FormalFailure("INVALID_JUDGE_RESULT");
         var safe = new LinkedHashMap<String, Object>();
         safe.put("verdict", result.verdict());
         if (result.cpuNs() != null) safe.put("cpuNs", result.cpuNs());
         if (result.memoryBytes() != null) safe.put("memoryBytes", result.memoryBytes());
-        if (result.testcaseResults() != null && !result.testcaseResults().isEmpty()) {
-            int passed = 0;
-            for (var test : result.testcaseResults()) if ("AC".equals(test.verdict())) passed++;
-            safe.put("passedTestcaseCount", passed);
-            safe.put("executedTestcaseCount", result.testcaseResults().size());
+        if (tests.executed() > 0) {
+            safe.put("passedTestcaseCount", tests.passed());
+            safe.put("executedTestcaseCount", tests.executed());
             safe.put("testcaseCount", testcaseCount);
         }
         if ("CE".equals(result.verdict())

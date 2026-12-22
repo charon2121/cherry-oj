@@ -25,6 +25,18 @@ class TrialResultMapperTests {
                 .isInstanceOf(JudgingApiException.class);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/testcaseResults/0", "/testcaseResults/0/output", "/testcaseResults/0/stderr"})
+    void refusesUndeclaredFieldsEvenWhenVerdictIsValid(String path) {
+        var tree = new ObjectMapper().readTree("""
+                {"verdict":"RAN","testcaseResults":[{"idx":1,"verdict":"RAN",
+                  "output":{"excerpt":"","bytes":0},"stderr":{"excerpt":"","bytes":0}}]}
+                """);
+        ((tools.jackson.databind.node.ObjectNode) tree.at(path)).put("unexpected", true);
+        assertThatThrownBy(() -> TrialResultMapper.fromJudge(tree, LIMITS, null, null))
+                .isInstanceOf(JudgingApiException.class);
+    }
+
     @Test
     void preservesTheRawByteCountsWhenTheJudgeStoppedAtAnInvalidByte() {
         // 对应 Go TestTrialOutputPreservesRawByteCountsAcrossJSON。标准输出首字节非法，错误流保留合法替代字符。

@@ -28,6 +28,11 @@ public interface JudgeGateway {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record JudgeLimits(long cpuNs, long memoryBytes, Long clockNs) {}
 
+    /** 校验逐点判定的同时累计通过数。没有明细时不向外投影测试点计数。 */
+    record CheckedTests(int passed, int executed) {
+        static final CheckedTests OMITTED = new CheckedTests(0, 0);
+    }
+
     record JudgeResult(
             String verdict,
             Long cpuNs,
@@ -38,28 +43,35 @@ public interface JudgeGateway {
             String testDataDigest) {
         /** submit 可省略明细和分数。提供时必须与整体结论一致，只有失败结果可以提前结束。 */
         public boolean consistentProgramResult(int testcaseCount) {
+            return checkedTests(testcaseCount) != null;
+        }
+
+        public CheckedTests checkedTests(int testcaseCount) {
             if (verdict == null || (cpuNs != null && cpuNs < 0) || (memoryBytes != null && memoryBytes < 0))
-                return false;
+                return null;
             boolean accepted = verdict.equals("AC");
-            if (score != null && score != (accepted ? 100 : 0)) return false;
-            if (verdict.equals("CE")) return testcaseResults == null || testcaseResults.isEmpty();
+            if (score != null && score != (accepted ? 100 : 0)) return null;
+            if (verdict.equals("CE"))
+                return testcaseResults == null || testcaseResults.isEmpty() ? CheckedTests.OMITTED : null;
             int expected = JudgeVerdict.testcaseSeverity(verdict);
-            if (expected < 0) return false;
-            if (testcaseResults == null) return true;
+            if (expected < 0) return null;
+            if (testcaseResults == null) return CheckedTests.OMITTED;
             int executed = testcaseResults.size();
-            if (executed == 0 || executed > testcaseCount || (accepted && executed != testcaseCount)) return false;
+            if (executed == 0 || executed > testcaseCount || (accepted && executed != testcaseCount)) return null;
             int worst = 0;
+            int passed = 0;
             int index = 0;
             for (var test : testcaseResults) {
                 if (test == null
                         || test.idx() != ++index
                         || (test.cpuNs() != null && test.cpuNs() < 0)
-                        || (test.memoryBytes() != null && test.memoryBytes() < 0)) return false;
+                        || (test.memoryBytes() != null && test.memoryBytes() < 0)) return null;
                 int rank = JudgeVerdict.testcaseSeverity(test.verdict());
-                if (rank < 0) return false;
+                if (rank < 0) return null;
+                if ("AC".equals(test.verdict())) passed++;
                 worst = Math.max(worst, rank);
             }
-            return worst == expected;
+            return worst == expected ? new CheckedTests(passed, executed) : null;
         }
 
         public JudgeResult(String verdict, Long cpuNs, Long memoryBytes, Integer score) {
@@ -77,7 +89,8 @@ public interface JudgeGateway {
         }
     }
 
-    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    // 正式判题丢弃私有内容，只忽略协议明确声明的字段。
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties({"message", "name", "output", "diff", "stderr"})
     record TestcaseResult(int idx, String verdict, Long cpuNs, Long memoryBytes) {}
 
     /** 请求有误、节点繁忙、节点故障和调用方取消分别处理，避免用 HTTP 文本判断是否冷却。 */

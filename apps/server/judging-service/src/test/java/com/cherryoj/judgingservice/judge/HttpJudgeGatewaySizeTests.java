@@ -14,6 +14,20 @@ import tools.jackson.databind.json.JsonMapper;
 
 class HttpJudgeGatewaySizeTests {
     @Test
+    void projectionKeepsOnlyDeclaredJudgeAndTestcaseFields() {
+        var json = JsonMapper.builder()
+                .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+        for (var invalid : java.util.List.of(
+                "{\"verdict\":\"AC\",\"unexpected\":true}",
+                "{\"verdict\":\"AC\",\"testcaseResults\":[{\"idx\":1,\"verdict\":\"AC\",\"unexpected\":true}]}")) {
+            assertThrows(
+                    tools.jackson.core.JacksonException.class,
+                    () -> json.readValue(invalid, JudgeGateway.JudgeResult.class));
+        }
+    }
+
+    @Test
     void largeLegalWrongAnswerResponseKeepsItsVerdictAndDiscardsPrivateOutput() throws Exception {
         String cases = IntStream.rangeClosed(1, 300)
                 .mapToObj(i ->

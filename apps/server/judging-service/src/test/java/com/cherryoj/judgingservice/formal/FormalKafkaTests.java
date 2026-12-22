@@ -4,6 +4,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.persistence.JudgeNodeRepository;
 import com.cherryoj.judgingservice.persistence.StubJudgeNodes;
@@ -80,7 +81,7 @@ class FormalKafkaTests {
                 problem,
                 "cpp",
                 "source",
-                JudgeInputValidator.sha256("source"),
+                Utf8.sha256("source"),
                 null,
                 null,
                 null,

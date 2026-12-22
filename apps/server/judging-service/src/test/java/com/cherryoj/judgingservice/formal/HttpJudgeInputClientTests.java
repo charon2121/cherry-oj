@@ -101,6 +101,7 @@ class HttpJudgeInputClientTests {
     void missingNullNumericAndMalformedDigestsAreInvalidInputs() {
         for (String invalid : List.of(
                 "{}",
+                "{\"testDataDigest\":\"" + DIGEST + "\"}",
                 "{\"testDataDigest\":null}",
                 "{\"testDataDigest\":" + "1".repeat(64) + "}",
                 "{\"testDataDigest\":\"bad\"}",
@@ -138,6 +139,7 @@ class HttpJudgeInputClientTests {
                 .build()
                 .createObjectNode()
                 .put("testDataDigest", DIGEST)
+                .putNull("limitDerivation")
                 .put("completeSource", driver)
                 .put("solutionSource", solution)
                 .toString();

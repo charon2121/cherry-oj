@@ -1,12 +1,14 @@
 package com.cherryoj.judgingservice.judge;
 
 import com.cherryoj.http.LimitedHttpBody;
+import com.cherryoj.http.StrictJson;
 import com.cherryoj.judgingservice.config.JudgingProperties;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
@@ -20,11 +22,8 @@ public final class HttpJudgeGateway implements JudgeGateway {
 
     public HttpJudgeGateway(HttpClient client, ObjectMapper json, JudgingProperties properties) {
         this.client = client;
-        this.json = json.rebuild()
-                .disable(tools.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS)
-                .disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-                .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .enable(tools.jackson.core.StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        this.json = StrictJson.configure(json.rebuild())
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .build();
         this.properties = properties;
     }

@@ -15,7 +15,7 @@ public record ExecutionProfile(
         JudgeLimits effectiveLimits,
         String limitSource,
         // 只透传契约校验后的原文，避免映射到基本类型时把遗漏字段补成 0 或 false。
-        JsonNode limitDerivation,
+        @JsonProperty(required = true) JsonNode limitDerivation,
 
         @JsonProperty(required = true) @JsonDeserialize(converter = BudgetReader.class)
         long executionBudgetNs,
