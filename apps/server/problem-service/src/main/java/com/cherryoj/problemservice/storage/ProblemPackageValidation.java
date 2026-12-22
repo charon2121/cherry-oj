@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.contract.AuthoringLimits;
 import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.http.Utf8;
@@ -99,14 +100,14 @@ final class ProblemPackageValidation {
         var authoring = envelope.get("authoring");
         if (authoring.isNull()) return;
         for (String field : List.of("generatorSource", "validatorSource", "oracleSource")) {
-            checkBytes(authoring.get(field), "/authoring/" + field, 65_536);
+            checkBytes(authoring.get(field), "/authoring/" + field, AuthoringLimits.MAX_SOURCE_BYTES);
         }
         var cases = authoring.get("cases");
         unique(cases, "name", "/authoring/cases");
         for (int i = 0; i < cases.size(); i++) {
             var entry = cases.get(i);
             String base = "/authoring/cases/" + i;
-            checkBytes(entry.get("generatorInput"), base + "/generatorInput", 65_536);
+            checkBytes(entry.get("generatorInput"), base + "/generatorInput", AuthoringLimits.MAX_TRIAL_BYTES);
             checkBytes(entry.get("expectedOutput"), base + "/expectedOutput", fileLimit);
         }
         var languages = authoring.get("languages");
@@ -120,7 +121,10 @@ final class ProblemPackageValidation {
             checkBytes(entry.get("solutionPrefix"), base + "/solutionPrefix", ExecutionLimits.MAX_PREFIX_BYTES);
             var wrongSolutions = entry.get("wrongSolutions");
             for (int j = 0; j < wrongSolutions.size(); j++) {
-                checkBytes(wrongSolutions.get(j).get("source"), base + "/wrongSolutions/" + j + "/source", 65_536);
+                checkBytes(
+                        wrongSolutions.get(j).get("source"),
+                        base + "/wrongSolutions/" + j + "/source",
+                        AuthoringLimits.MAX_SOURCE_BYTES);
             }
         }
         used.add("cpp");

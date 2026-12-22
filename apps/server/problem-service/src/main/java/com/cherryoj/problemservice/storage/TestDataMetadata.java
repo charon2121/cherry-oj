@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.problemservice.domain.Sha256;
 import java.math.BigInteger;
 import java.util.Comparator;
@@ -20,9 +21,13 @@ public final class TestDataMetadata {
     public static final Pattern NAME = Pattern.compile("^" + CASE_NAME + "$");
     static final Pattern CASE_FILE = Pattern.compile("^(" + CASE_NAME + ")\\.(in|out)$");
 
-    private static final Pattern SHA256 = Pattern.compile("^[a-f0-9]{64}$");
+    private static final Pattern SHA256 = Pattern.compile(States.TEST_DATA_DIGEST);
 
     private TestDataMetadata() {}
+
+    public static boolean validDigest(String digest) {
+        return digest != null && SHA256.matcher(digest).matches();
+    }
 
     public record FileEntry(long sizeBytes, String sha256) {}
 
@@ -77,10 +82,7 @@ public final class TestDataMetadata {
         }
 
         private static boolean valid(FileEntry file) {
-            return file != null
-                    && file.sizeBytes() >= 0
-                    && file.sha256() != null
-                    && SHA256.matcher(file.sha256()).matches();
+            return file != null && file.sizeBytes() >= 0 && validDigest(file.sha256());
         }
     }
 

@@ -21,8 +21,8 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AuthoringMapper;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
 import com.cherryoj.problemservice.persistence.AuthoringMapper.Summary;
+import com.cherryoj.problemservice.storage.TestDataMetadata;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
-import com.cherryoj.problemservice.storage.TestDataStore.Prepared;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.io.ByteArrayInputStream;
 import java.time.Clock;
@@ -181,7 +181,7 @@ public class AuthoringService {
                 return detail(job);
             }
             requireDraft(draft, rowVersion);
-            var materials = packages.buildMaterials(problemId);
+            var materials = packages.buildMaterials(draft);
             var runner = PackageBuildInput.runner(materials, inputs, json);
             if (json.writeValueAsBytes(runner).length > MAX_JOB_BYTES) throw tooLarge();
             requireEnabled(JobKind.BUILD);
@@ -226,7 +226,7 @@ public class AuthoringService {
     }
 
     public Candidate candidate(String problemId, String id, String digest, int ordinal) {
-        if (!digest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > MAX_BUILD_CASES)
+        if (!TestDataMetadata.validDigest(digest) || ordinal < 1 || ordinal > MAX_BUILD_CASES)
             throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "候选指纹或测试点序号无效。");
         var candidate = review(problemId, id, digest, ordinal).candidate();
         if (candidate == null) throw inputChanged();
@@ -261,27 +261,22 @@ public class AuthoringService {
                 throw conflict("AUTHORING_COMPARISON_UNAVAILABLE", "当前任务的产物已不可读取，请重新构建。");
             }
             return testData.inspectArtifact(
-                    problemId, new ByteArrayInputStream(artifact.archive()), expectedArtifact, prepared -> {
+                    problemId,
+                    new ByteArrayInputStream(artifact.archive()),
+                    expectedArtifact,
+                    ordinal,
+                    (prepared, preview) -> {
                         if (!PackageBuildEnvironment.matches(settings, frozen)) return stale;
+                        var comparison = PackageComparison.between(baseline, prepared.info());
+                        if (requestedDigest == null) return new Review(comparison, null);
+                        if (preview == null)
+                            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "测试点序号超出候选范围。");
                         return new Review(
-                                PackageComparison.between(baseline, prepared.info()),
-                                requestedDigest == null ? null : readCandidate(prepared, ordinal));
+                                comparison,
+                                new Candidate(
+                                        actual, expectedArtifact.order(), ordinal, preview.input(), preview.output()));
                     });
         });
-    }
-
-    private Candidate readCandidate(Prepared prepared, int ordinal) {
-        var info = prepared.info();
-        if (ordinal > info.testcaseCount())
-            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "测试点序号超出候选范围。");
-        var names = info.testcases().stream().map(item -> item.name()).toList();
-        String name = names.get(ordinal - 1);
-        return new Candidate(
-                info.digest(),
-                names,
-                ordinal,
-                testData.readCandidateFile(prepared, name + ".in"),
-                testData.readCandidateFile(prepared, name + ".out"));
     }
 
     private static boolean baselineMatches(JsonNode frozen, Info baseline) {
@@ -331,7 +326,7 @@ public class AuthoringService {
         ApplyMode mode = applyMode(body);
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
         String digest = requiredText(body, "testDataDigest", 64);
-        if (!digest.matches("[a-f0-9]{64}")) throw invalid("产物指纹格式无效。");
+        if (!TestDataMetadata.validDigest(digest)) throw invalid("产物指纹格式无效。");
         var job = require(jobs.get(problemId, id));
         var expectedArtifact = checkArtifact(job, digest, rowVersion);
         if (job.appliedJson() != null) return json.readValue(job.appliedJson(), TestData.class);
@@ -409,7 +404,7 @@ public class AuthoringService {
 
     private boolean materialsMatch(ProblemRow draft, Job job, JsonNode frozen) {
         if (!frozen.has("runner")) return inputs.snapshot(draft).digest().equals(job.snapshotDigest());
-        return packageSnapshot(draft, packages.buildMaterials(draft.id())).equals(job.snapshotDigest());
+        return packageSnapshot(draft, packages.buildMaterials(draft)).equals(job.snapshotDigest());
     }
 
     private static void requireDraft(ProblemRow draft, long rowVersion) {

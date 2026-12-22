@@ -8,6 +8,7 @@ import com.cherryoj.contract.States.BuildStatus;
 import com.cherryoj.contract.States.LanguageResultStatus;
 import com.cherryoj.contract.TrialVerdict;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.storage.TestDataMetadata;
 import com.cherryoj.problemservice.storage.TestDataStore;
 import java.util.HashSet;
 import java.util.List;
@@ -25,7 +26,7 @@ record AuthoringArtifact(JsonNode runner, String digest) {
                 || !runner.path("mode").equals(result.path("mode"))
                 || !BuildStatus.SUCCEEDED.name().equals(result.path("status").stringValue(null))
                 || !BuildStage.EXPORT.name().equals(result.path("stage").stringValue(null))
-                || !digest.matches("[a-f0-9]{64}")
+                || !TestDataMetadata.validDigest(digest)
                 || !cases.isArray()
                 || cases.isEmpty()
                 || cases.size() > MAX_BUILD_CASES
@@ -71,9 +72,15 @@ record AuthoringArtifact(JsonNode runner, String digest) {
                 .toList();
     }
 
-    void verify(TestDataStore store, TestDataStore.Prepared prepared) throws TestDataStore.AssetException {
+    record Preview(String input, String output) {}
+
+    /** ordinal 从 1 开始，0 表示只校验。仅保留指定的一组原文，仍须核对整份候选。 */
+    Preview verify(TestDataStore store, TestDataStore.Prepared prepared, int ordinal)
+            throws TestDataStore.AssetException {
         if (!prepared.info().digest().equals(digest)) throw changed();
         boolean answersOnly = runner.has("mode");
+        Preview preview = null;
+        int index = 0;
         for (var item : runner.path("cases")) {
             String name = item.path("name").stringValue(null);
             String input = store.readCandidateFile(prepared, name + ".in", MAX_TRIAL_BYTES);
@@ -87,7 +94,9 @@ record AuthoringArtifact(JsonNode runner, String digest) {
                             && !output.equals(item.path("expectedOutput").stringValue(null)))) {
                 throw changed();
             }
+            if (++index == ordinal) preview = new Preview(input, output);
         }
+        return preview;
     }
 
     static ProblemApiException changed() {

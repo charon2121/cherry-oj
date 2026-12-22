@@ -105,8 +105,7 @@ public class ProblemPackageService {
     }
 
     public ObjectNode preview(InputStream source, String requestedSlug) {
-        var decoded = codec.read(ids.next().toString(), source);
-        try {
+        try (var decoded = codec.read(ids.next().toString(), source)) {
             String slug = slug(decoded.problem(), requestedSlug);
             var catalog = requireLanguages(decoded.problem());
             ProblemPackageDatabaseBudget.check(
@@ -136,8 +135,6 @@ public class ProblemPackageService {
                     decoded.testData() == null ? 0 : decoded.testData().info().testcaseCount());
             preview.set("warnings", json.valueToTree(warnings));
             return preview;
-        } finally {
-            discard(decoded);
         }
     }
 
@@ -145,8 +142,7 @@ public class ProblemPackageService {
         String importKey = AuthoringInput.identifier(key);
         var hash = Sha256.newDigest();
         String id = ids.next().toString();
-        var decoded = codec.read(id, new DigestInputStream(source, hash));
-        try {
+        try (var decoded = codec.read(id, new DigestInputStream(source, hash))) {
             String slug = slug(decoded.problem(), requestedSlug);
             String fileDigest = HexFormat.of().formatHex(hash.digest());
             return transactions.execute(tx -> {
@@ -167,8 +163,6 @@ public class ProblemPackageService {
                 }
                 return new Imported(id, slug);
             });
-        } finally {
-            discard(decoded);
         }
     }
 
@@ -284,16 +278,13 @@ public class ProblemPackageService {
     }
 
     public ObjectNode buildMaterials(String id) {
-        return transactions.execute(tx -> {
-            var snapshot = assets.snapshot(requireLocked(id));
-            var result = json.createObjectNode();
-            result.put("format", "cherry-oj.problem");
-            result.put("schemaVersion", 1);
-            result.set("problem", snapshot.problem());
-            result.set("authoring", snapshot.authoring());
-            result.putNull("testData");
-            return result;
-        });
+        return transactions.execute(tx -> buildMaterials(requireLocked(id)));
+    }
+
+    /** 出题任务在同一事务中已持有题目行锁，直接复用该行核对快照。 */
+    ObjectNode buildMaterials(ProblemRow locked) {
+        var snapshot = assets.snapshot(locked);
+        return codec.materials(snapshot.problem(), snapshot.authoring());
     }
 
     private PackageSnapshot capture(String id, CallUser admin, String traceparent, boolean includeTestData) {
@@ -405,10 +396,6 @@ public class ProblemPackageService {
         String value = override == null ? text(problem, "slug") : override;
         if (value.length() > 128 || !SLUG.matcher(value).matches()) throw invalid("题目标识须为 1–128 个小写字母、数字或分段连字符。");
         return value;
-    }
-
-    private void discard(Decoded decoded) {
-        if (decoded.testData() != null) store.discard(decoded.testData());
     }
 
     private static ProblemApiException storageError() {

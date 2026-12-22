@@ -45,7 +45,7 @@ final class ProblemPackageTestData {
                 case "digest" -> {
                     require(parser, VALUE_STRING, DATA_PATH + "/digest");
                     digest = parser.getString();
-                    if (!digest.matches("[a-f0-9]{64}")) throw invalid(DATA_PATH + "/digest", "需要小写 SHA-256");
+                    if (!TestDataMetadata.validDigest(digest)) throw invalid(DATA_PATH + "/digest", "需要小写 SHA-256");
                 }
                 case "testcases" -> document = cases(parser, building);
                 default -> throw invalid(DATA_PATH + "/" + key, "不支持的字段");

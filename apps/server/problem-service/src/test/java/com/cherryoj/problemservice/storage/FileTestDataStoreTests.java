@@ -95,12 +95,12 @@ class FileTestDataStoreTests {
             assertThat(uploaded.info().digest()).isEqualTo(GOLDEN_DIGEST);
             assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(path)))
                     .isEqualTo("rw-r--r--");
-            var candidate = store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "1"));
-            assertThat(candidate.info().testcases())
-                    .extracting(TestDataMetadata.TestcaseEntry::name)
-                    .containsExactly("2", "1");
-            assertThat(store.readCandidateFile(candidate, "2.out", 64)).isEqualTo("93\n");
-            store.discard(candidate);
+            try (var candidate = store.prepareArchive(PROBLEM, new ByteArrayInputStream(zip), List.of("2", "1"))) {
+                assertThat(candidate.info().testcases())
+                        .extracting(TestDataMetadata.TestcaseEntry::name)
+                        .containsExactly("2", "1");
+                assertThat(store.readCandidateFile(candidate, "2.out", 64)).isEqualTo("93\n");
+            }
         }
     }
 
@@ -127,8 +127,7 @@ class FileTestDataStoreTests {
         var store = store(temporary.resolve("preview"), 100);
         String input = "\uFEFF中文 \r\n";
         var archive = zip(Map.of("a.in", input.getBytes(StandardCharsets.UTF_8), "a.out", new byte[0]));
-        var prepared = store.prepare(PROBLEM, new ByteArrayInputStream(archive));
-        try {
+        try (var prepared = store.prepare(PROBLEM, new ByteArrayInputStream(archive))) {
             assertThat(store.readCandidateFile(prepared, "a.in", 64)).isEqualTo(input);
             assertThat(store.readCandidateFile(prepared, "a.out", 64)).isEmpty();
             assertThatThrownBy(() -> store.readCandidateFile(prepared, "a.in", 4))
@@ -138,8 +137,6 @@ class FileTestDataStoreTests {
                     .isInstanceOf(AssetException.class)
                     .hasMessage("TEST_DATA_FILE_NOT_FOUND");
             assertThat(store.storedDirectories()).isEmpty();
-        } finally {
-            store.discard(prepared);
         }
     }
 
@@ -621,7 +618,7 @@ class FileTestDataStoreTests {
     }
 
     @Test
-    void discardRemovesOnlyStagingEvenAfterTheDirectoryIsSealed() throws Exception {
+    void closingAPreparedUploadRemovesOnlyStagingEvenAfterTheDirectoryIsSealed() throws Exception {
         Path root = temporary.resolve("discard");
         FileTestDataStore store = store(root, 100);
         byte[] archive = zip(goldenEntries());
@@ -631,8 +628,8 @@ class FileTestDataStoreTests {
         Path staging = root.resolve(".store/published/." + pending.generation() + ".tmp");
         assertThat(staging).isDirectory();
 
-        store.discard(pending);
-        store.discard(live);
+        pending.close();
+        live.close();
 
         assertThat(staging).doesNotExist();
         assertThat(store.describe(PROBLEM, location).digest()).isEqualTo(GOLDEN_DIGEST);
@@ -741,6 +738,11 @@ class FileTestDataStoreTests {
         FileTime recent = FileTime.from(Instant.now().plus(Duration.ofDays(3)));
 
         Path staleUpload = root.resolve("tmp/" + java.util.UUID.randomUUID() + ".upload");
+        Path staleExport = Files.createTempFile(root.resolve("tmp"), "export-", ".upload");
+        Path foreignUpload = Files.createFile(root.resolve("tmp/foreign.upload"));
+        Path foreignDirectory = Files.createDirectory(root.resolve(".store/published/foreign.tmp"));
+        Path link =
+                Files.createSymbolicLink(root.resolve("tmp/" + java.util.UUID.randomUUID() + ".upload"), staleExport);
         Path freshUpload = root.resolve("tmp/" + java.util.UUID.randomUUID() + ".upload");
         Path staleLink = root.resolve("." + PROBLEM + ".stale.link");
         Path staleBuilding = root.resolve(".store/published/." + live.generation() + ".tmp");
@@ -758,8 +760,12 @@ class FileTestDataStoreTests {
         Files.setLastModifiedTime(unrelated, FileTime.from(Instant.parse("2026-08-29T00:00:00Z")));
 
         var result = store.recover();
+        assertThat(staleExport).doesNotExist();
+        assertThat(foreignUpload).exists();
+        assertThat(foreignDirectory).exists();
+        assertThat(link).isSymbolicLink();
 
-        assertThat(result.temporaryFilesDeleted()).isEqualTo(1);
+        assertThat(result.temporaryFilesDeleted()).isEqualTo(2);
         assertThat(result.temporaryDirectoriesDeleted()).isEqualTo(1);
         assertThat(staleUpload).doesNotExist();
         assertThat(staleBuilding).doesNotExist();

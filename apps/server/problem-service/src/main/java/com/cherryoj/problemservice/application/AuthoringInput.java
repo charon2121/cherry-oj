@@ -2,9 +2,11 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.persistence.AdminProblemMapper;
@@ -12,7 +14,6 @@ import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.storage.TestDataMetadata;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.security.DigestOutputStream;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -23,6 +24,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -33,6 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 final class AuthoringInput {
     static final String ANSWERS_ONLY = "ANSWERS_ONLY";
+    static final Pattern GENERATOR_CASE_NAME = Pattern.compile("[a-z][a-z0-9-]{0,62}");
 
     record Language(LanguageRow row, String prefix) {}
 
@@ -102,9 +105,7 @@ final class AuthoringInput {
         fields(request, "kind", "rowVersion", "input");
         var input = request.path("input");
         var plan = input.has("mode") ? answerInput(input, snapshot) : runnerInput(input, snapshot, false);
-        String result = json.writeValueAsString(plan);
-        if (bytes(result) > MAX_JOB_BYTES) throw tooLarge();
-        return new Frozen(JobKind.BUILD, snapshot.digest(), result);
+        return freeze(JobKind.BUILD, snapshot, plan);
     }
 
     Frozen proposal(JsonNode request, Snapshot snapshot, Function<String, JsonNode> previous) {
@@ -130,9 +131,13 @@ final class AuthoringInput {
             prompt.set("previousProposal", previous.apply(previousId));
             prompt.put("revisionInstructions", requiredCharacters(request, "revisionInstructions", 4000));
         }
-        String input = json.writeValueAsString(prompt);
-        if (bytes(input) > MAX_JOB_BYTES) throw tooLarge();
-        return new Frozen(JobKind.PROPOSAL, snapshot.digest(), input);
+        return freeze(JobKind.PROPOSAL, snapshot, prompt);
+    }
+
+    private Frozen freeze(JobKind kind, Snapshot snapshot, JsonNode payload) {
+        String input = json.writeValueAsString(payload);
+        if (!Utf8.fits(input, MAX_JOB_BYTES)) throw tooLarge();
+        return new Frozen(kind, snapshot.digest(), input);
     }
 
     static <T extends Enum<T>> T parseEnum(Class<T> type, String value, String message) {
@@ -180,7 +185,7 @@ final class AuthoringInput {
         for (var item : array(candidate, "languages", 1, MAX_BUILD_LANGUAGES)) {
             fields(item, "id", "starterCode", "judgeTemplate");
             String id = requiredText(item, "id", 32);
-            if (!id.matches("[a-z][a-z0-9-]{0,31}") || offered.containsKey(id) || !item.has("judgeTemplate")) {
+            if (!id.matches(States.LANGUAGE_ID_PATTERN) || offered.containsKey(id) || !item.has("judgeTemplate")) {
                 throw invalid("提案语言配置无效。");
             }
             offered.put(id, item);
@@ -267,7 +272,7 @@ final class AuthoringInput {
         for (JsonNode item : array(plan, "cases", 1, MAX_BUILD_CASES)) {
             fields(item, "name", "generatorInput", "oracle", "expectedOutput", "sampleOrdinal");
             String name = requiredText(item, "name", 63);
-            if (!name.matches("[a-z][a-z0-9-]{0,62}")
+            if (!GENERATOR_CASE_NAME.matcher(name).matches()
                     || cases.containsKey(name)
                     || !item.path("oracle").isBoolean()) {
                 throw invalid("测试点名字须唯一，且需明确是否使用独立解。");
@@ -286,7 +291,9 @@ final class AuthoringInput {
                 if (expected != null && !expected.equals(sample.expectedOutputText())) throw invalid("独立答案与公开样例输出不一致。");
                 expected = sample.expectedOutputText();
                 if (!packageOrder && expected.isBlank()) throw invalid("样例输出缺失。");
-                if (bytes(sample.inputText()) > MAX_TRIAL_BYTES || bytes(expected) > MAX_TRIAL_BYTES) throw tooLarge();
+                if (!Utf8.fits(sample.inputText(), MAX_TRIAL_BYTES) || !Utf8.fits(expected, MAX_TRIAL_BYTES)) {
+                    throw tooLarge();
+                }
                 testcase.put("sampleInput", sample.inputText());
             }
             if (expected != null) testcase.put("expectedOutput", expected);
@@ -373,10 +380,7 @@ final class AuthoringInput {
 
     static String requiredCharacters(JsonNode node, String name, int limit) {
         var value = node.path(name).stringValue(null);
-        if (value == null
-                || value.isBlank()
-                || value.codePointCount(0, value.length()) > limit
-                || !StandardCharsets.UTF_8.newEncoder().canEncode(value)) {
+        if (value == null || value.isBlank() || !Utf8.fitsCodePoints(value, limit)) {
             throw invalid(name + " 须为 1–" + limit + " 个字符的非空白文本。");
         }
         return value;
@@ -389,22 +393,15 @@ final class AuthoringInput {
     }
 
     private static String text(JsonNode node, String name, int limit) {
-        var value = node.path(name);
-        if (!value.isString()
-                || !StandardCharsets.UTF_8.newEncoder().canEncode(value.asString())
-                || bytes(value.asString()) > limit) {
-            throw invalid(name + " 格式无效或超过大小上限。");
-        }
-        return value.asString();
-    }
-
-    private static String source(String value, String name) {
-        if (value == null || value.isBlank() || bytes(value) > MAX_SOURCE_BYTES) throw invalid(name + " 缺失或超过大小上限。");
+        var value = node.path(name).stringValue(null);
+        if (value == null || !Utf8.fits(value, limit)) throw invalid(name + " 格式无效或超过大小上限。");
         return value;
     }
 
-    private static int bytes(String value) {
-        return value.getBytes(StandardCharsets.UTF_8).length;
+    private static String source(String value, String name) {
+        if (value == null || value.isBlank() || !Utf8.fits(value, MAX_SOURCE_BYTES))
+            throw invalid(name + " 缺失或超过大小上限。");
+        return value;
     }
 
     static String digestJson(ObjectMapper json, JsonNode node) {

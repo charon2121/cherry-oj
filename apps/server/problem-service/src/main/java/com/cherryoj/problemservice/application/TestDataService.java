@@ -1,7 +1,5 @@
 package com.cherryoj.problemservice.application;
 
-import static com.cherryoj.contract.AuthoringLimits.*;
-
 import com.cherryoj.contract.States.ApplyMode;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
@@ -9,6 +7,7 @@ import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.TestDataDtos;
+import com.cherryoj.problemservice.api.TestDataDtos.TestData;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
@@ -27,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -46,7 +46,12 @@ public class TestDataService {
 
     private static final Logger LOG = LoggerFactory.getLogger(TestDataService.class);
 
-    public sealed interface UploadConfirmation {}
+    public sealed interface UploadConfirmation {
+        String baseDigest();
+    }
+
+    /** null 基线对象表示由出题任务核对快照，digest 为 null 则必须仍未导入数据。 */
+    private record Baseline(String digest, boolean replaceIdentical) {}
 
     /** 首次导入显式指定空基线，与未发送确认头区分。 */
     public record PrivateBaseline(String baseDigest) implements UploadConfirmation {}
@@ -85,9 +90,9 @@ public class TestDataService {
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public TestDataDtos.TestData get(String problemId) {
+    public TestData get(String problemId) {
         ProblemRow problem = requireProblem(problemId, false);
-        return TestDataDtos.TestData.from(describe(problem), problem.testDataUpdatedAt());
+        return TestData.from(describe(problem), problem.testDataUpdatedAt());
     }
 
     public OpenFile getFile(String problemId, String fileName, String digest) {
@@ -97,11 +102,11 @@ public class TestDataService {
         return access(() -> store.openFile(problemId, problem.testDataLocation(), current, fileName));
     }
 
-    public TestDataDtos.TestData edit(String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId) {
+    public TestData edit(String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId) {
         return edit(problemId, request, actorUserId, null);
     }
 
-    public TestDataDtos.TestData edit(
+    public TestData edit(
             String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId, ReuseLimits reuse) {
         var problem = requireProblem(problemId, false);
         requireActive(problem);
@@ -124,8 +129,7 @@ public class TestDataService {
     }
 
     /** ZIP 在事务外准备。题目行锁串行化目录交付与发布，提交事务才让新地址生效。 */
-    public TestDataDtos.TestData upload(
-            String problemId, MultipartFile file, String actorUserId, UploadConfirmation confirmation) {
+    public TestData upload(String problemId, MultipartFile file, String actorUserId, UploadConfirmation confirmation) {
         if (file == null || file.isEmpty()) {
             throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TEST_DATA_EMPTY", "测试数据 ZIP 不能为空。");
         }
@@ -144,7 +148,7 @@ public class TestDataService {
                     HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "私有题导入 ZIP 需要提供原测试数据指纹，首次导入请传 NONE。");
         }
         if (privateProblem != (confirmation instanceof PrivateBaseline)) throw changed();
-        String baseDigest = confirmation instanceof PrivateBaseline baseline ? baseline.baseDigest() : null;
+        String baseDigest = confirmation == null ? null : confirmation.baseDigest();
         if (privateProblem) requireDigest(baseDigest, describeIfPresent(problem));
         try (InputStream source = file.getInputStream()) {
             return save(
@@ -160,86 +164,74 @@ public class TestDataService {
         }
     }
 
-    private TestDataDtos.TestData save(
+    private TestData save(
             ProblemRow original, Prepared prepared, String actor, ReuseLimits reuse, String baseDigest, boolean zip) {
-        String id = original.id();
-        try {
+        try (prepared) {
             if (original.visibility() == Visibility.PRIVATE) {
                 if (reuse != null) throw changed();
-                return commitPrepared(
-                        id,
-                        prepared,
-                        actor,
-                        null,
-                        locked -> {
-                            if (locked.visibility() != Visibility.PRIVATE) throw changed();
-                            var current = describeIfPresent(locked);
-                            requireDigest(baseDigest, current);
-                            return !zip
-                                            && current != null
-                                            && prepared.info().digest().equals(current.digest())
-                                    ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
-                                    : null;
-                        },
-                        result -> {});
+                return publishLocal(original, prepared, actor, new Baseline(baseDigest, zip));
             }
-
             String issue = prepared.info().executionProblem();
             if (issue != null) throw ProblemReadinessChecks.state(issue);
             Info current = describe(original);
             if (reuse != null) requireDigest(reuse.baseDigest(), current);
             if (prepared.info().digest().equals(current.digest())) {
-                // ZIP 是整套独立文件，清单相同也可能是在恢复丢失或损坏的原文件。逐字节校验放在行锁外。
+                // ZIP 可能是在恢复丢失或损坏的原文件。逐字节校验放在行锁外。
                 boolean repair = zip && needsRepair(original, current);
-                return commitPrepared(
-                        id,
-                        prepared,
-                        actor,
-                        null,
-                        locked -> {
-                            if (!locked.equals(original)) throw changed();
-                            requireDigest(current.digest(), describe(locked));
-                            return repair ? null : TestDataDtos.TestData.from(current, locked.testDataUpdatedAt());
-                        },
-                        result -> {});
+                return publishLocal(original, prepared, actor, new Baseline(current.digest(), repair));
             }
             if (reuse == null) throw changed();
+            return publishWithLimits(original, prepared, actor, reuse);
+        }
+    }
 
-            // 新组只为候选指纹准备。远端完成前，题目行仍指向完整的旧数据与限制组。
-            try (var lease = writes.claim(id)) {
-                if (!original.equals(requireProblem(id, false))) throw changed();
-                var languages = problems.findLanguages(id);
-                var next = prepared.info();
-                String limitSetId = ids.next().toString();
-                judging.prepareLimits(
-                        new JudgingDtos.PrepareLimitsRequest(
-                                id,
-                                limitSetId,
-                                original.limitSetId(),
-                                current.digest(),
-                                next.digest(),
-                                next.testcaseCount(),
-                                next.maxTestcaseIoBytes(),
-                                languages.stream().map(LanguageRow::languageId).toList(),
-                                reuse.calibrationIds()),
-                        reuse.admin(),
-                        reuse.traceparent());
-                return commitPrepared(
-                        id,
-                        prepared,
-                        actor,
-                        limitSetId,
-                        locked -> {
-                            lease.verify();
-                            if (!locked.equals(original) || !languages.equals(problems.findLanguages(id)))
-                                throw changed();
-                            requireDigest(current.digest(), describe(locked));
-                            return null;
-                        },
-                        result -> {});
-            }
-        } finally {
-            store.discard(prepared);
+    private TestData publishLocal(ProblemRow original, Prepared prepared, String actor, Baseline baseline) {
+        return commitPrepared(
+                prepared,
+                actor,
+                null,
+                baseline,
+                locked -> {
+                    if (locked.visibility() != original.visibility()
+                            || (original.visibility() == Visibility.PUBLIC && !locked.equals(original)))
+                        throw changed();
+                    return null;
+                },
+                result -> {});
+    }
+
+    // 新组只为候选指纹准备。远端完成前，题目行仍指向完整的旧数据与限制组。
+    private TestData publishWithLimits(ProblemRow original, Prepared prepared, String actor, ReuseLimits reuse) {
+        String id = original.id();
+        try (var lease = writes.claim(id)) {
+            if (!original.equals(requireProblem(id, false))) throw changed();
+            var languages = problems.findLanguages(id);
+            var next = prepared.info();
+            String limitSetId = ids.next().toString();
+            judging.prepareLimits(
+                    new JudgingDtos.PrepareLimitsRequest(
+                            id,
+                            limitSetId,
+                            original.limitSetId(),
+                            reuse.baseDigest(),
+                            next.digest(),
+                            next.testcaseCount(),
+                            next.maxTestcaseIoBytes(),
+                            languages.stream().map(LanguageRow::languageId).toList(),
+                            reuse.calibrationIds()),
+                    reuse.admin(),
+                    reuse.traceparent());
+            return commitPrepared(
+                    prepared,
+                    actor,
+                    limitSetId,
+                    new Baseline(reuse.baseDigest(), true),
+                    locked -> {
+                        lease.verify();
+                        if (!locked.equals(original) || !languages.equals(problems.findLanguages(id))) throw changed();
+                        return null;
+                    },
+                    result -> {});
         }
     }
 
@@ -247,75 +239,46 @@ public class TestDataService {
         return new ProblemApiException(HttpStatus.CONFLICT, "TEST_DATA_CHANGED", "请刷新题目并核对当前测试数据和运行限制后重试。");
     }
 
-    TestDataDtos.TestData applyAuthoring(
+    TestData applyAuthoring(
             String problemId,
             InputStream archive,
             String actorUserId,
             AuthoringArtifact artifact,
             ApplyMode mode,
-            Function<ProblemRow, TestDataDtos.TestData> verify,
-            Consumer<TestDataDtos.TestData> record) {
+            Function<ProblemRow, TestData> verify,
+            Consumer<TestData> record) {
         var problem = mode == ApplyMode.REPLACE ? null : requireProblem(problemId, false);
         var original = problem == null ? null : describeIfPresent(problem);
-        Prepared candidate = prepareArtifact(problemId, archive, artifact);
-        if (mode == ApplyMode.REPLACE || (mode == ApplyMode.APPEND && original == null)) {
-            return publishPrepared(problemId, candidate, actorUserId, verify, record);
-        }
-
-        // 合并可能需要复制大文件，在事务外完成。发布时再锁题目、核对任务快照和本次复制的基线。
-        Prepared combined;
-        try {
-            combined = mode == ApplyMode.UPDATE_OUTPUTS
+        return inspectArtifact(problemId, archive, artifact, 0, (candidate, ignored) -> {
+            if (mode == ApplyMode.REPLACE || (mode == ApplyMode.APPEND && original == null)) {
+                return commitPrepared(candidate, actorUserId, null, null, verify, record);
+            }
+            // 合并可能需要复制大文件，在事务外完成。发布时再锁题目、核对任务快照和本次复制的基线。
+            try (var combined = mode == ApplyMode.UPDATE_OUTPUTS
                     ? store.prepareOutputUpdate(problem.testDataLocation(), original, candidate)
-                    : store.prepareAppend(problem.testDataLocation(), original, candidate);
-        } catch (AssetException error) {
-            // 并发请求可能已经应用了这份候选。先查回执和快照，不能把重放误报为合并冲突。
-            var replay = transactions.execute(tx -> verify.apply(requireProblem(problemId, true)));
-            if (replay != null) return replay;
-            throw TestDataProblems.from(error);
-        } finally {
-            store.discard(candidate);
-        }
-        return publishPrepared(
-                problemId,
-                combined,
-                actorUserId,
-                locked -> {
-                    var replay = verify.apply(locked);
-                    if (replay != null) return replay;
-                    requireDigest(original.digest(), describeIfPresent(locked));
-                    return null;
-                },
-                record);
+                    : store.prepareAppend(problem.testDataLocation(), original, candidate)) {
+                return commitPrepared(
+                        combined, actorUserId, null, new Baseline(original.digest(), true), verify, record);
+            } catch (AssetException error) {
+                // 并发请求可能已应用同一候选，先查回执和快照，不能把重放误报为合并冲突。
+                var replay = transactions.execute(tx -> verify.apply(requireProblem(problemId, true)));
+                if (replay != null) return replay;
+                throw TestDataProblems.from(error);
+            }
+        });
     }
 
     <T> T inspectArtifact(
-            String problemId, InputStream archive, AuthoringArtifact artifact, Function<Prepared, T> inspect) {
-        Prepared prepared = prepareArtifact(problemId, archive, artifact);
-        try {
-            return inspect.apply(prepared);
-        } finally {
-            store.discard(prepared);
-        }
-    }
-
-    String readCandidateFile(Prepared prepared, String fileName) {
-        return access(() -> store.readCandidateFile(prepared, fileName, MAX_TRIAL_BYTES));
-    }
-
-    private Prepared prepareArtifact(String problemId, InputStream archive, AuthoringArtifact artifact) {
-        Prepared prepared = null;
-        try {
-            prepared = store.prepareArchive(problemId, archive, artifact.order());
-            artifact.verify(store, prepared);
-            return prepared;
+            String problemId,
+            InputStream archive,
+            AuthoringArtifact artifact,
+            int ordinal,
+            BiFunction<Prepared, AuthoringArtifact.Preview, T> inspect) {
+        try (var prepared = store.prepareArchive(problemId, archive, artifact.order())) {
+            return inspect.apply(prepared, artifact.verify(store, prepared, ordinal));
         } catch (AssetException error) {
-            if (prepared != null) store.discard(prepared);
             if (error.kind() == TestDataStore.Kind.STORAGE_UNAVAILABLE) throw TestDataProblems.from(error);
             throw AuthoringArtifact.changed();
-        } catch (RuntimeException error) {
-            if (prepared != null) store.discard(prepared);
-            throw error;
         }
     }
 
@@ -360,40 +323,34 @@ public class TestDataService {
         }
     }
 
-    private TestDataDtos.TestData publishPrepared(
-            String problemId,
-            Prepared prepared,
-            String actorUserId,
-            Function<ProblemRow, TestDataDtos.TestData> verify,
-            Consumer<TestDataDtos.TestData> record) {
-        try {
-            return commitPrepared(problemId, prepared, actorUserId, null, verify, record);
-        } finally {
-            store.discard(prepared);
-        }
-    }
-
-    private TestDataDtos.TestData commitPrepared(
-            String problemId,
+    private TestData commitPrepared(
             Prepared prepared,
             String actorUserId,
             String newLimitSetId,
-            Function<ProblemRow, TestDataDtos.TestData> verify,
-            Consumer<TestDataDtos.TestData> record) {
+            Baseline baseline,
+            Function<ProblemRow, TestData> verify,
+            Consumer<TestData> record) {
+        String problemId = prepared.problemId();
         String auditId = ids.next().toString();
         try {
             return transactions.execute(status -> {
                 var problem = requireProblem(problemId, true);
                 var replay = verify.apply(problem);
                 if (replay != null) return replay;
+                // 核对基线与保留旧地址使用锁内同一份清单。先查重放回执，已应用的任务无需重新读取旧文件。
+                var old = baseline != null || problem.publishedAt() != null ? describeIfPresent(problem) : null;
+                boolean unchanged =
+                        old != null && old.digest().equals(prepared.info().digest());
+                if (baseline != null) {
+                    requireDigest(baseline.digest(), old);
+                    if (unchanged && !baseline.replaceIdentical())
+                        return TestData.from(old, problem.testDataUpdatedAt());
+                }
                 requireActive(problem);
                 // 曾公开的题目转私有后也可能仍有未完成的提交，保留旧指纹到目录的映射。
-                if (problem.publishedAt() != null && problem.testDataLocation() != null) {
-                    var old = describe(problem);
-                    if (!old.digest().equals(prepared.info().digest())) {
-                        problems.retainTestData(new RetiredData(
-                                problem.id(), old.digest(), problem.testDataLocation(), problem.limitSetId()));
-                    }
+                if (problem.publishedAt() != null && old != null && !unchanged) {
+                    problems.retainTestData(new RetiredData(
+                            problem.id(), old.digest(), problem.testDataLocation(), problem.limitSetId()));
                 }
                 String location = access(() -> store.seal(prepared));
                 LocalDateTime now = DatabaseTime.utcMicros(clock);
@@ -411,7 +368,7 @@ public class TestDataService {
                                 "digest", prepared.info().digest(),
                                 "testcaseCount", prepared.info().testcaseCount(),
                                 "totalBytes", prepared.info().totalBytes()));
-                var result = TestDataDtos.TestData.from(prepared.info(), now);
+                var result = TestData.from(prepared.info(), now);
                 record.accept(result);
                 return result;
             });
@@ -419,7 +376,7 @@ public class TestDataService {
             if (error instanceof ProblemApiException problem) throw problem;
             // 连接在提交时断开，MySQL 可能已经完成事务。审计和当前地址同事务写入。
             var committedAt = committedUploadAt(auditId);
-            if (committedAt != null) return TestDataDtos.TestData.from(prepared.info(), committedAt);
+            if (committedAt != null) return TestData.from(prepared.info(), committedAt);
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时无法保存。");
         }

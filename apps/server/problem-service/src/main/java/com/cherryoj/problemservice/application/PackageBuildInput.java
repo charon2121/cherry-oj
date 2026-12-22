@@ -4,8 +4,8 @@ import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problemservice.application.AuthoringInput.*;
 
 import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -77,7 +77,7 @@ final class PackageBuildInput {
         for (var item : cases) {
             String name = item.path("name").asString();
             names.add(name);
-            if (!name.matches("[a-z][a-z0-9-]{0,62}")) issues.add("当前构建器不支持测试点名「" + name + "」。");
+            if (!GENERATOR_CASE_NAME.matcher(name).matches()) issues.add("当前构建器不支持测试点名「" + name + "」。");
             boolean oracle = item.path("oracle").asBoolean();
             hasOracle |= oracle;
             if (!oracle && !item.has("expectedOutput") && !item.has("sampleOrdinal")) {
@@ -91,7 +91,7 @@ final class PackageBuildInput {
                     issues.add("测试点「" + name + "」的样例编号无效或重复。");
                 } else {
                     var sample = samples.get(ordinal - 1);
-                    if (size(sample.path("input").asString()) > MAX_TRIAL_BYTES) {
+                    if (!Utf8.fits(sample.path("input").asString(), MAX_TRIAL_BYTES)) {
                         issues.add("测试点「" + name + "」的样例输入超过构建器 " + (MAX_TRIAL_BYTES >> 10) + " KiB 上限。");
                     }
                     checkAnswer(issues, name, sample.path("output").asString());
@@ -153,19 +153,16 @@ final class PackageBuildInput {
     }
 
     private static void checkAnswer(List<String> issues, String name, String value) {
-        if (value.isEmpty() || size(value) > MAX_TRIAL_BYTES) {
+        if (value.isEmpty() || !Utf8.fits(value, MAX_TRIAL_BYTES)) {
             issues.add("测试点「" + name + "」的期望输出须符合当前构建器的 1 字节至 " + (MAX_TRIAL_BYTES >> 10) + " KiB 限制。");
         }
     }
 
     private static void checkSource(List<String> issues, String name, JsonNode value, String prefix) {
+        long prefixBytes = prefix == null ? 0 : Utf8.length(prefix);
         if (!value.isString() || value.asString().isBlank()) issues.add(name + " 尚未填写。");
-        else if (size(value.asString()) + (prefix == null ? 0 : size(prefix)) > MAX_SOURCE_BYTES) {
+        else if (prefixBytes < 0 || !Utf8.fits(value.asString(), MAX_SOURCE_BYTES - prefixBytes)) {
             issues.add(name + " 超过构建器 " + (MAX_SOURCE_BYTES >> 10) + " KiB 源码上限。");
         }
-    }
-
-    private static int size(String value) {
-        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 }

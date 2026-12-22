@@ -7,15 +7,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+from execution_contracts import same as same_limit
+
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = "apps/server/http-support/src/main/java/com/cherryoj/contract"
 
 
 def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
     def same(*values: int) -> int:
-        if len(set(values)) != 1 or type(values[0]) is not int or values[0] <= 0:
-            raise ValueError(f"出题计划、冻结输入与执行结果容量不一致 {values}")
-        return values[0]
+        return same_limit("出题计划、冻结输入与执行结果", *values)
 
     plan = defs["BuildPlan"]["properties"]
     runner = defs["RunnerBuildInput"]["properties"]
@@ -57,9 +57,27 @@ def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def check_package_tools(package: dict[str, Any], limits: dict[str, int]) -> None:
+    # 题包可保存多于一次 BUILD 的语言和测试点，只比较同一份出题材料的限制。
+    tools = package["Authoring"]["properties"]
+    source = {"$ref": "#/$defs/ToolSource"}
+    if any(source not in tools[name]["anyOf"] for name in ("generatorSource", "validatorSource", "oracleSource")) \
+            or package["WrongSolution"]["properties"]["source"] != source:
+        raise ValueError("题包出题工具及错误解必须沿用 ToolSource")
+    for name, spec in (("SourceBytes", package["ToolSource"]),
+                       ("TrialBytes", package["GenerationCase"]["properties"]["generatorInput"])):
+        same_limit(name, limits[name], spec["maxLength"], spec["x-max-utf8-bytes"])
+    wrong = package["AuthoringLanguage"]["properties"]["wrongSolutions"]
+    same_limit("WrongSolutions", limits["WrongSolutions"], wrong["maxItems"])
+    for field in ("cpuNs", "clockNs", "memoryBytes"):
+        same_limit(field, limits[field[0].upper() + field[1:]], package["BuildLimits"]["properties"][field]["maximum"])
+
+
 def authoring_files(notice: str) -> dict[str, str]:
     schema = json.loads((ROOT / "contracts/problem-authoring.schema.json").read_text(encoding="utf-8"))
     limits = authoring_limits(schema["$defs"])
+    package = json.loads((ROOT / "contracts/problem-package.schema.json").read_text(encoding="utf-8"))
+    check_package_tools(package["$defs"], limits)
     width = max(map(len, limits))
     go, java, ts = [], [], []
     for name, value in limits.items():

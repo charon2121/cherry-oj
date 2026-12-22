@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from authoring_contracts import authoring_limits
+from authoring_contracts import authoring_limits, check_package_tools
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "problem-authoring.schema.json"
 
@@ -30,6 +30,25 @@ class AuthoringContractsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "容量不一致"):
                 authoring_limits(self.defs)
             field[key] -= 1
+
+    def test_package_sources_and_resource_limits_must_agree_with_runner(self) -> None:
+        package = json.loads(SCHEMA.with_name("problem-package.schema.json").read_text(encoding="utf-8"))["$defs"]
+        limits = authoring_limits(self.defs)
+        check_package_tools(package, limits)
+        for spec, key in (
+            (package["ToolSource"], "x-max-utf8-bytes"),
+            (package["GenerationCase"]["properties"]["generatorInput"], "maxLength"),
+            (package["BuildLimits"]["properties"]["cpuNs"], "maximum"),
+            (package["AuthoringLanguage"]["properties"]["wrongSolutions"], "maxItems"),
+        ):
+            with self.subTest(key=key):
+                spec[key] += 1
+                with self.assertRaisesRegex(ValueError, "容量不一致"):
+                    check_package_tools(package, limits)
+                spec[key] -= 1
+        package["WrongSolution"]["properties"]["source"] = {"type": "string"}
+        with self.assertRaisesRegex(ValueError, "ToolSource"):
+            check_package_tools(package, limits)
 
     def test_description_only_limit_changes_must_be_reviewed(self) -> None:
         self.defs["RunnerResult"]["description"] = "report.txt 上限 2 MiB"

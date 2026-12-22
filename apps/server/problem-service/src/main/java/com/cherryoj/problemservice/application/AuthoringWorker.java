@@ -174,7 +174,8 @@ final class AuthoringWorker {
         var artifact = AuthoringArtifact.from(frozen, result);
         byte[] archive = read(output.resolve("testdata.zip"), MAX_ARCHIVE_BYTES);
         if (archive == null || archive.length == 0) return Outcome.failure(JobError.AUTHORING_RUNNER_UNAVAILABLE);
-        testData.inspectArtifact(problemId, new ByteArrayInputStream(archive), artifact, ignored -> null);
+        testData.inspectArtifact(
+                problemId, new ByteArrayInputStream(archive), artifact, 0, (prepared, preview) -> null);
         return Outcome.success(data, details, archive);
     }
 

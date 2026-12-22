@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.problemservice.config.AuthoringProperties;
 import com.cherryoj.problemservice.domain.Sha256;
 import java.io.IOException;
@@ -26,13 +27,13 @@ final class PackageBuildEnvironment {
         var languages = new TreeSet<String>();
         languages.add("cpp");
         runner.path("languages")
-                .forEach(item -> languages.add(item.path("languageId").asString()));
+                .forEach(item -> languages.add(item.path("languageId").stringValue("")));
         try {
             var text = new StringBuilder(settings.judgeUrl().toString())
                     .append('\n')
                     .append(fileHash(settings.binary()));
             for (String language : languages) {
-                if (!language.matches("[a-z][a-z0-9-]{0,31}")) return null;
+                if (!language.matches(States.LANGUAGE_ID_PATTERN)) return null;
                 var manifest = settings.toolchainRoot().resolve(language).resolve("manifest.json");
                 text.append('\n').append(language).append('=').append(fileHash(manifest));
             }

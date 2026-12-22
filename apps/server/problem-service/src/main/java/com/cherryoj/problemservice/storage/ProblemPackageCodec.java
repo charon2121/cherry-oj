@@ -27,7 +27,13 @@ import tools.jackson.databind.node.ObjectNode;
 /** v1 单题文件的边界。只读取管理员交付的材料，不运行其中的源码。 */
 @Component
 public final class ProblemPackageCodec {
-    public record Decoded(ObjectNode problem, JsonNode authoring, TestDataStore.Prepared testData) {}
+    public record Decoded(ObjectNode problem, JsonNode authoring, TestDataStore.Prepared testData)
+            implements AutoCloseable {
+        @Override
+        public void close() {
+            if (testData != null) testData.close();
+        }
+    }
 
     private final FileTestDataStore store;
     private final ProblemPackageValidation validation;
@@ -97,7 +103,7 @@ public final class ProblemPackageCodec {
         } catch (TestDataStore.AssetException error) {
             throw unavailable();
         } finally {
-            if (!complete && prepared != null) store.discard(prepared);
+            if (!complete && prepared != null) prepared.close();
         }
     }
 
@@ -147,9 +153,11 @@ public final class ProblemPackageCodec {
     }
 
     public void validateMaterials(ObjectNode problem, JsonNode authoring) {
-        var envelope = header(problem, authoring);
-        envelope.putNull("testData");
-        validation.validate(envelope);
+        validation.validate(materials(problem, authoring));
+    }
+
+    public ObjectNode materials(ObjectNode problem, JsonNode authoring) {
+        return header(problem, authoring).putNull("testData");
     }
 
     public void write(

@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.http.StrictJson;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.domain.Sha256;
 import com.cherryoj.problemservice.storage.TestDataMetadata.TestcaseEntry;
@@ -8,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +45,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -64,6 +64,8 @@ public final class FileTestDataStore implements TestDataStore {
     private static final String UUID_FORMAT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final Pattern PROBLEM_ID = Pattern.compile(UUID_FORMAT);
     private static final Pattern PUBLISHED_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-" + UUID_FORMAT);
+    private static final Pattern STAGING_DIRECTORY = Pattern.compile("\\." + PUBLISHED_GENERATION.pattern() + "\\.tmp");
+    private static final Pattern STAGED_FILE = Pattern.compile("(?:" + UUID_FORMAT + "|export-[a-zA-Z0-9-]+)\\.upload");
     private static final String STORE_DIRECTORY = ".store";
     private static final String TEMPORARY_DIRECTORY = "tmp";
     // 覆盖正式判题和标定的最长调用预算。计时始于在题目行锁内首次确认地址已退役。
@@ -89,14 +91,10 @@ public final class FileTestDataStore implements TestDataStore {
         this.properties = properties;
         this.archives = new TestDataArchiveReader(properties);
         this.clock = clock;
-        this.json = json.rebuild()
+        this.json = StrictJson.configure(json.rebuild())
                 .enable(
                         DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
-                        DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
-                        DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,
-                        DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
-                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
-                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                        DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
                 .build();
     }
 
@@ -173,12 +171,21 @@ public final class FileTestDataStore implements TestDataStore {
                 sealFile(building.resolve(entry.name() + ".out"));
             }
             writeMetadata(building, document);
+            var result = new Staged(problemId, generation, info(document), building);
             prepared = true;
-            return new Prepared(problemId, generation, info(document));
+            return result;
         } catch (IOException error) {
             throw new AssetException(Reason.STORAGE_WRITE_FAILED, error);
         } finally {
             if (!prepared) deleteTree(building);
+        }
+    }
+
+    private record Staged(String problemId, String generation, Info info, Path building) implements Prepared {
+        @Override
+        public void close() {
+            // 交付后目录已经原子改名；只清理创建时的私有暂存路径。
+            deleteTree(building);
         }
     }
 
@@ -381,27 +388,22 @@ public final class FileTestDataStore implements TestDataStore {
         String name = edit.name() + extension;
         String text = input ? edit.input() : edit.output();
         Path target = building.resolve(name);
-        TestDataMetadata.FileEntry result;
         if (text == null) {
-            result = input ? original.input() : original.output();
+            var result = input ? original.input() : original.output();
             checkEditSize(name, result.sizeBytes(), properties.maxEntrySize().toBytes(), remainingBytes);
             copyVerified(sourceDirectory.resolve(original.name() + extension), target, result);
-        } else {
-            var sizeLimit =
-                    Math.min(MAX_EDIT_FILE_BYTES, properties.maxEntrySize().toBytes());
-            byte[] bytes;
-            try {
-                var encoded = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(text));
-                checkEditSize(name, encoded.remaining(), sizeLimit, remainingBytes);
-                bytes = new byte[encoded.remaining()];
-                encoded.get(bytes);
-            } catch (CharacterCodingException error) {
-                throw new AssetException(Reason.EDIT_NOT_UTF8, name);
-            }
-            Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
-            result = new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
+            return result;
         }
-        return result;
+        long size = Utf8.length(text);
+        if (size < 0) throw new AssetException(Reason.EDIT_NOT_UTF8, name);
+        checkEditSize(
+                name,
+                size,
+                Math.min(MAX_EDIT_FILE_BYTES, properties.maxEntrySize().toBytes()),
+                remainingBytes);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        return new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
     }
 
     private void checkEditSize(String fileName, long fileBytes, long maxBytes, long remainingBytes)
@@ -451,10 +453,7 @@ public final class FileTestDataStore implements TestDataStore {
 
     @Override
     public String seal(Prepared prepared) throws AssetException {
-        if (!belongsTo(prepared.problemId(), prepared.generation())) {
-            throw new AssetException(Reason.GENERATION_INVALID);
-        }
-        Path building = stagingDirectory(prepared.generation());
+        Path building = candidateDirectory(prepared);
         Path target = publishedDirectory.resolve(prepared.generation());
         try {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
@@ -470,13 +469,6 @@ public final class FileTestDataStore implements TestDataStore {
             throw new AssetException(Reason.SEAL_FAILED, error);
         }
         return target.toString();
-    }
-
-    @Override
-    public void discard(Prepared prepared) {
-        if (belongsTo(prepared.problemId(), prepared.generation())) {
-            deleteTree(stagingDirectory(prepared.generation()));
-        }
     }
 
     @Override
@@ -582,8 +574,8 @@ public final class FileTestDataStore implements TestDataStore {
     @Override
     public RecoveryResult recover() {
         Instant cutoff = clock.instant().minus(properties.staleAge());
-        int files = deleteStale(temporaryDirectory, cutoff, ".upload", false);
-        int directories = deleteStale(publishedDirectory, cutoff, ".tmp", true);
+        int files = deleteStale(temporaryDirectory, cutoff, STAGED_FILE, false);
+        int directories = deleteStale(publishedDirectory, cutoff, STAGING_DIRECTORY, true);
         return new RecoveryResult(files, directories);
     }
 
@@ -631,36 +623,24 @@ public final class FileTestDataStore implements TestDataStore {
                 document.testcases());
     }
 
-    private int deleteStale(Path directory, Instant cutoff, String suffix, boolean directories) {
+    private int deleteStale(Path directory, Instant cutoff, Pattern pattern, boolean directories) {
         int deleted = 0;
         try (var children = Files.list(directory)) {
             for (Path child : children.toList()) {
-                String name = child.getFileName().toString();
-                boolean right = directories
-                        ? Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
-                        : !Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS);
-                if (!name.endsWith(suffix)
-                        || !right
-                        || !modified(child).toInstant().isBefore(cutoff)) continue;
-                if (directories) {
-                    deleteTree(child);
-                    deleted++;
-                } else if (deletePath(child)) {
-                    deleted++;
+                if (!pattern.matcher(child.getFileName().toString()).matches()) continue;
+                try {
+                    var attributes = Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (directories ? !attributes.isDirectory() : !attributes.isRegularFile()) continue;
+                    if (!attributes.lastModifiedTime().toInstant().isBefore(cutoff)) continue;
+                    if (directories ? deleteTree(child) : deletePath(child)) deleted++;
+                } catch (IOException ignored) {
+                    // 无法确认类型和过期时间时保留，继续核对其余目录。
                 }
             }
         } catch (IOException ignored) {
             // 恢复只处理明确命名的临时项，失败时下次再试。
         }
         return deleted;
-    }
-
-    private static FileTime modified(Path path) {
-        try {
-            return Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException error) {
-            return FileTime.fromMillis(0);
-        }
     }
 
     private static void requireProblemId(String problemId) throws AssetException {
@@ -706,7 +686,7 @@ public final class FileTestDataStore implements TestDataStore {
     }
 
     /** 递归删除，不跟随符号链接。 */
-    private static void deleteTree(Path path) {
+    private static boolean deleteTree(Path path) {
         try {
             Files.walkFileTree(path, new SimpleFileVisitor<>() {
                 @Override
@@ -721,8 +701,10 @@ public final class FileTestDataStore implements TestDataStore {
                     return FileVisitResult.CONTINUE;
                 }
             });
+            return true;
         } catch (IOException ignored) {
             // 残留的临时目录由 recover 清理。
+            return false;
         }
     }
 }

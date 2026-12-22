@@ -40,9 +40,6 @@ public interface TestDataStore {
     /** 写好目录后返回其绝对地址，供调用方写入数据库。 */
     String seal(Prepared prepared) throws AssetException;
 
-    /** 丢弃暂存目录。已交付目录由回收流程在确认数据库引用后处理。 */
-    void discard(Prepared prepared);
-
     List<StoredDirectory> storedDirectories();
 
     /** 标记未引用目录，或回收已过保留期的目录。 */
@@ -67,7 +64,17 @@ public interface TestDataStore {
         }
     }
 
-    record Prepared(String problemId, String generation, Info info) {}
+    /** 交付前由调用方持有，退出作用域只清理暂存目录。已交付目录由回收流程核对引用后处理。 */
+    interface Prepared extends AutoCloseable {
+        String problemId();
+
+        String generation();
+
+        Info info();
+
+        @Override
+        void close();
+    }
 
     record EditedCase(String name, String sourceName, String input, String output) {}
 

@@ -3,6 +3,7 @@ package com.cherryoj.problemservice.storage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.cherryoj.contract.AuthoringLimits;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.config.ProblemPackageProperties;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
@@ -52,11 +53,11 @@ class ProblemPackageCodecTests {
         data.put(
                 "digest",
                 TestDataMetadata.digestOf(List.of(new TestDataMetadata.TestcaseEntry("a", file(""), file(answer)))));
-        var restored = read(pack);
-        try {
+        try (var restored = read(pack)) {
             assertThat(restored.testData().info().executionProblem()).contains("a.out", "1 MiB");
-        } finally {
-            store.discard(restored.testData());
+        }
+        try (var dirs = Files.list(root.resolve(".store/published"))) {
+            assertThat(dirs.toList()).isEmpty();
         }
     }
 
@@ -120,6 +121,36 @@ class ProblemPackageCodecTests {
                         restored.testData().info()))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("sample.out");
+    }
+
+    @Test
+    void importedToolsAndGeneratorInputsCountUtf8BytesIndependentlyOfStoredAnswers() throws Exception {
+        var pack = sample().putNull("testData");
+        String source = "🍒".repeat(AuthoringLimits.MAX_SOURCE_BYTES / 4);
+        String trial = "🍒".repeat(AuthoringLimits.MAX_TRIAL_BYTES / 4);
+        var authoring = (ObjectNode) pack.get("authoring");
+        var testcase = (ObjectNode) authoring.at("/cases/1");
+        var wrong = (ObjectNode) authoring.at("/languages/0/wrongSolutions/0");
+        authoring.put("generatorSource", source);
+        wrong.put("source", source);
+        testcase.put("generatorInput", trial).put("expectedOutput", trial + "x");
+        try (var decoded = read(pack)) {
+            assertThat(decoded.authoring()).isEqualTo(authoring);
+        }
+        testcase.put("generatorInput", trial + "x");
+        assertThatThrownBy(() -> read(pack))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("generatorInput");
+        testcase.put("generatorInput", trial);
+        wrong.put("source", source + "x");
+        assertThatThrownBy(() -> read(pack))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("wrongSolutions/0/source");
+        wrong.put("source", source);
+        authoring.put("generatorSource", source + "x");
+        assertThatThrownBy(() -> read(pack))
+                .isInstanceOf(ProblemApiException.class)
+                .hasMessageContaining("generatorSource");
     }
 
     @Test
