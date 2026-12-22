@@ -4,6 +4,7 @@ import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.http.Utf8Size;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -51,5 +52,6 @@ public class AdminLanguagesController {
             @NotNull @Utf8Size(min = 1, max = ExecutionLimits.MAX_PREFIX_BYTES)
             String solutionPrefix,
 
-            @NotNull @Size(min = 1, max = 64) String expectedUpdatedAt) {}
+            @NotNull @Size(min = 1, max = 64) String expectedUpdatedAt)
+            implements ClosedRequest {}
 }

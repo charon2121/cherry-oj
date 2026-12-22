@@ -17,6 +17,11 @@
     <dependencies>
         <dependency>
             <groupId>com.cherryoj</groupId>
+            <artifactId>http-support</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.cherryoj</groupId>
             <artifactId>persistence-support</artifactId>
             <version>${project.version}</version>
         </dependency>

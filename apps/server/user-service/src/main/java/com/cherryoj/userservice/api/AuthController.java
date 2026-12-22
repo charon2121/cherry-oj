@@ -1,5 +1,6 @@
 package com.cherryoj.userservice.api;
 
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.userservice.application.AuthenticationResult;
 import com.cherryoj.userservice.application.AuthenticationService;
@@ -51,7 +52,7 @@ public class AuthController {
 
     public record LoginRequest(
             @NotBlank @Size(max = 64) String username,
-            @NotBlank @Size(max = 128) String password) {}
+            @NotBlank @Size(max = 128) String password) implements ClosedRequest {}
 
     public record SessionRequest(
             @NotNull @Pattern(regexp = "^[\\x20-\\x7E]{40,128}$")
@@ -59,5 +60,5 @@ public class AuthController {
 
     public record ChangePasswordRequest(
             @NotBlank @Size(max = 128) String currentPassword,
-            @NotBlank @Size(min = 12, max = 128) String newPassword) {}
+            @NotBlank @Size(min = 12, max = 128) String newPassword) implements ClosedRequest {}
 }

@@ -6,6 +6,7 @@ import static com.cherryoj.identity.token.ServiceNames.USER;
 import static com.cherryoj.identity.token.testing.TestCallTokens.ADMIN;
 import static com.cherryoj.identity.token.testing.TestCallTokens.authorization;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -64,6 +65,20 @@ class EndpointPolicyIntegrationTests {
         perform(json("/internal/auth/validate", "{\"sessionId\":\"short\"}"), GATEWAY, null)
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void extraFieldsCannotReachAuthenticationOrAdministration() throws Exception {
+        perform(
+                        json(
+                                "/internal/auth/authenticate",
+                                "{\"username\":\"alice\",\"password\":\"secret\",\"extra\":null}"),
+                        GATEWAY,
+                        null)
+                .andExpect(status().isBadRequest());
+        perform(json("/internal/admin/users", "{\"username\":\"alice\",\"role\":\"ADMIN\"}"), GATEWAY, ADMIN)
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(authentication, users);
     }
 
     @Test

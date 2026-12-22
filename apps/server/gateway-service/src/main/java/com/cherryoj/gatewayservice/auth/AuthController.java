@@ -2,6 +2,7 @@ package com.cherryoj.gatewayservice.auth;
 
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
+import com.cherryoj.http.ClosedRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -114,9 +115,10 @@ final class AuthController {
             @NotBlank @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
             String username,
 
-            @NotBlank @Size(max = 128) String password) {}
+            @NotBlank @Size(max = 128) String password)
+            implements ClosedRequest {}
 
     record ChangePasswordRequest(
             @NotBlank @Size(max = 128) String currentPassword,
-            @NotBlank @Size(min = 12, max = 128) String newPassword) {}
+            @NotBlank @Size(min = 12, max = 128) String newPassword) implements ClosedRequest {}
 }

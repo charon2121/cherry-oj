@@ -1,5 +1,6 @@
 package com.cherryoj.userservice;
 
+import com.cherryoj.http.StrictJson;
 import com.cherryoj.persistence.PersistenceConfiguration;
 import java.util.Arrays;
 import org.springframework.boot.SpringApplication;
@@ -10,7 +11,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
 
 @SpringBootApplication
-@Import(PersistenceConfiguration.class)
+@Import({PersistenceConfiguration.class, StrictJson.class})
 @ConfigurationPropertiesScan
 public class UserServiceApplication {
 

@@ -4,6 +4,7 @@ import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.PagePagination;
+import com.cherryoj.http.ClosedRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -115,13 +116,13 @@ public class AdminUserController {
 
     record CreateUserRequest(
             @NotBlank @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
-            String username) {}
+            String username) implements ClosedRequest {}
 
     record UpdateUserStatusRequest(
             @NotBlank @Pattern(regexp = States.USER_STATUS_PATTERN)
             String status,
 
-            @Min(0) long rowVersion) {}
+            @Min(0) long rowVersion) implements ClosedRequest {}
 
-    record ResetUserPasswordRequest(@Min(0) long rowVersion) {}
+    record ResetUserPasswordRequest(@Min(0) long rowVersion) implements ClosedRequest {}
 }

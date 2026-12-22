@@ -1,13 +1,17 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.http.ClosedRequest;
+import com.cherryoj.http.OmittableString;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.ExecutionProfileService.Purpose;
 import com.cherryoj.judgingservice.judge.JudgeGateway.JudgeLimits;
 import com.cherryoj.judgingservice.limits.ResolvedLanguageLimits;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.web.bind.annotation.*;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * 契约见 contracts/execution-profile.schema.json：按题目×语言解析，测试点数与最大 IO 字节数取自题目此刻的测试数据；
@@ -50,7 +54,11 @@ public class SubmissionExecutionProfileController {
             @NotBlank @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN)
             String languageId,
 
-            @Pattern(regexp = "formal|trial") String purpose) {}
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            @JsonDeserialize(using = OmittableString.class)
+            @Pattern(regexp = "formal|trial")
+            String purpose)
+            implements ClosedRequest {}
 
     public record ExecutionProfile(
             String problemId,

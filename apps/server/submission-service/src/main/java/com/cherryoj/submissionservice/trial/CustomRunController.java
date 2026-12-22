@@ -4,6 +4,7 @@ import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.http.BoundedTasks;
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.http.Utf8;
@@ -72,7 +73,8 @@ public class CustomRunController {
             String source,
 
             @NotNull @Size(max = ExecutionLimits.MAX_INPUT_BYTES)
-            String inputText) {
+            String inputText)
+            implements ClosedRequest {
         @Override
         public String toString() {
             return "CustomRunRequest[private]";

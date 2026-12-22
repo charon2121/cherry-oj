@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.http.ClosedRequest;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.constraints.*;
 import java.util.List;
@@ -43,7 +44,8 @@ public final class JudgeNodeDtos {
             @NotBlank @Pattern(regexp = NODE_ID) String nodeId,
 
             @NotBlank @Pattern(regexp = JudgingDtos.UUID_PATTERN)
-            String sessionId) {}
+            String sessionId)
+            implements ClosedRequest {}
 
     public record Lease(String nodeId, long leaseDurationNs) {}
     /** 管理端看到的节点状态：不含访问地址与会话号，它们是节点协议的内部事实。 */

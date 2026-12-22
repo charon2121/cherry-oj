@@ -6,6 +6,7 @@ import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.*;
 import com.cherryoj.gatewayservice.auth.*;
+import com.cherryoj.http.ClosedRequest;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -170,7 +171,7 @@ public final class SubmissionController {
                     || (q != null
                             && (q.isEmpty()
                                     || q.codePointCount(0, q.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS))
-                    || (languageId != null && !languageId.matches("[a-z][a-z0-9-]{0,31}"))
+                    || (languageId != null && !languageId.matches(States.LANGUAGE_ID_PATTERN))
                     || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
                 throw invalidHistoryQuery();
             }
@@ -212,7 +213,8 @@ public final class SubmissionController {
             String languageId,
 
             @NotBlank @Size(max = ExecutionLimits.MAX_SOURCE_BYTES)
-            String source) {
+            String source)
+            implements ClosedRequest {
         @Override
         public String toString() {
             return "Create[source=<redacted>]";

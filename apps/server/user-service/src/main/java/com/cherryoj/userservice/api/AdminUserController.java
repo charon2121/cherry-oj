@@ -1,5 +1,6 @@
 package com.cherryoj.userservice.api;
 
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.userservice.application.IssuedTemporaryPassword;
 import com.cherryoj.userservice.application.UserAdministrationService;
@@ -63,10 +64,10 @@ public class AdminUserController {
 
     public record CreateUserRequest(
             @NotBlank @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
-            String username) {}
+            String username) implements ClosedRequest {}
 
     public record UpdateStatusRequest(
-            @NotNull UserStatus status, @Min(0) long rowVersion) {}
+            @NotNull UserStatus status, @Min(0) long rowVersion) implements ClosedRequest {}
 
-    public record ResetPasswordRequest(@Min(0) long rowVersion) {}
+    public record ResetPasswordRequest(@Min(0) long rowVersion) implements ClosedRequest {}
 }

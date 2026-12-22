@@ -1,6 +1,7 @@
 package com.cherryoj.problemservice.api;
 
 import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.http.Utf8Size;
 import jakarta.validation.constraints.NotNull;
 import java.time.LocalDateTime;
@@ -20,7 +21,8 @@ public final class LanguageSettingDtos {
             @NotNull @Utf8Size(min = 1, max = ExecutionLimits.MAX_PREFIX_BYTES)
             String solutionPrefix,
 
-            @NotNull LocalDateTime expectedUpdatedAt) {
+            @NotNull LocalDateTime expectedUpdatedAt)
+            implements ClosedRequest {
 
         @Override
         public String toString() {

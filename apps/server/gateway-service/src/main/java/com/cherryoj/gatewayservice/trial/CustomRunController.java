@@ -5,6 +5,7 @@ import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.gatewayservice.api.*;
 import com.cherryoj.gatewayservice.auth.*;
+import com.cherryoj.http.ClosedRequest;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
@@ -74,7 +75,8 @@ public class CustomRunController {
             String source,
 
             @NotNull @Size(max = ExecutionLimits.MAX_INPUT_BYTES)
-            String inputText) {
+            String inputText)
+            implements ClosedRequest {
         @Override
         public String toString() {
             return "CustomRunRequest[private]";
