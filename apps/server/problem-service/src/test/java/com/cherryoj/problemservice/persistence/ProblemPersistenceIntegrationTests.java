@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.contract.States.Sort;
+import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.api.PublicProblemDtos.LanguageSummary;
 import com.cherryoj.problemservice.api.PublicProblemDtos.ProblemDetail;
 import com.cherryoj.problemservice.application.PublicProblemService;
@@ -159,6 +160,46 @@ class ProblemPersistenceIntegrationTests {
         assertThat(problems.list(id, null, null, null, null, null, sort, null, 20)
                         .items())
                 .isEmpty();
+    }
+
+    @Test
+    void titleCursorKeepsTheDatabaseOrderForLongTitlesAndRefusesMovedAnchors() {
+        // 与真实翻页相同，每次 list 单独开启事务，避免同一 MyBatis 会话缓存上一次查询的标题。
+        var time = LocalDateTime.of(2026, 8, 29, 1, 0);
+        String tag = "long-title";
+        List<String> expected = new ArrayList<>();
+        for (String title : List.of("题".repeat(512), "🍒".repeat(512), "\"\\\n\t".repeat(128))) {
+            var a = ProblemFixtures.insertPublic(jdbc, "title-a-" + expected.size(), title, "MEDIUM", tag, time);
+            var b = ProblemFixtures.insertPublic(jdbc, "title-b-" + expected.size(), title, "MEDIUM", tag, time);
+            expected.addAll(List.of(a, b));
+        }
+        var order = jdbc.queryForList("""
+                SELECT BIN_TO_UUID(id) FROM problem WHERE JSON_CONTAINS(tags_json, JSON_QUOTE(?))
+                ORDER BY title, id
+                """, String.class, tag);
+        assertThat(order).containsExactlyInAnyOrderElementsOf(expected);
+        var tags = List.of(tag);
+        String cursor = null;
+        List<String> cursors = new ArrayList<>();
+        for (String id : order) {
+            var page = problems.list(null, null, null, tags, null, null, Sort.TITLE_ASC, cursor, 1);
+            assertThat(page.items()).extracting(item -> item.problemId()).containsExactly(id);
+            cursor = page.nextCursor();
+            if (!id.equals(order.getLast())) assertThat(cursor).isNotBlank().hasSizeLessThanOrEqualTo(2048);
+            cursors.add(cursor);
+        }
+        assertThat(cursor).isNull();
+        jdbc.update("UPDATE problem SET title = 'new title' WHERE id = UUID_TO_BIN(?)", order.get(0));
+        jdbc.update("UPDATE problem SET status = 'ARCHIVED' WHERE id = UUID_TO_BIN(?)", order.get(1));
+        jdbc.update("UPDATE problem SET visibility = 'PRIVATE' WHERE id = UUID_TO_BIN(?)", order.get(2));
+        for (String originalCursor : cursors.subList(0, 3)) {
+            assertThatThrownBy(
+                            () -> problems.list(null, null, null, tags, null, null, Sort.TITLE_ASC, originalCursor, 1))
+                    .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                        assertThat(error.status().value()).isEqualTo(400);
+                        assertThat(error.code()).isEqualTo("INVALID_CURSOR");
+                    });
+        }
     }
 
     @Test

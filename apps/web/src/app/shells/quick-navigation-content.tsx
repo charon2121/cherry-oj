@@ -1,6 +1,7 @@
 import {
   Autocomplete,
   Button,
+  FieldError,
   Header,
   InputGroup,
   Kbd,
@@ -34,6 +35,7 @@ import {
   defaultAdminProblemSearch,
 } from '@/features/problems/lib/admin-problem-search';
 import { defaultProblemCatalogSearch } from '@/features/problems/lib/problem-catalog-search';
+import { problemKeywordError } from '@/lib/problem-keyword';
 
 type Destination = {
   id: string;
@@ -60,16 +62,17 @@ export function QuickNavigationContent({ onChoose }: { onChoose: () => void }) {
   const [requested, setRequested] = useState('');
   const [composing, setComposing] = useState(false);
   const term = query.trim();
+  const keywordError = problemKeywordError(term);
   const session = useQuery(sessionQueryOptions());
   const user = session.data?.authenticated && !session.isError ? session.data.user : undefined;
   const admin = user?.role === 'ADMIN' && user.status === 'ACTIVE' && !user.passwordChangeRequired;
   const adminProblem = useMatch({ from: '/admin/problems/$problemId', shouldThrow: false });
 
   useEffect(() => {
-    if (composing || !term) return;
+    if (composing || !term || keywordError) return;
     const timer = window.setTimeout(() => setRequested(term), 180);
     return () => window.clearTimeout(timer);
-  }, [composing, term]);
+  }, [composing, term, keywordError]);
 
   const searching = !composing && term.length > 0 && term === requested;
   const activeQuery = searching ? requested : '';
@@ -157,7 +160,8 @@ export function QuickNavigationContent({ onChoose }: { onChoose: () => void }) {
     { label: '页面', items: pages.filter(matches) },
     { label: '匹配的题目', items: found },
   ].filter((group) => group.items.length > 0);
-  const loading = admin && !composing && term !== '' && (!searching || problemResults.isPending);
+  const loading =
+    admin && !composing && !keywordError && term !== '' && (!searching || problemResults.isPending);
   const failed = admin && searching && problemResults.isError;
   const empty = admin && searching && problemResults.isSuccess && groups.length === 0;
 
@@ -166,7 +170,7 @@ export function QuickNavigationContent({ onChoose }: { onChoose: () => void }) {
       <Autocomplete.Filter inputValue={query} onInputChange={setQuery}>
         <TextField
           aria-label="搜索题目或页面"
-          maxLength={100}
+          isInvalid={!!keywordError}
           fullWidth
           className="shrink-0 px-1 pb-3"
         >
@@ -183,6 +187,7 @@ export function QuickNavigationContent({ onChoose }: { onChoose: () => void }) {
               onCompositionEnd={() => setComposing(false)}
             />
           </InputGroup>
+          <FieldError>{keywordError}</FieldError>
         </TextField>
         <Modal.Body className="min-h-0 overscroll-contain">
           <ListBox aria-label="可跳转项目" selectionMode="none" onAction={onChoose}>

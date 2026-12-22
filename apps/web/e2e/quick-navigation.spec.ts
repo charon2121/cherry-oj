@@ -192,6 +192,11 @@ test('admin quick navigation opens private work and tools by keyboard without st
   await page.goBack();
   await trigger.click();
   await expect(search).toBeFocused();
+  await search.fill('𠀀'.repeat(101));
+  await expect(dialog.getByText('搜索关键词不能超过 100 个字符。')).toBeVisible();
+  await expect(dialog.getByText('正在搜索题目…')).toHaveCount(0);
+  await search.clear();
+  await expect(dialog.getByText('搜索关键词不能超过 100 个字符。')).toHaveCount(0);
   const searchTop = await search.evaluate((element) => element.getBoundingClientRect().top);
   await search.fill('私有');
   const result = dialog.getByRole('option', { name: /私有区间题.*私有/ });

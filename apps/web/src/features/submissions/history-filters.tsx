@@ -2,7 +2,9 @@ import { Button, cn, Input, Popover, Tooltip } from '@heroui/react';
 import { CalendarRange, RefreshCw, Search, X } from 'lucide-react';
 import { type Ref, useId, useState } from 'react';
 
+import { FormField } from '@/components/form-field';
 import { SelectField } from '@/components/select-field';
+import { problemKeywordError } from '@/lib/problem-keyword';
 import { verdictLabels } from '@/lib/verdict-labels';
 
 import { type HistorySearch, verdictSchema } from './submission-history-api';
@@ -105,6 +107,7 @@ function DateFilter({ search, apply }: { search: HistorySearch; apply: Apply }) 
 
 function TitleSearch({ value, apply }: { value: string; apply: Apply }) {
   const [draft, setDraft] = useState(value);
+  const keywordError = problemKeywordError(draft);
   return (
     <form
       role="search"
@@ -112,19 +115,26 @@ function TitleSearch({ value, apply }: { value: string; apply: Apply }) {
       className="flex min-w-0 flex-1 items-center gap-1 @max-[44rem]/filters:basis-full"
       onSubmit={(event) => {
         event.preventDefault();
+        if (keywordError) return;
         apply({ historyQuery: draft.trim() || undefined });
       }}
     >
-      <Input
-        type="search"
-        className="w-full min-w-0"
-        aria-label="提交时的题名"
-        placeholder="搜索题目"
-        maxLength={100}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-      />
-      <Button aria-label="搜索" variant="ghost" isIconOnly type="submit">
+      <FormField compact label="提交时的题名" error={keywordError} className="flex-1">
+        <Input
+          type="search"
+          className="w-full min-w-0"
+          placeholder="搜索题目"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </FormField>
+      <Button
+        aria-label="搜索"
+        variant="ghost"
+        isIconOnly
+        type="submit"
+        isDisabled={!!keywordError}
+      >
         <Search aria-hidden />
       </Button>
     </form>

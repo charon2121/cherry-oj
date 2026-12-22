@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.contract.States.Sort;
@@ -8,6 +10,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.CodePointLength;
 import org.springframework.util.MultiValueMap;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,13 +39,14 @@ public class PublicProblemController {
     PublicProblemDtos.ProblemList list(
             @RequestParam(required = false) @Pattern(regexp = "(?i)^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
                     String problemId,
-            @RequestParam(required = false) @Size(min = 1, max = 100) String q,
+            @RequestParam(required = false) @CodePointLength(min = 1, max = ProblemTextLimits.MAX_KEYWORD_CODE_POINTS)
+                    String q,
             @RequestParam(required = false) Difficulty difficulty,
             @RequestParam MultiValueMap<String, String> query,
             @RequestParam(required = false) CodeMode codeMode,
-            @RequestParam(required = false) @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String language,
-            @RequestParam(defaultValue = "UPDATED_DESC") Sort sort,
-            @RequestParam(required = false) @Size(min = 1, max = 2048) String cursor,
+            @RequestParam(required = false) @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String language,
+            @RequestParam(defaultValue = States.Sort.DEFAULT) Sort sort,
+            @RequestParam(required = false) @Size(min = 1, max = ProblemTextLimits.MAX_CURSOR_LENGTH) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         // explode=true 的每个 tag 都是独立值。直接绑定 List 会把单个值里的逗号拆开。
         return problems.list(problemId, q, difficulty, query.get("tag"), codeMode, language, sort, cursor, size);

@@ -5,6 +5,8 @@ import { authKeys } from '@/features/auth/api/session-query';
 import { languageIdSchema } from '@/features/languages/language';
 import type { AuthSessionData, SubmissionSourceData } from '@/generated/api';
 import { ApiError, requestJson } from '@/lib/api/api-client';
+import { problemKeywordSchema } from '@/lib/problem-keyword';
+import { answerMaxBytes, utf8Size } from '@/lib/source-size';
 import { verdictSchema } from '@/lib/verdict-labels';
 
 import { submissionSchema } from './submissions-api';
@@ -24,7 +26,7 @@ export const historySearchSchema = filters.extend({
   historyOrigin: z.literal('result').optional().catch(undefined),
 });
 export const personalHistorySearchSchema = filters.extend({
-  historyQuery: z.string().trim().min(1).max(100).optional().catch(undefined),
+  historyQuery: problemKeywordSchema.optional().catch(undefined),
 });
 export type HistorySearch = z.infer<typeof personalHistorySearchSchema>;
 export const historyKeys = {
@@ -37,8 +39,8 @@ export const sourceSchema = z.object({
   languageId: languageIdSchema,
   source: z
     .string()
-    .max(262144)
-    .refine((source) => new TextEncoder().encode(source).length <= 262144),
+    .max(answerMaxBytes)
+    .refine((source) => utf8Size(source) <= answerMaxBytes),
 }) satisfies z.ZodType<SubmissionSourceData>;
 
 export function isPrivateAccessError(error: unknown) {

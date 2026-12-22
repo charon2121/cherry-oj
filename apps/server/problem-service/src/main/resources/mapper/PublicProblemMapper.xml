@@ -16,6 +16,11 @@
         p.updated_at
     </sql>
 
+    <select id="findPublicTitle" resultType="string">
+        SELECT title FROM problem
+        WHERE id = UUID_TO_BIN(#{problemId}) AND visibility = 'PUBLIC' AND status = 'ACTIVE'
+    </select>
+
     <select id="findPublicProblems" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$ProblemRow">
         SELECT <include refid="publicProblemColumns"/>
         FROM problem p

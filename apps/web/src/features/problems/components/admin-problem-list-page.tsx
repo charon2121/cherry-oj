@@ -3,10 +3,12 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 import { useRef, useState } from 'react';
 
+import { FormField } from '@/components/form-field';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { SelectField } from '@/components/select-field';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
+import { problemKeywordError } from '@/lib/problem-keyword';
 
 import { adminProblemListQuery } from '../api/problems-api';
 import { type AdminProblemSearch, defaultAdminProblemSearch } from '../lib/admin-problem-search';
@@ -21,6 +23,7 @@ export function AdminProblemListPage({
   search: AdminProblemSearch;
 }) {
   const [keyword, setKeyword] = useState({ applied: search.q, value: search.q });
+  const keywordError = problemKeywordError(keyword.value);
   if (keyword.applied !== search.q) {
     setKeyword({ applied: search.q, value: search.q });
   }
@@ -127,19 +130,20 @@ export function AdminProblemListPage({
             className="flex w-full min-w-0 items-center gap-2 @xl:max-w-96 @xl:flex-1"
             onSubmit={(event) => {
               event.preventDefault();
+              if (keywordError) return;
               navigate({ ...search, page: 1, q: keyword.value.trim() });
             }}
           >
-            <SearchInput
-              aria-label="搜索题目"
-              value={keyword.value}
-              maxLength={100}
-              placeholder="搜索标题或标识"
-              containerClassName="flex-1"
-              onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
-            />
+            <FormField compact label="搜索题目" error={keywordError} className="flex-1">
+              <SearchInput
+                value={keyword.value}
+                placeholder="搜索标题或标识"
+                onChange={(event) => setKeyword({ applied: search.q, value: event.target.value })}
+              />
+            </FormField>
             <Button
               type="submit"
+              isDisabled={!!keywordError}
               variant={keyword.value.trim() === search.q ? 'outline' : 'primary'}
             >
               搜索

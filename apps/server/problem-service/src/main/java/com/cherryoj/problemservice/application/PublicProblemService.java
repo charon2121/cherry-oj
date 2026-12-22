@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.contract.States.Sort;
@@ -74,7 +75,7 @@ public class PublicProblemService {
         String normalizedLanguage = language == null ? null : language.toLowerCase(Locale.ROOT);
         String fingerprint =
                 fingerprint(problemId, normalizedQuery, difficulty, tags, codeMode, normalizedLanguage, sort);
-        ProblemCursorCodec.CursorPosition position = cursors.decode(cursor, sort.name(), fingerprint);
+        ProblemCursorCodec.CursorPosition position = cursors.decode(cursor, sort, fingerprint);
         PublicProblemSearch search = new PublicProblemSearch(
                 problemId,
                 escapeLike(normalizedQuery),
@@ -83,7 +84,7 @@ public class PublicProblemService {
                 name(codeMode),
                 normalizedLanguage,
                 sort.name(),
-                position == null ? null : position.key(),
+                cursorKey(sort, position),
                 position == null ? null : position.id(),
                 size + 1);
 
@@ -177,8 +178,17 @@ public class PublicProblemService {
     }
 
     private String cursorFor(ProblemRow row, Sort sort, String fingerprint) {
-        String key = sort == Sort.TITLE_ASC ? row.title() : row.updatedAt().format(ProblemCursorCodec.DATE_TIME);
-        return cursors.encode(sort.name(), key, row.problemId(), fingerprint);
+        // 512 个合法码点经 JSON 转义及 Base64 编码可能超过 2048，游标只存定长摘要与题号。
+        String key = sort == Sort.TITLE_ASC
+                ? Sha256.hex(row.title())
+                : row.updatedAt().format(ProblemCursorCodec.DATE_TIME);
+        return cursors.encode(sort, key, row.problemId(), fingerprint);
+    }
+
+    private String cursorKey(Sort sort, ProblemCursorCodec.CursorPosition position) {
+        if (position == null) return null;
+        if (sort == Sort.TITLE_ASC) return position.verifiedTitle(mapper.findPublicTitle(position.id()));
+        return position.key();
     }
 
     private static String normalizeQuery(String q) {
@@ -186,8 +196,12 @@ public class PublicProblemService {
             return null;
         }
         String normalized = q.trim();
-        if (normalized.isEmpty() || normalized.length() > 100) {
-            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "关键词长度必须在 1 到 100 之间。");
+        if (normalized.isEmpty()
+                || normalized.codePointCount(0, normalized.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS) {
+            throw new ProblemApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_QUERY",
+                    "关键词长度必须在 1 到 " + ProblemTextLimits.MAX_KEYWORD_CODE_POINTS + " 之间。");
         }
         return normalized;
     }
@@ -210,7 +224,7 @@ public class PublicProblemService {
         return normalized.stream().sorted().toList();
     }
 
-    private static String fingerprint(
+    private String fingerprint(
             String problemId,
             String q,
             Difficulty difficulty,
@@ -218,17 +232,10 @@ public class PublicProblemService {
             CodeMode codeMode,
             String language,
             Sort sort) {
-        String source = String.join(
-                "\u001f",
-                value(q),
-                name(difficulty),
-                String.join("\u001e", tags),
-                name(codeMode),
-                value(language),
-                sort.name());
-        // 没有 ID 条件时沿用已有游标的指纹。
-        if (problemId != null) source += "\u001f" + problemId.toLowerCase(Locale.ROOT);
-        return Sha256.hex(source);
+        // 查询词和标签都可含原始分隔符，保留 JSON 数组边界以区分一个标签与多个标签。
+        return Sha256.hex(objectMapper.writeValueAsBytes(new Object[] {
+            problemId == null ? null : problemId.toLowerCase(Locale.ROOT), q, difficulty, tags, codeMode, language, sort
+        }));
     }
 
     private static String escapeLike(String value) {
@@ -239,9 +246,5 @@ public class PublicProblemService {
 
     private static String name(Enum<?> value) {
         return value == null ? null : value.name();
-    }
-
-    private static String value(String value) {
-        return value == null ? "" : value;
     }
 }

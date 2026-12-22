@@ -14,6 +14,8 @@ public interface PublicProblemMapper {
 
     List<ProblemRow> findPublicProblems(PublicProblemSearch search);
 
+    String findPublicTitle(@Param("problemId") String problemId);
+
     ProblemRow findPublicProblemBySlug(@Param("slug") String slug);
 
     List<AnswerLanguage> findAnswerLanguages(@Param("slug") String slug);

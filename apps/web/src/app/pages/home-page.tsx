@@ -2,7 +2,9 @@ import { Button, buttonVariants, Typography } from '@heroui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRight, LayoutDashboard } from 'lucide-react';
+import { useState } from 'react';
 
+import { FormField } from '@/components/form-field';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { StatusAlert } from '@/components/status-alert';
@@ -14,6 +16,7 @@ import {
   difficultyLabel,
 } from '@/features/problems/components/difficulty-icon';
 import { defaultProblemCatalogSearch } from '@/features/problems/lib/problem-catalog-search';
+import { problemKeywordError } from '@/lib/problem-keyword';
 
 const recentSearch = { ...defaultProblemCatalogSearch, size: 6 };
 
@@ -23,6 +26,8 @@ export function HomePage() {
   const isAdmin =
     user?.role === 'ADMIN' && user.status === 'ACTIVE' && !user.passwordChangeRequired;
   const navigate = useNavigate();
+  const [keyword, setKeyword] = useState('');
+  const keywordError = problemKeywordError(keyword);
 
   return (
     <div className="mx-auto grid w-full max-w-7xl items-start gap-7 px-4 py-7 sm:px-8 sm:py-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16 lg:py-16">
@@ -53,22 +58,23 @@ export function HomePage() {
             className="mt-5 flex min-w-0 items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              const keyword = new FormData(event.currentTarget).get('keyword');
-              const q = typeof keyword === 'string' ? keyword.trim() : '';
+              if (keywordError) return;
+              const q = keyword.trim();
               void navigate({
                 to: '/problems',
                 search: { ...defaultProblemCatalogSearch, ...(q ? { q } : {}) },
               });
             }}
           >
-            <SearchInput
-              aria-label="题目标题或标识"
-              name="keyword"
-              maxLength={100}
-              placeholder="搜索题目标题或标识"
-              containerClassName="min-w-0 flex-1"
-            />
-            <Button type="submit" variant="primary">
+            <FormField compact label="题目标题或标识" error={keywordError} className="flex-1">
+              <SearchInput
+                name="keyword"
+                placeholder="搜索题目标题或标识"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+              />
+            </FormField>
+            <Button type="submit" variant="primary" isDisabled={!!keywordError}>
               搜索
             </Button>
           </form>

@@ -1,5 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
@@ -62,9 +64,10 @@ public class AdminProblemsController {
 
     @GetMapping
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.AdminProblemListData>>> list(
-            @RequestParam(required = false) @Size(min = 1, max = 100) String q,
-            @RequestParam(required = false) @Pattern(regexp = "^(ACTIVE|ARCHIVED)$") String status,
-            @RequestParam(required = false) @Pattern(regexp = "^(PRIVATE|PUBLIC)$") String visibility,
+            @RequestParam(required = false) @CodePointLength(min = 1, max = ProblemTextLimits.MAX_KEYWORD_CODE_POINTS)
+                    String q,
+            @RequestParam(required = false) @Pattern(regexp = States.ProblemStatus.PATTERN) String status,
+            @RequestParam(required = false) @Pattern(regexp = States.Visibility.PATTERN) String visibility,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             ServerWebExchange exchange) {
@@ -183,7 +186,7 @@ public class AdminProblemsController {
     @DeleteMapping("/{problemId}/calibration/overrides/{languageId}")
     Mono<ResponseEntity<Void>> revokeOverride(
             @PathVariable @Pattern(regexp = UUID) String problemId,
-            @PathVariable @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String languageId,
+            @PathVariable @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String languageId,
             @RequestParam @Pattern(regexp = UUID) String calibrationId,
             @RequestParam @Pattern(regexp = TEST_DATA_DIGEST) String testDataDigest,
             ServerWebExchange exchange) {

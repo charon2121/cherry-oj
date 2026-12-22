@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { problemTextLimits } from '@/generated/problem-text-limits';
 import { errorCodePattern } from '@/generated/states';
 
 export const requestIdSchema = z.string().regex(/^req_[A-Za-z0-9_-]{16,64}$/);
@@ -7,7 +8,7 @@ export const requestIdSchema = z.string().regex(/^req_[A-Za-z0-9_-]{16,64}$/);
 const cursorPaginationSchema = z
   .object({
     kind: z.literal('cursor'),
-    nextCursor: z.string().min(1).max(2048).nullable(),
+    nextCursor: z.string().min(1).max(problemTextLimits.cursorLength).nullable(),
     hasMore: z.boolean(),
   })
   .loose();

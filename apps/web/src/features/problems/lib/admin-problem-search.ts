@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { visibilityValues } from '@/generated/states';
+import { problemKeywordSchema } from '@/lib/problem-keyword';
 
 export const defaultAdminProblemSearch = { page: 1, q: '', status: 'ALL' } as const;
 
@@ -11,7 +12,7 @@ export const adminProblemSearchSchema = z.object({
     .min(1)
     .catch(defaultAdminProblemSearch.page)
     .default(defaultAdminProblemSearch.page),
-  q: z.string().max(100).catch(defaultAdminProblemSearch.q).default(defaultAdminProblemSearch.q),
+  q: problemKeywordSchema.catch(defaultAdminProblemSearch.q).default(defaultAdminProblemSearch.q),
   visibility: z.enum(visibilityValues).optional().catch(undefined),
   status: z
     .enum(['ALL', 'ACTIVE', 'ARCHIVED'])

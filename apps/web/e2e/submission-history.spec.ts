@@ -790,6 +790,12 @@ test('@core personal history uses the authenticated API and preserves search and
   await page.getByRole('menuitem', { name: '提交记录' }).click();
   await expect(page.getByRole('region', { name: '我的提交记录' })).toBeVisible();
   const query = page.getByRole('searchbox', { name: '提交时的题名' });
+  const boundary = '𠀀'.repeat(100);
+  await query.fill(boundary + '和');
+  await expect(query).toHaveAccessibleDescription('搜索关键词不能超过 100 个字符。');
+  await query.fill(boundary);
+  await query.press('Enter');
+  await expect.poll(() => state.queries.at(-1)?.get('q')).toBe(boundary);
   await query.fill('求和');
   await query.press('Enter');
   await page.getByRole('button', { name: /全部语言/ }).click();

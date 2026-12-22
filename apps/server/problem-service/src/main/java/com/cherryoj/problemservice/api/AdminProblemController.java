@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.resource.CurrentCall;
@@ -15,7 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.CodePointLength;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -55,7 +57,8 @@ public class AdminProblemController {
 
     @GetMapping
     AdminProblemDtos.ProblemPage list(
-            @RequestParam(required = false) @Size(min = 1, max = 100) String q,
+            @RequestParam(required = false) @CodePointLength(min = 1, max = ProblemTextLimits.MAX_KEYWORD_CODE_POINTS)
+                    String q,
             @RequestParam(required = false) ProblemStatus status,
             @RequestParam(required = false) Visibility visibility,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -109,7 +112,7 @@ public class AdminProblemController {
     @DeleteMapping("/{problemId}/calibration/overrides/{languageId}")
     ResponseEntity<Void> revokeOverride(
             @PathVariable @Pattern(regexp = ID) String problemId,
-            @PathVariable @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String languageId,
+            @PathVariable @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String languageId,
             @RequestParam @Pattern(regexp = ID) String calibrationId,
             @RequestParam @Pattern(regexp = AdminProblemDtos.SHA_PATTERN) String testDataDigest,
             @RequestHeader(name = "traceparent", required = false) String traceparent) {

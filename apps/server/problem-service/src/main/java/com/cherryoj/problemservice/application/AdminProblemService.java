@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.application;
 
+import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
@@ -452,8 +453,8 @@ public class AdminProblemService {
             return null;
         }
         String value = query.trim();
-        if (value.length() > 100) {
-            throw validation("查询关键词不能超过 100 个字符。");
+        if (value.codePointCount(0, value.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS) {
+            throw validation("查询关键词不能超过 " + ProblemTextLimits.MAX_KEYWORD_CODE_POINTS + " 个字符。");
         }
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }

@@ -75,6 +75,34 @@ class PublicProblemServiceTests {
     }
 
     @Test
+    void cursorRejectsSortChangesMalformedPositionsAndAmbiguousTagBoundaries() {
+        when(mapper.findPublicProblems(any()))
+                .thenReturn(
+                        List.of(row("101", "alpha", "2026-08-30T01:00:03"), row("102", "beta", "2026-08-30T01:00:02")));
+        var tags = List.of("a", "b");
+        var page = service.list(null, null, null, tags, null, null, Sort.TITLE_ASC, null, 1);
+        assertThatThrownBy(() -> service.list(
+                        null, null, null, List.of("a\u001eb"), null, null, Sort.TITLE_ASC, page.nextCursor(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(
+                        () -> service.list(null, null, null, tags, null, null, Sort.UPDATED_ASC, page.nextCursor(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        String id = page.items().getFirst().problemId();
+        for (String invalid : List.of(
+                "",
+                "a".repeat(2049),
+                "!",
+                page.nextCursor() + "=",
+                cursors.encode(Sort.TITLE_ASC, "title", id, "filter"),
+                cursors.encode(Sort.TITLE_ASC, "a".repeat(64), "1-1-1-1-1", "filter"))) {
+            assertThatThrownBy(() -> cursors.decode(invalid, Sort.TITLE_ASC, "filter"))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class,
+                            error -> assertThat(error.code()).isEqualTo("INVALID_CURSOR"));
+        }
+    }
+
+    @Test
     void detailOnlySerializesThePublicFieldWhitelist() throws Exception {
         ProblemRow row = row("101", "a-plus-b", "2026-08-30T01:00:03");
         when(mapper.findPublicProblemBySlug("a-plus-b")).thenReturn(row);

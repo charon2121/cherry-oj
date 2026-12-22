@@ -46,8 +46,21 @@ test('the guest home offers real recent problems and sends a typed query to the 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
   const search = page.getByRole('searchbox', { name: '题目标题或标识' });
-  await search.fill('  区间  ');
+  const boundary = '𠀀'.repeat(100);
+  await search.fill(boundary + '和');
+  await expect(search).toHaveValue(boundary + '和');
+  await expect(search).toHaveAccessibleDescription('搜索关键词不能超过 100 个字符。');
+  await expect(page.getByRole('button', { name: '搜索', exact: true })).toBeDisabled();
+  await search.fill('  ' + boundary + '  ');
   await search.press('Enter');
+  await expect(page).toHaveURL(
+    (url) => url.pathname === '/problems' && url.searchParams.get('q') === boundary,
+  );
+  const catalogSearch = page.getByRole('searchbox', { name: '关键词' });
+  await expect(catalogSearch).toHaveValue(boundary);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await catalogSearch.fill('  区间  ');
+  await catalogSearch.press('Enter');
   await expect(page).toHaveURL(
     (url) => url.pathname === '/problems' && url.searchParams.get('q') === '区间',
   );

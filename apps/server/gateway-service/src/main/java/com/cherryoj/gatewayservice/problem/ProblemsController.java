@@ -1,5 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.CursorPagination;
@@ -7,6 +9,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.CodePointLength;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,7 +50,7 @@ public class ProblemsController {
         for (var item : directory.items()) {
             if (item == null
                     || item.id() == null
-                    || !item.id().matches("^[a-z][a-z0-9-]{0,31}$")
+                    || !item.id().matches(States.LANGUAGE_ID_PATTERN)
                     || item.id().compareTo(previous) <= 0
                     || item.displayName() == null
                     || item.displayName().isBlank()
@@ -61,13 +64,13 @@ public class ProblemsController {
 
     @GetMapping("/problems")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.ProblemListData>>> list(
-            @RequestParam(required = false) @Size(min = 1, max = 100) String q,
-            @RequestParam(required = false) @Pattern(regexp = "^(UNRATED|EASY|MEDIUM|HARD)$") String difficulty,
-            @RequestParam(required = false) @Pattern(regexp = "^(ACM|CORE)$") String codeMode,
-            @RequestParam(required = false) @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String language,
-            @RequestParam(defaultValue = "UPDATED_DESC") @Pattern(regexp = "^(UPDATED_DESC|UPDATED_ASC|TITLE_ASC)$")
-                    String sort,
-            @RequestParam(required = false) @Size(min = 1, max = 2048) String cursor,
+            @RequestParam(required = false) @CodePointLength(min = 1, max = ProblemTextLimits.MAX_KEYWORD_CODE_POINTS)
+                    String q,
+            @RequestParam(required = false) @Pattern(regexp = States.Difficulty.PATTERN) String difficulty,
+            @RequestParam(required = false) @Pattern(regexp = States.CodeMode.PATTERN) String codeMode,
+            @RequestParam(required = false) @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String language,
+            @RequestParam(defaultValue = States.Sort.DEFAULT) @Pattern(regexp = States.Sort.PATTERN) String sort,
+            @RequestParam(required = false) @Size(min = 1, max = ProblemTextLimits.MAX_CURSOR_LENGTH) String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             ServerWebExchange exchange) {
         String requestId = ApiRequestContext.requestId(exchange);

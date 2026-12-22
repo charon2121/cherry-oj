@@ -3,11 +3,13 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 
+import { FormField } from '@/components/form-field';
 import { RequestState } from '@/components/request-state';
 import { SearchInput } from '@/components/search-input';
 import { SelectField } from '@/components/select-field';
 import { languageDirectoryQuery, languageLabels } from '@/features/languages/language-directory';
 import { ApiError } from '@/lib/api/api-client';
+import { problemKeywordError } from '@/lib/problem-keyword';
 
 import { listProblems, problemKeys, type ProblemSearch } from '../api/problems-api';
 import { codeModeLabels } from '../lib/code-mode';
@@ -47,6 +49,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
   const appliedTags = search.tag ?? [];
   const appliedTagText = formatTagFilter(appliedTags);
   const keyword = useFilterDraft(search.q ?? '');
+  const keywordError = problemKeywordError(keyword.value);
   const tagText = useFilterDraft(appliedTagText);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const moreFiltersId = useId();
@@ -215,6 +218,7 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
         className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:gap-x-3 xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"
         onSubmit={(event) => {
           event.preventDefault();
+          if (keywordError) return;
           if (tagError) {
             setMoreFiltersOpen(true);
             return;
@@ -243,16 +247,16 @@ export function ProblemListPage({ search, navigate }: ProblemListPageProps) {
           </h2>
         </div>
         <div className="col-span-2 flex min-w-0 items-center gap-2 sm:col-span-full lg:col-span-1">
-          <SearchInput
-            aria-label="关键词"
-            value={keyword.value}
-            maxLength={100}
-            placeholder="搜索题目或标识"
-            containerClassName="flex-1"
-            onChange={(event) => keyword.setValue(event.target.value)}
-          />
+          <FormField compact label="关键词" error={keywordError} className="flex-1">
+            <SearchInput
+              value={keyword.value}
+              placeholder="搜索题目或标识"
+              onChange={(event) => keyword.setValue(event.target.value)}
+            />
+          </FormField>
           <Button
             type="submit"
+            isDisabled={!!keywordError}
             className="shrink-0"
             variant={hasTextDraft ? 'primary' : 'secondary'}
             size="md"
