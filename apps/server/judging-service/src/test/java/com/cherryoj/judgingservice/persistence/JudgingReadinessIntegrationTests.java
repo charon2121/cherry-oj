@@ -144,6 +144,30 @@ class JudgingReadinessIntegrationTests {
         }
     }
 
+    @Test
+    @Transactional
+    void preparationLocksTheBaseAndAllOpenLanguagesInTwoQueries() {
+        String problem = UUID.randomUUID().toString();
+        calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
+        var ids = new ArrayList<>(List.of("cpp"));
+        for (int i = 1; i < 32; i++) ids.add("lang-" + i);
+        var base =
+                service.limits(problem, ids, DIGEST, 0).languages().getFirst().calibrationId();
+        for (var languages : List.of(List.of("cpp"), ids)) {
+            var group = UUID.randomUUID().toString();
+            var request = new PrepareLimitsRequest(
+                    problem, group, null, DIGEST, "b".repeat(64), 1, 0, languages, List.of(base));
+            long before = selects();
+            calibrations.prepareLimits(request, ACTOR, null);
+            // 基准和开放语言之外，新组号占用检查和运行中标定检查各读一次。
+            assertThat(selects() - before).isEqualTo(4);
+            var copy = service.limits(problem, languages, request.testDataDigest(), 0, group)
+                    .languages();
+            assertThat(copy.getFirst().calibrationId()).isNotNull().isNotEqualTo(base);
+            assertThat(copy).hasSize(languages.size());
+        }
+    }
+
     // 测试事务固定一条连接，按当前 MySQL 会话计数，避免将后台任务的查询算入。
     private long selects() {
         return jdbc.queryForObject("SHOW SESSION STATUS LIKE 'Com_select'", (rs, ignored) -> rs.getLong(2));

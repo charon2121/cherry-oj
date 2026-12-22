@@ -59,10 +59,9 @@ public final class JudgingDtos {
 
     private JudgingDtos() {}
 
-    public static final String UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
-    public static final String SHA_PATTERN = "^[a-f0-9]{64}$";
+    public static final String UUID_PATTERN = States.UUID_PATTERN;
+    public static final String SHA_PATTERN = States.TEST_DATA_DIGEST;
     public static final String LANGUAGE_PATTERN = States.LANGUAGE_ID_PATTERN;
-    public static final String KIND_PATTERN = "^(BASE|OVERRIDE)$";
 
     public record OverrideRemoval(String problemId, String languageId, String calibrationId, String testDataDigest) {}
 
@@ -107,7 +106,10 @@ public final class JudgingDtos {
             @Min(1) @Max(1000) int testcaseCount,
             @Min(0) long maxTestcaseIoBytes,
             @NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String languageId,
-            @NotBlank @Pattern(regexp = KIND_PATTERN) String kind,
+
+            @NotBlank @Pattern(regexp = States.CalibrationKind.PATTERN)
+            String kind,
+
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
@@ -124,19 +126,17 @@ public final class JudgingDtos {
             if (!body.isObject() || body.size() != 10) throw new IllegalArgumentException("Invalid limits request");
             var clock = body.required("clockNs");
             var expected = body.required("expectedCalibrationId");
-            if (!expected.isNull() && !expected.isString())
-                throw new IllegalArgumentException("Invalid expectedCalibrationId");
             return new SetProblemLimitsRequest(
-                    body.required("problemId").stringValue(),
+                    text(body.required("problemId")),
                     readTestcaseCount(body),
                     integer(body.required("maxTestcaseIoBytes")),
-                    body.required("languageId").stringValue(),
-                    body.required("kind").stringValue(),
+                    text(body.required("languageId")),
+                    text(body.required("kind")),
                     integer(body.required("cpuNs")),
                     integer(body.required("memoryBytes")),
                     clock.isNull() ? null : integer(clock),
-                    body.required("testDataDigest").stringValue(),
-                    expected.isNull() ? null : expected.stringValue());
+                    text(body.required("testDataDigest")),
+                    expected.isNull() ? null : text(expected));
         }
     }
 
@@ -171,7 +171,10 @@ public final class JudgingDtos {
     public record CalibrationRequest(
             @NotBlank @Pattern(regexp = UUID_PATTERN) String problemId,
             @NotBlank @Pattern(regexp = LANGUAGE_PATTERN) String languageId,
-            @NotBlank @Pattern(regexp = KIND_PATTERN) String kind,
+
+            @NotBlank @Pattern(regexp = States.CalibrationKind.PATTERN)
+            String kind,
+
             @NotBlank @Size(max = 2048) String testDataLocation,
             @NotBlank @Pattern(regexp = SHA_PATTERN) String testDataDigest,
             @Min(1) @Max(1000) int testcaseCount,

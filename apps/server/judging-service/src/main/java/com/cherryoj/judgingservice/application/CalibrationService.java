@@ -11,7 +11,6 @@ import com.cherryoj.judgingservice.api.JudgingDtos.PrepareLimitsRequest;
 import com.cherryoj.judgingservice.api.JudgingDtos.SetProblemLimitsRequest;
 import com.cherryoj.judgingservice.application.JudgingReadinessService.Resolution;
 import com.cherryoj.judgingservice.config.JudgingProperties;
-import com.cherryoj.judgingservice.formal.FormalProperties;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import com.cherryoj.judgingservice.limits.LimitModel;
@@ -22,18 +21,13 @@ import com.cherryoj.judgingservice.persistence.JudgingRepository.CalibrationRow;
 import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
 import com.cherryoj.judgingservice.problem.ProblemTestDataException;
 import com.cherryoj.persistence.UuidV7;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.dao.DuplicateKeyException;
@@ -58,7 +52,6 @@ public class CalibrationService {
     private final LanguageCatalog languages;
     private final JudgingReadinessService readiness;
     private final ProblemTestDataClient testData;
-    private final FormalProperties budgets;
     private final JudgingProperties judging;
 
     public CalibrationService(
@@ -73,10 +66,8 @@ public class CalibrationService {
             LanguageCatalog languages,
             JudgingReadinessService readiness,
             ProblemTestDataClient testData,
-            FormalProperties budgets,
             JudgingProperties judging) {
         this.judging = judging;
-        this.budgets = budgets;
         this.repository = repository;
         this.platform = platform;
         this.languages = languages;
@@ -104,13 +95,11 @@ public class CalibrationService {
     private void copyLimits(PrepareLimitsRequest request, String actorId, String traceId) {
         var expected = new HashSet<>(request.calibrationIds());
         var direct = new ArrayList<CalibrationRow>();
-        for (String languageId : request.languageIds().stream().sorted().toList()) {
-            var row = readiness.inspect(
-                    request.problemId(), languageId, request.baseDigest(), request.previousLimitSetId(), true);
+        for (var row : readiness.lockForPreparation(request)) {
             if (row.baseCurrent() && !request.languageIds().contains(row.base().languageId()))
                 throw preparationConflict();
             if (row.effective() == null) continue;
-            if (row.override() != null || row.isBaseLanguage()) {
+            if (row.direct()) {
                 if (!expected.remove(row.effective().id())) throw preparationConflict();
                 direct.add(row.effective());
             }
@@ -118,7 +107,7 @@ public class CalibrationService {
             var limits = readiness.resolveLimits(row, request.maxTestcaseIoBytes());
             try {
                 requireAllowedLimits(
-                        languageId,
+                        row.languageId(),
                         limits.limitSource(),
                         limits.cpuNs(),
                         limits.memoryBytes(),
@@ -143,24 +132,14 @@ public class CalibrationService {
                     row.memoryBytes(),
                     row.clockNs());
             repository.insertManualLimits(id, request.limitSetId(), setting, actorId, null, now());
-            audit(
-                    id,
-                    actorId,
-                    "MANUAL_LIMITS_PREPARED",
-                    traceId,
-                    Map.of(
-                            "problemId",
-                            request.problemId(),
-                            "limitSetId",
-                            request.limitSetId(),
-                            "sourceCalibrationId",
-                            row.id(),
-                            "testDataDigest",
-                            request.testDataDigest(),
-                            "languageId",
-                            row.languageId(),
-                            "kind",
-                            row.kind()));
+            var detail = new Prepared(
+                    setting.problemId(),
+                    request.limitSetId(),
+                    row.id(),
+                    setting.testDataDigest(),
+                    setting.languageId(),
+                    setting.kind());
+            audit(id, actorId, "MANUAL_LIMITS_PREPARED", traceId, detail);
         }
     }
 
@@ -180,13 +159,7 @@ public class CalibrationService {
                     actorId,
                     "CALIBRATION_FAILED",
                     traceId,
-                    Map.of(
-                            "calibrationId",
-                            row.id(),
-                            "problemId",
-                            row.problemId(),
-                            "failureCode",
-                            "CALIBRATION_EXPIRED"));
+                    new Expired(row.id(), row.problemId(), "CALIBRATION_EXPIRED"));
         }
     }
 
@@ -241,7 +214,7 @@ public class CalibrationService {
         }
         var setting = request.setting();
         var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
-        String sourceSha = sha256(request.referenceSource().getBytes(StandardCharsets.UTF_8));
+        String sourceSha = Utf8.sha256(request.referenceSource());
         String id;
         CalibrationBenchmark benchmark;
         try (var lease = router.acquire(request.languageId(), JudgeNodeRouter.Workload.CALIBRATION)) {
@@ -275,7 +248,9 @@ public class CalibrationService {
     public void revokeOverride(OverrideRemoval target, String actorId, String traceId, String limitSetId) {
         transactions.executeWithoutResult(status -> {
             // 与新标定生效共用同一行锁。旧页面的撤销不能误伤刚生效的覆盖或基础标定。
-            var current = repository.findValid(target.problemId(), target.languageId(), limitSetId, true);
+            var current = readiness
+                    .inspect(target.problemId(), target.languageId(), target.testDataDigest(), limitSetId, true)
+                    .own();
             if (current == null
                     || !"OVERRIDE".equals(current.kind())
                     || !target.calibrationId().equals(current.id())
@@ -283,20 +258,7 @@ public class CalibrationService {
                     || repository.supersede(current.id(), now(), current.rowVersion()) != 1) {
                 throw conflict("CALIBRATION_STATE_CONFLICT", "覆盖限制已变化，请刷新运行限制后再确认。");
             }
-            audit(
-                    current.id(),
-                    actorId,
-                    "CALIBRATION_OVERRIDE_REVOKED",
-                    traceId,
-                    Map.of(
-                            "problemId",
-                            current.problemId(),
-                            "languageId",
-                            current.languageId(),
-                            "calibrationId",
-                            current.id(),
-                            "testDataDigest",
-                            current.testDataDigest()));
+            audit(current.id(), actorId, "CALIBRATION_OVERRIDE_REVOKED", traceId, target);
         });
     }
 
@@ -334,47 +296,39 @@ public class CalibrationService {
         if (repository.markCalibrationValid(id, actorId, previousId, writeJson(summary), now()) != 1) {
             throw conflict("CALIBRATION_STATE_CONFLICT", "标定状态已经改变，请重试。");
         }
-        audit(
-                id,
-                actorId,
-                "CALIBRATION_VALIDATED",
-                traceId,
-                Map.of(
-                        "calibrationId",
-                        id,
-                        "problemId",
-                        setting.problemId(),
-                        "languageId",
-                        setting.languageId(),
-                        "sourceSha256",
-                        summary.sourceSha256(),
-                        "verdict",
-                        summary.verdict()));
+        var detail =
+                new Validated(id, setting.problemId(), setting.languageId(), summary.sourceSha256(), summary.verdict());
+        audit(id, actorId, "CALIBRATION_VALIDATED", traceId, detail);
         return mapCalibration(repository.findCalibration(id));
     }
 
     private void finishFailedCalibration(
             String id, BenchmarkSummary summary, String error, String actorId, String traceId) {
         transactions.executeWithoutResult(status -> {
-            if (repository.markCalibrationFailed(id, writeJson(summary), safe(error), now()) != 1) {
+            String code = safe(error);
+            if (repository.markCalibrationFailed(id, writeJson(summary), code, now()) != 1) {
                 throw conflict("CALIBRATION_STATE_CONFLICT", "标定状态已经改变，请重试。");
             }
-            audit(
-                    id,
-                    actorId,
-                    "CALIBRATION_FAILED",
-                    traceId,
-                    Map.of(
-                            "calibrationId",
-                            id,
-                            "sourceSha256",
-                            summary.sourceSha256(),
-                            "verdict",
-                            summary.verdict(),
-                            "failureCode",
-                            safe(error)));
+            var detail = new Failed(id, summary.sourceSha256(), summary.verdict(), code);
+            audit(id, actorId, "CALIBRATION_FAILED", traceId, detail);
         });
     }
+
+    // 审计只存核对需要的元数据，不能直接序列化含源码的标定请求。
+    private record Prepared(
+            String problemId,
+            String limitSetId,
+            String sourceCalibrationId,
+            String testDataDigest,
+            String languageId,
+            String kind) {}
+
+    private record Expired(String calibrationId, String problemId, String failureCode) {}
+
+    private record Validated(
+            String calibrationId, String problemId, String languageId, String sourceSha256, String verdict) {}
+
+    private record Failed(String calibrationId, String sourceSha256, String verdict, String failureCode) {}
 
     private void requireAllowedLimits(
             String languageId, String kind, long cpuNs, long memoryBytes, Long clockNs, int testcaseCount) {
@@ -389,9 +343,7 @@ public class CalibrationService {
                 || (clockNs != null && clockNs > platform.maxClockNs())) {
             throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LIMIT_ABOVE_PLATFORM", "限制超过平台上限。");
         }
-        try {
-            budgets.formalBudgetNs(languages.requiresCompilation(languageId), cpuNs, clockNs, testcaseCount);
-        } catch (ArithmeticException | IllegalArgumentException invalid) {
+        if (!readiness.withinBudget(languageId, cpuNs, clockNs, testcaseCount)) {
             throw new JudgingApiException(HttpStatus.BAD_REQUEST, "LIMIT_ABOVE_PLATFORM", "整题判题预算超过平台上限。");
         }
     }
@@ -410,8 +362,7 @@ public class CalibrationService {
             throw conflict("OVERRIDE_ON_BASE_LANGUAGE", "该语言是基准语言，请直接修改基准限制。");
         }
         // 不同指纹没有先后顺序。只有跨指纹取代旧行时才回查题目，防止迟到的请求覆盖新数据的限制。
-        if ((before.own() != null && !digest.equals(before.own().testDataDigest()))
-                || ("BASE".equals(setting.kind()) && before.base() != null && !before.baseCurrent())) {
+        if (before.ownExpired() || ("BASE".equals(setting.kind()) && before.base() != null && !before.baseCurrent())) {
             try {
                 var current = testData.current(setting.problemId(), traceId);
                 if (!digest.equals(current.digest()) || !Objects.equals(current.limitSetId(), limitSetId)) {
@@ -434,9 +385,8 @@ public class CalibrationService {
                 setting.problemId(), setting.languageId(), setting.testDataDigest(), before.limitSetId(), true);
         if (!before.equals(current)) throw changed();
         CalibrationRow previousBase = "BASE".equals(setting.kind()) ? current.base() : null;
-        for (CalibrationRow previous : distinct(current.own(), previousBase)) {
-            if (repository.supersede(previous.id(), now(), previous.rowVersion()) != 1) throw changed();
-        }
+        supersede(current.own());
+        if (!Objects.equals(previousBase, current.own())) supersede(previousBase);
         CalibrationRow previous = previousBase != null ? previousBase : current.own();
         return previous == null ? null : previous.id();
     }
@@ -445,11 +395,8 @@ public class CalibrationService {
         return conflict("CALIBRATION_STATE_CONFLICT", "运行限制已变化，请刷新后重新确认。");
     }
 
-    private static List<CalibrationRow> distinct(CalibrationRow first, CalibrationRow second) {
-        ArrayList<CalibrationRow> rows = new ArrayList<>();
-        if (first != null) rows.add(first);
-        if (second != null && (first == null || !first.id().equals(second.id()))) rows.add(second);
-        return rows;
+    private void supersede(CalibrationRow previous) {
+        if (previous != null && repository.supersede(previous.id(), now(), previous.rowVersion()) != 1) throw changed();
     }
 
     private static JudgingApiException noOnline() {
@@ -457,7 +404,7 @@ public class CalibrationService {
                 HttpStatus.SERVICE_UNAVAILABLE, "NO_ONLINE_JUDGE_NODE", "当前没有在线判题节点，请启动节点并等待注册后重试。");
     }
 
-    private void audit(String aggregateId, String actorId, String action, String traceId, Map<String, Object> detail) {
+    private void audit(String aggregateId, String actorId, String action, String traceId, Object detail) {
         repository.insertAudit(
                 ids.next().toString(),
                 "CALIBRATION",
@@ -500,14 +447,6 @@ public class CalibrationService {
 
     private LocalDateTime now() {
         return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
-    }
-
-    private static String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
     }
 
     private static String safe(String error) {

@@ -6,14 +6,18 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class JudgingRepository {
     private final JdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate named;
 
     public JudgingRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.named = new NamedParameterJdbcTemplate(jdbc);
     }
 
     public void insertManualLimits(
@@ -73,38 +77,22 @@ public class JudgingRepository {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    /** 保留已停用语言的基准和旧指纹的直接限制，分别用于推导和核对。 */
-    public List<CalibrationRow> findAllValid(String problemId, String limitSetId) {
-        return jdbc.query(calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
-                   AND valid_slot = 1
-                """, JudgingRepository::calibration, problemId, limitSetId);
-    }
-
-    public CalibrationRow findValid(String problemId, String languageId, String limitSetId, boolean lock) {
-        List<CalibrationRow> rows = jdbc.query(
-                calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
-                   AND language_id = ? AND valid_slot = 1
-                """ + (lock ? " FOR UPDATE" : ""),
-                JudgingRepository::calibration,
-                problemId,
-                limitSetId,
-                languageId);
-        return rows.isEmpty() ? null : rows.getFirst();
-    }
-
-    /** 题目当前有效的基础标定（不管对应哪份测试数据），没有则为 null。 */
-    public CalibrationRow findValidBase(String problemId, String limitSetId, boolean lock) {
-        List<CalibrationRow> rows = jdbc.query(
-                calibrationSelect() + """
-                 WHERE problem_id = UUID_TO_BIN(?) AND limit_set_id = COALESCE(UUID_TO_BIN(?), X'')
-                   AND base_valid_slot = 1
-                """ + (lock ? " FOR UPDATE" : ""),
-                JudgingRepository::calibration,
-                problemId,
-                limitSetId);
-        return rows.isEmpty() ? null : rows.getFirst();
+    /** 修改前先锁唯一基准槽位，再按语言顺序锁定目标。只读查询同样要带上可能已停用的基准。 */
+    public List<CalibrationRow> findValid(String problemId, String limitSetId, List<String> languages, boolean lock) {
+        var scope = new MapSqlParameterSource("problem", problemId)
+                .addValue("limitSet", limitSetId)
+                .addValue("languages", languages);
+        String group =
+                " WHERE problem_id = UUID_TO_BIN(:problem) AND limit_set_id = COALESCE(UUID_TO_BIN(:limitSet), X'')";
+        if (lock)
+            named.queryForList(
+                    "SELECT id FROM language_calibration" + group + " AND base_valid_slot = 1 FOR UPDATE", scope);
+        return named.query(
+                calibrationSelect() + group
+                        + " AND valid_slot = 1 AND (base_valid_slot = 1 OR language_id IN (:languages))"
+                        + (lock ? " ORDER BY language_id FOR UPDATE" : ""),
+                scope,
+                JudgingRepository::calibration);
     }
 
     public List<CalibrationRow> lockRunningCalibrations(String problemId, String limitSetId, String digest) {
