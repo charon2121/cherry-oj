@@ -108,7 +108,7 @@ class DevExamplesTest(unittest.TestCase):
                 self.assertIn("class Solution", details["starterCode"])
                 self.assertIn('#include "solution.cpp"', details["judgeTemplate"])
             else:
-                self.assertIsNone(details["judgeTemplate"])
+                self.assertNotIn("judgeTemplate", details)
             self.assertIsNone(data["baseDigest"])
             self.assertGreater(len(data["testcases"]), 1)
             for case in data["testcases"]:

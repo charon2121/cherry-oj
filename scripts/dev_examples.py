@@ -97,9 +97,11 @@ class _Admin:
         details = problem_body(
             draft, slug, title, "实现 `Solution::add`，返回两个整数之和。" if core else "计算两个整数之和。",
             "平台会输出 `add` 的返回值。" if core else "输出它们的和。",
-            CORE_STARTER if core else ACM_STARTER, judgeTemplate=CORE_DRIVER if core else None,
+            CORE_STARTER if core else ACM_STARTER,
             inputDescriptionMarkdown="平台会读入两个整数并调用 `add(a, b)`。" if core else "输入两个整数。",
             constraintsMarkdown="两个整数及其和均在 32 位有符号整数范围内。", tags=["入门"])
+        if core:
+            details["judgeTemplate"] = CORE_DRIVER
         updated = self.request("PATCH", path, details)
         data = self.request("PATCH", path + "/test-data", {
             "baseDigest": None, "testcases": [
