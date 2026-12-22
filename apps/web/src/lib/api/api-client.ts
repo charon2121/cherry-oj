@@ -47,12 +47,9 @@ export class ApiError extends Error {
   }
 }
 
-type TestDataHeaders = Required<
-  Pick<
-    EditTestDataData['headers'] | ReplaceTestDataData['headers'],
-    'X-Test-Data-Base' | 'X-Reuse-Limits'
-  >
->;
+type TestDataHeaders =
+  | Required<Pick<EditTestDataData['headers'], 'X-Test-Data-Base' | 'X-Reuse-Limits'>>
+  | Required<Pick<ReplaceTestDataData['headers'], 'X-Test-Data-Base'>>;
 
 export type ApiRequestOptions = {
   testDataHeaders?: TestDataHeaders;

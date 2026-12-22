@@ -370,17 +370,21 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
 客户端切换语言时按 userId、problemId、languageId 分别保存草稿，
 自测和提交必须使用当前所选语言。已经冻结的提交不随后续语言配置、运行限制或参数变化而改变。
 
-## 13. 公开题更换测试数据
+## 13. 更换测试数据
 
 - 管理员通过 `PATCH /api/admin/problems/{problemId}/test-data` 在线保存，或用同路径的 `PUT` 上传 ZIP。
-  网关向题目服务同名内部接口传递两个请求头，字段见 [Web API](../../contracts/web-api.openapi.json)。
+  网关向题目服务同名内部接口传递已校验的请求头，字段见 [Web API](../../contracts/web-api.openapi.json)。
+  请求头不得重复，格式错误返回 400。
+- 私有题 ZIP 必须单独提供 `X-Test-Data-Base`。未有数据时传 `NONE`，否则传管理员核对时的
+  64 位小写十六进制指纹。缺失返回 400。保存时在题目行锁内复核可见性和基线，变化返回 409
+  `TEST_DATA_CHANGED`，保留当前数据。私有题在线编辑仍只用正文的 `baseDigest`。
+- 公开题内容变化时必须成对确认，同内容可同时省略两个头。
   `X-Test-Data-Base` 为管理员核对时的 64 位小写十六进制指纹。
   `X-Reuse-Limits` 为核对过的 BASE 和 OVERRIDE 记录编号，1–32 个不重复的小写 UUID，以英文逗号连接，不含空格。
   推导语言不另传编号。在线编辑仍须核对正文的 `baseDigest`。
-- 两个头同时省略或各出现一次。格式错误返回 400。公开题内容变化时两者必填。
-  漏确认、题目数据已变化返回 409 `TEST_DATA_CHANGED`。直接记录变化、集合不完整或组冲突返回 409 `JUDGING_STATE_CONFLICT`。
+  漏确认、可见性或题目数据已变化返回 409 `TEST_DATA_CHANGED`。直接记录变化、集合不完整或组冲突返回 409 `JUDGING_STATE_CONFLICT`。
   不允许静默采用请求后更新的数值。成功仍返回 TestData，超时后重读题目与限制再做判断。
-  私有题沿用原流程，不传确认头。公开题指纹未变时保留原限制及标定证据。原目录完整时保留现有地址，原文件缺失或损坏但清单有效时可用同指纹 ZIP 修复目录。
+  公开题指纹未变时保留原限制及标定证据。原目录完整时保留现有地址，原文件缺失或损坏但清单有效时可用同指纹 ZIP 修复目录。
 - 公开题换数据时，题目服务先写完整候选目录，再以原管理员身份请求
   [POST /internal/admin/limits/prepare](../../contracts/calibration.schema.json#/definitions/PrepareLimitsRequest)。
   `problemId`、新组 `limitSetId`、旧组 `previousLimitSetId`（初始组省略）、新旧指纹、

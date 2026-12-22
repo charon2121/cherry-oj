@@ -2,7 +2,9 @@ package com.cherryoj.problemservice.api;
 
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.application.TestDataService.PrivateBaseline;
 import com.cherryoj.problemservice.application.TestDataService.ReuseLimits;
+import com.cherryoj.problemservice.application.TestDataService.UploadConfirmation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
 import java.util.List;
@@ -74,7 +76,10 @@ public class TestDataController {
                         problemId,
                         editInput.read(request),
                         CurrentCall.requireUser().id(),
-                        confirmation(request)));
+                        confirmation(
+                                request,
+                                singleHeader(request, "X-Test-Data-Base"),
+                                singleHeader(request, "X-Reuse-Limits"))));
     }
 
     /** 上传即替换：题目只有一份测试数据。 */
@@ -83,14 +88,21 @@ public class TestDataController {
             @PathVariable @Pattern(regexp = ID) String problemId,
             @RequestPart("file") MultipartFile file,
             HttpServletRequest request) {
-        return ResponseEntity.ok()
-                .cacheControl(CacheControl.noStore())
-                .body(testData.upload(problemId, file, CurrentCall.requireUser().id(), confirmation(request)));
-    }
-
-    private static ReuseLimits confirmation(HttpServletRequest request) {
         String base = singleHeader(request, "X-Test-Data-Base");
         String reuse = singleHeader(request, "X-Reuse-Limits");
+        UploadConfirmation review;
+        if (base != null && reuse == null) {
+            if (!base.equals("NONE") && !base.matches(TestDataDtos.DIGEST_PATTERN)) throw invalidConfirmation();
+            review = new PrivateBaseline(base.equals("NONE") ? null : base);
+        } else {
+            review = confirmation(request, base, reuse);
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(testData.upload(problemId, file, CurrentCall.requireUser().id(), review));
+    }
+
+    private static ReuseLimits confirmation(HttpServletRequest request, String base, String reuse) {
         if (base == null && reuse == null) return null;
         if (base == null || !base.matches(TestDataDtos.DIGEST_PATTERN) || reuse == null || reuse.length() > 1183)
             throw invalidConfirmation();
@@ -110,6 +122,6 @@ public class TestDataController {
     }
 
     private static ProblemApiException invalidConfirmation() {
-        return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请同时提供数据指纹与不重复的运行限制记录编号。");
+        return new ProblemApiException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "测试数据基线或运行限制确认格式有误。");
     }
 }

@@ -2066,11 +2066,11 @@ export type ReplaceTestDataData = {
     headers: {
         'X-CSRF-Token': string;
         /**
-         * 公开题改动内容时必须提供当前数据指纹，在线编辑还须与请求体 baseDigest 一致。
+         * 私有题必填，首次上传为 NONE，否则为已核对的测试数据指纹。公开题改动内容时必须与 X-Reuse-Limits 一同提供当前指纹。
          */
         'X-Test-Data-Base'?: string;
         /**
-         * 公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
+         * 私有题不得提供。公开题改动内容时必须显式确认全部当前直接限制记录，1–32 个不同的小写 UUID，逗号分隔，不含推导行。只沿用数值，按手动设置保存。
          */
         'X-Reuse-Limits'?: string;
         /**

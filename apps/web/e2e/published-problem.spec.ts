@@ -1357,6 +1357,59 @@ test('a public data edit clears the old readiness while the next check is pendin
   await expect(published).toHaveAccessibleName('查看已公开题面，暂不可作答');
 });
 
+test('@core private ZIP conflict reloads the new files and requires a fresh confirmation', async ({
+  page,
+}) => {
+  const state = { problem: privateProblem(['01'], digest), requests: [] };
+  const updated = 'c'.repeat(64);
+  const writes: string[] = [];
+  await mockBackend(page, state);
+  await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('PUT');
+    expect(request.headers()['x-reuse-limits']).toBeUndefined();
+    writes.push(request.headers()['x-test-data-base'] ?? '');
+    if (writes.length === 1) {
+      state.problem = privateProblem(['02', '03'], updated);
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        json: {
+          type: 'about:blank',
+          title: '测试数据已更新',
+          status: 409,
+          code: 'TEST_DATA_CHANGED',
+          meta: { requestId },
+        },
+      });
+    }
+    state.problem = privateProblem(['04'], 'b'.repeat(64));
+    return success(route, state.problem.testData);
+  });
+  await page.goto(`/admin/problems/${problemId}?panel=test-data`);
+  await page.getByRole('button', { name: 'ZIP 导入', exact: true }).click();
+  const choose = () =>
+    page.getByLabel('测试数据 ZIP').setInputFiles({
+      name: 'data.zip',
+      mimeType: 'application/zip',
+      buffer: Buffer.from('PK'),
+    });
+  const dialog = page.getByRole('dialog', { name: '替换测试数据' });
+  const confirm = dialog.getByRole('button', { name: '确认导入' });
+  await choose();
+  await expect(dialog).toContainText('现有 1 组');
+  await confirm.click();
+  await expect(page.getByText(/重新选择 ZIP/)).toBeVisible();
+  await expect(page.getByText(/· 2 组 ·/)).toBeVisible();
+  await choose();
+  await expect(dialog).toContainText('现有 2 组');
+  expect(writes).toEqual([digest]);
+  await confirm.click();
+  await expect(page.getByRole('button', { name: '查看测试点' })).toBeVisible();
+  expect(writes).toEqual([digest, updated]);
+});
+
 test('replacing the test data uses PUT and detects a mismatched refresh', async ({ page }) => {
   const state = {
     problem: adminProblem(),

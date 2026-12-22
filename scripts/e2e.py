@@ -431,17 +431,22 @@ def main() -> int:
         cases = [(str(i), b"1 2\n", b"3\n") for i in range(1, 15)]
         limits = {"languageId": "cpp", "kind": "BASE", "cpuNs": 1000000000, "memoryBytes": 268435456,
                   "clockNs": None, "expectedCalibrationId": None}
-        too_many = put_test_data(pid, cases)
+        first_upload = {"X-Test-Data-Base": "NONE"}
+        assert put_test_data(pid, cases, expect=400)["code"] == "VALIDATION_FAILED"
+        too_many = put_test_data(pid, cases, confirmation=first_upload)
         rejected = request(f"{problem_path}/limits", "PUT", {**limits, "testDataDigest": too_many["digest"]}, expect=422)
         assert rejected["code"] == "JUDGING_VALIDATION_FAILED"
         assert calibrate(problem_path, "cpp", source, 1000000000, 268435456, expect=422)["code"] == rejected["code"]
         assert request(f"{problem_path}/limits")["languages"][0]["limitSource"] is None
-        within_budget = put_test_data(pid, cases[:-1])
+        assert put_test_data(pid, cases[:-1], confirmation=first_upload, expect=409)["code"] == "TEST_DATA_CHANGED"
+        previous = {"X-Test-Data-Base": too_many["digest"]}
+        within_budget = put_test_data(pid, cases[:-1], confirmation=previous)
         request(f"{problem_path}/limits", "PUT", {**limits, "testDataDigest": within_budget["digest"]}, expect=204)
         assert check_code(problem_path, "CALIBRATION")["passed"]
         print("C++ formal budget with 13 and 14 cases: PASS.", flush=True)
 
-        asset = put_test_data(pid, [("1", b"1 2\n", b"3\n")])
+        assert put_test_data(pid, cases, confirmation=previous, expect=409)["code"] == "TEST_DATA_CHANGED"
+        asset = put_test_data(pid, [("1", b"1 2\n", b"3\n")], confirmation={"X-Test-Data-Base": within_budget["digest"]})
         assert asset["testcaseCount"] == 1 and len(asset["digest"]) == 64 and "location" not in asset and request(problem_path)["testData"]["digest"] == asset["digest"]
         directory = Path(sql(f"SELECT test_data_location FROM cherry_problem.problem WHERE id=UUID_TO_BIN('{uuid.UUID(pid)}')"))
         assert directory.is_relative_to(testdata_root) and (directory / "testdata.json").is_file() and (directory / "1.in").is_file()
@@ -597,7 +602,7 @@ def main() -> int:
         cid, core_path = core["id"], f"/api/admin/problems/{core['id']}"
         assert core["codeMode"] == "CORE" and core["allowedLanguages"][0]["judgeTemplate"] is None
         core = request(core_path, "PATCH", core_body(core))
-        put_test_data(cid, [("1", b"1 2\n", b"3\n"), ("2", b"-4 -6\n", b"-10\n")])
+        put_test_data(cid, [("1", b"1 2\n", b"3\n"), ("2", b"-4 -6\n", b"-10\n")], confirmation=first_upload)
         lang_chk = check_code(core_path, "LANGUAGE")
         assert not lang_chk["passed"] and "驱动代码" in lang_chk["message"]
         core = request(core_path, "PATCH", core_body(core, judgeTemplate=driver))

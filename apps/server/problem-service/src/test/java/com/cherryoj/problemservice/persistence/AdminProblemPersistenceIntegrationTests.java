@@ -16,6 +16,7 @@ import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.PublicProblemService;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.application.TestDataService.PrivateBaseline;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -433,7 +434,10 @@ class AdminProblemPersistenceIntegrationTests {
                         "cpp"),
                 ACTOR);
         var uploaded = testData.upload(
-                draft.id(), new MockMultipartFile("file", "cases.zip", "application/zip", zip()), ACTOR);
+                draft.id(),
+                new MockMultipartFile("file", "cases.zip", "application/zip", zip()),
+                ACTOR,
+                new PrivateBaseline(null));
         Path address = Path.of(testData.forJudging(draft.id()).location());
         assertThat(address).isDirectory();
         assertThat(uploaded.digest()).matches("[a-f0-9]{64}");

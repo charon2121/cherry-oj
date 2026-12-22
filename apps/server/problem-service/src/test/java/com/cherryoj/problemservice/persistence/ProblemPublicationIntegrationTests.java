@@ -26,6 +26,7 @@ import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.application.TestDataService.PrivateBaseline;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
@@ -195,7 +196,8 @@ class ProblemPublicationIntegrationTests {
                         ProblemApiException.class,
                         error -> assertThat(error.status().value()).isEqualTo(409));
         assertThat(judging.savedLimits).isNull();
-        String digest = testData.upload(id, file, ACTOR).digest();
+        String digest =
+                testData.upload(id, file, ACTOR, new PrivateBaseline(null)).digest();
         String trace = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
         judging.ready = false;
         calibration.setLimits(
@@ -379,7 +381,11 @@ class ProblemPublicationIntegrationTests {
         assertThat(judging.prepared.previousLimitSetId()).isEqualTo(active.limitSetId());
         assertThat(testData.forJudging(id).limitSetId()).isNotEqualTo(active.limitSetId());
         var prepared = judging.prepared;
-        testData.upload(id, zip, ACTOR);
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, new PrivateBaseline(replaced.digest())))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
+        testData.upload(id, zip, ACTOR, null);
         assertThat(judging.prepared).isSameAs(prepared);
         assertThat(testData.forJudging(id, saved.digest())).isEqualTo(active);
         publication.unpublish(id, published.rowVersion(), ACTOR);
@@ -424,7 +430,7 @@ class ProblemPublicationIntegrationTests {
         }
         var large = new MockMultipartFile(
                 "file", "cases.zip", "application/zip", zip(Map.of("case.in", bytes("2 3\n"), "case.out", oversized)));
-        var stored = testData.upload(id, large, ACTOR);
+        var stored = testData.upload(id, large, ACTOR, new PrivateBaseline(fixture.digest()));
         var check = publication.publishCheck(id, TestCallTokens.ADMIN, null);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
@@ -437,7 +443,7 @@ class ProblemPublicationIntegrationTests {
                 .hasMessageContaining("case.out");
         assertThat(judging.readinessCalls.get()).isZero();
         // 在线编辑输入仍会复用过大的原输出，不能丢掉阻断原因。
-        testData.edit(
+        var edited = testData.edit(
                 id,
                 new EditTestDataRequest(stored.digest(), List.of(new EditedCase("case", "case", "3 2\n", null))),
                 ACTOR);
@@ -448,7 +454,7 @@ class ProblemPublicationIntegrationTests {
                 "cases.zip",
                 "application/zip",
                 zip(Map.of("case.in", bytes("2 3\n"), "case.out", java.util.Arrays.copyOf(oversized, 1 << 20))));
-        var fixed = testData.upload(id, exact, ACTOR);
+        var fixed = testData.upload(id, exact, ACTOR, new PrivateBaseline(edited.digest()));
         publication.publish(id, fixture.rowVersion(), TestCallTokens.ADMIN, null, ACTOR);
         assertThatThrownBy(() -> testData.upload(id, large, ACTOR, reuse(fixed.digest())))
                 .isInstanceOf(ProblemApiException.class)
@@ -472,7 +478,7 @@ class ProblemPublicationIntegrationTests {
 
         // 同一大小的错误内容不会被纯清单或长度检查发现。
         Files.writeString(old.resolve("1.out"), "9\n");
-        testData.upload(id, file, ACTOR);
+        testData.upload(id, file, ACTOR, null);
         var repaired = testData.forJudging(id, active.digest());
         assertThat(repaired.location()).isNotEqualTo(active.location());
         assertThat(repaired.limitSetId()).isEqualTo(active.limitSetId());
@@ -481,12 +487,12 @@ class ProblemPublicationIntegrationTests {
         assertThat(Files.readString(old.resolve("1.out"))).isEqualTo("9\n");
 
         Files.delete(Path.of(repaired.location()).resolve("1.in"));
-        testData.upload(id, file, ACTOR);
+        testData.upload(id, file, ACTOR, null);
         var complete = testData.forJudging(id);
         assertThat(complete.limitSetId()).isEqualTo(active.limitSetId());
         assertThat(Files.readString(Path.of(complete.location()).resolve("1.in")))
                 .isEqualTo("2 4\n");
-        testData.upload(id, file, ACTOR);
+        testData.upload(id, file, ACTOR, null);
         assertThat(testData.forJudging(id)).isEqualTo(complete);
         assertThat(judging.prepared).isNull();
         assertThat(count(id, "TEST_DATA_UPLOADED")).isEqualTo(4);
@@ -511,7 +517,7 @@ class ProblemPublicationIntegrationTests {
         publication.unpublish(id, published.rowVersion(), ACTOR);
 
         Files.writeString(manifest, "null");
-        assertThatThrownBy(() -> testData.upload(id, file, ACTOR))
+        assertThatThrownBy(() -> testData.upload(id, file, ACTOR, new PrivateBaseline(original.digest())))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
@@ -520,7 +526,7 @@ class ProblemPublicationIntegrationTests {
         assertThat(manifest).exists();
         assertThat(count(id, "TEST_DATA_UPLOADED")).isOne();
         Files.writeString(manifest, intact);
-        testData.upload(id, file, ACTOR);
+        testData.upload(id, file, ACTOR, new PrivateBaseline(original.digest()));
         assertThat(testData.forJudging(id, original.digest()).location()).isEqualTo(original.location());
     }
 
@@ -555,7 +561,7 @@ class ProblemPublicationIntegrationTests {
         var before = testData.forJudging(id);
         var zip = new MockMultipartFile(
                 "file", "data.zip", "application/zip", zip(Map.of("2.in", bytes("12"), "2.out", bytes("34"))));
-        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR))
+        assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, null))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED"));
@@ -585,7 +591,8 @@ class ProblemPublicationIntegrationTests {
         Fixture fixture = fixture("limit-race");
         var replacement = new MockMultipartFile(
                 "file", "cases.zip", "application/zip", zip(Map.of("1.in", bytes("3 4\n"), "1.out", bytes("7\n"))));
-        judging.afterSetLimits = () -> testData.upload(fixture.problemId(), replacement, ACTOR);
+        judging.afterSetLimits =
+                () -> testData.upload(fixture.problemId(), replacement, ACTOR, new PrivateBaseline(fixture.digest()));
         assertRecordedDespiteConflict(fixture, "TEST_DATA_CHANGED", "不适用于新数据");
     }
 
@@ -928,7 +935,8 @@ class ProblemPublicationIntegrationTests {
                                 "cases.zip",
                                 "application/zip",
                                 zip(Map.of("1.in", bytes("9 9\n"), "1.out", bytes("18\n")))),
-                        ACTOR);
+                        ACTOR,
+                        new PrivateBaseline(fixture.digest()));
             } catch (Exception error) {
                 throw new IllegalStateException(error);
             }
@@ -1468,7 +1476,8 @@ class ProblemPublicationIntegrationTests {
                         "cases.zip",
                         "application/zip",
                         zip(Map.of("1.in", bytes("1 2\n"), "1.out", bytes("3\n")))),
-                ACTOR);
+                ACTOR,
+                new PrivateBaseline(null));
         return new Fixture(
                 problem.id(),
                 uploaded.digest(),
@@ -1513,7 +1522,8 @@ class ProblemPublicationIntegrationTests {
                         "cases.zip",
                         "application/zip",
                         zip(Map.of("1.in", bytes("1 2\n"), "1.out", bytes("3\n")))),
-                ACTOR);
+                ACTOR,
+                new PrivateBaseline(null));
         String location = testData.forJudging(problem.id()).location();
         return new Fixture(problem.id(), uploaded.digest(), location, saved.rowVersion());
     }

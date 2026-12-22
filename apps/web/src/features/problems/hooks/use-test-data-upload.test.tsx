@@ -24,7 +24,7 @@ function renderUpload(finish?: () => Promise<void>) {
 test('a superseded upload cannot clear the cancellation of its replacement', async () => {
   const replace = vi.mocked(replaceTestData).mockReset();
   replace.mockImplementation(
-    (_adminId, _problemId, _file, signal) =>
+    (_adminId, _problemId, _file, _baseDigest, signal) =>
       new Promise((_, reject) => {
         signal?.addEventListener('abort', () => reject(new ApiError('取消', { kind: 'aborted' })));
       }),
@@ -68,7 +68,7 @@ test('取消后即使 ZIP 成功回包，也只能刷新，不能继续写入限
   const finish = vi.fn<() => Promise<void>>();
   const replace = vi.mocked(replaceTestData).mockReset();
   replace.mockImplementation(
-    (_adminId, _id, _file, signal) =>
+    (_adminId, _id, _file, _baseDigest, signal) =>
       new Promise((resolve) => {
         signal?.addEventListener('abort', () =>
           resolve({

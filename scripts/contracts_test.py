@@ -223,7 +223,8 @@ class ContractsTest(unittest.TestCase):
         self.assertEqual((ids["minItems"], ids["maxItems"], ids["uniqueItems"]), (1, 32, True))
         for method in ("patch", "put"):
             headers = {p["name"]: p for p in web[method]["parameters"] if p.get("in") == "header"}
-            self.assertEqual(headers["X-Test-Data-Base"]["schema"]["pattern"], digest)
+            expected = f"^(NONE|{digest[1:-1]})$" if method == "put" else digest
+            self.assertEqual(headers["X-Test-Data-Base"]["schema"]["pattern"], expected)
             self.assertEqual(headers["X-Reuse-Limits"]["schema"]["maxLength"], 37 * ids["maxItems"] - 1)
             self.assertFalse(any(h.get("required") for h in headers.values()))
             self.assertTrue({"200", "400", "409"}.issubset(web[method]["responses"]))

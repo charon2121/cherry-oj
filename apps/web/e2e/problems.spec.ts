@@ -968,6 +968,8 @@ test('@core an admin creates a problem and restores the complete workbench', asy
   await page.route(`**/api/admin/problems/${problemId}/test-data`, (route) => {
     expect(route.request().method()).toBe('PUT');
     expect(route.request().postData()).toContain('filename="data.zip"');
+    expect(route.request().headers()['x-test-data-base']).toBe('NONE');
+    expect(route.request().headers()['x-reuse-limits']).toBeUndefined();
     problem = { ...problem, testData: uploadedTestData };
     return success(route, uploadedTestData);
   });

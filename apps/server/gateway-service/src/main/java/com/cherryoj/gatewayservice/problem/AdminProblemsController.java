@@ -155,7 +155,7 @@ public class AdminProblemsController {
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.TestData>>> editTestData(
             @PathVariable @Pattern(regexp = UUID) String problemId, ServerWebExchange exchange) {
         return admin.ok(exchange, identity -> {
-            var confirmation = testDataHeaders(exchange);
+            var confirmation = testDataHeaders(exchange, false);
             return TestDataEditBody.read(exchange.getRequest().getBody())
                     .flatMap(body -> problemService.editTestData(identity, problemId, body, confirmation));
         });
@@ -169,7 +169,7 @@ public class AdminProblemsController {
         return admin.ok(
                 exchange,
                 identity -> problemService.replaceTestData(
-                        identity, problemId, zipContent(parts), testDataHeaders(exchange)));
+                        identity, problemId, zipContent(parts), testDataHeaders(exchange, true)));
     }
 
     @PostMapping("/{problemId}/calibration")
@@ -237,14 +237,17 @@ public class AdminProblemsController {
         return admin.ok(exchange, identity -> problemService.unpublish(identity, problemId, request));
     }
 
-    private static HttpHeaders testDataHeaders(ServerWebExchange exchange) {
+    private static HttpHeaders testDataHeaders(ServerWebExchange exchange, boolean zip) {
         var request = exchange.getRequest().getHeaders();
         List<String> base = request.get("X-Test-Data-Base");
         List<String> reuse = request.get("X-Reuse-Limits");
         if (base == null && reuse == null) return HttpHeaders.EMPTY;
-        if (base == null
-                || base.size() != 1
-                || !base.getFirst().matches(TEST_DATA_DIGEST)
+        if (base == null || base.size() != 1) throw invalidConfirmation();
+        var headers = new HttpHeaders();
+        String digest = base.getFirst();
+        headers.set("X-Test-Data-Base", digest);
+        if (zip && reuse == null && ("NONE".equals(digest) || digest.matches(TEST_DATA_DIGEST))) return headers;
+        if (!digest.matches(TEST_DATA_DIGEST)
                 || reuse == null
                 || reuse.size() != 1
                 || reuse.getFirst().length() > 32 * 37 - 1) {
@@ -254,15 +257,12 @@ public class AdminProblemsController {
         if (ids.size() > 32
                 || ids.stream().anyMatch(id -> !id.matches(UUID))
                 || ids.stream().distinct().count() != ids.size()) throw invalidConfirmation();
-        var headers = new HttpHeaders();
-        headers.set("X-Test-Data-Base", base.getFirst());
         headers.set("X-Reuse-Limits", reuse.getFirst());
         return headers;
     }
 
     private static ApiProblemException invalidConfirmation() {
-        return new ApiProblemException(
-                HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请求格式错误", "请同时提供数据指纹与不重复的运行限制记录编号。");
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "请求格式错误", "测试数据基线或运行限制确认格式有误。");
     }
 
     private static Flux<DataBuffer> zipContent(Flux<PartEvent> parts) {

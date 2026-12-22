@@ -367,16 +367,20 @@ export async function replaceTestData(
   expectedUserId: string,
   problemId: string,
   file: File,
+  baseDigest: string | null,
   signal?: AbortSignal,
   review?: LimitReview,
 ) {
   const form = new FormData();
   form.set('file', file, file.name);
+  const confirmation = review
+    ? testDataConfirmation(problemId, review, baseDigest)
+    : { testDataHeaders: { 'X-Test-Data-Base': baseDigest ?? 'NONE' } };
   return withCsrf(
     async (csrfToken) =>
       (
         await requestMultipart(`/api/admin/problems/${problemId}/test-data`, form, testDataSchema, {
-          ...testDataConfirmation(problemId, review),
+          ...confirmation,
           method: 'PUT',
           expectedUserId,
           csrfToken,

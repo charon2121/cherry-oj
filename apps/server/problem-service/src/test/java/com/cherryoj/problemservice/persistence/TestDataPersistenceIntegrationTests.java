@@ -17,6 +17,7 @@ import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LimitWrites;
 import com.cherryoj.problemservice.application.ProblemAuditWriter;
 import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.problemservice.application.TestDataService.PrivateBaseline;
 import com.cherryoj.problemservice.bootstrap.TestDataRecovery;
 import com.cherryoj.problemservice.config.TestDataStorageProperties;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
@@ -39,10 +40,13 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.apache.commons.compress.archivers.zip.UnixStat;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -68,6 +72,8 @@ class TestDataPersistenceIntegrationTests {
 
     private static final Path STORAGE_ROOT = temporaryRoot();
     /** docs/protocols/testdata.md 的算法对 {@link #goldenZip()} 的结果；Go、Python 的测试钉着同一个值。 */
+    private static final PrivateBaseline FIRST_UPLOAD = new PrivateBaseline(null);
+
     private static final String GOLDEN_DIGEST = "6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4";
 
     @Container
@@ -167,7 +173,7 @@ class TestDataPersistenceIntegrationTests {
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_NOT_FOUND"));
 
-        var uploaded = testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var uploaded = testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
 
         assertThat(uploaded.digest()).isEqualTo(GOLDEN_DIGEST);
         assertThat(uploaded.testcaseCount()).isEqualTo(2);
@@ -208,11 +214,14 @@ class TestDataPersistenceIntegrationTests {
     @Test
     void replacingTheDataPublishesANewAddressAndKeepsThePreviousAddressReadable() throws Exception {
         var problem = createProblem("replace");
-        var first = testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var first = testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
         String address = testData.forJudging(problem.id()).location();
 
         var second = testData.upload(
-                problem.id(), multipart(zip(Map.of("1.in", bytes("5 6\n"), "1.out", bytes("11\n")))), ACTOR);
+                problem.id(),
+                multipart(zip(Map.of("1.in", bytes("5 6\n"), "1.out", bytes("11\n")))),
+                ACTOR,
+                new PrivateBaseline(first.digest()));
 
         assertThat(second.digest()).isNotEqualTo(first.digest());
         assertThat(second.testcaseCount()).isEqualTo(1);
@@ -225,7 +234,10 @@ class TestDataPersistenceIntegrationTests {
                 .isEqualTo("11\n");
 
         var third = testData.upload(
-                problem.id(), multipart(zip(Map.of("1.in", bytes("7\n"), "1.out", bytes("8\n")))), ACTOR);
+                problem.id(),
+                multipart(zip(Map.of("1.in", bytes("7\n"), "1.out", bytes("8\n")))),
+                ACTOR,
+                new PrivateBaseline(second.digest()));
         assertThat(testData.forJudging(problem.id()).digest()).isEqualTo(third.digest());
         assertThat(store.describe(problem.id(), address).digest()).isEqualTo(first.digest());
         assertThat(store.describe(problem.id(), current.location()).digest()).isEqualTo(second.digest());
@@ -252,13 +264,13 @@ class TestDataPersistenceIntegrationTests {
         byte[] replacement = zip(Map.of("1.in", bytes("7\n"), "1.out", bytes("8\n")));
 
         // UUID_TO_BIN 在插入上传审计时失败，此时事务内已写入新的地址。
-        assertStorageFailure(problem.id(), initial);
+        assertStorageFailure(problem.id(), initial, FIRST_UPLOAD);
         assertThat(admin.getProblem(problem.id()).testData()).isNull();
         assertThat(uploadDigests(problem.id())).isEmpty();
 
-        var uploaded = testData.upload(problem.id(), multipart(initial), ACTOR);
+        var uploaded = testData.upload(problem.id(), multipart(initial), ACTOR, FIRST_UPLOAD);
         var original = testData.forJudging(problem.id());
-        assertStorageFailure(problem.id(), replacement);
+        assertStorageFailure(problem.id(), replacement, new PrivateBaseline(uploaded.digest()));
 
         assertThat(testData.forJudging(problem.id())).isEqualTo(original);
         assertThat(admin.getProblem(problem.id()).testData()).isEqualTo(uploaded);
@@ -287,7 +299,7 @@ class TestDataPersistenceIntegrationTests {
         };
         var service =
                 new TestDataService(mapper, store, ids, clock, audit, properties, ambiguousCommit, judging, writes);
-        var uploaded = service.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var uploaded = service.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
 
         assertThat(testData.get(problem.id())).isEqualTo(uploaded);
         assertThat(testData.forJudging(problem.id()).digest()).isEqualTo(GOLDEN_DIGEST);
@@ -297,7 +309,7 @@ class TestDataPersistenceIntegrationTests {
     @Test
     void onlineEditsPublishAnOrderedNewDirectoryAndKeepOriginalBytesAvailable() throws Exception {
         var problem = createProblem("online-edit");
-        var uploaded = testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var uploaded = testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
         var old = testData.forJudging(problem.id());
         String input = "\uFEFF原文\r\n  \t\n";
         var edited = testData.edit(
@@ -375,7 +387,7 @@ class TestDataPersistenceIntegrationTests {
     @Test
     void legacyAddressCannotBeReadOrReclaimedEvenWhenTheDatabasePointsAtIt() throws Exception {
         var problem = createProblem("legacy");
-        testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
         Path source = Path.of(testData.forJudging(problem.id()).location());
         Path target = STORAGE_ROOT.resolve(".store").resolve(problem.id() + "-" + GOLDEN_DIGEST.substring(0, 16));
         Files.move(source, target);
@@ -407,10 +419,11 @@ class TestDataPersistenceIntegrationTests {
     @Test
     void anInvalidUploadLeavesTheExistingDataUntouchedAndNoResidue() throws Exception {
         var problem = createProblem("invalid");
-        var good = testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        var good = testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
         byte[] orphan = zip(Map.of("1.in", bytes("1")));
 
-        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(orphan), ACTOR))
+        assertThatThrownBy(() ->
+                        testData.upload(problem.id(), multipart(orphan), ACTOR, new PrivateBaseline(good.digest())))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("INVALID_TEST_DATA_ARCHIVE");
                     assertThat(error.getMessage()).isEqualTo("缺少「1.out」：每个测试点都必须同时有同名的 .in 和 .out 文件。");
@@ -427,7 +440,7 @@ class TestDataPersistenceIntegrationTests {
     void anInterruptedStreamLeavesNoDataAndNoResidue() throws Exception {
         var problem = createProblem("interrupted");
 
-        assertThatThrownBy(() -> testData.upload(problem.id(), interruptedMultipart(goldenZip()), ACTOR))
+        assertThatThrownBy(() -> testData.upload(problem.id(), interruptedMultipart(goldenZip()), ACTOR, FIRST_UPLOAD))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
@@ -446,7 +459,7 @@ class TestDataPersistenceIntegrationTests {
         var problem = createProblem("archived");
         admin.archive(problem.id(), problem.rowVersion(), ACTOR);
 
-        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(goldenZip()), ACTOR))
+        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT"));
@@ -454,24 +467,52 @@ class TestDataPersistenceIntegrationTests {
                 .isFalse();
     }
 
-    /** 两个管理员同时上传不同的数据：两次都成功，最终只有一份完整、自洽的数据，地址与指纹始终对得上。 */
     @Test
-    void concurrentUploadsOfDifferentDataEndInOneConsistentState() throws Exception {
+    void privateZipRequiresAnExplicitBaselineEvenWhenTheContentIsUnchanged() throws Exception {
+        var id = createProblem("baseline").id();
+        var file = multipart(goldenZip());
+        assertThatThrownBy(() -> testData.upload(id, file, ACTOR, null))
+                .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                    assertThat(error.status().value()).isEqualTo(400);
+                    assertThat(error.code()).isEqualTo("VALIDATION_FAILED");
+                });
+        var uploaded = testData.upload(id, file, ACTOR, FIRST_UPLOAD);
+        for (var stale : List.of(FIRST_UPLOAD, new PrivateBaseline("b".repeat(64)))) {
+            assertThatThrownBy(() -> testData.upload(id, file, ACTOR, stale))
+                    .isInstanceOfSatisfying(ProblemApiException.class, error -> {
+                        assertThat(error.status().value()).isEqualTo(409);
+                        assertThat(error.code()).isEqualTo("TEST_DATA_CHANGED");
+                    });
+        }
+        assertThat(testData.get(id)).isEqualTo(uploaded);
+        assertThat(uploadDigests(id)).containsExactly(uploaded.digest());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyOneZipCanReplaceTheSamePrivateBaseline(boolean existing) throws Exception {
         var problem = createProblem("race");
+        var baseline = FIRST_UPLOAD;
+        if (existing) {
+            var initial = multipart(zip(Map.of("1.in", bytes("1"), "1.out", bytes("2"))));
+            baseline = new PrivateBaseline(
+                    testData.upload(problem.id(), initial, ACTOR, FIRST_UPLOAD).digest());
+        }
+        var seen = baseline;
         byte[] first = goldenZip();
         byte[] second = zip(Map.of("1.in", bytes("5 6\n"), "1.out", bytes("11\n")));
-        CountDownLatch start = new CountDownLatch(1);
-        List<String> digests;
+        CountDownLatch opened = new CountDownLatch(2);
+        List<String> outcomes;
         try (var executor = Executors.newFixedThreadPool(2)) {
-            var one = executor.submit(() -> uploadAfter(start, problem.id(), first));
-            var two = executor.submit(() -> uploadAfter(start, problem.id(), second));
-            start.countDown();
-            digests = List.of(one.get(), two.get());
+            var one = executor.submit(() -> uploadTogether(opened, problem.id(), first, seen));
+            var two = executor.submit(() -> uploadTogether(opened, problem.id(), second, seen));
+            outcomes = List.of(one.get(), two.get());
         }
 
         var current = testData.forJudging(problem.id());
-        assertThat(digests).contains(current.digest());
-        assertThat(uploadDigests(problem.id())).containsExactlyInAnyOrderElementsOf(digests);
+        assertThat(outcomes).containsExactlyInAnyOrder(current.digest(), "TEST_DATA_CHANGED");
+        var expected = existing ? List.of(seen.baseDigest(), current.digest()) : List.of(current.digest());
+        assertThat(uploadDigests(problem.id())).containsExactlyInAnyOrderElementsOf(expected);
         assertThat(jdbc.queryForObject("""
                 SELECT JSON_UNQUOTE(JSON_EXTRACT(a.detail_json, '$.digest'))
                 FROM problem_audit_event a JOIN problem p ON p.id = a.problem_id AND p.test_data_updated_at = a.created_at
@@ -501,7 +542,7 @@ class TestDataPersistenceIntegrationTests {
     @Test
     void unreadableDataIsReportedDifferentlyFromMissingData() throws Exception {
         var problem = createProblem("broken");
-        testData.upload(problem.id(), multipart(goldenZip()), ACTOR);
+        testData.upload(problem.id(), multipart(goldenZip()), ACTOR, FIRST_UPLOAD);
         Path metadata = Path.of(testData.forJudging(problem.id()).location()).resolve("testdata.json");
 
         Files.writeString(metadata, "not json");
@@ -519,13 +560,31 @@ class TestDataPersistenceIntegrationTests {
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_NOT_FOUND"));
     }
 
-    private String uploadAfter(CountDownLatch start, String problemId, byte[] zip) throws Exception {
-        start.await();
-        return testData.upload(problemId, multipart(zip), ACTOR).digest();
+    private String uploadTogether(CountDownLatch opened, String problemId, byte[] zip, PrivateBaseline baseline) {
+        // 两次请求都通过初次校验后再读 ZIP，确保确实验证行锁内的复核。
+        var file = new MockMultipartFile("file", "cases.zip", "application/zip", zip) {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                opened.countDown();
+                try {
+                    assertThat(opened.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+                return super.getInputStream();
+            }
+        };
+        try {
+            return testData.upload(problemId, file, ACTOR, baseline).digest();
+        } catch (ProblemApiException error) {
+            assertThat(error.status().value()).isEqualTo(409);
+            return error.code();
+        }
     }
 
-    private void assertStorageFailure(String problemId, byte[] content) {
-        assertThatThrownBy(() -> testData.upload(problemId, multipart(content), "invalid-audit-actor"))
+    private void assertStorageFailure(String problemId, byte[] content, PrivateBaseline baseline) {
+        assertThatThrownBy(() -> testData.upload(problemId, multipart(content), "invalid-audit-actor", baseline))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
@@ -619,12 +678,13 @@ class TestDataPersistenceIntegrationTests {
     void permissionOnlyEntriesAreAcceptedAndRejectedReplacementsKeepTheOriginalData() throws Exception {
         var problem = createProblem("explained");
         var pair = Map.of("1.in", bytes("1\n"), "1.out", bytes("1\n"));
-        var accepted = testData.upload(problem.id(), multipart(zip(pair, 0600)), ACTOR);
+        var accepted = testData.upload(problem.id(), multipart(zip(pair, 0600)), ACTOR, FIRST_UPLOAD);
         var original = testData.forJudging(problem.id());
         assertThat(original.digest()).isEqualTo(accepted.digest());
 
         byte[] link = zip(Map.of("1.in", bytes("target")), UnixStat.LINK_FLAG | 0600);
-        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(link), ACTOR))
+        assertThatThrownBy(() ->
+                        testData.upload(problem.id(), multipart(link), ACTOR, new PrivateBaseline(accepted.digest())))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("INVALID_TEST_DATA_ARCHIVE");
                     assertThat(error.getMessage())
@@ -633,7 +693,8 @@ class TestDataPersistenceIntegrationTests {
                 });
 
         byte[] repetitive = zip(Map.of("1.in", bytes("10000 ".repeat(100_000)), "1.out", bytes("1\n")));
-        assertThatThrownBy(() -> testData.upload(problem.id(), multipart(repetitive), ACTOR))
+        assertThatThrownBy(() -> testData.upload(
+                        problem.id(), multipart(repetitive), ACTOR, new PrivateBaseline(accepted.digest())))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("PAYLOAD_TOO_LARGE");
                     assertThat(error.getMessage())

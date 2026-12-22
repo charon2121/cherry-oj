@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -42,9 +43,12 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -239,6 +243,33 @@ class EndpointPolicyIntegrationTests {
     }
 
     @Test
+    void privateZipDistinguishesFirstUploadFromMissingOrInvalidBaseline() throws Exception {
+        String path = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
+        var file = new MockMultipartFile("file", "cases.zip", "application/zip", new byte[] {1});
+        Supplier<AbstractMockHttpServletRequestBuilder<?>> upload =
+                () -> multipart(HttpMethod.PUT, path).file(file);
+        String digest = "b".repeat(64);
+        for (String base : List.of("NONE", digest)) {
+            expect(upload.get().header("X-Test-Data-Base", base), GATEWAY, ADMIN, status().isOk());
+            verify(testData)
+                    .upload(
+                            PROBLEM_ID,
+                            file,
+                            ADMIN.id(),
+                            new TestDataService.PrivateBaseline(base.equals("NONE") ? null : base));
+        }
+        expect(upload.get(), GATEWAY, ADMIN, status().isOk());
+        verify(testData).upload(PROBLEM_ID, file, ADMIN.id(), null);
+        for (var bad : List.of(
+                upload.get().header("X-Test-Data-Base", "none"),
+                upload.get().header("X-Test-Data-Base", "A".repeat(64)),
+                upload.get().header("X-Test-Data-Base", digest, digest),
+                upload.get().header("X-Test-Data-Base", "NONE").header("X-Reuse-Limits", PROBLEM_ID))) {
+            expect(bad, GATEWAY, ADMIN, rejected(400, "VALIDATION_FAILED"));
+        }
+    }
+
+    @Test
     void limitReuseRequiresASinglePairOfWellFormedHeaders() throws Exception {
         String path = "/internal/admin/problems/" + PROBLEM_ID + "/test-data";
         String digest = "b".repeat(64);
@@ -307,7 +338,8 @@ class EndpointPolicyIntegrationTests {
                         .isIn(200, 503));
     }
 
-    private void expect(MockHttpServletRequestBuilder request, String caller, CallUser user, ResultMatcher result)
+    private void expect(
+            AbstractMockHttpServletRequestBuilder<?> request, String caller, CallUser user, ResultMatcher result)
             throws Exception {
         mvc.perform(request.header("Authorization", authorization(caller, PROBLEM, user)))
                 .andExpect(result);

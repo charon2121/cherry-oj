@@ -112,13 +112,15 @@ const csrf = http.get('/api/auth/csrf', () =>
   response({ token: 'csrf-token-for-problem-tests', headerName: 'X-CSRF-Token' }),
 );
 
-test('replaces the single test data with PUT and no version in the path', async () => {
+test.each([null, digest])('private ZIP sends only the reviewed data baseline %s', async (base) => {
   let method: string | undefined;
   let path: string | undefined;
   server.use(
     csrf,
     http.put(`/api/admin/problems/${problemId}/test-data`, ({ request }) => {
       expect(request.headers.get('X-Expected-User-Id')).toBe(adminId);
+      expect(request.headers.get('X-Test-Data-Base')).toBe(base ?? 'NONE');
+      expect(request.headers.has('X-Reuse-Limits')).toBe(false);
       method = request.method;
       path = new URL(request.url).pathname;
       return response({
@@ -131,7 +133,7 @@ test('replaces the single test data with PUT and no version in the path', async 
     }),
   );
 
-  const result = await replaceTestData(adminId, problemId, new File(['zip'], 'data.zip'));
+  const result = await replaceTestData(adminId, problemId, new File(['zip'], 'data.zip'), base);
 
   expect(method).toBe('PUT');
   expect(path).toBe(`/api/admin/problems/${problemId}/test-data`);

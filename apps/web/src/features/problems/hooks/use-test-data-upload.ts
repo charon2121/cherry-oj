@@ -29,6 +29,7 @@ export function useTestDataUpload(
   const upload = useMutation({
     mutationFn: ({
       file,
+      baseDigest,
       controller,
       review,
     }: {
@@ -36,7 +37,7 @@ export function useTestDataUpload(
       baseDigest: string | null;
       review: LimitReview | undefined;
       controller: AbortController;
-    }) => replaceTestData(expectedUserId, problemId, file, controller.signal, review),
+    }) => replaceTestData(expectedUserId, problemId, file, baseDigest, controller.signal, review),
     onSuccess: async (uploaded, { controller, baseDigest, review }) => {
       if (activeUpload.current === controller) {
         activeUpload.current = undefined;

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -302,6 +303,55 @@ class AdminProblemsControllerTests {
                 .editTestData(PROBLEM_ID, exchange)
                 .block();
         verify(service).editTestData(actor, PROBLEM_ID, body, confirmation);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NONE", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"})
+    void onlyZipAllowsAStandalonePrivateBaseline(String base) {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.put(TEST_DATA_PATH)
+                .header("X-Test-Data-Base", base)
+                .header(HttpHeaders.AUTHORIZATION, "ignored")
+                .build());
+        var actor = identity(requestId(exchange));
+        when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(actor));
+        var controller = new AdminProblemsController(access, service);
+        var expected = new HttpHeaders();
+        expected.set("X-Test-Data-Base", base);
+        when(service.replaceTestData(eq(actor), eq(PROBLEM_ID), any(), eq(expected)))
+                .thenReturn(Mono.empty());
+        controller.replaceTestData(PROBLEM_ID, Flux.empty(), exchange).block();
+        verify(service).replaceTestData(eq(actor), eq(PROBLEM_ID), any(), eq(expected));
+        assertThatThrownBy(() -> controller.editTestData(PROBLEM_ID, exchange).block())
+                .isInstanceOfSatisfying(
+                        ApiProblemException.class,
+                        error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void zipRejectsMalformedDuplicateOrMixedBaselinesBeforeForwarding() {
+        var access = mock(AdminGatewayAccess.class);
+        var service = mock(ProblemServiceClient.class);
+        var controller = new AdminProblemsController(access, service);
+        for (var request : List.of(
+                MockServerHttpRequest.put(TEST_DATA_PATH).header("X-Test-Data-Base", "none"),
+                MockServerHttpRequest.put(TEST_DATA_PATH).header("X-Test-Data-Base", "A".repeat(64)),
+                MockServerHttpRequest.put(TEST_DATA_PATH).header("X-Test-Data-Base", DIGEST, DIGEST),
+                MockServerHttpRequest.put(TEST_DATA_PATH).header("X-Reuse-Limits", PROBLEM_ID),
+                MockServerHttpRequest.put(TEST_DATA_PATH)
+                        .header("X-Test-Data-Base", "NONE")
+                        .header("X-Reuse-Limits", PROBLEM_ID))) {
+            var exchange = MockServerWebExchange.from(request.build());
+            when(access.actingUser(exchange, requestId(exchange))).thenReturn(Mono.just(identity(requestId(exchange))));
+            assertThatThrownBy(() -> controller
+                            .replaceTestData(PROBLEM_ID, Flux.empty(), exchange)
+                            .block())
+                    .isInstanceOfSatisfying(
+                            ApiProblemException.class,
+                            error -> assertThat(error.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verifyNoInteractions(service);
     }
 
     @ParameterizedTest

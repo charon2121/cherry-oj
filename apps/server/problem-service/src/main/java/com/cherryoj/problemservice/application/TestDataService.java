@@ -46,7 +46,13 @@ public class TestDataService {
 
     private static final Logger LOG = LoggerFactory.getLogger(TestDataService.class);
 
-    public record ReuseLimits(String baseDigest, List<String> calibrationIds, CallUser admin, String traceparent) {}
+    public sealed interface UploadConfirmation {}
+
+    /** 首次导入显式指定空基线，与未发送确认头区分。 */
+    public record PrivateBaseline(String baseDigest) implements UploadConfirmation {}
+
+    public record ReuseLimits(String baseDigest, List<String> calibrationIds, CallUser admin, String traceparent)
+            implements UploadConfirmation {}
 
     private final JudgingClient judging;
     private final LimitWrites writes;
@@ -103,7 +109,7 @@ public class TestDataService {
         requireDigest(request.baseDigest(), original);
         var prepared =
                 access(() -> store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases()));
-        return save(problem, prepared, actorUserId, reuse, request);
+        return save(problem, prepared, actorUserId, reuse, request.baseDigest(), false);
     }
 
     private Info describeIfPresent(ProblemRow problem) {
@@ -118,11 +124,8 @@ public class TestDataService {
     }
 
     /** ZIP 在事务外准备。题目行锁串行化目录交付与发布，提交事务才让新地址生效。 */
-    public TestDataDtos.TestData upload(String problemId, MultipartFile file, String actorUserId) {
-        return upload(problemId, file, actorUserId, null);
-    }
-
-    public TestDataDtos.TestData upload(String problemId, MultipartFile file, String actorUserId, ReuseLimits reuse) {
+    public TestDataDtos.TestData upload(
+            String problemId, MultipartFile file, String actorUserId, UploadConfirmation confirmation) {
         if (file == null || file.isEmpty()) {
             throw new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "TEST_DATA_EMPTY", "测试数据 ZIP 不能为空。");
         }
@@ -135,8 +138,22 @@ public class TestDataService {
         var problem = requireProblem(problemId, false);
         requireActive(problem);
 
+        boolean privateProblem = problem.visibility() == Visibility.PRIVATE;
+        if (privateProblem && confirmation == null) {
+            throw new ProblemApiException(
+                    HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "私有题导入 ZIP 需要提供原测试数据指纹，首次导入请传 NONE。");
+        }
+        if (privateProblem != (confirmation instanceof PrivateBaseline)) throw changed();
+        String baseDigest = confirmation instanceof PrivateBaseline baseline ? baseline.baseDigest() : null;
+        if (privateProblem) requireDigest(baseDigest, describeIfPresent(problem));
         try (InputStream source = file.getInputStream()) {
-            return save(problem, access(() -> store.prepare(problemId, source)), actorUserId, reuse, null);
+            return save(
+                    problem,
+                    access(() -> store.prepare(problemId, source)),
+                    actorUserId,
+                    confirmation instanceof ReuseLimits reuse ? reuse : null,
+                    baseDigest,
+                    true);
         } catch (java.io.IOException error) {
             throw new ProblemApiException(
                     HttpStatus.SERVICE_UNAVAILABLE, "TEST_DATA_STORAGE_UNAVAILABLE", "测试数据暂时无法保存。");
@@ -144,11 +161,7 @@ public class TestDataService {
     }
 
     private TestDataDtos.TestData save(
-            ProblemRow original,
-            Prepared prepared,
-            String actor,
-            ReuseLimits reuse,
-            TestDataDtos.EditTestDataRequest edit) {
+            ProblemRow original, Prepared prepared, String actor, ReuseLimits reuse, String baseDigest, boolean zip) {
         String id = original.id();
         try {
             if (original.visibility() == Visibility.PRIVATE) {
@@ -160,10 +173,11 @@ public class TestDataService {
                         null,
                         locked -> {
                             if (locked.visibility() != Visibility.PRIVATE) throw changed();
-                            if (edit == null) return null;
                             var current = describeIfPresent(locked);
-                            requireDigest(edit.baseDigest(), current);
-                            return current != null && prepared.info().digest().equals(current.digest())
+                            requireDigest(baseDigest, current);
+                            return !zip
+                                            && current != null
+                                            && prepared.info().digest().equals(current.digest())
                                     ? TestDataDtos.TestData.from(current, locked.testDataUpdatedAt())
                                     : null;
                         },
@@ -176,7 +190,7 @@ public class TestDataService {
             if (reuse != null) requireDigest(reuse.baseDigest(), current);
             if (prepared.info().digest().equals(current.digest())) {
                 // ZIP 是整套独立文件，清单相同也可能是在恢复丢失或损坏的原文件。逐字节校验放在行锁外。
-                boolean repair = edit == null && needsRepair(original, current);
+                boolean repair = zip && needsRepair(original, current);
                 return commitPrepared(
                         id,
                         prepared,
