@@ -1,12 +1,13 @@
 package com.cherryoj.gatewayservice.api;
 
+import com.cherryoj.contract.States;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpStatusCode;
 
 public final class ApiProblemException extends RuntimeException {
 
-    private static final Pattern CODE_PATTERN = Pattern.compile("^[A-Z][A-Z0-9_]{0,63}$");
+    private static final Pattern CODE_PATTERN = Pattern.compile(States.ERROR_CODE_PATTERN);
 
     private final HttpStatusCode status;
     private final String code;

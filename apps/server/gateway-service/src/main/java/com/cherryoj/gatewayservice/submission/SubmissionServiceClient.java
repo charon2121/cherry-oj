@@ -8,6 +8,7 @@ import com.cherryoj.contract.States.SubmissionStatus;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
 import com.cherryoj.gatewayservice.api.QueryParameters;
+import com.cherryoj.gatewayservice.api.UpstreamError;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.http.ExecutionJsonLimits;
@@ -167,35 +168,29 @@ final class SubmissionServiceClient {
 
     private static <T> Mono<T> failure(ClientResponse response, String requestId) {
         int status = response.statusCode().value();
-        return response.bodyToMono(ErrorBody.class)
-                .defaultIfEmpty(new ErrorBody("SUBMISSION_UNAVAILABLE"))
-                .flatMap(error -> {
-                    String code = error.code();
-                    if (DownstreamCallRejection.isTrustFailure(status, code)) {
-                        return Mono.error(DownstreamCallRejection.unavailable("submission-service", requestId, code));
-                    }
-                    String detail = switch (code == null ? "" : code) {
-                        case "INVALID_HISTORY_QUERY" -> "请检查提交记录查询条件。";
-                        case "PROBLEM_NOT_AVAILABLE" -> "题目当前不可提交，请返回题库确认公开状态。";
-                        case "IDEMPOTENCY_CONFLICT" -> "此请求对应的代码不同，请先恢复原提交结果。";
-                        case "SOURCE_TOO_LARGE" -> "源码超过 256 KiB，请缩减后提交。";
-                        case "SUBMISSIONS_PAUSED" -> "暂未开放新提交，请稍后重试；已有结果仍可查询。";
-                        default ->
-                            status == 404
-                                    ? "提交不存在或不属于当前账号。"
-                                    : status == 422 ? "题目尚未就绪或请求不符合提交要求，请检查后重试。" : "提交服务暂不可用，请先确认原请求结果。";
-                    };
-                    HttpStatus publicStatus =
-                            Set.of(400, 403, 404, 409, 413, 422, 429).contains(status)
-                                    ? HttpStatus.valueOf(status)
-                                    : HttpStatus.SERVICE_UNAVAILABLE;
-                    String safeCode =
-                            code != null && code.matches("[A-Z][A-Z0-9_]{0,63}") ? code : "SUBMISSION_UNAVAILABLE";
-                    return Mono.error(new ApiProblemException(publicStatus, safeCode, "提交请求未完成", detail));
-                });
+        return UpstreamError.read(response).flatMap(error -> {
+            String code = error.code();
+            if (DownstreamCallRejection.isTrustFailure(status, code)) {
+                return Mono.error(DownstreamCallRejection.unavailable("submission-service", requestId, code));
+            }
+            String detail = switch (code == null ? "" : code) {
+                case "INVALID_HISTORY_QUERY" -> "请检查提交记录查询条件。";
+                case "PROBLEM_NOT_AVAILABLE" -> "题目当前不可提交，请返回题库确认公开状态。";
+                case "IDEMPOTENCY_CONFLICT" -> "此请求对应的代码不同，请先恢复原提交结果。";
+                case "SOURCE_TOO_LARGE" -> "源码超过 256 KiB，请缩减后提交。";
+                case "SUBMISSIONS_PAUSED" -> "暂未开放新提交，请稍后重试；已有结果仍可查询。";
+                default ->
+                    status == 404
+                            ? "提交不存在或不属于当前账号。"
+                            : status == 422 ? "题目尚未就绪或请求不符合提交要求，请检查后重试。" : "提交服务暂不可用，请先确认原请求结果。";
+            };
+            HttpStatus publicStatus = Set.of(400, 403, 404, 409, 413, 422, 429).contains(status)
+                    ? HttpStatus.valueOf(status)
+                    : HttpStatus.SERVICE_UNAVAILABLE;
+            String safeCode = error.codeOr("SUBMISSION_UNAVAILABLE");
+            return Mono.error(new ApiProblemException(publicStatus, safeCode, "提交请求未完成", detail));
+        });
     }
-
-    private record ErrorBody(String code) {}
 
     private static Throwable map(Throwable error) {
         return error instanceof ApiProblemException ? error : unavailable();

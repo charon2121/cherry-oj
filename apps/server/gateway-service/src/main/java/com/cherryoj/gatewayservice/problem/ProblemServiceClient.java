@@ -1,7 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
-import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.QueryParameters;
+import com.cherryoj.gatewayservice.api.UpstreamError;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
 import com.cherryoj.identity.token.CallTokenSigner;
@@ -15,13 +15,13 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.multipart.FilePartEvent;
 import org.springframework.http.codec.multipart.PartEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.UriBuilder;
 import reactor.core.publisher.Flux;
@@ -85,9 +85,7 @@ final class ProblemServiceClient {
             var timeout = properties.streamingTimeout();
             return request.get()
                     .retrieve()
-                    .onStatus(
-                            status -> status.value() != 200,
-                            response -> error(response.statusCode(), response.bodyToMono(InternalError.class)))
+                    .onStatus(status -> status.value() != 200, ProblemServiceClient::error)
                     .toEntityFlux(DataBuffer.class)
                     .timeout(timeout)
                     .map(response -> {
@@ -366,26 +364,21 @@ final class ProblemServiceClient {
         return request.exchangeToMono(response -> response.statusCode().is2xxSuccessful()
                         ? response.bodyToMono(type)
                                 .switchIfEmpty(Mono.error(new IllegalStateException("empty response")))
-                        : error(response.statusCode(), response.bodyToMono(InternalError.class)))
+                        : error(response))
                 .timeout(timeout);
     }
 
     private Mono<Void> noContent(WebClient.RequestHeadersSpec<?> request) {
-        return request.exchangeToMono(response -> response.statusCode().value() == 204
-                        ? response.releaseBody()
-                        : error(response.statusCode(), response.bodyToMono(InternalError.class)))
+        return request.exchangeToMono(
+                        response -> response.statusCode().value() == 204 ? response.releaseBody() : error(response))
                 .timeout(properties.metadataTimeout());
     }
 
-    private static <T> Mono<T> error(HttpStatusCode status, Mono<InternalError> body) {
-        return body.onErrorReturn(new InternalError("UPSTREAM_ERROR"))
-                .defaultIfEmpty(new InternalError("UPSTREAM_ERROR"))
-                .flatMap(error -> Mono.error(
-                        new ProblemServiceClientException(status, safeCode(error.code()), safeDetail(error.detail()))));
-    }
-
-    private static String safeCode(String code) {
-        return code != null && code.matches(States.ERROR_CODE_PATTERN) ? code : "UPSTREAM_ERROR";
+    private static <T> Mono<T> error(ClientResponse response) {
+        return UpstreamError.read(response)
+                .onErrorReturn(UpstreamError.EMPTY)
+                .flatMap(error -> Mono.error(new ProblemServiceClientException(
+                        response.statusCode(), error.codeOr("UPSTREAM_ERROR"), safeDetail(error.detail()))));
     }
 
     private static String safeDetail(String detail) {
@@ -398,10 +391,4 @@ final class ProblemServiceClient {
     }
 
     record DownloadedTestDataFile(long sizeBytes, Flux<DataBuffer> content) {}
-
-    private record InternalError(String code, String detail) {
-        private InternalError(String code) {
-            this(code, null);
-        }
-    }
 }

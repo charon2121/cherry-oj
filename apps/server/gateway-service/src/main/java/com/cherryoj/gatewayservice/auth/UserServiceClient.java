@@ -1,11 +1,11 @@
 package com.cherryoj.gatewayservice.auth;
 
+import com.cherryoj.gatewayservice.api.UpstreamError;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
@@ -86,31 +86,16 @@ final class UserServiceClient {
 
     private <T> Mono<T> response(WebClient.RequestHeadersSpec<?> request, Class<T> type) {
         return request.exchangeToMono(response -> {
-                    if (response.statusCode().is2xxSuccessful()) {
-                        return response.bodyToMono(type);
-                    }
-                    return error(response.statusCode(), response.bodyToMono(InternalError.class));
+                    if (response.statusCode().is2xxSuccessful()) return response.bodyToMono(type);
+                    return UpstreamError.read(response)
+                            .flatMap(error -> Mono.error(new UserServiceClientException(
+                                    response.statusCode(), error.codeOr("UPSTREAM_ERROR"))));
                 })
                 .timeout(properties.userServiceTimeout());
     }
 
     private Mono<Void> noContent(WebClient.RequestHeadersSpec<?> request) {
-        return request.exchangeToMono(response -> {
-                    if (response.statusCode().is2xxSuccessful()) {
-                        return response.releaseBody();
-                    }
-                    return error(response.statusCode(), response.bodyToMono(InternalError.class));
-                })
-                .timeout(properties.userServiceTimeout());
-    }
-
-    private static <T> Mono<T> error(HttpStatusCode status, Mono<InternalError> body) {
-        return body.defaultIfEmpty(new InternalError("UPSTREAM_ERROR", ""))
-                .flatMap(error -> Mono.error(new UserServiceClientException(status, safeCode(error.code()))));
-    }
-
-    private static String safeCode(String code) {
-        return code != null && code.matches("^[A-Z][A-Z0-9_]{0,63}$") ? code : "UPSTREAM_ERROR";
+        return response(request, Void.class);
     }
 
     record LoginRequest(String username, String password) {}
@@ -124,8 +109,6 @@ final class UserServiceClient {
     record UpdateStatusRequest(String status, long rowVersion) {}
 
     record ResetPasswordRequest(long rowVersion) {}
-
-    record InternalError(String code, String message) {}
 
     record InternalUser(
             String id,
