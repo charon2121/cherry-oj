@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiMeta;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
@@ -37,7 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 @Validated
 @RequestMapping("/api/admin/problems")
 public class AdminProblemPackageController {
-    private static final String ID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+    private static final String ID = States.UUID_PATTERN;
     private static final String SLUG = "^(?=.{1,128}$)[a-z0-9]+(?:-[a-z0-9]+)*$";
     private final AdminGatewayAccess access;
     private final ProblemServiceClient service;

@@ -217,7 +217,7 @@ class AdminProblemsControllerTests {
         MockServerWebExchange exchange = exchange();
         String requestId = requestId(exchange);
         ActingUser identity = identity(requestId);
-        var request = new AdminProblemsController.CreateProblemRequest("a-plus-b", "A+B", "EASY", "ACM", "cpp");
+        var request = new ProblemRequests.CreateProblemRequest("a-plus-b", "A+B", "EASY", "ACM", "cpp");
         when(adminAccess.actingUser(exchange, requestId)).thenReturn(Mono.just(identity));
         when(problemService.createProblem(identity, request))
                 .thenReturn(Mono.error(problemError(HttpStatus.UNAUTHORIZED)));

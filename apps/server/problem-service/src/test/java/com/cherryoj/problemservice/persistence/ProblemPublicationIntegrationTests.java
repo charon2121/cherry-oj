@@ -13,12 +13,13 @@ import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.SampleInput;
-import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.LimitRequests;
 import com.cherryoj.problemservice.api.LimitRequests.CalibrateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.ProblemRequests;
+import com.cherryoj.problemservice.api.ProblemRequests.CreateProblemRequest;
+import com.cherryoj.problemservice.api.ProblemRequests.SampleInput;
+import com.cherryoj.problemservice.api.ProblemRequests.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
@@ -575,8 +576,8 @@ class ProblemPublicationIntegrationTests {
         assertThat(testData.forJudging(id)).isEqualTo(before);
         judging.onPrepare = () -> admin.replaceLanguages(
                 id,
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
-                        published.rowVersion(), List.of(new AdminProblemDtos.ProblemLanguageInput("c", "", null))),
+                new ProblemRequests.ReplaceProblemLanguagesRequest(
+                        published.rowVersion(), List.of(new ProblemRequests.ProblemLanguageInput("c", "", null))),
                 ACTOR);
         assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, reuse(before.digest())))
                 .isInstanceOfSatisfying(
@@ -601,8 +602,8 @@ class ProblemPublicationIntegrationTests {
         Fixture fixture = fixture("limit-language");
         judging.afterSetLimits = () -> admin.replaceLanguages(
                 fixture.problemId(),
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
-                        fixture.rowVersion(), List.of(new AdminProblemDtos.ProblemLanguageInput("c", "", null))),
+                new ProblemRequests.ReplaceProblemLanguagesRequest(
+                        fixture.rowVersion(), List.of(new ProblemRequests.ProblemLanguageInput("c", "", null))),
                 ACTOR);
         assertRecordedDespiteConflict(fixture, "RESOURCE_STATE_CONFLICT", "语言已从本题移除");
     }
@@ -1066,19 +1067,19 @@ class ProblemPublicationIntegrationTests {
     @Transactional
     void thirtyTwoCoreLanguagesHaveFixedQueryCountsAndNoFollowUpTemplateWrites() throws Exception {
         var fixture = coreFixture("many-languages", DRIVER);
-        var inputs = new ArrayList<AdminProblemDtos.ProblemLanguageInput>();
+        var inputs = new ArrayList<ProblemRequests.ProblemLanguageInput>();
         for (int i = 31; i >= 0; i--) {
             var id = "test-" + i;
             jdbc.update("""
                     INSERT INTO language (language_id, display_name, solution_prefix, updated_at)
                     VALUES (?, ?, ?, UTC_TIMESTAMP(6))
                     """, id, "Language " + i, "prefix " + i + "\n");
-            inputs.add(new AdminProblemDtos.ProblemLanguageInput(id, "starter " + i, i == 0 ? null : "driver " + i));
+            inputs.add(new ProblemRequests.ProblemLanguageInput(id, "starter " + i, i == 0 ? null : "driver " + i));
         }
         var updates = sessionCount("Com_update");
         var saved = admin.replaceLanguages(
                 fixture.problemId(),
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(fixture.rowVersion(), inputs),
+                new ProblemRequests.ReplaceProblemLanguagesRequest(fixture.rowVersion(), inputs),
                 ACTOR);
         assertThat(sessionCount("Com_update") - updates).as("只提升题目版本").isOne();
 
@@ -1133,11 +1134,11 @@ class ProblemPublicationIntegrationTests {
         Fixture fixture = fixture("multi-ready");
         var saved = admin.replaceLanguages(
                 fixture.problemId(),
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                new ProblemRequests.ReplaceProblemLanguagesRequest(
                         fixture.rowVersion(),
                         List.of(
-                                new AdminProblemDtos.ProblemLanguageInput("cpp", "cpp starter", null),
-                                new AdminProblemDtos.ProblemLanguageInput("c", "c starter", null))),
+                                new ProblemRequests.ProblemLanguageInput("cpp", "cpp starter", null),
+                                new ProblemRequests.ProblemLanguageInput("c", "c starter", null))),
                 ACTOR);
         judging.perLanguage.put("cpp", readiness(false, false, true));
         judging.perLanguage.put("c", readiness(true, true, false));
@@ -1262,11 +1263,11 @@ class ProblemPublicationIntegrationTests {
         var fixture = fixture("invalid-batch");
         var saved = admin.replaceLanguages(
                 fixture.problemId(),
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                new ProblemRequests.ReplaceProblemLanguagesRequest(
                         fixture.rowVersion(),
                         List.of(
-                                new AdminProblemDtos.ProblemLanguageInput("cpp", "cpp starter", null),
-                                new AdminProblemDtos.ProblemLanguageInput("c", "c starter", null))),
+                                new ProblemRequests.ProblemLanguageInput("cpp", "cpp starter", null),
+                                new ProblemRequests.ProblemLanguageInput("c", "c starter", null))),
                 ACTOR);
         var cpp = new JudgingDtos.AdminLanguageReadiness("cpp", readiness(true, true, true));
         var c = new JudgingDtos.AdminLanguageReadiness("c", readiness(true, true, true));
@@ -1298,11 +1299,10 @@ class ProblemPublicationIntegrationTests {
                 "SELECT judge_template_updated_at FROM problem_language WHERE problem_id=UUID_TO_BIN(?) AND language_id='cpp'",
                 LocalDateTime.class,
                 fixture.problemId());
-        var input = new AdminProblemDtos.ProblemLanguageInput("cpp", "starter", DRIVER);
+        var input = new ProblemRequests.ProblemLanguageInput("cpp", "starter", DRIVER);
         assertThatThrownBy(() -> admin.replaceLanguages(
                         fixture.problemId(),
-                        new AdminProblemDtos.ReplaceProblemLanguagesRequest(
-                                initial.rowVersion(), List.of(input, input)),
+                        new ProblemRequests.ReplaceProblemLanguagesRequest(initial.rowVersion(), List.of(input, input)),
                         ACTOR))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
@@ -1310,18 +1310,18 @@ class ProblemPublicationIntegrationTests {
         assertThat(admin.getProblem(fixture.problemId()).rowVersion()).isEqualTo(initial.rowVersion());
         assertThatThrownBy(() -> admin.replaceLanguages(
                         fixture.problemId(),
-                        new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                        new ProblemRequests.ReplaceProblemLanguagesRequest(
                                 initial.rowVersion(),
-                                List.of(new AdminProblemDtos.ProblemLanguageInput("unknown", "", null))),
+                                List.of(new ProblemRequests.ProblemLanguageInput("unknown", "", null))),
                         ACTOR))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("UNSUPPORTED_LANGUAGE"));
         var changed = admin.replaceLanguages(
                 fixture.problemId(),
-                new AdminProblemDtos.ReplaceProblemLanguagesRequest(
+                new ProblemRequests.ReplaceProblemLanguagesRequest(
                         initial.rowVersion(),
-                        List.of(input, new AdminProblemDtos.ProblemLanguageInput("c", "int add(int a,int b);", null))),
+                        List.of(input, new ProblemRequests.ProblemLanguageInput("c", "int add(int a,int b);", null))),
                 ACTOR);
         assertThat(changed.allowedLanguages())
                 .extracting(AdminProblemDtos.Language::id)
@@ -1337,7 +1337,7 @@ class ProblemPublicationIntegrationTests {
                 .isTrue();
         assertThatThrownBy(() -> admin.replaceLanguages(
                         fixture.problemId(),
-                        new AdminProblemDtos.ReplaceProblemLanguagesRequest(initial.rowVersion(), List.of(input)),
+                        new ProblemRequests.ReplaceProblemLanguagesRequest(initial.rowVersion(), List.of(input)),
                         ACTOR))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,

@@ -6,10 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.LanguageSetting;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.UpdateLanguageSettingRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.ProblemRequests.CreateProblemRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.LanguageSettingService;
 import java.nio.file.Files;

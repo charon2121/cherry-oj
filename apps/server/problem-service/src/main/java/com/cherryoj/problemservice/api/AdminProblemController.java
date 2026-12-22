@@ -5,10 +5,10 @@ import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.identity.resource.CurrentCall;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.RowVersionRequest;
-import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.LimitRequests.CalibrateProblemRequest;
+import com.cherryoj.problemservice.api.ProblemRequests.CreateProblemRequest;
+import com.cherryoj.problemservice.api.ProblemRequests.RowVersionRequest;
+import com.cherryoj.problemservice.api.ProblemRequests.UpdateProblemRequest;
 import com.cherryoj.problemservice.application.AdminProblemService;
 import com.cherryoj.problemservice.application.ProblemCalibrationService;
 import com.cherryoj.problemservice.application.ProblemPublicationService;
@@ -126,7 +126,7 @@ public class AdminProblemController {
     @PutMapping("/{problemId}/languages")
     ResponseEntity<AdminProblemDtos.Problem> languages(
             @PathVariable @Pattern(regexp = ID) String problemId,
-            @Valid @RequestBody AdminProblemDtos.ReplaceProblemLanguagesRequest request) {
+            @Valid @RequestBody ProblemRequests.ReplaceProblemLanguagesRequest request) {
         return noStore(problems.replaceLanguages(problemId, request, actor()));
     }
 

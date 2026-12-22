@@ -366,15 +366,18 @@ class ProblemExceptionHandlerTests {
     }
 
     @Test
-    void rejectsNullSamplesButAllowsCommaAndSupplementaryCharacterTags() throws Exception {
+    void requiresVersionAndRejectsNullSamplesButAllowsVersionZeroAndSupplementaryCharacterTags() throws Exception {
         var body = """
                 {"slug":"example","title":"Example","statementMarkdown":"","inputDescriptionMarkdown":"",
                  "outputDescriptionMarkdown":"","difficulty":"EASY","tags":["%s","a,b"],"samples":[null],
-                 "starterCode":"","rowVersion":1}
+                 "constraintsMarkdown":null,"hintMarkdown":null,"starterCode":"","rowVersion":0}
                 """.formatted("🍒".repeat(17));
         mvc.perform(adminPatch().content(body)).andExpect(status().isBadRequest());
+        var valid = body.replace("[null]", "[]");
+        mvc.perform(adminPatch().content(valid.replace(",\"rowVersion\":0", "")))
+                .andExpect(status().isBadRequest());
         org.mockito.Mockito.verifyNoInteractions(problems);
-        mvc.perform(adminPatch().content(body.replace("[null]", "[]"))).andExpect(status().isOk());
+        mvc.perform(adminPatch().content(valid)).andExpect(status().isOk());
     }
 
     private static MockHttpServletRequestBuilder adminPatch() {
@@ -384,7 +387,7 @@ class ProblemExceptionHandlerTests {
                 .content("""
 						{"slug":"a-plus-b","title":"A+B","statementMarkdown":"s","inputDescriptionMarkdown":"i",
 						 "outputDescriptionMarkdown":"o","difficulty":"EASY","tags":[],"samples":[],
-						 "starterCode":"","rowVersion":1}""");
+						 "constraintsMarkdown":null,"hintMarkdown":null,"starterCode":"","rowVersion":1}""");
     }
 
     private static Map<String, Object> fields(ILoggingEvent event) {

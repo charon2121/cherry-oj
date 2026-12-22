@@ -48,10 +48,10 @@ class OpenApiAlignmentTests {
 
     @Test
     void requestsMatchTheContract() {
-        assertAligned("UpdateProblemRequest", AdminProblemsController.UpdateProblemRequest.class);
+        assertAligned("UpdateProblemRequest", ProblemRequests.UpdateProblemRequest.class);
         assertAligned("SetProblemLimitsRequest", LimitRequests.SetProblemLimitsRequest.class);
         assertAligned("CalibrateProblemRequest", LimitRequests.CalibrateProblemRequest.class);
-        assertAligned("RowVersionRequest", AdminProblemsController.RowVersionRequest.class);
+        assertAligned("RowVersionRequest", ProblemRequests.RowVersionRequest.class);
         assertAligned("UpdateLanguageSettingRequest", AdminLanguagesController.UpdateLanguageSettingRequest.class);
     }
 

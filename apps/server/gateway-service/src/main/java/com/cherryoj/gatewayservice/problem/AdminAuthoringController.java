@@ -2,6 +2,7 @@ package com.cherryoj.gatewayservice.problem;
 
 import static com.cherryoj.contract.AuthoringLimits.*;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
@@ -31,7 +32,7 @@ import tools.jackson.databind.JsonNode;
 @Validated
 @RequestMapping("/api/admin/problems/{problemId}/authoring/jobs")
 public class AdminAuthoringController {
-    private static final String UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+    private static final String UUID = States.UUID_PATTERN;
     private final AdminProblemCalls admin;
     private final ProblemServiceClient problems;
 
@@ -68,7 +69,7 @@ public class AdminAuthoringController {
             @RequestParam(defaultValue = "1") int ordinal,
             ServerWebExchange exchange) {
         return admin.ok(exchange, identity -> {
-            if (!testDataDigest.matches("[a-f0-9]{64}") || ordinal < 1 || ordinal > MAX_BUILD_CASES)
+            if (!testDataDigest.matches(States.TEST_DATA_DIGEST) || ordinal < 1 || ordinal > MAX_BUILD_CASES)
                 throw new ApiProblemException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "查询参数无效", "候选指纹或测试点序号无效。");
             return problems.authoringCandidate(identity, problemId, jobId, testDataDigest, ordinal);
         });

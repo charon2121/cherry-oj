@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.problemservice.storage.TestDataMetadata;
 import com.cherryoj.problemservice.storage.TestDataStore.EditedCase;
 import com.cherryoj.problemservice.storage.TestDataStore.Info;
@@ -16,7 +17,7 @@ public final class TestDataDtos {
     private TestDataDtos() {}
 
     static final String FILE_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\\.(?:in|out)$";
-    static final String DIGEST_PATTERN = "^[a-f0-9]{64}$";
+    static final String DIGEST_PATTERN = States.TEST_DATA_DIGEST;
 
     public record EditTestDataRequest(String baseDigest, List<EditedCase> testcases) {
         static EditTestDataRequest parse(JsonNode body) {

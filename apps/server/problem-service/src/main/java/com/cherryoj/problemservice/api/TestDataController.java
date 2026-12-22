@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.http.TestDataHeaders;
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.problemservice.application.TestDataService;
 import com.cherryoj.problemservice.application.TestDataService.PrivateBaseline;
@@ -7,7 +8,7 @@ import com.cherryoj.problemservice.application.TestDataService.ReuseLimits;
 import com.cherryoj.problemservice.application.TestDataService.UploadConfirmation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
-import java.util.List;
+import java.util.Collections;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -76,10 +77,7 @@ public class TestDataController {
                         problemId,
                         editInput.read(request),
                         CurrentCall.requireUser().id(),
-                        confirmation(
-                                request,
-                                singleHeader(request, "X-Test-Data-Base"),
-                                singleHeader(request, "X-Reuse-Limits"))));
+                        confirmation(request, headers(request, false))));
     }
 
     /** 上传即替换：题目只有一份测试数据。 */
@@ -88,37 +86,28 @@ public class TestDataController {
             @PathVariable @Pattern(regexp = ID) String problemId,
             @RequestPart("file") MultipartFile file,
             HttpServletRequest request) {
-        String base = singleHeader(request, "X-Test-Data-Base");
-        String reuse = singleHeader(request, "X-Reuse-Limits");
-        UploadConfirmation review;
-        if (base != null && reuse == null) {
-            if (!base.equals("NONE") && !base.matches(TestDataDtos.DIGEST_PATTERN)) throw invalidConfirmation();
-            review = new PrivateBaseline(base.equals("NONE") ? null : base);
-        } else {
-            review = confirmation(request, base, reuse);
-        }
+        var check = headers(request, true);
+        UploadConfirmation review = check.base() != null && check.ids().isEmpty()
+                ? new PrivateBaseline(check.base().equals("NONE") ? null : check.base())
+                : confirmation(request, check);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(testData.upload(problemId, file, CurrentCall.requireUser().id(), review));
     }
 
-    private static ReuseLimits confirmation(HttpServletRequest request, String base, String reuse) {
-        if (base == null && reuse == null) return null;
-        if (base == null || !base.matches(TestDataDtos.DIGEST_PATTERN) || reuse == null || reuse.length() > 1183)
-            throw invalidConfirmation();
-        List<String> ids = List.of(reuse.split(",", -1));
-        if (ids.size() > 32
-                || ids.stream().anyMatch(id -> !id.matches(ID))
-                || ids.stream().distinct().count() != ids.size()) throw invalidConfirmation();
-        return new ReuseLimits(base, ids, CurrentCall.requireUser(), request.getHeader("traceparent"));
+    private static ReuseLimits confirmation(HttpServletRequest request, TestDataHeaders check) {
+        return check.base() == null
+                ? null
+                : new ReuseLimits(
+                        check.base(), check.ids(), CurrentCall.requireUser(), request.getHeader("traceparent"));
     }
 
-    private static String singleHeader(HttpServletRequest request, String name) {
-        var values = request.getHeaders(name);
-        if (!values.hasMoreElements()) return null;
-        String value = values.nextElement();
-        if (values.hasMoreElements()) throw invalidConfirmation();
-        return value;
+    private static TestDataHeaders headers(HttpServletRequest request, boolean zip) {
+        return TestDataHeaders.read(
+                Collections.list(request.getHeaders(TestDataHeaders.BASE)),
+                Collections.list(request.getHeaders(TestDataHeaders.REUSE)),
+                zip,
+                TestDataController::invalidConfirmation);
     }
 
     private static ProblemApiException invalidConfirmation() {

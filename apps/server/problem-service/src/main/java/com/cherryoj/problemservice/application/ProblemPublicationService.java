@@ -11,7 +11,6 @@ import com.cherryoj.problemservice.api.AdminProblemDtos.Problem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheck;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishCheckItem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.PublishLanguageCheck;
-import com.cherryoj.problemservice.api.ProblemApiException;
 import com.cherryoj.problemservice.application.ProblemReadinessChecks.PublicationSnapshot;
 import com.cherryoj.problemservice.integration.judging.JudgingClient;
 import com.cherryoj.problemservice.integration.judging.JudgingDtos;
@@ -23,7 +22,6 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -231,10 +229,10 @@ public class ProblemPublicationService {
 
     public Problem unpublish(String problemId, long rowVersion, String actorUserId) {
         transactions.executeWithoutResult(status -> {
-            PublicationSnapshot locked = readiness.load(problemId, true);
-            requireActive(locked.problem());
-            if (locked.problem().visibility() == Visibility.PRIVATE) return;
-            if (locked.problem().rowVersion() != rowVersion) throw conflict();
+            var locked = readiness.requireProblem(problemId, true);
+            requireActive(locked);
+            if (locked.visibility() == Visibility.PRIVATE) return;
+            if (locked.rowVersion() != rowVersion) throw conflict();
             if (problems.unpublishProblem(problemId, DatabaseTime.utcMicros(clock), rowVersion) != 1) throw conflict();
             audit.append(problemId, actorUserId, "PROBLEM_UNPUBLISHED", Map.of());
         });
@@ -255,9 +253,5 @@ public class ProblemPublicationService {
             }
         }
         throw invalidResponse();
-    }
-
-    private static ProblemApiException conflict() {
-        return new ProblemApiException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT", "资源已被其他窗口修改，请重新加载。");
     }
 }

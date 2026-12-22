@@ -1,17 +1,21 @@
 package com.cherryoj.problemservice.application;
 
+import static com.cherryoj.problemservice.application.ProblemReadinessChecks.conflict;
+import static com.cherryoj.problemservice.application.ProblemReadinessChecks.state;
+
 import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.problemservice.api.AdminProblemDtos;
-import com.cherryoj.problemservice.api.AdminProblemDtos.CreateProblemRequest;
 import com.cherryoj.problemservice.api.AdminProblemDtos.Problem;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemPage;
 import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemSummary;
-import com.cherryoj.problemservice.api.AdminProblemDtos.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.ProblemRequests;
+import com.cherryoj.problemservice.api.ProblemRequests.CreateProblemRequest;
+import com.cherryoj.problemservice.api.ProblemRequests.UpdateProblemRequest;
 import com.cherryoj.problemservice.api.PublicProblemDtos;
 import com.cherryoj.problemservice.api.TestDataDtos;
 import com.cherryoj.problemservice.domain.ProblemTag;
@@ -20,7 +24,6 @@ import com.cherryoj.problemservice.persistence.AdminProblemMapper;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problemservice.persistence.AdminProblemRows.SampleRow;
-import com.cherryoj.problemservice.storage.TestDataStore;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
@@ -47,7 +50,7 @@ public class AdminProblemService {
     private final UuidV7 ids;
     private final Clock clock;
     private final ObjectMapper json;
-    private final TestDataStore testDataStore;
+    private final ProblemReadinessChecks readiness;
     private final ProblemAuditWriter audit;
 
     public AdminProblemService(
@@ -55,13 +58,13 @@ public class AdminProblemService {
             UuidV7 ids,
             Clock clock,
             ObjectMapper json,
-            TestDataStore testDataStore,
+            ProblemReadinessChecks readiness,
             ProblemAuditWriter audit) {
         this.mapper = mapper;
         this.ids = ids;
         this.clock = clock;
         this.json = json;
-        this.testDataStore = testDataStore;
+        this.readiness = readiness;
         this.audit = audit;
     }
 
@@ -91,7 +94,7 @@ public class AdminProblemService {
 
     @Transactional(readOnly = true)
     public Problem getProblem(String problemId) {
-        return problem(requireProblem(problemId, false));
+        return problem(readiness.load(problemId, false));
     }
 
     /** 代码模式在创建时选定，之后不可修改：更新接口不接收它。 */
@@ -136,11 +139,7 @@ public class AdminProblemService {
 
     @Transactional
     public Problem update(String problemId, UpdateProblemRequest request, String actorUserId) {
-        ProblemRow current = requireProblem(problemId, true);
-        requireRowVersion(current.rowVersion(), request.rowVersion());
-        if (current.status() != ProblemStatus.ACTIVE) {
-            throw state("归档题目不可修改。");
-        }
+        ProblemRow current = lockEditable(problemId, request.rowVersion());
         List<String> tags = normalizeTags(request.tags());
         validateSamples(request.samples(), current.visibility() == Visibility.PUBLIC);
         validateJudgeTemplate(current.codeMode(), request.judgeTemplate());
@@ -208,25 +207,18 @@ public class AdminProblemService {
                 actorUserId,
                 "PROBLEM_UPDATED",
                 Map.of("sampleCount", request.samples().size(), "tagCount", tags.size()));
-        if (templateChanged) {
-            // 只记指纹不记内容：驱动代码不下发给普通用户，审计也不留全文。
-            audit.append(
-                    problemId,
-                    actorUserId,
-                    "PROBLEM_JUDGE_TEMPLATE_CHANGED",
-                    Map.of("languageId", language.languageId(), "judgeTemplateSha256", Sha256.hex(judgeTemplate)));
-        }
+        if (templateChanged) auditTemplate(problemId, actorUserId, language.languageId(), judgeTemplate);
         return getProblem(problemId);
     }
 
     @Transactional
     public Problem replaceLanguages(
-            String problemId, AdminProblemDtos.ReplaceProblemLanguagesRequest request, String actorUserId) {
-        ProblemRow current = requireProblem(problemId, true);
-        requireRowVersion(current.rowVersion(), request.rowVersion());
-        if (current.status() != ProblemStatus.ACTIVE) throw state("归档题目不可修改。");
+            String problemId, ProblemRequests.ReplaceProblemLanguagesRequest request, String actorUserId) {
+        ProblemRow current = lockEditable(problemId, request.rowVersion());
         var inputs = request.allowedLanguages();
-        if (inputs == null || inputs.isEmpty() || inputs.size() > 32) throw validation("题目需要配置 1–32 门语言。");
+        if (inputs == null || inputs.isEmpty() || inputs.size() > ProblemRequests.MAX_LANGUAGES) {
+            throw validation("题目需要配置 1–" + ProblemRequests.MAX_LANGUAGES + " 门语言。");
+        }
         var seen = new LinkedHashSet<String>();
         var supported = Set.copyOf(mapper.findLanguageIds());
         for (var input : inputs) {
@@ -251,22 +243,26 @@ public class AdminProblemService {
                     input.judgeTemplate() == null ? null : templateChanged ? now : old.judgeTemplateUpdatedAt();
             mapper.insertLanguage(
                     problemId, input.id(), ++order, input.starterCode(), input.judgeTemplate(), templateAt);
-            if (templateChanged) {
-                Map<String, Object> detail = new java.util.LinkedHashMap<>();
-                detail.put("languageId", input.id());
-                if (input.judgeTemplate() == null) detail.put("judgeTemplateRemoved", true);
-                else detail.put("judgeTemplateSha256", Sha256.hex(input.judgeTemplate()));
-                audit.append(problemId, actorUserId, "PROBLEM_JUDGE_TEMPLATE_CHANGED", detail);
-            }
+            if (templateChanged) auditTemplate(problemId, actorUserId, input.id(), input.judgeTemplate());
         }
         audit.append(problemId, actorUserId, "PROBLEM_LANGUAGES_CHANGED", Map.of("languageIds", List.copyOf(seen)));
         return getProblem(problemId);
     }
 
+    /** 驱动代码不能出现在审计日志中，只记指纹或删除标记。 */
+    private void auditTemplate(String problemId, String actorUserId, String languageId, String template) {
+        audit.append(
+                problemId,
+                actorUserId,
+                "PROBLEM_JUDGE_TEMPLATE_CHANGED",
+                template == null
+                        ? Map.of("languageId", languageId, "judgeTemplateRemoved", true)
+                        : Map.of("languageId", languageId, "judgeTemplateSha256", Sha256.hex(template)));
+    }
+
     @Transactional
     public Problem archive(String problemId, long rowVersion, String actorUserId) {
-        ProblemRow current = requireProblem(problemId, true);
-        requireRowVersion(current.rowVersion(), rowVersion);
+        lockVersion(problemId, rowVersion);
         if (mapper.archiveProblem(problemId, DatabaseTime.utcMicros(clock), rowVersion) != 1) {
             throw state("题目已经归档或状态已改变。");
         }
@@ -277,8 +273,7 @@ public class AdminProblemService {
     /** 只能删从未公开过的题目：它不可能有提交。公开过的题目只能归档。 */
     @Transactional
     public void delete(String problemId, long rowVersion) {
-        ProblemRow current = requireProblem(problemId, true);
-        requireRowVersion(current.rowVersion(), rowVersion);
+        ProblemRow current = lockVersion(problemId, rowVersion);
         if (current.publishedAt() != null) {
             throw state("公开过的题目不能删除，请归档。");
         }
@@ -294,40 +289,43 @@ public class AdminProblemService {
 
     @Transactional(readOnly = true)
     public PublicProblemDtos.ProblemDetail preview(String problemId) {
-        Problem value = problem(requireProblem(problemId, false));
+        var value = readiness.requireProblem(problemId, false);
         return new PublicProblemDtos.ProblemDetail(
                 value.id(),
                 value.slug(),
                 value.codeMode().name(),
                 value.title(),
                 value.difficulty().name(),
-                value.tags(),
+                readTags(value.tagsJson()),
                 value.statementMarkdown(),
                 value.inputDescriptionMarkdown(),
                 value.outputDescriptionMarkdown(),
                 value.constraintsMarkdown(),
                 value.hintMarkdown(),
-                value.samples().stream()
+                mapper.findSamples(problemId).stream()
                         .map(sample -> new PublicProblemDtos.ProblemSample(
-                                sample.ordinal(), sample.input(), sample.output(), sample.explanationMarkdown()))
+                                sample.ordinal(),
+                                sample.inputText(),
+                                sample.expectedOutputText(),
+                                sample.explanationMarkdown()))
                         .toList(),
-                value.allowedLanguages().stream()
+                mapper.findLanguages(problemId).stream()
                         .map(language -> new PublicProblemDtos.ProblemLanguage(
-                                language.id(), language.displayName(), language.starterCode()))
+                                language.languageId(), language.displayName(), language.starterCode()))
                         .toList());
     }
 
-    private Problem problem(ProblemRow row) {
-        List<AdminProblemDtos.AdminProblemSample> samples = mapper.findSamples(row.id()).stream()
+    private Problem problem(ProblemReadinessChecks.PublicationSnapshot snapshot) {
+        var row = snapshot.problem();
+        List<AdminProblemDtos.AdminProblemSample> samples = snapshot.samples().stream()
                 .map((SampleRow sample) -> new AdminProblemDtos.AdminProblemSample(
                         sample.ordinal(),
                         sample.inputText(),
                         sample.expectedOutputText(),
                         sample.explanationMarkdown()))
                 .toList();
-        var configured = mapper.findLanguages(row.id());
-        var prefixes = mapper.findCorePrefixes(row, configured, false);
-        List<AdminProblemDtos.Language> languages = configured.stream()
+        var prefixes = snapshot.prefixes();
+        List<AdminProblemDtos.Language> languages = snapshot.languages().stream()
                 .map((LanguageRow language) -> new AdminProblemDtos.Language(
                         language.languageId(),
                         language.displayName(),
@@ -353,31 +351,22 @@ public class AdminProblemService {
                 readTags(row.tagsJson()),
                 samples,
                 languages,
-                testData(row),
+                snapshot.info() == null ? null : TestDataDtos.TestData.from(snapshot.info(), row.testDataUpdatedAt()),
                 row.createdAt(),
                 row.updatedAt(),
                 row.publishedAt(),
                 row.rowVersion());
     }
 
-    /** 读不到的测试数据按「没有」展示；公开检查会指出具体原因。 */
-    private TestDataDtos.TestData testData(ProblemRow row) {
-        if (row.testDataLocation() == null) {
-            return null;
-        }
-        try {
-            TestDataStore.Info info = testDataStore.describe(row.id(), row.testDataLocation());
-            return TestDataDtos.TestData.from(info, row.testDataUpdatedAt());
-        } catch (TestDataStore.AssetException error) {
-            return null;
-        }
+    private ProblemRow lockVersion(String problemId, long version) {
+        var row = readiness.requireProblem(problemId, true);
+        if (row.rowVersion() != version) throw conflict();
+        return row;
     }
 
-    private ProblemRow requireProblem(String problemId, boolean forUpdate) {
-        ProblemRow row = forUpdate ? mapper.findProblemForUpdate(problemId) : mapper.findProblem(problemId);
-        if (row == null) {
-            throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
-        }
+    private ProblemRow lockEditable(String problemId, long version) {
+        var row = lockVersion(problemId, version);
+        if (row.status() != ProblemStatus.ACTIVE) throw state("归档题目不可修改。");
         return row;
     }
 
@@ -390,13 +379,7 @@ public class AdminProblemService {
         return true;
     }
 
-    private static void requireRowVersion(long actual, long expected) {
-        if (actual != expected) {
-            throw conflict();
-        }
-    }
-
-    private static void validateSamples(List<AdminProblemDtos.SampleInput> samples, boolean published) {
+    private static void validateSamples(List<ProblemRequests.SampleInput> samples, boolean published) {
         for (int index = 0; index < samples.size(); index++) {
             var sample = samples.get(index);
             if (sample.ordinal() != index + 1) {
@@ -461,14 +444,6 @@ public class AdminProblemService {
 
     private static ProblemApiException validation(String message) {
         return new ProblemApiException(HttpStatus.UNPROCESSABLE_CONTENT, "VALIDATION_FAILED", message);
-    }
-
-    private static ProblemApiException state(String message) {
-        return new ProblemApiException(HttpStatus.CONFLICT, "RESOURCE_STATE_CONFLICT", message);
-    }
-
-    private static ProblemApiException conflict() {
-        return new ProblemApiException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT", "资源已被其他窗口修改，请重新加载。");
     }
 
     private static ProblemApiException slugConflict() {

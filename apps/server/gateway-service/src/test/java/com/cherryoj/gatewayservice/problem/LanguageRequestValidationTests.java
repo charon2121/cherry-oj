@@ -1,6 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import jakarta.validation.Validation;
 import java.nio.file.Files;
@@ -10,6 +11,16 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 class LanguageRequestValidationTests {
+
+    @Test
+    void languageSettingCannotSilentlyDiscardUnknownFields() {
+        var json = JsonMapper.builder().build();
+        var request = AdminLanguagesController.UpdateLanguageSettingRequest.class;
+        String fields = "\"solutionPrefix\":\"// prefix\\n\",\"expectedUpdatedAt\":\"2026-10-17T17:22:51.534471\"";
+        assertThat(json.readValue("{" + fields + "}", request).solutionPrefix()).isEqualTo("// prefix\n");
+        assertThatThrownBy(() -> json.readValue("{" + fields + ",\"rowVersion\":0}", request))
+                .isInstanceOf(tools.jackson.core.JacksonException.class);
+    }
 
     @Test
     void everyRegisteredLanguageCanReachCreationAndCalibration() throws Exception {
@@ -49,11 +60,10 @@ class LanguageRequestValidationTests {
     void titleLimitCountsSupplementaryCodePointsOnce() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            var request = new AdminProblemsController.CreateProblemRequest(
-                    "a-plus-b", "🍒".repeat(512), "EASY", "ACM", "cpp");
+            var request = new ProblemRequests.CreateProblemRequest("a-plus-b", "🍒".repeat(512), "EASY", "ACM", "cpp");
             assertThat(validator.validate(request)).isEmpty();
-            var invalid = new AdminProblemsController.CreateProblemRequest(
-                    "a-plus-b", request.title() + "a", "EASY", "ACM", "cpp");
+            var invalid =
+                    new ProblemRequests.CreateProblemRequest("a-plus-b", request.title() + "a", "EASY", "ACM", "cpp");
             assertThat(validator.validate(invalid))
                     .anyMatch(v -> v.getPropertyPath().toString().equals("title"));
         }
@@ -64,13 +74,13 @@ class LanguageRequestValidationTests {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
             var text = "a".repeat(1_048_575) + "🍒";
-            assertThat(validator.validate(new AdminProblemsController.SampleInput(1, text, text, text)))
+            assertThat(validator.validate(new ProblemRequests.SampleInput(1, text, text, text)))
                     .isEmpty();
-            assertThat(validator.validate(new AdminProblemsController.SampleInput(1, text + "a", "", null)))
+            assertThat(validator.validate(new ProblemRequests.SampleInput(1, text + "a", "", null)))
                     .hasSize(1);
-            assertThat(validator.validate(new AdminProblemsController.ProblemLanguageInput("cpp", text, null)))
+            assertThat(validator.validate(new ProblemRequests.ProblemLanguageInput("cpp", text, null)))
                     .isEmpty();
-            assertThat(validator.validate(new AdminProblemsController.ProblemLanguageInput("cpp", text + "a", null)))
+            assertThat(validator.validate(new ProblemRequests.ProblemLanguageInput("cpp", text + "a", null)))
                     .hasSize(1);
         }
     }
@@ -100,30 +110,28 @@ class LanguageRequestValidationTests {
     void replacementRequiresAVersionAndRejectsNullLanguageEntries() throws Exception {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            var withoutVersion = new AdminProblemsController.ReplaceProblemLanguagesRequest(
-                    null, List.of(new AdminProblemsController.ProblemLanguageInput("c", "", null)));
-            assertThat(validator.validate(withoutVersion))
-                    .anyMatch(
-                            violation -> violation.getPropertyPath().toString().equals("rowVersion"));
-            var nullEntry = new AdminProblemsController.ReplaceProblemLanguagesRequest(
-                    0L, java.util.Arrays.asList((AdminProblemsController.ProblemLanguageInput) null));
+            var nullEntry = new ProblemRequests.ReplaceProblemLanguagesRequest(
+                    0L, java.util.Arrays.asList((ProblemRequests.ProblemLanguageInput) null));
             assertThat(validator.validate(nullEntry))
                     .anyMatch(
                             violation -> violation.getPropertyPath().toString().startsWith("allowedLanguages"));
         }
         var json = JsonMapper.builder().build();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> json.readValue(
-                        "{\"id\":\"c\",\"starterCode\":\"\"}", AdminProblemsController.ProblemLanguageInput.class))
+                        "{\"allowedLanguages\":[]}", ProblemRequests.ReplaceProblemLanguagesRequest.class))
+                .isInstanceOf(tools.jackson.databind.exc.MismatchedInputException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> json.readValue(
+                        "{\"id\":\"c\",\"starterCode\":\"\"}", ProblemRequests.ProblemLanguageInput.class))
                 .isInstanceOf(RuntimeException.class);
         assertThat(json.readValue(
                                 "{\"id\":\"c\",\"starterCode\":\"\",\"judgeTemplate\":null}",
-                                AdminProblemsController.ProblemLanguageInput.class)
+                                ProblemRequests.ProblemLanguageInput.class)
                         .judgeTemplate())
                 .isNull();
     }
 
-    private static AdminProblemsController.CreateProblemRequest create(String languageId) {
-        return new AdminProblemsController.CreateProblemRequest("a-plus-b", "A+B", "EASY", "ACM", languageId);
+    private static ProblemRequests.CreateProblemRequest create(String languageId) {
+        return new ProblemRequests.CreateProblemRequest("a-plus-b", "A+B", "EASY", "ACM", languageId);
     }
 
     private static LimitRequests.CalibrateProblemRequest calibrate(String languageId) {

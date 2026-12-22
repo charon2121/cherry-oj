@@ -5,7 +5,10 @@ import static org.mockito.Mockito.*;
 
 import com.cherryoj.gatewayservice.TestCalls;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
+import com.cherryoj.gatewayservice.api.RequestJsonConfig;
 import com.cherryoj.gatewayservice.auth.*;
+import com.cherryoj.gatewayservice.problem.ProblemServiceProperties;
+import com.cherryoj.http.StrictJson;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import com.sun.net.httpserver.HttpServer;
@@ -23,6 +26,7 @@ import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.utility.DockerImageName;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 @Testcontainers
 class CustomRunTests {
@@ -113,10 +117,22 @@ class CustomRunTests {
                                 .getStatusCode()
                                 .value());
             assertEquals(13, calls.get());
+            var builder = JsonMapper.builder();
+            new StrictJson().customize(builder);
+            var codecs = new RequestJsonConfig(builder.build(), mock(ProblemServiceProperties.class));
             var browser = org.springframework.test.web.reactive.server.WebTestClient.bindToController(one)
-                    .httpMessageCodecs(new RunCodecConfig()::configureHttpMessageCodecs)
+                    .httpMessageCodecs(codecs::configureHttpMessageCodecs)
                     .webFilter(new RunBodyLimit())
                     .build();
+            browser.post()
+                    .uri("/api/custom-runs")
+                    .header("X-Expected-User-Id", owner.toString())
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .bodyValue(Map.of("problemId", problem, "languageId", "cpp", "source", 42, "inputText", ""))
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest();
+            assertEquals(13, calls.get());
             var large = new CustomRunController.Request(problem, "cpp", "\n".repeat(250000) + "x", "");
             browser.post()
                     .uri("/api/custom-runs")

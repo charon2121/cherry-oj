@@ -31,9 +31,14 @@ class ProblemReadinessChecks {
         this.testData = testData;
     }
 
-    PublicationSnapshot load(String problemId, boolean lock) {
+    ProblemRow requireProblem(String problemId, boolean lock) {
         ProblemRow problem = lock ? problems.findProblemForUpdate(problemId) : problems.findProblem(problemId);
         if (problem == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
+        return problem;
+    }
+
+    PublicationSnapshot load(String problemId, boolean lock) {
+        ProblemRow problem = requireProblem(problemId, lock);
         TestDataStore.Info info = null;
         String dataProblem = "还没有测试数据。";
         if (problem.testDataLocation() != null) {
@@ -171,6 +176,10 @@ class ProblemReadinessChecks {
 
     static PublishCheckItem item(PublishCheckCode code, boolean passed, String message) {
         return new PublishCheckItem(code, passed, message);
+    }
+
+    static ProblemApiException conflict() {
+        return new ProblemApiException(HttpStatus.CONFLICT, "ROW_VERSION_CONFLICT", "资源已被其他窗口修改，请重新加载。");
     }
 
     static ProblemApiException state(String message) {

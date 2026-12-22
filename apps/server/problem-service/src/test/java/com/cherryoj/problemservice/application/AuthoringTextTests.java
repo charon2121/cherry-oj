@@ -3,9 +3,9 @@ package com.cherryoj.problemservice.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.cherryoj.problemservice.api.AdminProblemDtos.ProblemLanguageInput;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.UpdateLanguageSettingRequest;
 import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.ProblemRequests.ProblemLanguageInput;
 import jakarta.validation.Validation;
 import java.time.LocalDateTime;
 import java.util.List;

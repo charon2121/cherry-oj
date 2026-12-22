@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.auth;
 
+import com.cherryoj.http.TestDataHeaders;
 import com.cherryoj.identity.token.CallTokenConfiguration;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
@@ -69,8 +70,8 @@ class SecurityConfig {
                 "X-Request-Id",
                 "Idempotency-Key",
                 "X-Expected-User-Id",
-                "X-Test-Data-Base",
-                "X-Reuse-Limits"));
+                TestDataHeaders.BASE,
+                TestDataHeaders.REUSE));
         configuration.setExposedHeaders(List.of(
                 "X-Request-Id",
                 HttpHeaders.LOCATION,

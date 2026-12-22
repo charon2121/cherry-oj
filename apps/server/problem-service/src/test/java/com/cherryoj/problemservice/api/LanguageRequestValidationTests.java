@@ -51,10 +51,10 @@ class LanguageRequestValidationTests {
     void titleLimitCountsSupplementaryCodePointsOnce() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            var request = new AdminProblemDtos.CreateProblemRequest(
+            var request = new ProblemRequests.CreateProblemRequest(
                     "a-plus-b", "🍒".repeat(512), Difficulty.EASY, CodeMode.ACM, "cpp");
             assertThat(validator.validate(request)).isEmpty();
-            var invalid = new AdminProblemDtos.CreateProblemRequest(
+            var invalid = new ProblemRequests.CreateProblemRequest(
                     "a-plus-b", request.title() + "a", Difficulty.EASY, CodeMode.ACM, "cpp");
             assertThat(validator.validate(invalid))
                     .anyMatch(v -> v.getPropertyPath().toString().equals("title"));
@@ -66,13 +66,13 @@ class LanguageRequestValidationTests {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
             var text = "a".repeat(1_048_575) + "🍒";
-            assertThat(validator.validate(new AdminProblemDtos.SampleInput(1, text, text, text)))
+            assertThat(validator.validate(new ProblemRequests.SampleInput(1, text, text, text)))
                     .isEmpty();
-            assertThat(validator.validate(new AdminProblemDtos.SampleInput(1, text + "a", "", null)))
+            assertThat(validator.validate(new ProblemRequests.SampleInput(1, text + "a", "", null)))
                     .hasSize(1);
-            assertThat(validator.validate(new AdminProblemDtos.ProblemLanguageInput("cpp", text, null)))
+            assertThat(validator.validate(new ProblemRequests.ProblemLanguageInput("cpp", text, null)))
                     .isEmpty();
-            assertThat(validator.validate(new AdminProblemDtos.ProblemLanguageInput("cpp", text + "a", null)))
+            assertThat(validator.validate(new ProblemRequests.ProblemLanguageInput("cpp", text + "a", null)))
                     .hasSize(1);
         }
     }
@@ -99,33 +99,48 @@ class LanguageRequestValidationTests {
     }
 
     @Test
+    void creationRejectsUnknownFieldsAndUntrimmedEnums() {
+        var json = JsonMapper.builder().build();
+        String valid = """
+                {"slug":"sum","title":"A+B","languageId":"cpp","difficulty":"EASY","codeMode":"ACM"}
+                """;
+        for (String invalid : List.of(
+                valid.replace("EASY", " EASY"),
+                valid.replace("ACM", "ACM "),
+                valid.replace("\"EASY\"", "0"),
+                valid.replace("}", ",\"other\":true}"))) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                            () -> json.readValue(invalid, ProblemRequests.CreateProblemRequest.class))
+                    .isInstanceOf(tools.jackson.core.JacksonException.class);
+        }
+    }
+
+    @Test
     void replacementRequiresAVersionAndRejectsNullLanguageEntries() throws Exception {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            var withoutVersion = new AdminProblemDtos.ReplaceProblemLanguagesRequest(
-                    null, List.of(new AdminProblemDtos.ProblemLanguageInput("c", "", null)));
-            assertThat(validator.validate(withoutVersion))
-                    .anyMatch(
-                            violation -> violation.getPropertyPath().toString().equals("rowVersion"));
-            var nullEntry = new AdminProblemDtos.ReplaceProblemLanguagesRequest(
-                    0L, java.util.Arrays.asList((AdminProblemDtos.ProblemLanguageInput) null));
+            var nullEntry = new ProblemRequests.ReplaceProblemLanguagesRequest(
+                    0L, java.util.Arrays.asList((ProblemRequests.ProblemLanguageInput) null));
             assertThat(validator.validate(nullEntry))
                     .anyMatch(
                             violation -> violation.getPropertyPath().toString().startsWith("allowedLanguages"));
         }
         var json = JsonMapper.builder().build();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> json.readValue(
-                        "{\"id\":\"c\",\"starterCode\":\"\"}", AdminProblemDtos.ProblemLanguageInput.class))
+                        "{\"allowedLanguages\":[]}", ProblemRequests.ReplaceProblemLanguagesRequest.class))
+                .isInstanceOf(tools.jackson.databind.exc.MismatchedInputException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> json.readValue(
+                        "{\"id\":\"c\",\"starterCode\":\"\"}", ProblemRequests.ProblemLanguageInput.class))
                 .isInstanceOf(RuntimeException.class);
         assertThat(json.readValue(
                                 "{\"id\":\"c\",\"starterCode\":\"\",\"judgeTemplate\":null}",
-                                AdminProblemDtos.ProblemLanguageInput.class)
+                                ProblemRequests.ProblemLanguageInput.class)
                         .judgeTemplate())
                 .isNull();
     }
 
-    private static AdminProblemDtos.CreateProblemRequest create(String languageId) {
-        return new AdminProblemDtos.CreateProblemRequest("a-plus-b", "A+B", Difficulty.EASY, CodeMode.ACM, languageId);
+    private static ProblemRequests.CreateProblemRequest create(String languageId) {
+        return new ProblemRequests.CreateProblemRequest("a-plus-b", "A+B", Difficulty.EASY, CodeMode.ACM, languageId);
     }
 
     private static LimitRequests.CalibrateProblemRequest calibrate(String languageId) {

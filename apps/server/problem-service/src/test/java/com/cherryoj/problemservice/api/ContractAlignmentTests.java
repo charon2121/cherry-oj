@@ -106,7 +106,7 @@ class ContractAlignmentTests {
         var schemas = schema("web-api.openapi.json").get("components").get("schemas");
         var adminSample = schemas.get("AdminProblemSample");
         assertThat(fieldNames(adminSample.get("properties"))).doesNotContain("intentionallyEmpty");
-        assertThat(components(AdminProblemDtos.SampleInput.class)).isEqualTo(fieldNames(adminSample.get("properties")));
+        assertThat(components(ProblemRequests.SampleInput.class)).isEqualTo(fieldNames(adminSample.get("properties")));
         assertThat(components(AdminProblemDtos.AdminProblemSample.class))
                 .isEqualTo(fieldNames(adminSample.get("properties")));
         assertThat(components(PublicProblemDtos.ProblemSample.class))

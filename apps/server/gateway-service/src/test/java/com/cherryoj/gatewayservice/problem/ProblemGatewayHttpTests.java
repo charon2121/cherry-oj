@@ -9,8 +9,10 @@ import static org.mockito.Mockito.when;
 import com.cherryoj.gatewayservice.TestCalls;
 import com.cherryoj.gatewayservice.api.ApiProblemHandler;
 import com.cherryoj.gatewayservice.api.RequestIdWebFilter;
+import com.cherryoj.gatewayservice.api.RequestJsonConfig;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
+import com.cherryoj.http.StrictJson;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
 import java.net.URI;
@@ -27,6 +29,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.json.JacksonJsonDecoder;
 import org.springframework.mock.http.client.reactive.MockClientHttpRequest;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -60,13 +63,89 @@ class ProblemGatewayHttpTests {
         var access = mock(AdminGatewayAccess.class);
         when(access.actingUser(any(), anyString()))
                 .thenAnswer(invocation -> Mono.just(new ActingUser(TestCallTokens.ADMIN, invocation.getArgument(1))));
+        var builder = JsonMapper.builder();
+        new StrictJson().customize(builder);
+        var mapper = builder.build();
         browser = WebTestClient.bindToController(
                         new ProblemsController(client), new AdminProblemsController(access, client))
-                .httpMessageCodecs(
-                        new ProblemJsonConfig(JsonMapper.builder().build(), properties)::configureHttpMessageCodecs)
+                .httpMessageCodecs(codecs -> {
+                    codecs.defaultCodecs().jacksonJsonDecoder(new JacksonJsonDecoder(mapper));
+                    new RequestJsonConfig(mapper, properties).configureHttpMessageCodecs(codecs);
+                })
                 .controllerAdvice(new ApiProblemHandler())
                 .webFilter(new RequestIdWebFilter())
                 .build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/publish", "/unpublish", "/archive", "/languages", ""})
+    void rowVersionMustBeExplicitAndIntegralEvenAtVersionZero(String suffix) {
+        HttpMethod method = switch (suffix) {
+            case "" -> HttpMethod.PATCH;
+            case "/languages" -> HttpMethod.PUT;
+            default -> HttpMethod.POST;
+        };
+        String fields = switch (suffix) {
+            case "" -> """
+                    "slug":"sum","title":"A+B","difficulty":"EASY","statementMarkdown":"",
+                    "inputDescriptionMarkdown":"","outputDescriptionMarkdown":"","starterCode":"",
+                    "tags":[],"constraintsMarkdown":null,"hintMarkdown":null,
+                    "samples":[{"ordinal":1,"input":"","output":"","explanationMarkdown":null}]""";
+            case "/languages" -> """
+                    "allowedLanguages":[{"id":"cpp","starterCode":"","judgeTemplate":null}]""";
+            default -> "";
+        };
+        String path = "/api/admin/problems/019c8e42-7f70-7000-8000-000000000101" + suffix;
+        String base = fields.isEmpty() ? "{" : "{" + fields + ",";
+        for (var invalid : List.of("null", "false", "0.5", "\"0\"", "9223372036854775808", "0,\"rowVersion\":1")) {
+            writeProblem(method, path, base + "\"rowVersion\":" + invalid + "}")
+                    .expectStatus()
+                    .isBadRequest();
+        }
+        writeProblem(method, path, "{" + fields + "}").expectStatus().isBadRequest();
+        writeProblem(method, path, base + "\"rowVersion\":0,\"other\":1}")
+                .expectStatus()
+                .isBadRequest();
+        writeProblem(method, path, base + "\"rowVersion\":-1}").expectStatus().isEqualTo(422);
+        if (method == HttpMethod.PATCH) {
+            String valid = base + "\"rowVersion\":0}";
+            for (var invalid : List.of(
+                    valid.replace("\"hintMarkdown\":null,", ""),
+                    valid.replace("\"constraintsMarkdown\":null,", ""),
+                    valid.replace(",\"explanationMarkdown\":null", ""),
+                    valid.replace("\"ordinal\":1", "\"ordinal\":1.2"),
+                    valid.replace("\"ordinal\":1", "\"ordinal\":1,\"other\":true"),
+                    valid.replace("\"rowVersion\":0", "\"rowVersion\":0,\"judgeTemplate\":null"))) {
+                writeProblem(method, path, invalid).expectStatus().isBadRequest();
+            }
+            writeProblem(method, path, valid.replace("\"EASY\"", "\" EASY \""))
+                    .expectStatus()
+                    .isEqualTo(422);
+        }
+        assertThat(upstreamRequest.get()).isNull();
+
+        // 模拟题目服务拒绝旧版本，确认网关完整转发了 0 和必填的可空字段。
+        status.set(409);
+        body.set("{\"code\":\"ROW_VERSION_CONFLICT\"}");
+        String valid = base + "\"rowVersion\":0}";
+        writeProblem(method, path, valid).expectStatus().isEqualTo(409);
+        assertForwardedJson(upstreamRequest.get(), valid);
+    }
+
+    private WebTestClient.ResponseSpec writeProblem(HttpMethod method, String path, String json) {
+        return browser.method(method)
+                .uri(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(json)
+                .exchange();
+    }
+
+    private static void assertForwardedJson(ClientRequest request, String values) {
+        var sink = new MockClientHttpRequest(request.method(), request.url());
+        request.writeTo(sink, ExchangeStrategies.withDefaults()).block(Duration.ofSeconds(2));
+        var json = JsonMapper.builder().build();
+        assertThat(json.readTree(sink.getBodyAsString().block(Duration.ofSeconds(2))))
+                .isEqualTo(json.readTree(values));
     }
 
     @Test
@@ -122,11 +201,7 @@ class ProblemGatewayHttpTests {
         assertThat(put.method()).isEqualTo(HttpMethod.PUT);
         assertThat(put.url().getRawPath()).isEqualTo("/internal" + path);
         assertThat(put.url().getRawQuery()).isNull();
-        var sink = new MockClientHttpRequest(put.method(), put.url());
-        put.writeTo(sink, ExchangeStrategies.withDefaults()).block(Duration.ofSeconds(2));
-        var json = JsonMapper.builder().build();
-        assertThat(json.readTree(sink.getBodyAsString().block(Duration.ofSeconds(2))))
-                .isEqualTo(json.readTree(values));
+        assertForwardedJson(put, values);
         var call = TestCalls.verify(put.headers().getFirst(HttpHeaders.AUTHORIZATION), ServiceNames.PROBLEM);
         assertThat(call.user()).contains(TestCallTokens.ADMIN);
 
