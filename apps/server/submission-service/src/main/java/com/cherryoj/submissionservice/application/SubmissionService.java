@@ -6,6 +6,7 @@ import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States;
 import com.cherryoj.http.ContractDefinition;
 import com.cherryoj.http.Utf8;
+import com.cherryoj.messaging.JudgeEvents;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
@@ -14,13 +15,10 @@ import com.cherryoj.submissionservice.judging.ExecutionProfile;
 import com.cherryoj.submissionservice.judging.JudgeInput;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.*;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +38,7 @@ public class SubmissionService {
     private static final ContractDefinition DERIVATION =
             new ContractDefinition("/contracts/execution-profile.schema.json", "LimitDerivation");
 
-    private static final Pattern TEST_DATA_DIGEST = Pattern.compile("[a-f0-9]{64}");
+    private static final Pattern TEST_DATA_DIGEST = Pattern.compile(States.TEST_DATA_DIGEST);
     private static final Pattern UUID_FORMAT = Pattern.compile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     private final UuidV7 ids;
     private final SubmissionMapper store;
@@ -76,7 +74,7 @@ public class SubmissionService {
             throw problem(HttpStatus.BAD_REQUEST, "INVALID_SOURCE", "请输入完整代码。");
         if (!Utf8.fits(userSource, ExecutionLimits.MAX_SOURCE_BYTES))
             throw problem(HttpStatus.CONTENT_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过 256 KiB。");
-        String digest = sha256(json.writeValueAsString(request));
+        String digest = Utf8.sha256(json.writeValueAsString(request));
         var replay = replay(user, key, digest);
         if (replay != null) return replay;
         if (!accepting || !messaging) throw problem(HttpStatus.SERVICE_UNAVAILABLE, "SUBMISSIONS_PAUSED", "正式提交暂时不可用。");
@@ -113,9 +111,9 @@ public class SubmissionService {
                 snapshot.problemId(),
                 request.languageId(),
                 mainFileSource,
-                sha256(mainFileSource),
+                Utf8.sha256(mainFileSource),
                 solutionFileSource,
-                solutionFileSource == null ? null : sha256(solutionFileSource),
+                solutionFileSource == null ? null : Utf8.sha256(solutionFileSource),
                 judgeSources.solutionPrefixLineCount(),
                 executionProfile.languageCalibrationId(),
                 executionProfile.effectiveLimits(),
@@ -123,21 +121,13 @@ public class SubmissionService {
                 executionProfile.limitDerivation(),
                 now,
                 executionProfile.testDataDigest());
-        String payload = json.writeValueAsString(Map.of(
-                "eventId",
+        String payload = JudgeEvents.encode(
+                json,
                 event,
-                "eventType",
                 "JudgeRequested",
-                "eventVersion",
-                1,
-                "occurredAt",
-                now.toString(),
-                "traceId",
+                now,
                 traceId(),
-                "aggregateId",
-                id,
-                "payload",
-                Map.of("submissionId", id, "judgeInputContractVersion", "2")));
+                Map.of("submissionId", id, "judgeInputContractVersion", judgeInput.contractVersion()));
         try {
             return transaction.execute(status -> {
                 // 唯一键冲突会回滚整个事务；不能在这个事务里吞异常后继续提交半条事实。
@@ -194,7 +184,7 @@ public class SubmissionService {
                 || size > ExecutionLimits.MAX_HISTORY_PAGE_SIZE
                 || (q != null
                         && (q.isEmpty() || q.codePointCount(0, q.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS))
-                || (query.languageId() != null && !query.languageId().matches("[a-z][a-z0-9-]{0,31}"))
+                || (query.languageId() != null && !query.languageId().matches(States.LANGUAGE_ID_PATTERN))
                 || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
             throw invalidHistoryQuery();
         }
@@ -351,15 +341,6 @@ public class SubmissionService {
 
     public static SubmissionException problem(HttpStatus status, String code, String message) {
         return new SubmissionException(status, code, message);
-    }
-
-    public static String sha256(String text) {
-        try {
-            return HexFormat.of()
-                    .formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException error) {
-            throw new IllegalStateException(error);
-        }
     }
 
     private static String traceParent() {

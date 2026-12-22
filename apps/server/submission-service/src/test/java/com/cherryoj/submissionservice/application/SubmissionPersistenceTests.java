@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
@@ -287,9 +288,9 @@ class SubmissionPersistenceTests {
 
         var input = service.getJudgeInput(id);
         assertEquals(driver, input.completeSource());
-        assertEquals(SubmissionService.sha256(driver), input.sourceSha256());
+        assertEquals(Utf8.sha256(driver), input.sourceSha256());
         assertEquals(prefix + source, input.solutionSource());
-        assertEquals(SubmissionService.sha256(prefix + source), input.solutionSha256());
+        assertEquals(Utf8.sha256(prefix + source), input.solutionSha256());
         assertEquals(2, input.solutionPrefixLineCount());
         assertEquals(source, service.source(user, id).source());
 

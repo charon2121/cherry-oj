@@ -1,7 +1,22 @@
 package com.cherryoj.http;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
 public final class Utf8 {
     private Utf8() {}
+
+    /** 提交冻结、判题校验和标定审计对同一份源码必须生成同一个小写十六进制摘要。 */
+    public static String sha256(String text) {
+        try {
+            return HexFormat.of()
+                    .formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
 
     /** 无需额外分配编码缓冲区。含无效 Unicode 标量时返回 -1，空串的长度为 0。 */
     public static long length(String text) {

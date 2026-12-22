@@ -1,6 +1,7 @@
 package com.cherryoj.messaging;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -43,6 +44,20 @@ public interface OutboxStore {
         RETRY,
         DEAD_LETTERED,
         LEASE_LOST
+    }
+
+    /** 退避、转死信和失去租约的判断与服务采用的数据库访问方式无关。 */
+    record Retry(int attempts, boolean dead, LocalDateTime nextAttemptAt, String error) {
+        public Failure outcome(int affectedRows) {
+            if (affectedRows != 1) return Failure.LEASE_LOST;
+            return dead ? Failure.DEAD_LETTERED : Failure.RETRY;
+        }
+    }
+
+    static Retry retry(int currentAttempts, LocalDateTime now, String error) {
+        int attempts = Math.incrementExact(currentAttempts);
+        return new Retry(
+                attempts, attempts >= MAX_OUTBOX_ATTEMPTS, now.plus(nextDelay(currentAttempts)), truncateError(error));
     }
 
     Failure recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary);

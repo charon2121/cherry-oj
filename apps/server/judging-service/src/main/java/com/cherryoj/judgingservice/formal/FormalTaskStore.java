@@ -1,11 +1,13 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.messaging.JudgeEvents;
 import com.cherryoj.messaging.OutboxStore;
 import com.cherryoj.persistence.UuidV7;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -93,14 +95,18 @@ public class FormalTaskStore implements OutboxStore {
         if (restored > 0) log.warn("judging.reconcile.terminal submissionId={}", submissionId);
     }
 
+    private static final String ACTIVE_TASKS = """
+                SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent,execution_budget_ns
+                FROM judge_task WHERE status IN ('READY','RETRY_WAITING','RUNNING')
+                """;
+
     public Task claim(Duration lease) {
         return transaction.execute(status -> {
-            var rows = jdbc.query("""
-                    SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent,execution_budget_ns
-                    FROM judge_task WHERE status IN ('READY','RETRY_WAITING','RUNNING')
+            var current = now();
+            var rows = jdbc.query(ACTIVE_TASKS + """
                     AND next_attempt_at<=? AND (lease_until IS NULL OR lease_until<=?)
                     ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-                    """, FormalTaskStore::readTask, now(), now());
+                    """, FormalTaskStore::readTask, current, current);
             return rows.isEmpty() ? null : startAttempt(rows.getFirst(), lease);
         });
     }
@@ -166,11 +172,10 @@ public class FormalTaskStore implements OutboxStore {
     // 不占用判题槽位。与领取、写回争用同一行锁，单次限量，避免大量积压拖延续租。
     void expireDue() {
         transaction.executeWithoutResult(status -> {
-            var rows = jdbc.query("""
-                    SELECT id,submission_id,attempt_no,lease_token,created_at,trace_id,trace_parent,execution_budget_ns
-                    FROM judge_task WHERE status IN ('READY','RETRY_WAITING','RUNNING') AND deadline_at<=?
-                    ORDER BY deadline_at LIMIT 16 FOR UPDATE SKIP LOCKED
-                    """, FormalTaskStore::readTask, now());
+            var rows = jdbc.query(
+                    ACTIVE_TASKS + " AND deadline_at<=? ORDER BY deadline_at LIMIT 16 FOR UPDATE SKIP LOCKED",
+                    FormalTaskStore::readTask,
+                    now());
             for (Task row : rows) {
                 var deadline = row.deadline();
                 if (clock.instant().isBefore(deadline.expiresAt())) continue;
@@ -219,10 +224,7 @@ public class FormalTaskStore implements OutboxStore {
 
     /** 满载或冷却时交回工作线程，仍用原事件的期限和冻结的预算。 */
     void awaitCapacity(Task task, FormalDeadline deadline) {
-        transaction.executeWithoutResult(status -> {
-            Instant until = lockLeaseUntil(task);
-            Instant current = clock.instant();
-            if (!current.isBefore(until)) return;
+        withLease(task, current -> {
             Instant lastDispatch = deadline.expiresAt().minus(deadline.budget());
             if (!current.isBefore(lastDispatch)) {
                 finishLocked(task, deadline, current, null, null, "JUDGE_BUDGET_UNAVAILABLE", null);
@@ -234,10 +236,7 @@ public class FormalTaskStore implements OutboxStore {
                     UPDATE judge_attempt SET status='WAITING_NODE'
                     WHERE task_id=? AND attempt_no=? AND lease_token=? AND status='RUNNING' AND node_id IS NULL
                     """, task.id(), task.attemptNo(), task.leaseToken()) != 1) return;
-            jdbc.update("""
-                    UPDATE judge_task SET status='RETRY_WAITING',lease_token=NULL,lease_until=NULL,next_attempt_at=?
-                    WHERE id=?
-                    """, LocalDateTime.ofInstant(retryAt, ZoneOffset.UTC), task.id());
+            releaseTask(task, true, LocalDateTime.ofInstant(retryAt, ZoneOffset.UTC));
         });
     }
 
@@ -255,13 +254,27 @@ public class FormalTaskStore implements OutboxStore {
             String testDataDigest,
             String errorCode,
             Duration retry) {
+        return withLease(
+                task, finished -> finishLocked(task, deadline, finished, result, testDataDigest, errorCode, retry));
+    }
+
+    // 等待行锁也会消耗租期，必须取得锁后再取当前时间。
+    private boolean withLease(Task task, Consumer<Instant> update) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             Instant until = lockLeaseUntil(task);
-            Instant finished = clock.instant();
-            if (!finished.isBefore(until)) return false;
-            finishLocked(task, deadline, finished, result, testDataDigest, errorCode, retry);
+            Instant current = clock.instant();
+            if (!current.isBefore(until)) return false;
+            update.accept(current);
             return true;
         }));
+    }
+
+    private void releaseTask(Task task, boolean retrying, LocalDateTime next) {
+        jdbc.update(
+                "UPDATE judge_task SET status=?,lease_token=NULL,lease_until=NULL,next_attempt_at=? WHERE id=?",
+                retrying ? "RETRY_WAITING" : "DONE",
+                next,
+                task.id());
     }
 
     private void finishLocked(
@@ -277,11 +290,7 @@ public class FormalTaskStore implements OutboxStore {
         boolean completed = result != null && !expired;
         String failure = expired ? FormalDeadline.EXPIRED : errorCode;
         boolean retrying = retry != null && deadline.canStart(finished.plus(retry));
-        jdbc.update(
-                "UPDATE judge_task SET status=?,lease_token=NULL,lease_until=NULL,next_attempt_at=? WHERE id=?",
-                retrying ? "RETRY_WAITING" : "DONE",
-                retrying ? now.plus(retry) : now,
-                task.id());
+        releaseTask(task, retrying, retrying ? now.plus(retry) : now);
         jdbc.update(
                 "UPDATE judge_attempt SET status=?,error_code=?,test_data_digest=?,finished_at=? WHERE task_id=? AND attempt_no=? AND lease_token=?",
                 completed ? "COMPLETED" : "FAILED",
@@ -306,23 +315,7 @@ public class FormalTaskStore implements OutboxStore {
         var payload = new LinkedHashMap<String, Object>(
                 Map.of("submissionId", task.submissionId(), "taskId", task.id(), "attemptNo", task.attemptNo()));
         payload.putAll(extra);
-        String body = json.writeValueAsString(Map.of(
-                "eventId",
-                id,
-                "eventType",
-                type,
-                "eventVersion",
-                1,
-                "occurredAt",
-                clock.instant().toString(),
-                "traceId",
-                task.traceId(),
-                "aggregateId",
-                task.submissionId(),
-                "payload",
-                payload));
-        if (body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 1048576)
-            throw new IllegalArgumentException("lifecycle exceeds limit");
+        String body = JudgeEvents.encode(json, id, type, clock.instant(), task.traceId(), payload);
         jdbc.update(
                 "INSERT INTO outbox_event(event_id,message_key,payload,trace_parent,next_attempt_at,created_at) VALUES(?,?,?,?,?,?)",
                 id,
@@ -388,16 +381,12 @@ public class FormalTaskStore implements OutboxStore {
 
     @Override
     public Failure recordPublishFailure(String id, String leaseToken, int currentAttempts, String errorSummary) {
-        int nextAttempts = currentAttempts + 1;
-        String truncated = OutboxStore.truncateError(errorSummary);
-        boolean dead = nextAttempts >= MAX_OUTBOX_ATTEMPTS;
-        LocalDateTime nextAttemptAt = now().plus(OutboxStore.nextDelay(currentAttempts));
-        if (jdbc.update("""
+        Retry retry = OutboxStore.retry(currentAttempts, now(), errorSummary);
+        return retry.outcome(
+                jdbc.update("""
                         UPDATE outbox_event SET attempts=?,dead_lettered=?,next_attempt_at=?,lease_token=NULL,lease_until=NULL,last_error=?
                         WHERE event_id=? AND lease_token=?
-                        """, nextAttempts, dead, nextAttemptAt, truncated, id, leaseToken) != 1)
-            return Failure.LEASE_LOST;
-        return dead ? Failure.DEAD_LETTERED : Failure.RETRY;
+                        """, retry.attempts(), retry.dead(), retry.nextAttemptAt(), retry.error(), id, leaseToken));
     }
 
     @Override

@@ -72,13 +72,9 @@ public class SubmissionOutboxStore implements OutboxStore {
 
     @Override
     public Failure recordPublishFailure(String eventId, String leaseToken, int currentAttempts, String errorSummary) {
-        int nextAttempts = currentAttempts + 1;
-        String truncated = OutboxStore.truncateError(errorSummary);
-        boolean dead = nextAttempts >= MAX_OUTBOX_ATTEMPTS;
-        LocalDateTime nextAttemptAt = now().plus(OutboxStore.nextDelay(currentAttempts));
-        if (mapper.retryOutbox(eventId, leaseToken, nextAttempts, dead, nextAttemptAt, truncated) != 1)
-            return Failure.LEASE_LOST;
-        return dead ? Failure.DEAD_LETTERED : Failure.RETRY;
+        Retry retry = OutboxStore.retry(currentAttempts, now(), errorSummary);
+        return retry.outcome(mapper.retryOutbox(
+                eventId, leaseToken, retry.attempts(), retry.dead(), retry.nextAttemptAt(), retry.error()));
     }
 
     @Override
