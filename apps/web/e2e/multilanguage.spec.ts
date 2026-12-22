@@ -2294,12 +2294,47 @@ test('an expired base and override remain proposals across reloads and require s
   });
 });
 
+test('@core editing a Unicode title leaves Markdown, blank strings and absent explanations intact', async ({
+  page,
+}) => {
+  const state = await backend(page, 'ADMIN');
+  const original = {
+    statementMarkdown: '\n    a + b\n',
+    inputDescriptionMarkdown: '两个数  \n以空格分隔\n',
+    outputDescriptionMarkdown: '    a + b  ',
+    constraintsMarkdown: '    0 <= a\n    b <= 9  \n',
+    hintMarkdown: '',
+    samples: [
+      { ordinal: 1, input: '1 2\n', output: '3\n', explanationMarkdown: '    1 + 2  \n' },
+      { ordinal: 2, input: '3 4', output: '7', explanationMarkdown: '' },
+      { ordinal: 3, input: '4 5', output: '9', explanationMarkdown: null },
+    ],
+  };
+  Object.assign(state.problem, original);
+  const writes: unknown[] = [];
+  await page.route(`**/api/admin/problems/${problemId}`, (route) => {
+    if (route.request().method() === 'PATCH') writes.push(route.request().postDataJSON());
+    return route.fallback();
+  });
+  await page.goto('/admin/problems/' + problemId);
+  const title = page.getByLabel('题目标题');
+  const boundary = '𠀀'.repeat(512);
+  await title.fill(boundary + '和');
+  await expect(title).toHaveValue(boundary + '和');
+  await expect(page.getByText('标题不能超过 512 个字符。')).toBeVisible();
+  await title.press('ControlOrMeta+s');
+  await title.fill(boundary);
+  await expect(page.getByText('512 / 512')).toBeVisible();
+  await expect.poll(() => state.problem.rowVersion).toBe(1);
+  expect(writes).toEqual([expect.objectContaining({ ...original, title: boundary })]);
+});
+
 test('@core private limits and reference survive a failed write and read until permission expires', async ({
   page,
 }) => {
   await backend(page, 'ADMIN');
   let writes = 0;
-  let status = 200;
+  let failure: ((route: Route) => Promise<void>) | undefined;
   const problemError = (route: Route, status: number) =>
     route.fulfill({
       status,
@@ -2309,17 +2344,22 @@ test('@core private limits and reference survive a failed write and read until p
         type: 'about:blank',
         title: '请求失败',
         status,
-        code: status === 403 ? 'FORBIDDEN' : 'SERVICE_UNAVAILABLE',
+        code:
+          status === 403
+            ? 'FORBIDDEN'
+            : status === 429
+              ? 'TOO_MANY_REQUESTS'
+              : 'SERVICE_UNAVAILABLE',
         meta: { requestId },
       },
     });
   await page.route(`**/api/admin/problems/${problemId}`, (route) =>
-    status === 200 ? route.fallback() : problemError(route, status),
+    failure ? failure(route) : route.fallback(),
   );
   await page.route('**/api/admin/problems/*/limits', (route) => {
     if (route.request().method() !== 'PUT') return route.fallback();
     writes++;
-    status = writes === 1 ? 503 : 403;
+    failure = (route) => problemError(route, writes === 1 ? 503 : 403);
     return problemError(route, 503);
   });
   await page.goto('/admin/problems/' + problemId + '?panel=calibration');
@@ -2332,9 +2372,41 @@ test('@core private limits and reference survive a failed write and read until p
   await page.getByRole('button', { name: '手动设置' }).click();
   const save = page.getByRole('button', { name: '保存限制', exact: true });
   await save.click();
-  await expect(page.getByText('暂时无法核对最新题目')).toBeVisible();
-  status = 200;
+  const notice = page.getByText('暂时无法核对最新题目');
+  await expect(notice).toBeVisible();
   const retry = page.getByRole('button', { name: '重新加载', exact: true });
+  const transient: Array<(route: Route) => Promise<void>> = [
+    (route) => problemError(route, 429),
+    (route) =>
+      route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad Gateway</h1>' }),
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'X-Request-Id': requestId },
+        body: '{"data":',
+      }),
+    (route) => route.abort('connectionfailed'),
+  ];
+  for (const fail of transient) {
+    let release!: () => void;
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    failure = async (route) => {
+      await response;
+      await fail(route);
+    };
+    await retry.click();
+    await expect(retry).toBeDisabled();
+    release();
+    await expect(retry).toBeEnabled();
+    await expect(notice).toBeVisible();
+    await expect(cpu).toBeHidden();
+    await page.keyboard.press('ControlOrMeta+s');
+    expect(writes).toBe(1);
+  }
+  failure = undefined;
   await retry.click();
   await expect(cpu).toHaveValue('1500');
   await benchmark.click();
@@ -2343,7 +2415,7 @@ test('@core private limits and reference survive a failed write and read until p
   await page.getByRole('button', { name: '手动设置' }).click();
   await save.click();
   await expect(page.getByText('工作台无法加载')).toBeVisible();
-  status = 200;
+  failure = undefined;
   await retry.click();
   await expect(cpu).toHaveValue('1000');
   await benchmark.click();

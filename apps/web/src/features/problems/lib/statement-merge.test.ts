@@ -17,6 +17,21 @@ const original = {
 };
 
 describe('题面保存冲突', () => {
+  it('保留未设置与空串的区别，不能把缩进和行末空格视为无变化', () => {
+    const remote = {
+      ...original,
+      constraintsMarkdown: null,
+      hintMarkdown: '    a + b  \n',
+      samples: [{ ...sample, explanationMarkdown: null }],
+    };
+    const local = { ...original, hintMarkdown: 'a + b' };
+    expect(compareStatement(original, local, remote)).toEqual([
+      { field: 'constraintsMarkdown', preferred: 'remote', localChanged: false },
+      { field: 'hintMarkdown', preferred: undefined, localChanged: true },
+      { field: 'samples', preferred: 'remote', localChanged: false },
+    ]);
+  });
+
   it('预选各自独立的改动，非题面字段始终使用新版本', () => {
     const local = { ...original, title: '加法' };
     const remote = { ...original, hintMarkdown: '直接相加', starterCode: '新代码' };

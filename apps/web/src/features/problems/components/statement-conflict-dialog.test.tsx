@@ -4,10 +4,15 @@ import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 
 import { AdminIdContext } from '@/features/auth/lib/admin-id';
+import { ApiError } from '@/lib/api/api-client';
 
 import { getAdminProblem, problemKeys, updateProblem } from '../api/problems-api';
 import { StatementConflictDialog } from './statement-conflict-dialog';
-import { toFormValues, useProblemWorkbenchSave } from './use-problem-workbench-save';
+import {
+  canKeepWorkbenchDraft,
+  toFormValues,
+  useProblemWorkbenchSave,
+} from './use-problem-workbench-save';
 
 vi.mock('@tanstack/react-router', () => ({ useBlocker: () => ({ status: 'idle' }) }));
 vi.mock(import('../api/problems-api'), async (original) => ({
@@ -43,17 +48,20 @@ const problem: ProblemSnapshot = {
   rowVersion: 4,
 };
 
-function openWorkbench() {
+function openWorkbench(readFailed = false) {
   vi.mocked(updateProblem).mockReset();
   const client = new QueryClient();
-  const hook = renderHook((current) => useProblemWorkbenchSave(current, false, false, true), {
-    initialProps: problem,
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={client}>
-        <AdminIdContext value="admin">{children}</AdminIdContext>
-      </QueryClientProvider>
-    ),
-  });
+  const hook = renderHook(
+    (current) => useProblemWorkbenchSave(current, false, false, true, readFailed),
+    {
+      initialProps: problem,
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>
+          <AdminIdContext value="admin">{children}</AdminIdContext>
+        </QueryClientProvider>
+      ),
+    },
+  );
   return { ...hook, client };
 }
 
@@ -68,6 +76,43 @@ const changed: ProblemSnapshot = {
   })),
   rowVersion: 5,
 };
+
+test('只在临时读取失败时保留草稿，非标准错误响应也不能绕过账号和资源边界', () => {
+  for (const kind of ['http', 'contract'] as const) {
+    for (const status of [401, 403, 404, 409]) {
+      expect(canKeepWorkbenchDraft(new ApiError('', { kind, status }))).toBe(false);
+    }
+    for (const status of [408, 429, 502]) {
+      expect(canKeepWorkbenchDraft(new ApiError('', { kind, status }))).toBe(true);
+    }
+  }
+  expect(canKeepWorkbenchDraft(new ApiError('', { kind: 'timeout' }))).toBe(true);
+  expect(
+    canKeepWorkbenchDraft(new ApiError('', { kind: 'network', code: 'SESSION_CHANGED' })),
+  ).toBe(false);
+  expect(canKeepWorkbenchDraft(new Error('未知原因'))).toBe(false);
+});
+
+test('重读失败期间禁止手动写入题面、语言和其他依赖当前版本的内容', async () => {
+  const { result } = openWorkbench(true);
+  const save = vi.fn();
+  act(() => {
+    result.current.languageEditor.current = {
+      save,
+      add: vi.fn(),
+      selectForRepair: vi.fn(),
+      stage: vi.fn(),
+    };
+    result.current.setLanguagesDirty(true);
+    result.current.form.setFieldValue('hintMarkdown', '    暂存\n');
+  });
+  await act(() => result.current.form.handleSubmit());
+  expect(result.current.formValues.hintMarkdown).toBe('    暂存\n');
+  expect(result.current.unsavedReason).toBe('请先重新加载题目。');
+  expect(result.current.blockLanguageSave).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  expect(updateProblem).not.toHaveBeenCalled();
+});
 
 test('重读时没有本地修改才同步整份题面，保存使用同一版本的样例和起始代码', async () => {
   const { result, rerender } = openWorkbench();

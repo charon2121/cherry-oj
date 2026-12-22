@@ -10,6 +10,7 @@ import {
   sectionLabels,
   splitStatement,
   type StatementKey,
+  type StatementMarkdown,
   type StatementPart,
 } from '../lib/statement-sections';
 
@@ -22,7 +23,7 @@ export function StatementPasteDialog({
   onApply,
   autosave,
 }: {
-  getValues: () => Record<StatementKey, string> & { samples: readonly SampleContent[] };
+  getValues: () => StatementMarkdown & { samples: readonly SampleContent[] };
   onApply: (parts: StatementPart[], samples: SampleContent[]) => void;
   autosave: boolean;
 }) {
@@ -32,8 +33,8 @@ export function StatementPasteDialog({
   const [choices, setChoices] = useState<Partial<Record<StatementKey | 'samples', boolean>>>({});
 
   const { parts, samples, error } = useMemo(() => splitStatement(source), [source]);
-  const selected = parts.filter(({ field }) => choices[field] ?? !snapshot?.[field].trim());
-  const replaced = selected.filter(({ field }) => snapshot?.[field].trim()).length;
+  const selected = parts.filter(({ field }) => choices[field] ?? !snapshot?.[field]);
+  const replaced = selected.filter(({ field }) => snapshot?.[field]).length;
   const sampleCount = snapshot?.samples.length ?? 0;
   const room = maxProblemSamples - sampleCount;
   const includeSamples =
@@ -91,7 +92,7 @@ export function StatementPasteDialog({
               <fieldset className="grid min-w-0 gap-1">
                 <legend className="mb-1 text-sm font-semibold">选择要填入的内容</legend>
                 {parts.map(({ field, text }) => {
-                  const existing = !!snapshot?.[field].trim();
+                  const existing = !!snapshot?.[field];
                   const checked = selected.some((part) => part.field === field);
                   return (
                     <Checkbox

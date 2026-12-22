@@ -43,6 +43,24 @@ test('empty creation highlights all required fields and focuses the title', asyn
   expect(onCreate).not.toHaveBeenCalled();
 });
 
+test('a title accepts 512 Unicode code points without truncating a paste at the UTF-16 boundary', async () => {
+  const { user, title, language, onCreate } = await openCreateDialog();
+  const boundary = '𠀀'.repeat(512);
+  await user.click(title);
+  await user.paste(boundary + '和');
+  expect(title).toHaveValue(boundary + '和');
+  await user.click(language);
+  await user.click(screen.getByRole('option', { name: 'C++' }));
+  await user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(await screen.findByText('标题不能超过 512 个字符。')).toBeVisible();
+  expect(title).toHaveFocus();
+  expect(onCreate).not.toHaveBeenCalled();
+  await user.clear(title);
+  await user.paste(boundary);
+  await user.click(screen.getByRole('button', { name: '创建题目' }));
+  expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ title: boundary }));
+});
+
 test('Enter advances to the missing identifier or language without submitting or interrupting IME', async () => {
   const { user, title, slug, language, onCreate } = await openCreateDialog();
   await user.click(title);

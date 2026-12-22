@@ -1,3 +1,7 @@
+import type { AdminProblem, AdminProblemSample } from '@/generated/api';
+import { problemTextLimits } from '@/generated/problem-text-limits';
+import { fitsCodePoints } from '@/lib/source-size';
+
 export const sectionLabels = {
   statementMarkdown: '题目正文',
   inputDescriptionMarkdown: '输入说明',
@@ -7,6 +11,7 @@ export const sectionLabels = {
 } as const;
 
 export type StatementKey = keyof typeof sectionLabels;
+export type StatementMarkdown = Pick<AdminProblem, StatementKey>;
 export type StatementPart = { field: StatementKey; text: string };
 
 const fields = new Map<string, StatementKey>([
@@ -24,7 +29,7 @@ const fields = new Map<string, StatementKey>([
 ]);
 
 export const maxProblemSamples = 100;
-export type SampleContent = { input: string; output: string; explanationMarkdown: string };
+export type SampleContent = Omit<AdminProblemSample, 'ordinal'>;
 type SplitResult = { parts: StatementPart[]; samples: SampleContent[]; error?: string };
 type Section = {
   field: StatementKey | 'input' | 'output' | 'explanation';
@@ -33,6 +38,12 @@ type Section = {
 };
 function invalid(error: string): SplitResult {
   return { parts: [], samples: [], error };
+}
+
+export function sampleFits({ input, output, explanationMarkdown }: SampleContent) {
+  return [input, output, explanationMarkdown].every(
+    (text) => text === null || fitsCodePoints(text, problemTextLimits.sampleCodePoints),
+  );
 }
 
 function headingFor(line: string): Section | undefined {
@@ -120,16 +131,19 @@ export function splitStatement(source: string): SplitResult {
         return invalid('样例输入或输出只能放一个代码块。请将补充说明移到「样例解释」。');
       if (input === '' && output === '') return invalid('请填写样例输入或输出，至少保留一侧。');
       const note = sections[i + 1];
-      let explanationMarkdown = '';
+      let explanationMarkdown: string | null = null;
       if (note?.field === 'explanation') {
         if (note.ordinal && note.ordinal !== ordinal)
           return invalid('样例解释的编号与输入输出不一致。');
         explanationMarkdown = markdown(note.lines);
         i++;
       }
-      if (Math.max(input.length, output.length, explanationMarkdown.length) > 1048576)
-        return invalid('每份样例输入、输出和解释最多 1 048 576 个字符。');
-      samples.push({ input, output, explanationMarkdown });
+      const sample = { input, output, explanationMarkdown };
+      if (!sampleFits(sample))
+        return invalid(
+          `每份样例输入、输出和解释最多 ${problemTextLimits.sampleCodePoints} 个字符。`,
+        );
+      samples.push(sample);
       continue;
     }
     if (seen.has(field)) return invalid('「' + sectionLabels[field] + '」出现多次，请合并为一段。');

@@ -25,7 +25,7 @@ import { ApiError } from '@/lib/api/api-client';
 
 import { codeModeLabels } from '../lib/code-mode';
 import {
-  problemTitleLimit,
+  problemTitleState,
   randomSlugSuffix,
   suggestProblemSlug,
   validProblemSlug,
@@ -129,8 +129,8 @@ export function AdminProblemCreateDialog({
       const title = value.title.trim();
       const slug = slugFor(value).trim();
       const languageId = value.languageId || preferred;
-      if (!title) nextErrors.title = '请输入题目标题。';
-      else if (title.length > problemTitleLimit) nextErrors.title = '标题不能超过 512 个字符。';
+      const titleError = problemTitleState(title).error;
+      if (titleError) nextErrors.title = title ? titleError : '请输入题目标题。';
       if (!slug) nextErrors.slug = '请输入题目标识。';
       else if (!validProblemSlug(slug)) {
         nextErrors.slug = '请用小写字母或数字，单词间用一个连字符分隔。';
@@ -239,7 +239,6 @@ export function AdminProblemCreateDialog({
                     <Input
                       ref={focusTitle}
                       value={field.state.value}
-                      maxLength={problemTitleLimit}
                       enterKeyHint="next"
                       onKeyDown={advanceOnEnter}
                       disabled={creating}

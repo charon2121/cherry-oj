@@ -16,7 +16,7 @@ import { OptionFilter } from '@/components/option-filter';
 import type { AdminProblem, ProblemDifficulty } from '@/generated/api';
 
 import { codeModeLabels } from '../lib/code-mode';
-import { problemTitleLimit } from '../lib/problem-identity';
+import { problemTitleLimit, problemTitleState } from '../lib/problem-identity';
 import { sectionLabels, type StatementKey } from '../lib/statement-sections';
 import { DifficultyIcon, difficultyLabel } from './difficulty-icon';
 import { type EditableProblemSample, ProblemSampleList } from './problem-sample-list';
@@ -146,7 +146,8 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
     <form.Field name="title">
       {(field) => {
         const title = field.state.value;
-        const missing = editable && !title.trim();
+        const { length, error } = problemTitleState(title);
+        const invalid = editable && !!error;
         return (
           <div className="min-w-0" data-statement-part="title">
             <label
@@ -155,15 +156,14 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
                 'flex min-w-0 items-center gap-2 border-b border-transparent transition-colors motion-reduce:transition-none',
                 editable &&
                   'hover:not-focus-within:border-foreground/30 focus-within:border-focus cursor-text',
-                missing && 'border-danger',
+                invalid && 'border-danger',
               )}
             >
               <TextArea
                 fullWidth
-                maxLength={problemTitleLimit}
                 required={editable}
-                aria-invalid={missing}
-                aria-describedby={missing ? titleId + '-error' : undefined}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? titleId + '-error' : undefined}
                 id={titleId}
                 aria-label="题目标题"
                 rows={1}
@@ -188,19 +188,19 @@ const ProblemTitle = memo(function ProblemTitle({ form, ids, editable, onChange 
                 }}
                 className="field-sizing-content min-w-0 resize-none border-0 bg-transparent px-0 py-1 text-xl leading-tight font-semibold tracking-tight shadow-none focus:ring-0 aria-invalid:ring-0 md:text-2xl dark:bg-transparent"
               />
-              {editable && title.length >= problemTitleLimit - 50 && (
+              {editable && length >= problemTitleLimit - 50 && (
                 <span aria-hidden className="text-muted ml-auto shrink-0 text-xs tabular-nums">
-                  {title.length} / {problemTitleLimit}
+                  {length} / {problemTitleLimit}
                 </span>
               )}
             </label>
-            {missing ? (
+            {invalid ? (
               <p
                 id={titleId + '-error'}
                 role="alert"
                 className="text-danger-soft-foreground mt-1 text-sm"
               >
-                标题不能为空，填写之前修改不会保存。
+                {error}
               </p>
             ) : null}
           </div>
@@ -409,16 +409,16 @@ export const ProblemBasicFields = memo(function ProblemBasicFields({
                 aria-label={label}
                 required={required}
                 renderToolbar={(controls) =>
-                  renderToolbar(controls, field.state.value, editable && emptyOptional)
+                  renderToolbar(controls, field.state.value ?? '', editable && emptyOptional)
                 }
                 initialFocus={primary ? focusEmptyStatement : !!expanded[name]}
                 className={primary ? '[&_.tiptap]:min-h-14' : ''}
-                value={field.state.value}
+                value={field.state.value ?? ''}
                 disabled={!editable}
                 onChange={(value) => {
                   // 删除最后一个字符时保留编辑器和撤销历史，只有主动收起才移除它。
                   if (!required && !value) setExpanded((open) => ({ ...open, [name]: true }));
-                  field.handleChange(value);
+                  field.handleChange(required || value ? value : null);
                   onChange();
                 }}
               />

@@ -1,5 +1,19 @@
-export const problemTitleLimit = 512;
+import { problemTextLimits } from '@/generated/problem-text-limits';
+
+export const problemTitleLimit = problemTextLimits.titleCodePoints;
 export const problemSlugLimit = 128;
+
+// 题包和管理接口按 Unicode 码点计数。原生 maxLength 会把一个补充平面字符算成两个。
+export function problemTitleState(title: string) {
+  const length = [...title.trim()].length;
+  const error =
+    length === 0
+      ? '标题不能为空，填写之前修改不会保存。'
+      : length > problemTitleLimit
+        ? `标题不能超过 ${problemTitleLimit} 个字符。`
+        : undefined;
+  return { length, error };
+}
 
 export function validProblemSlug(value: string) {
   return value.length <= problemSlugLimit && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);

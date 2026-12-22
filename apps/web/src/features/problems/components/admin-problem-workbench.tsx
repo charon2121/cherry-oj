@@ -51,7 +51,6 @@ import { RequestState } from '@/components/request-state';
 import { ObjectPath } from '@/features/admin-navigation/object-path';
 import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AdminProblem, PublishCheck, PublishCheckItem } from '@/generated/api';
-import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import {
@@ -95,7 +94,7 @@ import {
   type TestDataSaveHandle,
   type TestDataSaveState,
 } from './test-data-panel';
-import { useProblemWorkbenchSave } from './use-problem-workbench-save';
+import { canKeepWorkbenchDraft, useProblemWorkbenchSave } from './use-problem-workbench-save';
 import { WorkbenchKeyboardHelp } from './workbench-keyboard-help';
 
 /** 题面是默认编辑区。公开复核和出题工具均可通过地址直接进入。 */
@@ -174,12 +173,7 @@ export function AdminProblemWorkbench({
   }
 
   // 临时读错保留当前账号的编辑现场。权限或资源失效时卸载编辑器。
-  const keepEditor =
-    !!problem.data &&
-    problem.error instanceof ApiError &&
-    (problem.error.kind === 'network' ||
-      problem.error.kind === 'timeout' ||
-      (problem.error.kind === 'http' && (problem.error.status ?? 0) >= 500));
+  const keepEditor = !!problem.data && canKeepWorkbenchDraft(problem.error);
   return (
     <>
       {problem.isError && (
@@ -365,7 +359,7 @@ function WorkbenchEditor({
     saveLabel,
     saveSubject,
     title,
-    titleMissing,
+    titleInvalid,
     draftIssues,
     sampleBlockReason,
     editable,
@@ -505,7 +499,7 @@ function WorkbenchEditor({
         editorId: allocateSampleEditorId(),
         input: sample.input,
         output: sample.output,
-        explanationMarkdown: sample.explanationMarkdown ?? '',
+        explanationMarkdown: sample.explanationMarkdown ?? null,
       })),
     );
     languageEditor.current?.stage(proposal.languages);
@@ -922,7 +916,7 @@ function WorkbenchEditor({
                       }
                     : undefined
                 }
-                titleMissing={titleMissing}
+                titleInvalid={titleInvalid}
                 lastSavedAt={lastSavedAt}
               />
             )}
@@ -942,7 +936,7 @@ function WorkbenchEditor({
                 render={(props) => <button {...props} title={sampleBlockReason ?? saveLabel} />}
                 {...(basic || configuring ? { 'aria-keyshortcuts': 'Meta+S Control+S' } : {})}
                 isDisabled={
-                  !hasUnsavedEdits || titleMissing || !!sampleBlockReason || isSaving || conflict
+                  !hasUnsavedEdits || titleInvalid || !!sampleBlockReason || isSaving || conflict
                 }
                 isPending={isSaving}
                 onPress={requestSave}
@@ -1145,14 +1139,14 @@ function WorkbenchEditor({
                 </Button>
               </p>
             )}
-            {!basic && titleMissing && editable && (
+            {!basic && titleInvalid && editable && (
               <Button
                 variant="ghost"
                 size="sm"
                 className="text-danger-soft-foreground"
                 onPress={() => goToField(document.getElementById(titleId))}
               >
-                返回题面填写标题
+                {title.trim() ? '返回题面修改标题' : '返回题面填写标题'}
               </Button>
             )}
             <div data-basic-fields hidden={!basic} className="studio-panel">
@@ -1318,7 +1312,7 @@ function WorkbenchEditor({
             : undefined
         }
         problem={problem}
-        blockedReason={readFailed ? '请先重新加载题目。' : unsavedReason}
+        blockedReason={unsavedReason}
         refresh={refresh}
         onDirtyChange={setDataChanges}
         isUploading={upload.isUploading}
@@ -1345,7 +1339,7 @@ function WorkbenchEditor({
       />
       <ProblemAuthoringDialog
         inline={answerTool}
-        open={panel === 'authoring'}
+        open={!readFailed && panel === 'authoring'}
         view={authoringView}
         setView={setAuthoringView}
         jobs={jobs}
@@ -1398,7 +1392,7 @@ function WorkbenchEditor({
       )}
       {override.target && (
         <ConfirmationDialog
-          open
+          open={!readFailed}
           title={`撤销 ${override.target.displayName} 的覆盖`}
           description={
             override.changed
@@ -1441,7 +1435,7 @@ function WorkbenchEditor({
         />
       )}
       <ConfirmationDialog
-        open={!!pendingReference}
+        open={!readFailed && !!pendingReference}
         title={
           pendingReference?.target === 'answers'
             ? '替换生成答案的标程草稿？'
@@ -1457,7 +1451,7 @@ function WorkbenchEditor({
         }}
       />
       <ConfirmationDialog
-        open={confirming === 'unpublish'}
+        open={!readFailed && confirming === 'unpublish'}
         onOpenChange={(open) => setConfirming(open ? 'unpublish' : undefined)}
         title={`取消公开「${problem.title}」`}
         description="题目将转为私有，其他人无法再查看题面或提交代码。已有提交记录保留。"
@@ -1470,7 +1464,7 @@ function WorkbenchEditor({
         }}
       />
       <ConfirmationDialog
-        open={confirming === 'archive'}
+        open={!readFailed && confirming === 'archive'}
         onOpenChange={(open) => setConfirming(open ? 'archive' : undefined)}
         title={`归档题目 ${problem.slug}`}
         description="归档会让整道题退出正常管理流程，之后不能再修改。已公开的题目要先取消公开。"
@@ -1479,7 +1473,7 @@ function WorkbenchEditor({
         onConfirm={() => archive.mutateAsync().then(() => undefined)}
       />
       <ConfirmationDialog
-        open={confirming === 'delete'}
+        open={!readFailed && confirming === 'delete'}
         onOpenChange={(open) => setConfirming(open ? 'delete' : undefined)}
         title={`删除题目 ${problem.slug}`}
         description="这个动作不可恢复，题面、样例和测试数据一并删除。只有从未公开过的题目允许删除，公开过的只能归档。"
@@ -1552,7 +1546,7 @@ function SaveStatus({
   isDirty,
   isSaving,
   onErrorClick,
-  titleMissing,
+  titleInvalid,
   lastSavedAt,
 }: {
   subject: string;
@@ -1560,7 +1554,7 @@ function SaveStatus({
   isDirty: boolean;
   isSaving: boolean;
   onErrorClick: (() => void) | undefined;
-  titleMissing: boolean;
+  titleInvalid: boolean;
   lastSavedAt: Date | undefined;
 }) {
   let content: ReactNode = '';
@@ -1577,7 +1571,7 @@ function SaveStatus({
         保存失败
       </Button>
     );
-  else if (isDirty && titleMissing) content = '题面暂未保存';
+  else if (isDirty && titleInvalid) content = '题面暂未保存';
   else if (isDirty) content = subject + (autosave ? '等待自动保存' : '未保存');
   else if (lastSavedAt) {
     content = `已保存 ${lastSavedAt.toLocaleTimeString('zh-CN', {

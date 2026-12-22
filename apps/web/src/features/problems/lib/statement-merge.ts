@@ -1,8 +1,9 @@
 import type { ProblemDifficulty } from '@/generated/api';
 
-import type { SampleContent, StatementKey } from './statement-sections';
+import type { SampleContent, StatementMarkdown } from './statement-sections';
 
-type Statement = Record<StatementKey | 'title', string> & {
+type Statement = StatementMarkdown & {
+  title: string;
   difficulty: ProblemDifficulty;
   tags: string[];
   samples: SampleContent[];

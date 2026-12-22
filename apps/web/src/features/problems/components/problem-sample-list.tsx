@@ -127,9 +127,12 @@ export function ProblemSampleList({
   const add = () => {
     const editorId = allocateEditorId();
     setNewSample(editorId);
-    edit((samples) => [...samples, { editorId, input: '', output: '', explanationMarkdown: '' }], {
-      id: editorId,
-    });
+    edit(
+      (samples) => [...samples, { editorId, input: '', output: '', explanationMarkdown: null }],
+      {
+        id: editorId,
+      },
+    );
   };
   return (
     <div className="grid gap-6">
@@ -367,9 +370,11 @@ const SampleBlock = memo(function SampleBlock({
             )}
           </div>
         )}
-        value={sample.explanationMarkdown}
+        value={sample.explanationMarkdown ?? ''}
         disabled={disabled}
-        onChange={(explanationMarkdown) => update({ explanationMarkdown })}
+        onChange={(explanationMarkdown) =>
+          update({ explanationMarkdown: explanationMarkdown || null })
+        }
       />
     </section>
   );

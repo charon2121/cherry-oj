@@ -46,6 +46,36 @@ class LanguageRequestValidationTests {
     }
 
     @Test
+    void titleLimitCountsSupplementaryCodePointsOnce() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var request = new AdminProblemsController.CreateProblemRequest(
+                    "a-plus-b", "🍒".repeat(512), "EASY", "ACM", "cpp");
+            assertThat(validator.validate(request)).isEmpty();
+            var invalid = new AdminProblemsController.CreateProblemRequest(
+                    "a-plus-b", request.title() + "a", "EASY", "ACM", "cpp");
+            assertThat(validator.validate(invalid))
+                    .anyMatch(v -> v.getPropertyPath().toString().equals("title"));
+        }
+    }
+
+    @Test
+    void samplesAndStarterCodeCountUnicodeCodePoints() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var text = "a".repeat(1_048_575) + "🍒";
+            assertThat(validator.validate(new AdminProblemsController.SampleInput(1, text, text, text)))
+                    .isEmpty();
+            assertThat(validator.validate(new AdminProblemsController.SampleInput(1, text + "a", "", null)))
+                    .hasSize(1);
+            assertThat(validator.validate(new AdminProblemsController.ProblemLanguageInput("cpp", text, null)))
+                    .isEmpty();
+            assertThat(validator.validate(new AdminProblemsController.ProblemLanguageInput("cpp", text + "a", null)))
+                    .hasSize(1);
+        }
+    }
+
+    @Test
     void onlyMissingCalibrationKindDefaultsToBase() throws Exception {
         var json = JsonMapper.builder().build();
         var request = LimitRequests.CalibrateProblemRequest.class;

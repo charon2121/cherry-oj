@@ -22,6 +22,7 @@ import type {
   TestData,
   UpdateProblemRequest,
 } from '@/generated/api';
+import { problemTextLimits } from '@/generated/problem-text-limits';
 import {
   calibrationKindValues,
   calibrationStatusValues,
@@ -36,10 +37,11 @@ import {
 } from '@/generated/states';
 import { requestJson, requestMultipart, requestVoid } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
-import { prefixMaxBytes, programMaxBytes, utf8Size } from '@/lib/source-size';
+import { fitsCodePoints, prefixMaxBytes, programMaxBytes, utf8Size } from '@/lib/source-size';
 import { verdictSchema } from '@/lib/verdict-labels';
 
 import type { AdminProblemSearch } from '../lib/admin-problem-search';
+import { sampleFits, sectionLabels, type StatementKey } from '../lib/statement-sections';
 import type { LimitReview } from '../lib/test-data-limits';
 import { testDataConfirmation } from './test-data-limits';
 
@@ -326,11 +328,34 @@ export async function getAdminProblem(problemId: string, signal?: AbortSignal) {
     })
   ).data;
 }
+function checkLanguageSource(starterCode: string, driver: string | null | undefined, name = '') {
+  if (!fitsCodePoints(starterCode, problemTextLimits.starterCodePoints))
+    throw new Error(`${name}初始代码超过 ${problemTextLimits.starterCodePoints} 个字符。`);
+  if (driver && utf8Size(driver) > programMaxBytes) throw new Error(`${name}驱动代码超过 1 MiB。`);
+}
+
 export async function updateProblem(
   expectedUserId: string,
   problemId: string,
   request: UpdateProblemRequest,
 ) {
+  checkLanguageSource(request.starterCode, request.judgeTemplate);
+  for (const key of Object.keys(sectionLabels) as StatementKey[]) {
+    const text = request[key];
+    // 每个 UTF-16 单元最多编码为三个字节。短题面无需反复编码。
+    if (
+      text &&
+      text.length * 3 > problemTextLimits.markdownBytes &&
+      utf8Size(text) > problemTextLimits.markdownBytes
+    )
+      throw new Error(`${sectionLabels[key]}超过 ${problemTextLimits.markdownBytes} 字节。`);
+  }
+  for (const sample of request.samples) {
+    if (!sampleFits(sample))
+      throw new Error(
+        `样例 ${sample.ordinal} 的输入、输出或解释超过 ${problemTextLimits.sampleCodePoints} 个字符。`,
+      );
+  }
   return withCsrf(
     async (csrfToken) =>
       (
@@ -503,8 +528,7 @@ export function replaceProblemLanguages(
   request: ReplaceProblemLanguagesRequest,
 ) {
   for (const language of request.allowedLanguages) {
-    if (language.judgeTemplate && utf8Size(language.judgeTemplate) > programMaxBytes)
-      throw new Error(language.id + ' 的驱动代码超过 1 MiB。');
+    checkLanguageSource(language.starterCode, language.judgeTemplate, language.id + ' 的');
   }
   return problemRequest(
     expectedUserId,

@@ -8,19 +8,15 @@ import type { AdminProblem, AdminProblemSample, ProblemDifficulty } from '@/gene
 import { ApiError } from '@/lib/api/api-client';
 
 import { problemKeys, updateProblem } from '../api/problems-api';
+import { problemTitleState } from '../lib/problem-identity';
 import { getDraftPublishIssues, getSampleIssueMessage } from '../lib/publish-check-status';
 import { mergeStatement, type StatementField } from '../lib/statement-merge';
-import { maxProblemSamples } from '../lib/statement-sections';
+import { maxProblemSamples, type StatementMarkdown } from '../lib/statement-sections';
 import type { ProblemLanguagesHandle } from './problem-languages-editor';
 import type { EditableProblemSample } from './problem-sample-list';
 
-export type WorkbenchValues = {
+export type WorkbenchValues = StatementMarkdown & {
   title: string;
-  statementMarkdown: string;
-  inputDescriptionMarkdown: string;
-  outputDescriptionMarkdown: string;
-  constraintsMarkdown: string;
-  hintMarkdown: string;
   difficulty: ProblemDifficulty;
   tags: string[];
   samples: EditableProblemSample[];
@@ -53,15 +49,15 @@ export function toFormValues(
     statementMarkdown: problem.statementMarkdown,
     inputDescriptionMarkdown: problem.inputDescriptionMarkdown,
     outputDescriptionMarkdown: problem.outputDescriptionMarkdown,
-    constraintsMarkdown: problem.constraintsMarkdown ?? '',
-    hintMarkdown: problem.hintMarkdown ?? '',
+    constraintsMarkdown: problem.constraintsMarkdown,
+    hintMarkdown: problem.hintMarkdown,
     difficulty: problem.difficulty,
     tags: problem.tags,
     samples: problem.samples.map((sample, index) => ({
       editorId: sampleEditorId(index),
       input: sample.input,
       output: sample.output,
-      explanationMarkdown: sample.explanationMarkdown ?? '',
+      explanationMarkdown: sample.explanationMarkdown,
     })),
     starterCode: language.starterCode,
     judgeTemplate: language.judgeTemplate ?? '',
@@ -73,7 +69,7 @@ function toProblemSamples(samples: EditableProblemSample[]): AdminProblemSample[
     ordinal: index + 1,
     input: sample.input,
     output: sample.output,
-    explanationMarkdown: sample.explanationMarkdown.trim() || null,
+    explanationMarkdown: sample.explanationMarkdown,
   }));
 }
 
@@ -83,8 +79,8 @@ function statementFields(value: WorkbenchValues) {
     statementMarkdown: value.statementMarkdown,
     inputDescriptionMarkdown: value.inputDescriptionMarkdown,
     outputDescriptionMarkdown: value.outputDescriptionMarkdown,
-    constraintsMarkdown: value.constraintsMarkdown.trim() || null,
-    hintMarkdown: value.hintMarkdown.trim() || null,
+    constraintsMarkdown: value.constraintsMarkdown,
+    hintMarkdown: value.hintMarkdown,
     difficulty: value.difficulty,
     tags: [...new Set(value.tags.map((tag) => tag.trim()).filter(Boolean))],
     samples: toProblemSamples(value.samples),
@@ -132,6 +128,16 @@ function cloneWorkbenchValues(value: WorkbenchValues): WorkbenchValues {
     tags: [...value.tags],
     samples: value.samples.map((sample) => ({ ...sample })),
   };
+}
+
+export function canKeepWorkbenchDraft(error: unknown) {
+  if (!(error instanceof ApiError) || error.code === 'SESSION_CHANGED') return false;
+  const { status, kind } = error;
+  if (status === undefined) return kind === 'network' || kind === 'timeout';
+  // 代理返回 HTML 或响应截断时，仍须服从原始 HTTP 状态，尤其是 401、403、404。
+  return (
+    status === 408 || status === 429 || status >= 500 || (kind === 'contract' && status === 200)
+  );
 }
 
 function isSaveConflict(error: unknown): boolean {
@@ -185,8 +191,15 @@ export function useProblemWorkbenchSave(
   const form = useForm({
     ...initial,
     onSubmit: async ({ value }) => {
-      // 标题为空时不保存；提示就在标题下方，不打断输入。
-      if (readFailed || !editable || composing || !value.title.trim() || conflict || newer) return;
+      if (
+        readFailed ||
+        !editable ||
+        composing ||
+        problemTitleState(value.title).error ||
+        conflict ||
+        newer
+      )
+        return;
       if (isPublic && isDirty && getSampleIssueMessage(getDraftPublishIssues(value))) return;
       // 合并时最新版本可能已公开。先等工作台切换到新的保存方式，避免沿用旧的自动保存。
       if (base.status !== 'ACTIVE' || base.visibility !== problem.visibility) return;
@@ -284,7 +297,7 @@ export function useProblemWorkbenchSave(
     }
   }
 
-  const titleMissing = !formValues.title.trim();
+  const titleError = problemTitleState(formValues.title).error;
   const draftIssues = getDraftPublishIssues(formValues);
   const sampleBlockReason = isPublic && isDirty ? getSampleIssueMessage(draftIssues) : undefined;
 
@@ -310,7 +323,7 @@ export function useProblemWorkbenchSave(
     autosave &&
     !readFailed &&
     !composing &&
-    !titleMissing &&
+    !titleError &&
     !conflict &&
     !saveError &&
     !languageSaveFailure;
@@ -367,9 +380,10 @@ export function useProblemWorkbenchSave(
 
   // 测试数据、标定和公开都以服务端已保存的内容为准，本地还有没存的修改时先等它存好。
   let unsavedReason: string | undefined;
-  if (!editable) unsavedReason = '题目已归档，不能再修改。';
+  if (readFailed) unsavedReason = '请先重新加载题目。';
+  else if (!editable) unsavedReason = '题目已归档，不能再修改。';
   else if (hasUnsavedEdits || isSubmitting) {
-    if (titleMissing) unsavedReason = '填写标题后才能保存题目修改。';
+    if (titleError) unsavedReason = titleError;
     else if (sampleBlockReason) unsavedReason = sampleBlockReason;
     else if (saveError || languageSaveFailure) unsavedReason = '保存失败，请先处理保存错误。';
     else if (isSubmitting) unsavedReason = '正在保存题目修改…';
@@ -425,7 +439,7 @@ export function useProblemWorkbenchSave(
             ? '保存题面并生效'
             : '保存',
     title: formValues.title,
-    titleMissing,
+    titleInvalid: !!titleError,
     draftIssues,
     sampleBlockReason,
     editable,

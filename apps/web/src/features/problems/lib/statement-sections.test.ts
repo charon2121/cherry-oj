@@ -2,6 +2,13 @@ import { expect, test } from 'vitest';
 
 import { splitStatement } from './statement-sections';
 
+test('导入样例按 Unicode 码点检查长度，保留末尾的补充平面字符', () => {
+  const input = 'a'.repeat(1_048_575) + '🍒';
+  const sample = (text: string) => splitStatement(`题面\n求和\n样例输入\n${text}\n样例输出\n1`);
+  expect(sample(input).samples[0]?.input).toBe(input);
+  expect(sample(input + '字').error).toContain('最多');
+});
+
 test('accepts mixed Markdown and standalone labels and preserves nested body formatting', () => {
   const source = [
     '## 题目描述',
@@ -83,7 +90,7 @@ test('pairs numbered samples, keeping whitespace, empty sides, literal fenced he
     ],
     samples: [
       { input: '  12  \n输出格式\n', output: '  ', explanationMarkdown: '只输出空格。' },
-      { input: '', output: '0', explanationMarkdown: '' },
+      { input: '', output: '0', explanationMarkdown: null },
     ],
   });
 });

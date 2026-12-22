@@ -42,7 +42,7 @@ function describeField(values: WorkbenchValues, field: StatementField) {
         ].join('\n'),
       )
       .join('\n\n');
-  return values[field];
+  return values[field] ?? '（未设置）';
 }
 
 type Comparison = ReturnType<typeof useProblemWorkbenchSave>['comparison'];

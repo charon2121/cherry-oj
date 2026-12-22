@@ -1,5 +1,7 @@
 package com.cherryoj.problemservice.storage;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.problemservice.api.ProblemApiException;
 import com.networknt.schema.Schema;
@@ -75,14 +77,18 @@ final class ProblemPackageValidation {
                 "outputDescriptionMarkdown",
                 "constraintsMarkdown",
                 "hintMarkdown")) {
-            checkBytes(problem.get(field), "/problem/" + field, 16_777_215);
+            checkBytes(problem.get(field), "/problem/" + field, ProblemTextLimits.MAX_MARKDOWN_BYTES);
         }
         boolean core = "CORE".equals(problem.path("codeMode").stringValue(null));
         var materials = problem.get("languages");
         for (int i = 0; i < materials.size(); i++) {
             String base = "/problem/languages/" + i;
-            checkBytes(materials.get(i).get("judgeTemplate"), base + "/judgeTemplate", 1 << 20);
-            checkBytes(materials.get(i).get("referenceSource"), base + "/referenceSource", core ? 256 << 10 : 1 << 20);
+            checkBytes(
+                    materials.get(i).get("judgeTemplate"), base + "/judgeTemplate", ExecutionLimits.MAX_DRIVER_BYTES);
+            checkBytes(
+                    materials.get(i).get("referenceSource"),
+                    base + "/referenceSource",
+                    core ? ExecutionLimits.MAX_SOURCE_BYTES : ExecutionLimits.MAX_DRIVER_BYTES);
         }
         var samples = problem.get("samples");
         for (int i = 0; i < samples.size(); i++) {
@@ -111,7 +117,7 @@ final class ProblemPackageValidation {
             if (!languageIds.contains(entry.get("languageId").asString())) {
                 throw invalid(base + "/languageId", "引用的语言不在题目材料中");
             }
-            checkBytes(entry.get("solutionPrefix"), base + "/solutionPrefix", 64 << 10);
+            checkBytes(entry.get("solutionPrefix"), base + "/solutionPrefix", ExecutionLimits.MAX_PREFIX_BYTES);
             var wrongSolutions = entry.get("wrongSolutions");
             for (int j = 0; j < wrongSolutions.size(); j++) {
                 checkBytes(wrongSolutions.get(j).get("source"), base + "/wrongSolutions/" + j + "/source", 65_536);
