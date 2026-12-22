@@ -48,7 +48,7 @@ class ProblemGatewayHttpTests {
     void start() {
         body.set(publicListJson());
         ProblemServiceProperties properties = new ProblemServiceProperties(
-                URI.create("http://problem-service.test"), Duration.ofMillis(300), Duration.ofSeconds(2), 1_048_576);
+                URI.create("http://problem-service.test"), Duration.ofMillis(300), Duration.ofSeconds(2), 32 << 20);
         WebClient.Builder upstream = WebClient.builder().exchangeFunction(request -> {
             upstreamRequest.set(request);
             return Mono.just(ClientResponse.create(HttpStatusCode.valueOf(status.get()))
@@ -62,6 +62,8 @@ class ProblemGatewayHttpTests {
                 .thenAnswer(invocation -> Mono.just(new ActingUser(TestCallTokens.ADMIN, invocation.getArgument(1))));
         browser = WebTestClient.bindToController(
                         new ProblemsController(client), new AdminProblemsController(access, client))
+                .httpMessageCodecs(
+                        new ProblemJsonConfig(JsonMapper.builder().build(), properties)::configureHttpMessageCodecs)
                 .controllerAdvice(new ApiProblemHandler())
                 .webFilter(new RequestIdWebFilter())
                 .build();
@@ -213,6 +215,55 @@ class ProblemGatewayHttpTests {
     }
 
     @Test
+    void calibrationCanDecodeEscapedSourceAndStillChecksItsOriginalBytes() {
+        var source = "int main() {} /*" + "\t".repeat((1 << 20) - 18) + "*/";
+        assertThat(source.length()).isEqualTo(1 << 20);
+        var json = JsonMapper.builder().build();
+        String path = "/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration";
+        for (var content : List.of(source + "x", source)) {
+            String payload =
+                    json.writeValueAsString(new LimitRequests.CalibrateProblemRequest("cpp", 1, 2, null, content));
+            assertThat(payload.length()).isGreaterThan(2 << 20);
+            status.set(409);
+            body.set("{\"code\":\"JUDGING_STATE_CONFLICT\"}");
+            browser.post()
+                    .uri(path)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(payload)
+                    .exchange()
+                    .expectStatus()
+                    .isEqualTo(content.equals(source) ? 409 : 422);
+            assertThat(upstreamRequest.get() != null).isEqualTo(content.equals(source));
+        }
+    }
+
+    @Test
+    void calibrationRejectsMissingClockUnknownFieldsAndImplicitNumericConversions() {
+        String values = """
+                {"languageId":"cpp","cpuNs":1000000,"memoryBytes":64000000,"clockNs":null,"referenceSource":"main"}
+                """;
+        for (var invalid : List.of(
+                values.replace(",\"clockNs\":null", ""),
+                values.replace("1000000", "1.5"),
+                values.replace("1000000", "9223372036854775808"),
+                values.replace("1000000", "null"),
+                values.replace("64000000", "\"64000000\""),
+                values.replace("\"cpp\"", "false"),
+                values.replace("null", "\"1\""),
+                values.replace("\"main\"", "42"),
+                values.replace("}", ",\"extra\":null}"))) {
+            browser.post()
+                    .uri("/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(invalid)
+                    .exchange()
+                    .expectStatus()
+                    .isBadRequest();
+        }
+        assertThat(upstreamRequest.get()).isNull();
+    }
+
+    @Test
     void adminSearchTreatsTheTitleAsOneLiteralQueryValue() {
         body.set("""
                 {"items":[], "page":1, "size":20, "totalElements":0, "totalPages":0}
@@ -290,7 +341,7 @@ class ProblemGatewayHttpTests {
                 .uri("/api/admin/problems/019c8e42-7f70-7000-8000-000000000101/calibration")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
-                        {"languageId":"cpp","cpuNs":1000000,"memoryBytes":64000000,"referenceSource":"int main(){}"}
+                        {"languageId":"cpp","cpuNs":1000000,"memoryBytes":64000000,"clockNs":null,"referenceSource":"int main(){}"}
                         """)
                 .exchange()
                 .expectStatus()

@@ -5,33 +5,46 @@ public final class States {
     private States() {}
 
     public static final String ERROR_CODE_PATTERN = "^[A-Z][A-Z0-9_]{0,63}$";
+    public static final String LANGUAGE_ID_PATTERN = "^[a-z][a-z0-9-]{0,31}$";
+    public static final String USER_STATUS_PATTERN = "^(ACTIVE|DISABLED)$";
 
     public enum Difficulty {
         UNRATED,
         EASY,
         MEDIUM,
-        HARD
+        HARD;
+
+        public static final String PATTERN = "^(UNRATED|EASY|MEDIUM|HARD)$";
     }
 
     public enum CodeMode {
         ACM,
-        CORE
+        CORE;
+
+        public static final String PATTERN = "^(ACM|CORE)$";
     }
 
     public enum Sort {
         UPDATED_DESC,
         UPDATED_ASC,
-        TITLE_ASC
+        TITLE_ASC;
+
+        public static final String PATTERN = "^(UPDATED_DESC|UPDATED_ASC|TITLE_ASC)$";
+        public static final String DEFAULT = "UPDATED_DESC";
     }
 
     public enum Visibility {
         PRIVATE,
-        PUBLIC
+        PUBLIC;
+
+        public static final String PATTERN = "^(PRIVATE|PUBLIC)$";
     }
 
     public enum ProblemStatus {
         ACTIVE,
-        ARCHIVED
+        ARCHIVED;
+
+        public static final String PATTERN = "^(ACTIVE|ARCHIVED)$";
     }
 
     public enum ProgressStatus {
@@ -62,7 +75,12 @@ public final class States {
         RUNTIME_ERROR,
         TIME_LIMIT_EXCEEDED,
         MEMORY_LIMIT_EXCEEDED,
-        OUTPUT_LIMIT_EXCEEDED
+        OUTPUT_LIMIT_EXCEEDED;
+
+        public static boolean accepts(String value) {
+            for (var item : values()) if (item.name().equals(value)) return true;
+            return false;
+        }
     }
 
     public enum PublishCheckCode {
@@ -85,7 +103,9 @@ public final class States {
 
     public enum CalibrationKind {
         BASE,
-        OVERRIDE
+        OVERRIDE;
+
+        public static final String PATTERN = "^(BASE|OVERRIDE)$";
     }
 
     public enum LimitMethod {

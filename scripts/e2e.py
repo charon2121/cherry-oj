@@ -434,6 +434,8 @@ def main() -> int:
         first_upload = {"X-Test-Data-Base": "NONE"}
         assert put_test_data(pid, cases, expect=400)["code"] == "VALIDATION_FAILED"
         too_many = put_test_data(pid, cases, confirmation=first_upload)
+        incomplete = {"languageId": "cpp", "cpuNs": limits["cpuNs"], "memoryBytes": limits["memoryBytes"], "referenceSource": source}
+        assert request(f"{problem_path}/calibration", "POST", incomplete, expect=400)["code"] == "MALFORMED_REQUEST"
         rejected = request(f"{problem_path}/limits", "PUT", {**limits, "testDataDigest": too_many["digest"]}, expect=422)
         assert rejected["code"] == "JUDGING_VALIDATION_FAILED"
         assert calibrate(problem_path, "cpp", source, 1000000000, 268435456, expect=422)["code"] == rejected["code"]

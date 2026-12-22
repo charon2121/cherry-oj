@@ -35,9 +35,9 @@ def limit_files(web: dict[str, Any], kinds: list[str], notice: str) -> dict[str,
             @Min({fields["memoryBytes"]["minimum"]}) long memoryBytes,
             @Min({fields["clockNs"]["minimum"]}) Long clockNs,"""
     body = f"""
+import com.cherryoj.contract.States;
 import com.cherryoj.http.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -46,15 +46,17 @@ import tools.jackson.databind.JsonNode;
 public final class LimitRequests {{
     private LimitRequests() {{}}
 
-    private static final String LANGUAGE = {json.dumps(web["LanguageId"]["pattern"])};
-    private static final String KIND = "^({"|".join(kinds)})$";
     private static final String DEFAULT_KIND = {json.dumps(default)};
     private static final String DIGEST = {json.dumps(fields["testDataDigest"]["pattern"])};
     private static final String UUID = "^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$";
 
     public record SetProblemLimitsRequest(
-            @NotBlank @Pattern(regexp = LANGUAGE) String languageId,
-            @NotBlank @Pattern(regexp = KIND) String kind,
+            @NotBlank @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
+            String languageId,
+
+            @NotBlank @Pattern(regexp = States.CalibrationKind.PATTERN)
+            String kind,
+
 {limits}
             @NotBlank @Pattern(regexp = DIGEST) String testDataDigest,
             @Pattern(regexp = UUID) String expectedCalibrationId) {{
@@ -63,47 +65,42 @@ public final class LimitRequests {{
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         static SetProblemLimitsRequest fromJson(JsonNode body) {{
             if (!body.isObject() || body.size() != {len(fields)}) throw new IllegalArgumentException("Invalid limit fields");
-            var clock = body.required("clockNs");
             var expected = body.required("expectedCalibrationId");
             return new SetProblemLimitsRequest(
                     text(body.required("languageId")),
                     text(body.required("kind")),
                     integer(body.required("cpuNs")),
                     integer(body.required("memoryBytes")),
-                    clock.isNull() ? null : integer(clock),
+                    nullableInteger(body.required("clockNs")),
                     text(body.required("testDataDigest")),
                     expected.isNull() ? null : text(expected));
-        }}
-
-        private static String text(JsonNode value) {{
-            if (!value.isString()) throw new IllegalArgumentException("Expected a string");
-            return value.asString();
-        }}
-
-        private static long integer(JsonNode value) {{
-            if (!value.isIntegralNumber() || !value.canConvertToLong())
-                throw new IllegalArgumentException("Expected an integer");
-            return value.longValue();
         }}
     }}
 
     public record CalibrateProblemRequest(
-            @NotBlank @Pattern(regexp = LANGUAGE) String languageId,
+            @NotBlank @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
+            String languageId,
+
 {limits}
             @NotBlank @Utf8Size(max = {measured["referenceSource"]["x-max-utf8-bytes"]:_}) String referenceSource,
-            @Pattern(regexp = KIND) String kind) {{
 
-        @JsonCreator
-        public static CalibrateProblemRequest fromJson(
-                @JsonProperty("languageId") String languageId,
-                @JsonProperty("cpuNs") long cpuNs,
-                @JsonProperty("memoryBytes") long memoryBytes,
-                @JsonProperty("clockNs") Long clockNs,
-                @JsonProperty("referenceSource") String referenceSource,
-                @JsonProperty("kind") JsonNode kind) {{
+            @Pattern(regexp = States.CalibrationKind.PATTERN)
+            String kind) {{
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        static CalibrateProblemRequest fromJson(JsonNode body) {{
+            var kind = body.get("kind");
+            if (!body.isObject() || body.size() != (kind == null ? {len(measured) - 1} : {len(measured)}))
+                throw new IllegalArgumentException("Invalid calibration fields");
             // 只有省略时才补默认值，显式 null 和非字符串交给字段校验报错。
             String value = kind == null ? DEFAULT_KIND : kind.isString() ? kind.asString() : "";
-            return new CalibrateProblemRequest(languageId, cpuNs, memoryBytes, clockNs, referenceSource, value);
+            return new CalibrateProblemRequest(
+                    text(body.required("languageId")),
+                    integer(body.required("cpuNs")),
+                    integer(body.required("memoryBytes")),
+                    nullableInteger(body.required("clockNs")),
+                    text(body.required("referenceSource")),
+                    value);
         }}
 
         public CalibrateProblemRequest {{
@@ -114,6 +111,21 @@ public final class LimitRequests {{
                 String languageId, long cpuNs, long memoryBytes, Long clockNs, String referenceSource) {{
             this(languageId, cpuNs, memoryBytes, clockNs, referenceSource, DEFAULT_KIND);
         }}
+    }}
+
+    private static String text(JsonNode value) {{
+        if (!value.isString()) throw new IllegalArgumentException("Expected a string");
+        return value.asString();
+    }}
+
+    private static long integer(JsonNode value) {{
+        if (!value.isIntegralNumber() || !value.canConvertToLong())
+            throw new IllegalArgumentException("Expected an integer");
+        return value.longValue();
+    }}
+
+    private static Long nullableInteger(JsonNode value) {{
+        return value.isNull() ? null : integer(value);
     }}
 }}
 """

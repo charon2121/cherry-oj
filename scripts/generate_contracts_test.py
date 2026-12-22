@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from generate_contracts import load, state_values, verdict_files
+from generate_contracts import load, state_files, state_values, verdict_files
 from limit_contracts import limit_files
 
 
@@ -40,6 +40,43 @@ class GeneratedContractsTest(unittest.TestCase):
         fields["memoryBytes"]["minimum"] += 1
         with self.assertRaisesRegex(ValueError, "memoryBytes"):
             limit_files(web, kinds, "test")
+
+    def test_benchmark_clock_must_be_explicit_even_if_nullable(self) -> None:
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        web["CalibrateProblemRequest"]["required"].remove("clockNs")
+        with self.assertRaisesRegex(ValueError, "必填"):
+            limit_files(web, web["CalibrationKind"]["enum"], "test")
+
+    def test_gateway_patterns_and_sort_default_follow_the_schema(self) -> None:
+        doc = load("web-api.openapi.json")
+        statuses = doc["components"]["schemas"]["UserStatus"]["enum"]
+        statuses.append("NEW_STATUS")
+        sort = doc["components"]["schemas"]["ProblemSort"]
+        sort["enum"].append("NEW_SORT")
+        sort["default"] = "NEW_SORT"
+        with patch("generate_contracts.load", side_effect=lambda key: (
+                doc if key == "web-api.openapi.json" else load(key))):
+            files = state_files()
+            states, = (value for name, value in files.items() if name.endswith("/States.java"))
+            self.assertIn('PATTERN = "^(' + "|".join(sort["enum"]) + ')$"', states)
+            self.assertIn('DEFAULT = "NEW_SORT"', states)
+            self.assertIn('USER_STATUS_PATTERN = "^(' + "|".join(statuses) + ')$"', states)
+            sort["default"] = "INVALID"
+            with self.assertRaisesRegex(ValueError, "ProblemSort"):
+                state_files()
+
+    def test_language_pattern_has_one_web_and_java_source(self) -> None:
+        doc = load("web-api.openapi.json")
+        web = doc["components"]["schemas"]
+        web["LanguageId"]["pattern"] = "^sample$"
+        web["CalibrateProblemRequest"]["properties"]["languageId"]["pattern"] = "^sample$"
+        with patch("generate_contracts.load", side_effect=lambda key: (
+                doc if key == "web-api.openapi.json" else load(key))):
+            files = state_files()
+            java, = (value for name, value in files.items() if name.endswith("/States.java"))
+            ts, = (value for name, value in files.items() if name.endswith("/states.ts"))
+            self.assertIn('LANGUAGE_ID_PATTERN = "^sample$"', java)
+            self.assertIn('languageIdPattern = new RegExp("^sample$")', ts)
 
     def test_state_drift_is_not_silently_normalized(self) -> None:
         for name, change in (

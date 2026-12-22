@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from authoring_contracts import authoring_files
+from execution_contracts import execution_files
 from limit_contracts import limit_files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,10 +189,20 @@ def state_values() -> tuple[dict[str, list[str]], str]:
 
 def state_files() -> dict[str, str]:
     states, pattern = state_values()
-    output = limit_files(load("web-api.openapi.json")["components"]["schemas"], states["CalibrationKind"], NOTICE)
-    ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});"]
+    web = load("web-api.openapi.json")["components"]["schemas"]
+    output = limit_files(web, states["CalibrationKind"], NOTICE)
+    default_sort = web["ProblemSort"]["default"]
+    if default_sort not in states["Sort"]:
+        raise ValueError("题目默认排序必须属于 ProblemSort")
+    if field(web, "UpdateUserStatusRequest.status").get("$ref") != "#/components/schemas/UserStatus":
+        raise ValueError("用户状态更新必须沿用 UserStatus")
+    language_pattern = json.dumps(web["LanguageId"]["pattern"])
+    ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});",
+          f"export const languageIdPattern = new RegExp({language_pattern});"]
     java = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "public final class States {",
-            "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};"]
+            "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};",
+            f"    public static final String LANGUAGE_ID_PATTERN = {language_pattern};",
+            f'    public static final String USER_STATUS_PATTERN = "^({"|".join(states["UserStatus"])})$";']
     for name, values in states.items():
         ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")
         if name in {"UserRole", "UserStatus"}:
@@ -201,12 +212,18 @@ def state_files() -> dict[str, str]:
                             + ",\n    ".join(values) + "\n}\n")
             continue
         java.extend(["", f"    public enum {name} {{", "        " + ",\n        ".join(values)])
-        if name in {"ProgressStatus", "SubmissionStatus", "BuildStage"}:
+        if name in {"ProgressStatus", "SubmissionStatus", "RunStatus", "BuildStage"}:
             java[-1] += ";"
             java.extend(["", "        public static boolean accepts(String value) {",
                          "            for (var item : values()) if (item.name().equals(value)) return true;",
                          "            return false;",
                          "        }"])
+        elif name in {"Difficulty", "CodeMode", "Sort", "Visibility", "ProblemStatus", "CalibrationKind"}:
+            # Gateway 接受字符串以保留逐字段的校验反馈，注解参数必须是编译期常量。
+            java[-1] += ";"
+            java.extend(["", f'        public static final String PATTERN = "^({"|".join(values)})$";'])
+            if name == "Sort":
+                java.append(f'        public static final String DEFAULT = {json.dumps(default_sort)};')
         java.append("    }")
     output[f"{JAVA}/States.java"] = "\n".join([*java, "}", ""])
     output[f"{WEB}/states.ts"] = "\n".join(ts) + "\n"
@@ -218,7 +235,8 @@ def main() -> None:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     stale = []
-    for name, content in (verdict_files() | state_files() | authoring_files(NOTICE)).items():
+    files = verdict_files() | state_files() | authoring_files(NOTICE) | execution_files(NOTICE)
+    for name, content in files.items():
         path = ROOT / name
         encoded = content.encode("utf-8")
         if path.is_file() and path.read_bytes() == encoded:
