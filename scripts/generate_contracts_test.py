@@ -109,6 +109,23 @@ class GeneratedContractsTest(unittest.TestCase):
             ts, = (value for name, value in files.items() if name.endswith("/states.ts"))
             self.assertIn('LANGUAGE_ID_PATTERN = "^sample$"', java)
             self.assertIn('languageIdPattern = new RegExp("^sample$")', ts)
+            self.assertIn('LanguageIDExpr = "sample"', files["apps/judge-engine/internal/contract/language.go"])
+
+    def test_common_patterns_are_not_redeclared_in_runtime_code(self) -> None:
+        _, error = state_values()
+        language = load("web-api.openapi.json")["components"]["schemas"]["LanguageId"]["pattern"]
+        duplicates = []
+        for directory, glob in (("server", "*/src/main/java/**/*.java"), ("judge-engine", "**/*.go"),
+                                ("web/src", "**/*.ts"), ("web/src", "**/*.tsx")):
+            for path in (ROOT / "apps" / directory).glob(glob):
+                if path.name.endswith(("_test.go", ".test.ts", ".test.tsx")):
+                    continue
+                source = path.read_text(encoding="utf-8")
+                if "Code generated" in source[:180] or "generated" in path.parts:
+                    continue
+                if any(pattern[1:-1] in source for pattern in (language, error)):
+                    duplicates.append(str(path.relative_to(ROOT)))
+        self.assertEqual(duplicates, [], "使用契约生成的语言编号和错误码格式")
 
     def test_state_drift_is_not_silently_normalized(self) -> None:
         for name, change in (
