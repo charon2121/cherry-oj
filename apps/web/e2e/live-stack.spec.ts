@@ -27,7 +27,7 @@ async function createLearner(admin: Page, username: string) {
   return temporary;
 }
 
-async function publish(page: Page, title: string, slug: string, zip: string) {
+async function createProblem(page: Page, title: string, slug: string) {
   await page.goto('/admin/problems');
   await button(page, '新建题目').click();
   await page.getByLabel('题目标题').fill(title);
@@ -36,6 +36,10 @@ async function publish(page: Page, title: string, slug: string, zip: string) {
   await page.getByRole('option', { name: 'C++', exact: true }).click();
   await button(page, '创建题目').click();
   await page.waitForURL(/admin\/problems\/[0-9a-f-]{36}/);
+}
+
+async function publish(page: Page, title: string, slug: string, zip: string) {
+  await createProblem(page, title, slug);
   const field = (name: string) => page.getByRole('textbox', { name, exact: true });
   const write = async (name: string, text: string) => {
     const editor = field(name);
@@ -93,23 +97,101 @@ async function solve(page: Page, title: string, slug: string) {
   await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
 }
 
-test('真实服务从 ZIP 出题、公开到运行、判题与历史', async ({ page, browser, baseURL }) => {
+function settings(baseURL?: string) {
   const zip = process.env.CHERRY_LIVE_ZIP;
   if (!zip || !baseURL || baseURL !== process.env.CHERRY_LIVE_ORIGIN)
     throw new Error('开发环境未初始化');
-  const id = randomUUID().slice(0, 8);
-  const title = '连续整数求和 ' + id;
-  const slug = 'interval-sum-' + id;
-  const user = 'learner' + id;
   const password = readFileSync(
     new URL('../../../.local/dev/admin-password', import.meta.url),
     'utf8',
   ).trim();
+  return { zip, password, origin: baseURL };
+}
+
+test('两个独立管理会话合并题面，过期 ZIP 不能替换刚写入的测试点', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { zip, password, origin } = settings(baseURL);
+  const id = randomUUID().slice(0, 8);
+  const title = '协同编辑 ' + id;
+  const other = await browser.newPage({ baseURL: origin, viewport: page.viewportSize() });
+  try {
+    await Promise.all([page, other].map((session) => login(session, 'admin', password)));
+    await createProblem(page, title, 'collab-' + id);
+    await other.goto(page.url());
+    const heading = other.getByLabel('题目标题');
+    await expect(heading).toHaveValue(title);
+    const hint = (p: Page) => p.getByRole('textbox', { name: '提示', exact: true });
+    const saved = (p: Page) =>
+      p.waitForResponse(
+        (r) => r.request().method() === 'PATCH' && r.url().endsWith(new URL(p.url()).pathname),
+        { timeout: 15000 },
+      );
+    await button(page, '添加提示').click();
+    await hint(page).click();
+    const first = saved(page);
+    await page.keyboard.insertText('留意负数');
+    await page.keyboard.press('Control+s');
+    expect((await first).ok()).toBe(true);
+    const conflict = saved(other);
+    await heading.fill(title + ' 修订');
+    expect((await conflict).status()).toBe(409);
+    await button(other, '对比修改').click();
+    const merged = saved(other);
+    await button(other, '合并到题面').click();
+    expect((await merged).ok()).toBe(true);
+    await other.reload();
+    await expect(heading).toHaveValue(title + ' 修订');
+    await expect(hint(other)).toHaveText('留意负数');
+
+    await page.reload();
+    for (const session of [page, other]) {
+      await button(session.getByRole('toolbar', { name: '出题步骤' }), '测试数据').click();
+      await expect(button(session, 'ZIP 导入')).toBeVisible();
+    }
+    await button(other, 'ZIP 导入').click();
+    await button(page, '手写测试点').click();
+    const caseName = page.getByLabel('测试点名称');
+    await caseName.fill('only');
+    await caseName.press('Enter');
+    await page.getByRole('textbox', { name: 'only.in' }).fill('1 2');
+    await page.getByRole('textbox', { name: 'only.out' }).fill('3');
+    await page.keyboard.press('ControlOrMeta+s');
+    await expect(page.getByText(/已保存 1 组测试数据/).first()).toBeVisible();
+
+    const upload = other.waitForResponse(
+      (r) => r.request().method() === 'PUT' && r.url().endsWith('/test-data'),
+      { timeout: 15000 },
+    );
+    await other.getByLabel('测试数据 ZIP').setInputFiles(zip);
+    const rejected = await upload;
+    expect(await rejected.request().headerValue('x-test-data-base')).toBe('NONE');
+    expect(rejected.status()).toBe(409);
+    await expect(other.getByText(/重新选择 ZIP/)).toBeVisible();
+    await other.reload();
+    const order = other.getByRole('list', { name: '判题顺序' });
+    await expect(order.getByRole('listitem')).toHaveCount(1);
+    await button(order, 'only.in').click();
+    await expect(other.getByRole('textbox', { name: 'only.in' })).toHaveText('1 2');
+    await expect(other.getByRole('textbox', { name: 'only.out' })).toHaveText('3');
+  } finally {
+    await other.close();
+  }
+});
+
+test('真实服务从 ZIP 出题、公开到运行、判题与历史', async ({ page, browser, baseURL }) => {
+  const { zip, password, origin } = settings(baseURL);
+  const id = randomUUID().slice(0, 8);
+  const title = '连续整数求和 ' + id;
+  const slug = 'interval-sum-' + id;
+  const user = 'learner' + id;
   await login(page, 'admin', password);
   const temporary = await createLearner(page, user);
   await test.step('管理员通过公开检查', () => publish(page, title, slug, zip));
 
-  const learner = await browser.newPage({ baseURL, viewport: page.viewportSize() });
+  const learner = await browser.newPage({ baseURL: origin, viewport: page.viewportSize() });
   try {
     await login(learner, user, temporary);
     const next = randomUUID();
