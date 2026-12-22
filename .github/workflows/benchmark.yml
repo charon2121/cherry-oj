@@ -13,12 +13,16 @@ on:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
       - 'apps/server/judging-service/**'
+      - 'apps/server/problem-service/**'
       - 'apps/server/http-support/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
       - 'scripts/testdata_pack.py'
       - 'contracts/judge.schema.json'
+      - 'contracts/languages.json'
+      - 'contracts/problem-authoring.schema.json'
+      - 'contracts/problem-package.schema.json'
       - 'contracts/verdict.json'
       - '.github/workflows/benchmark.yml'
   pull_request:
@@ -26,12 +30,16 @@ on:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
       - 'apps/server/judging-service/**'
+      - 'apps/server/problem-service/**'
       - 'apps/server/http-support/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
       - 'scripts/testdata_pack.py'
       - 'contracts/judge.schema.json'
+      - 'contracts/languages.json'
+      - 'contracts/problem-authoring.schema.json'
+      - 'contracts/problem-package.schema.json'
       - 'contracts/verdict.json'
       - '.github/workflows/benchmark.yml'
   workflow_dispatch:
@@ -170,33 +178,6 @@ jobs:
           sudo journalctl -u cherry-sandbox-judge.service -n 60 --no-pager
           exit 1
 
-      - name: Java 生产 HTTP 客户端判 A+B（AC、WA、CE 与数据指纹）
-        env:
-          CHERRY_REAL_JUDGE_URL: ${{ env.JUDGE_URL }}
-          CHERRY_REAL_JUDGE_TEST_DATA_LOCATION: ${{ env.PUBLISHED_ROOT }}/java-a-plus-b
-        run: |
-          set -eu
-          umask 022
-          fixture=benchmark/corpus/judge/a-plus-b/testdata
-          export CHERRY_REAL_JUDGE_MANIFEST="$PWD/$fixture/testdata.json"
-          install -d -m 0755 "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
-          install -m 0644 "$fixture"/*.in "$fixture"/*.out "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION/"
-          python3 scripts/testdata_pack.py "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
-
-          cd apps/server
-          ./mvnw -B -ntp -pl judging-service -am -Dtest=RealLinuxJudgeIntegrationTests \
-            -Dsurefire.failIfNoSpecifiedTests=false clean test
-          # 上游模块可以没有匹配的测试，但 judging-service 必须实际执行，环境变量填错导致的跳过也算失败。
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          reports = Path("judging-service/target/surefire-reports")
-          suite = ET.parse(reports / "TEST-com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests.xml").getroot()
-          if int(suite.attrib["tests"]) < 1 or any(int(suite.attrib[k]) for k in ("skipped", "failures", "errors")):
-              raise SystemExit("真实 Linux 判题测试没有全部执行通过")
-          PY
-
       - name: C++ ACM 自动验题与可重复构建
         run: |
           set -eu
@@ -214,6 +195,42 @@ jobs:
           cmp "$RUNNER_TEMP/problem-build-first/testdata.zip" "$RUNNER_TEMP/problem-build-second/testdata.zip"
           grep '^数据指纹=' "$RUNNER_TEMP/problem-build-first/report.txt" > "$RUNNER_TEMP/fingerprint"
           grep -Fx -f "$RUNNER_TEMP/fingerprint" "$RUNNER_TEMP/problem-build-second/report.txt"
+
+      - name: Java 生产客户端判 A+B，跨实例导入区间求和题包并重建六组数据
+        env:
+          CHERRY_REAL_PACKAGE_OUTPUT: ${{ runner.temp }}/problem-build-first
+          CHERRY_AUTHORING_BINARY: ${{ runner.temp }}/problem-build
+          CHERRY_AUTHORING_JUDGE_URL: ${{ env.JUDGE_URL }}
+          CHERRY_AUTHORING_TOOLCHAIN_ROOT: ${{ runner.temp }}/release/toolchains
+          CHERRY_REAL_JUDGE_URL: ${{ env.JUDGE_URL }}
+          CHERRY_REAL_JUDGE_TEST_DATA_LOCATION: ${{ env.PUBLISHED_ROOT }}/java-a-plus-b
+        run: |
+          set -eu
+          umask 022
+          fixture=benchmark/corpus/judge/a-plus-b/testdata
+          export CHERRY_REAL_JUDGE_MANIFEST="$PWD/$fixture/testdata.json"
+          install -d -m 0755 "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
+          install -m 0644 "$fixture"/*.in "$fixture"/*.out "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION/"
+          python3 scripts/testdata_pack.py "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
+
+          cd apps/server
+          ./mvnw -B -ntp -pl judging-service,problem-service -am \
+            -Dtest=RealLinuxJudgeIntegrationTests,RealPackageTransferIntegrationTests \
+            -Dsurefire.failIfNoSpecifiedTests=false clean test
+          # 上游模块可以没有匹配的测试，但两项集成都必须实际执行，环境变量填错导致的跳过也算失败。
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          for module, suite in (
+              ("judging-service", "com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests"),
+              ("problem-service", "com.cherryoj.problemservice.application.RealPackageTransferIntegrationTests"),
+          ):
+              reports = Path(module, "target/surefire-reports")
+              summary = ET.parse(reports / f"TEST-{suite}.xml").getroot().attrib
+              if int(summary["tests"]) < 1 or any(int(summary[k]) for k in ("skipped", "failures", "errors")):
+                  raise SystemExit(f"真实 Linux 验证未全部通过 {suite}")
+          PY
 
       # sandbox 入口直接调用执行器，要 root，并需要保留 core 硬上限；两个入口依次进行。
       - name: benchmark（strictWhitespace=false，judge 与 sandbox 两个入口，全部题目与攻击样本）
