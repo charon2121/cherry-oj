@@ -29,6 +29,25 @@ public final class Utf8 {
         return text.substring(0, end);
     }
 
+    /** JSON Schema 的 maxLength 按 Unicode 码点计。遇到未配对的代理项就停止。 */
+    public static String prefixCodePoints(String text, int maxCodePoints) {
+        return text.substring(0, codePointEnd(text, maxCodePoints));
+    }
+
+    public static boolean fitsCodePoints(String text, int maxCodePoints) {
+        return codePointEnd(text, maxCodePoints) == text.length();
+    }
+
+    private static int codePointEnd(String text, int maxCodePoints) {
+        int end = 0;
+        while (end < text.length() && maxCodePoints-- > 0) {
+            int cp = text.codePointAt(end);
+            if (width(cp) < 0) break;
+            end += Character.charCount(cp);
+        }
+        return end;
+    }
+
     private static int width(int cp) {
         if (cp <= 0x7f) return 1;
         if (cp <= 0x7ff) return 2;

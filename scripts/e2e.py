@@ -626,6 +626,19 @@ def main() -> int:
         assert request(f"/api/submissions/{core_ac['id']}/source", extra_headers={"X-Expected-User-Id": owner})["source"] == reference
         rt = custom_run(cid, "cpp", "class Solution {\npublic:\n    long long add(long long a, long long b) {\n        assert(a == 999999);\n        return a + b;\n    }\n};\n", "1 2\n")
         assert rt["status"] == "RUNTIME_ERROR" and "solution.cpp:4" in rt["stderr"]["text"] and "solution.cpp:6" not in rt["stderr"]["text"]
+        # 两份合法源码各自未超限，转义后合计超过 2 MiB。自测和正式判题都要能送达节点。
+        large_driver = driver + '/*' + '"' * (900 * 1024) + '*/\n'
+        padding = '/*' + '"' * (192 * 1024) + '*/\n'
+        large_solution = reference + padding
+        large_edit = core_body(request(core_path), judgeTemplate=large_driver, starterCode=starter + padding)
+        assert len(json.dumps(large_edit).encode()) > 2 << 20
+        request(core_path, "PATCH", large_edit)
+        diagnostic = large_solution.replace('return a + b;', r'cerr << "solution.cpp:1\n"; return a + b;')
+        trial = custom_run(cid, "cpp", diagnostic, "1 2\n")
+        assert trial["status"] == "COMPLETED" and trial["stdout"]["text"] == "3\n"
+        assert trial["stderr"] == {"text": "[预置代码]:1\n", "capturedBytes": len(b"solution.cpp:1\n"), "truncated": False}
+        submit_verdict(cid, large_solution, "AC")
+        print("CORE escaped sources over 2 MiB and rewritten stderr preserving raw bytes: PASS.", flush=True)
         request(core_path, "PATCH", core_body(request(core_path), judgeTemplate=driver + "// revised\n"))
         cal_chk = check_code(core_path, "CALIBRATION")
         assert cal_chk["passed"] and "驱动代码" in cal_chk["message"] and "建议重新检查" in cal_chk["message"]

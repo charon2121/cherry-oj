@@ -1,3 +1,6 @@
+import { executionLimits } from '@/generated/execution-limits';
+import { utf8Size } from '@/lib/source-size';
+
 export type RunCase = { key: string; name: string; input: string; expected?: string };
 export type RunScope = 'all' | 'current';
 export const CUSTOM = 'custom';
@@ -37,6 +40,6 @@ export function runPlan(samples: RunCase[], custom: string, caseKey: string, sco
     : !sample && !includeCustom
       ? '自定义输入为空，运行将执行全部样例。'
       : `运行${allLabel}。`;
-  const tooLarge = cases.find((item) => new TextEncoder().encode(item.input).length > 65_536);
+  const tooLarge = cases.find((item) => utf8Size(item.input) > executionLimits.inputBytes);
   return { sample, current, cases, label, allLabel, description, tooLarge };
 }

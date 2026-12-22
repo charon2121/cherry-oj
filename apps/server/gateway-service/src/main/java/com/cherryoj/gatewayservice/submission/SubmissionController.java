@@ -1,6 +1,9 @@
 package com.cherryoj.gatewayservice.submission;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.*;
 import com.cherryoj.gatewayservice.auth.*;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -163,8 +166,10 @@ public final class SubmissionController {
             }
             if (page < 1
                     || size < 1
-                    || size > 100
-                    || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
+                    || size > ExecutionLimits.MAX_HISTORY_PAGE_SIZE
+                    || (q != null
+                            && (q.isEmpty()
+                                    || q.codePointCount(0, q.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS))
                     || (languageId != null && !languageId.matches("[a-z][a-z0-9-]{0,31}"))
                     || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
                 throw invalidHistoryQuery();
@@ -203,10 +208,11 @@ public final class SubmissionController {
     public record Create(
             @NotNull UUID problemId,
 
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
+            @NotBlank @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
             String languageId,
 
-            @NotBlank @Size(max = 262144) String source) {
+            @NotBlank @Size(max = ExecutionLimits.MAX_SOURCE_BYTES)
+            String source) {
         @Override
         public String toString() {
             return "Create[source=<redacted>]";

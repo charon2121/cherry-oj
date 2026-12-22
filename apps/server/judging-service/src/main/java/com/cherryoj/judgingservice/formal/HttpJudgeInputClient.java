@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
@@ -33,7 +34,7 @@ public class HttpJudgeInputClient implements JudgeInputClient {
     public JudgeInput get(String submissionId, String traceParent) {
         UUID.fromString(submissionId);
         try {
-            var payload = fetch("judge-inputs/" + submissionId, traceParent, 2097152);
+            var payload = fetch("judge-inputs/" + submissionId, traceParent, ExecutionJsonLimits.JUDGE_INPUT_BYTES);
             if (!JudgeInputValidator.validDigest(payload.path("testDataDigest").stringValue(null)))
                 throw new FormalFailure("INVALID_JUDGE_INPUT");
             return json.treeToValue(payload, JudgeInput.class);

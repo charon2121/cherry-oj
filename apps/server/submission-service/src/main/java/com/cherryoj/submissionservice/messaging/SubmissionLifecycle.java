@@ -1,7 +1,9 @@
 package com.cherryoj.submissionservice.messaging;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.contract.States;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.persistence.SubmissionMapper;
 import java.time.Instant;
@@ -171,7 +173,7 @@ public class SubmissionLifecycle {
     private static void validateMessage(JsonNode message) {
         if (!message.isString()) throw invalid();
         String text = message.asString();
-        if (text.codePointCount(0, text.length()) > 8192) throw invalid();
+        if (!Utf8.fitsCodePoints(text, ExecutionLimits.MAX_MESSAGE_CODE_POINTS)) throw invalid();
     }
 
     public static String diagnostic(String raw) {

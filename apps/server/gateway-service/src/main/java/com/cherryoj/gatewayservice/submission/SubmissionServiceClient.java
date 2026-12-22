@@ -1,6 +1,8 @@
 package com.cherryoj.gatewayservice.submission;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.ProgressStatus;
 import com.cherryoj.contract.States.SubmissionStatus;
 import com.cherryoj.gatewayservice.api.ApiProblemException;
@@ -8,6 +10,8 @@ import com.cherryoj.gatewayservice.api.DownstreamCallRejection;
 import com.cherryoj.gatewayservice.api.QueryParameters;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
+import com.cherryoj.http.ExecutionJsonLimits;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import java.time.Duration;
@@ -32,10 +36,9 @@ final class SubmissionServiceClient {
             WebClient.Builder builder,
             CallTokenSigner calls,
             @Value("${cherry.gateway.submission-service-url:http://127.0.0.1:8083}") String url) {
-        // A page can contain 100 diagnostics of 8 KiB, up to six JSON bytes per escaped character.
         this.client = builder.clone()
                 .baseUrl(url)
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(8 * 1024 * 1024))
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(ExecutionJsonLimits.HISTORY_PAGE_BYTES))
                 .build();
         this.requests = new InternalRequests(calls, ServiceNames.SUBMISSION);
     }
@@ -126,8 +129,7 @@ final class SubmissionServiceClient {
                     || source.problemId() == null
                     || !validLanguage(source.languageId())
                     || source.source() == null
-                    || source.source().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 262144)
-                throw unavailable();
+                    || !Utf8.fits(source.source(), ExecutionLimits.MAX_SOURCE_BYTES)) throw unavailable();
             return source;
         });
     }
@@ -145,7 +147,7 @@ final class SubmissionServiceClient {
 
     /** 下游回来的语言只核对格式：支持哪些语言由 problem-service 决定，gateway 不维护语言名单。 */
     private static boolean validLanguage(String languageId) {
-        return languageId != null && languageId.matches("^[a-z][a-z0-9-]{0,31}$");
+        return languageId != null && languageId.matches(States.LANGUAGE_ID_PATTERN);
     }
 
     private static SubmissionController.View validate(SubmissionController.View view) {
@@ -154,6 +156,8 @@ final class SubmissionServiceClient {
                 || view.problemTitle() == null
                 || view.createdAt() == null
                 || !validLanguage(view.languageId())
+                || (view.message() != null
+                        && !Utf8.fitsCodePoints(view.message(), ExecutionLimits.MAX_MESSAGE_CODE_POINTS))
                 || view.status() == null
                 || !SubmissionStatus.accepts(view.status())
                 || ("DONE".equals(view.status()) && (view.verdict() == null || !JudgeVerdict.isFormal(view.verdict()))))

@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.identity.token.CallToken;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.PublicKeyDirectory;
@@ -126,5 +128,24 @@ class HttpJudgeInputClientTests {
         status = 503;
         response = "{\"inUse\":false}";
         assertThatThrownBy(() -> client.testDataInUse(PROBLEM, DIGEST, null)).isInstanceOf(JudgingApiException.class);
+    }
+
+    @Test
+    void readsBothCoreFilesEvenWhenEveryByteRequiresJsonEscaping() {
+        String driver = "\001".repeat(ExecutionLimits.MAX_DRIVER_BYTES);
+        String solution = "\002".repeat(ExecutionLimits.MAX_SOLUTION_BYTES);
+        response = JsonMapper.builder()
+                .build()
+                .createObjectNode()
+                .put("testDataDigest", DIGEST)
+                .put("completeSource", driver)
+                .put("solutionSource", solution)
+                .toString();
+        var input = client.get(PROBLEM, null);
+        assertThat(input.completeSource()).isEqualTo(driver);
+        assertThat(input.solutionSource()).isEqualTo(solution);
+
+        response += " ".repeat(ExecutionJsonLimits.JUDGE_INPUT_BYTES - response.length() + 1);
+        assertThatThrownBy(() -> client.get(PROBLEM, null)).hasMessage("JUDGE_INPUT_UNAVAILABLE");
     }
 }

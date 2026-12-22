@@ -61,4 +61,27 @@ class TrialResultMapperTests {
         assertThat(result.stdout()).isEqualTo(new Output(prefix, 16387, true));
         assertThat(result.stderr()).isEqualTo(new Output("", 0, false));
     }
+
+    @Test
+    void stderrIsMeasuredBeforeRewritingAndBoundedAgainAfterwards() {
+        var mapped = coreError("solution.cpp:1\n", 15);
+        assertThat(mapped).isEqualTo(new Output("[预置代码]:1\n", 15, false));
+        assertThatThrownBy(() -> coreError("solution.cpp:1\n", 14)).isInstanceOf(JudgingApiException.class);
+
+        String raw = "solution.cpp:1\n".repeat(1000);
+        var clipped = coreError(raw, raw.length());
+        assertThat(clipped.capturedBytes()).isEqualTo(raw.length());
+        assertThat(clipped.truncated()).isTrue();
+        assertThat(clipped.text()).isEqualTo("[预置代码]:1\n".repeat(963) + "[预置代码");
+    }
+
+    private static Output coreError(String stderr, int bytes) {
+        var json = new ObjectMapper();
+        var tree = json.readTree("""
+                {"verdict":"RE","testcaseResults":[{"idx":1,"verdict":"RE",
+                  "output":{"excerpt":"","bytes":0},
+                  "stderr":{"excerpt":%s,"bytes":%d}}]}
+                """.formatted(json.writeValueAsString(stderr), bytes));
+        return TrialResultMapper.fromJudge(tree, LIMITS, "solution.cpp", 1).stderr();
+    }
 }

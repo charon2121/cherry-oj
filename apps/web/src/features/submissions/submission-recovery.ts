@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
 import { languageIdSchema } from '@/features/languages/language';
+import { answerMaxBytes, utf8Size } from '@/lib/source-size';
 
-const source = z.string().refine((value) => new TextEncoder().encode(value).length <= 262144);
+const source = z.string().refine((value) => utf8Size(value) <= answerMaxBytes);
 export const recoverySchema = z.object({
   key: z.string().uuid(),
   body: z.object({

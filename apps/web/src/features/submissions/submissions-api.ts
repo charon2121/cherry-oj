@@ -2,9 +2,11 @@ import { z } from 'zod';
 
 import { languageIdSchema } from '@/features/languages/language';
 import type { CreateSubmissionRequest, SubmissionData } from '@/generated/api';
+import { executionLimits } from '@/generated/execution-limits';
 import { submissionStatusValues } from '@/generated/states';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
+import { fitsCodePoints } from '@/lib/source-size';
 import { verdictSchema } from '@/lib/verdict-labels';
 
 export const submissionSchema = z
@@ -21,7 +23,14 @@ export const submissionSchema = z
     passedTestcaseCount: z.number().int().nonnegative().optional(),
     executedTestcaseCount: z.number().int().nonnegative().optional(),
     testcaseCount: z.number().int().positive().optional(),
-    message: z.string().max(8192).optional(),
+    // 正式提交的诊断按 Unicode 码点计，不按 JavaScript 的 UTF-16 单元计。
+    message: z
+      .string()
+      .refine(
+        (text) =>
+          !/\p{Surrogate}/u.test(text) && fitsCodePoints(text, executionLimits.messageCodePoints),
+      )
+      .optional(),
     finishedAt: z.string().datetime().optional(),
   })
   .refine((value) => value.status !== 'DONE' || value.verdict !== undefined)

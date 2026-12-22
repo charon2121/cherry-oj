@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.trial;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.http.LimitedRequestBody;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import java.io.IOException;
@@ -13,8 +14,6 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAd
 
 @ControllerAdvice(assignableTypes = CustomRunController.class)
 public class RunBodyLimit extends RequestBodyAdviceAdapter {
-    private static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
-
     @Override
     public boolean supports(MethodParameter p, Type t, Class<? extends HttpMessageConverter<?>> c) {
         return true;
@@ -26,7 +25,7 @@ public class RunBodyLimit extends RequestBodyAdviceAdapter {
             throws IOException {
         return LimitedRequestBody.read(
                 input,
-                MAX_BODY_BYTES,
+                ExecutionJsonLimits.PUBLIC_RUN_BYTES,
                 () -> new SubmissionException(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "请求正文过大。"));
     }
 }

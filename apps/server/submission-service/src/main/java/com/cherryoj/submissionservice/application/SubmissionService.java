@@ -1,7 +1,11 @@
 package com.cherryoj.submissionservice.application;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.ProblemTextLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.http.ContractDefinition;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.persistence.UuidV7;
 import com.cherryoj.submissionservice.api.SubmissionDtos.*;
 import com.cherryoj.submissionservice.api.SubmissionException;
@@ -65,12 +69,12 @@ public class SubmissionService {
     public Created create(String user, String key, Create request) {
         UUID.fromString(key);
         // 这里只认语言编号的格式；题目支不支持这门语言由 problem-service 在快照里回答。
-        if (request.languageId() == null || !request.languageId().matches("^[a-z][a-z0-9-]{0,31}$"))
+        if (request.languageId() == null || !request.languageId().matches(States.LANGUAGE_ID_PATTERN))
             throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "UNSUPPORTED_LANGUAGE", "语言编号无效。");
         String userSource = request.source();
         if (userSource == null || userSource.isBlank())
             throw problem(HttpStatus.BAD_REQUEST, "INVALID_SOURCE", "请输入完整代码。");
-        if (userSource.getBytes(StandardCharsets.UTF_8).length > 262144)
+        if (!Utf8.fits(userSource, ExecutionLimits.MAX_SOURCE_BYTES))
             throw problem(HttpStatus.CONTENT_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过 256 KiB。");
         String digest = sha256(json.writeValueAsString(request));
         var replay = replay(user, key, digest);
@@ -187,8 +191,9 @@ public class SubmissionService {
         String q = query.q();
         if (page < 1
                 || size < 1
-                || size > 100
-                || (q != null && (q.isEmpty() || q.codePointCount(0, q.length()) > 100))
+                || size > ExecutionLimits.MAX_HISTORY_PAGE_SIZE
+                || (q != null
+                        && (q.isEmpty() || q.codePointCount(0, q.length()) > ProblemTextLimits.MAX_KEYWORD_CODE_POINTS))
                 || (query.languageId() != null && !query.languageId().matches("[a-z][a-z0-9-]{0,31}"))
                 || (verdict != null && !JudgeVerdict.isFormal(verdict))) {
             throw invalidHistoryQuery();

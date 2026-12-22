@@ -124,10 +124,13 @@ class FormalResultTests {
             assertFalse(safe.containsKey("message"));
         }
         String longMessage = "x".repeat(8191) + "\uD83D\uDC36";
-        var longCe = new JudgeGateway.JudgeResult("CE", null, null, 0, longMessage, null);
-        assertEquals(
-                "x".repeat(8191),
-                FormalResultMapper.toLifecycleResult(longCe, 1, CORE, LANGUAGES).get("message"));
+        for (String raw : List.of(longMessage, longMessage + "🌸")) {
+            var longCe = new JudgeGateway.JudgeResult("CE", null, null, 0, raw, null);
+            assertEquals(
+                    longMessage,
+                    FormalResultMapper.toLifecycleResult(longCe, 1, CORE, LANGUAGES)
+                            .get("message"));
+        }
     }
 
     @Test

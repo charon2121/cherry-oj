@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.api;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -14,7 +15,9 @@ public final class SubmissionDtos {
     public record Create(
             @NotNull UUID problemId,
             @NotBlank String languageId,
-            @NotBlank @Size(max = 262144) String source) {
+
+            @NotBlank @Size(max = ExecutionLimits.MAX_SOURCE_BYTES)
+            String source) {
         @Override
         public String toString() {
             return "Create[problemId=" + problemId + ", source=<redacted>]";

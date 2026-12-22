@@ -1,5 +1,7 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.judge.JudgeDiagnostics;
 import com.cherryoj.judgingservice.judge.JudgeGateway;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
@@ -35,9 +37,7 @@ final class FormalResultMapper {
                     result.message(),
                     files == null ? null : files.solutionFile(),
                     files == null ? null : judgeInput.solutionPrefixLineCount());
-            int end = Math.min(diagnostic.length(), 8192);
-            if (end > 0 && Character.isHighSurrogate(diagnostic.charAt(end - 1))) end--;
-            String message = diagnostic.substring(0, end);
+            String message = Utf8.prefixCodePoints(diagnostic, ExecutionLimits.MAX_MESSAGE_CODE_POINTS);
             if (!message.isBlank()) safe.put("message", message);
         }
         return safe;

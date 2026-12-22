@@ -2,21 +2,23 @@ import { z } from 'zod';
 
 import { languageIdSchema } from '@/features/languages/language';
 import type { CustomRunData, CustomRunRequest } from '@/generated/api';
+import { executionLimits } from '@/generated/execution-limits';
 import { runStatusValues } from '@/generated/states';
 import { ApiError, requestJson } from '@/lib/api/api-client';
+import { utf8Size } from '@/lib/source-size';
 
 // docs/protocols/custom-run.md：外层等待覆盖 Gateway 的总调用与错误返回余量。
 const CUSTOM_RUN_TIMEOUT_NS = 210_000_000_000;
 
 const bytes = (limit: number) =>
-  z.string().refine((value) => new TextEncoder().encode(value).length <= limit);
-const output = z
-  .object({
-    text: bytes(16384),
-    capturedBytes: z.number().int().nonnegative(),
-    truncated: z.boolean(),
-  })
-  .refine((v) => v.capturedBytes >= new TextEncoder().encode(v.text).length);
+  z.string().refine((value) => !/\p{Surrogate}/u.test(value) && utf8Size(value) <= limit);
+const output = z.object({
+  text: bytes(executionLimits.outputBytes),
+  capturedBytes: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+});
+// CORE 的 stderr 显示换算后的行号，capturedBytes 始终是原始流的计数。stdout 不会改写。
+const stdout = output.refine((value) => value.capturedBytes >= utf8Size(value.text));
 export const runSchema = z
   .object({
     problemId: z.string().uuid(),
@@ -24,9 +26,9 @@ export const runSchema = z
     status: z.enum(runStatusValues),
     cpuNs: z.number().int().nonnegative().optional(),
     memoryBytes: z.number().int().nonnegative().optional(),
-    stdout: output.optional(),
+    stdout: stdout.optional(),
     stderr: output.optional(),
-    compileDiagnostic: bytes(8192).optional(),
+    compileDiagnostic: bytes(executionLimits.diagnosticBytes).optional(),
     effectiveLimits: z.object({
       cpuNs: z.number().int().nonnegative(),
       memoryBytes: z.number().int().nonnegative(),

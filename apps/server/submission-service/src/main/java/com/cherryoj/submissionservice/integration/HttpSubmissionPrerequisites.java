@@ -1,5 +1,6 @@
 package com.cherryoj.submissionservice.integration;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
 import com.cherryoj.identity.token.CallTokenSigner;
@@ -20,6 +21,7 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class HttpSubmissionPrerequisites implements SubmissionPrerequisites {
     private static final Logger LOGGER = LoggerFactory.getLogger(HttpSubmissionPrerequisites.class);
+    private static final int MAX_PROFILE_BYTES = 4 * 1024 * 1024;
     private final String problemUrl, judgingUrl;
     private final CallTokenSigner calls;
     private final ObjectMapper json;
@@ -42,7 +44,8 @@ public class HttpSubmissionPrerequisites implements SubmissionPrerequisites {
                 "/internal/submission/problem-snapshot",
                 ServiceNames.PROBLEM,
                 Map.of("problemId", problemId, "languageId", languageId),
-                ProblemJudgeSnapshot.class);
+                ProblemJudgeSnapshot.class,
+                ExecutionJsonLimits.SNAPSHOT_BYTES);
     }
 
     public ExecutionProfile resolveExecutionProfile(ProblemJudgeSnapshot snapshot) {
@@ -51,15 +54,16 @@ public class HttpSubmissionPrerequisites implements SubmissionPrerequisites {
                 "/internal/submission/execution-profile",
                 ServiceNames.JUDGING,
                 Map.of("problemId", snapshot.problemId(), "languageId", snapshot.languageId(), "purpose", "formal"),
-                ExecutionProfile.class);
+                ExecutionProfile.class,
+                MAX_PROFILE_BYTES);
     }
 
-    private <T> T post(String base, String path, String audience, Object body, Class<T> type) {
+    private <T> T post(String base, String path, String audience, Object body, Class<T> type, int maxBytes) {
         try {
             var builder = InternalHttpRequest.builder(base, path, Duration.ofSeconds(5), null)
                     .header("Authorization", calls.authorization(audience, null));
             var request = InternalHttpRequest.postJson(builder, json.writeValueAsBytes(body));
-            var response = LimitedHttpBody.send(http, request, MAX_RESPONSE_BYTES, Duration.ofSeconds(6));
+            var response = LimitedHttpBody.send(http, request, maxBytes, Duration.ofSeconds(6));
             if (response.statusCode() == 404)
                 throw new SubmissionException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_AVAILABLE", "题目当前不可提交。");
             if (response.statusCode() == 422)
@@ -84,9 +88,4 @@ public class HttpSubmissionPrerequisites implements SubmissionPrerequisites {
                 .log("submission.prerequisite.unavailable");
         return new SubmissionException(HttpStatus.SERVICE_UNAVAILABLE, "JUDGING_NOT_READY", "当前题目暂时无法判题。");
     }
-    /**
-     * CORE 的快照带着驱动代码（最多 1 Mi 个字符）与前缀，JSON 转义后可能是字符数的数倍；
-     * 4 MiB 足够装下合法快照，仍然挡得住失控的响应。
-     */
-    private static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 }

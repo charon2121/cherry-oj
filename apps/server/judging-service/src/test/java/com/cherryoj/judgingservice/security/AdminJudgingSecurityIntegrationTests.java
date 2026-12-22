@@ -20,7 +20,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.States.ReadinessCode;
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.identity.token.CallUser;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.identity.token.testing.TestCallTokens;
@@ -544,14 +546,18 @@ class AdminJudgingSecurityIntegrationTests {
     }
 
     @Test
-    void trialBodyLimitAcceptsTwoMebibytesAndRejectsOneMoreByte() throws Exception {
+    void trialBodyAcceptsFullyEscapedCoreFieldsAndRejectsOneByteOverTheBudget() throws Exception {
         String path = "/internal/submission/trials";
         String authorization = TestCallTokens.authorization(ServiceNames.SUBMISSION, ServiceNames.JUDGING, null);
         String body = """
                 {"problemId":"019c8e42-7f70-7000-8000-000000000010","languageId":"cpp",
-                 "source":"int main(){}","inputText":"","deadlineEpochMs":1}
-                """;
-        String atLimit = body + " ".repeat(2 * 1024 * 1024 - body.length());
+                 "source":"%s","solutionSource":"%s","solutionPrefixLineCount":1,"inputText":"%s","deadlineEpochMs":1}
+                """.formatted(
+                        "\\u0001".repeat(ExecutionLimits.MAX_DRIVER_BYTES),
+                        "\\u0002".repeat(ExecutionLimits.MAX_PREFIX_BYTES - 1) + "\\n"
+                                + "\\u0003".repeat(ExecutionLimits.MAX_SOURCE_BYTES),
+                        "\\u0004".repeat(ExecutionLimits.MAX_INPUT_BYTES));
+        String atLimit = body + " ".repeat(ExecutionJsonLimits.INTERNAL_RUN_BYTES - body.length());
 
         mvc.perform(post(path)
                         .header("Authorization", authorization)

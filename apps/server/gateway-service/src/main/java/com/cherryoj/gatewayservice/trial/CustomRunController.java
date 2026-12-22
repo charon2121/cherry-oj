@@ -1,13 +1,16 @@
 package com.cherryoj.gatewayservice.trial;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.States;
+import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.gatewayservice.api.*;
 import com.cherryoj.gatewayservice.auth.*;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -64,11 +67,14 @@ public class CustomRunController {
     public record Request(
             @NotNull UUID problemId,
 
-            @NotNull @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
+            @NotNull @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
             String languageId,
 
-            @NotBlank @Size(max = 262144) String source,
-            @NotNull @Size(max = 65536) String inputText) {
+            @NotBlank @Size(max = ExecutionLimits.MAX_SOURCE_BYTES)
+            String source,
+
+            @NotNull @Size(max = ExecutionLimits.MAX_INPUT_BYTES)
+            String inputText) {
         @Override
         public String toString() {
             return "CustomRunRequest[private]";
@@ -113,8 +119,8 @@ public class CustomRunController {
             @RequestHeader("X-Expected-User-Id") UUID expected,
             ServerWebExchange exchange) {
         if (!enabled) return Mono.error(error(HttpStatus.SERVICE_UNAVAILABLE, "CUSTOM_RUN_DISABLED", "自定义运行暂未开放。"));
-        if (body.source().getBytes(StandardCharsets.UTF_8).length > 262144
-                || body.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
+        if (!Utf8.fits(body.source(), ExecutionLimits.MAX_SOURCE_BYTES)
+                || !Utf8.fits(body.inputText(), ExecutionLimits.MAX_INPUT_BYTES))
             return Mono.error(error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入超过大小限制。"));
         String id = ApiRequestContext.requestId(exchange),
                 owner = UUID.randomUUID().toString();
@@ -207,28 +213,21 @@ public class CustomRunController {
         if (v == null
                 || !r.problemId().equals(v.problemId())
                 || !r.languageId().equals(v.languageId())
-                || v.status() == null
-                || !Set.of(
-                                "COMPLETED",
-                                "COMPILE_ERROR",
-                                "RUNTIME_ERROR",
-                                "TIME_LIMIT_EXCEEDED",
-                                "MEMORY_LIMIT_EXCEEDED",
-                                "OUTPUT_LIMIT_EXCEEDED")
-                        .contains(v.status())
+                || !RunStatus.accepts(v.status())
                 || v.effectiveLimits() == null) throw unavailable();
         var l = v.effectiveLimits();
         if (l.cpuNs() < 0 || l.memoryBytes() < 0 || l.clockNs() < 0) throw unavailable();
-        if ("COMPILE_ERROR".equals(v.status())) {
+        if (RunStatus.COMPILE_ERROR.name().equals(v.status())) {
             if (v.stdout() != null
                     || v.stderr() != null
                     || v.cpuNs() != null
                     || v.memoryBytes() != null
                     || v.compileDiagnostic() == null
-                    || v.compileDiagnostic().getBytes(StandardCharsets.UTF_8).length > 8192) throw unavailable();
+                    || !Utf8.fits(v.compileDiagnostic(), ExecutionLimits.MAX_DIAGNOSTIC_BYTES)) throw unavailable();
         } else {
-            checkOutput(v.stdout());
-            checkOutput(v.stderr());
+            // stdout 是原文，stderr 的 CORE 位置换算可能使展示文本长于实际捕获的字节数。
+            if (displayBytes(v.stdout()) > v.stdout().capturedBytes()) throw unavailable();
+            displayBytes(v.stderr());
             if (v.cpuNs() == null
                     || v.cpuNs() < 0
                     || v.memoryBytes() == null
@@ -238,11 +237,11 @@ public class CustomRunController {
         return v;
     }
 
-    private static void checkOutput(Output o) {
-        if (o == null
-                || o.text() == null
-                || o.text().getBytes(StandardCharsets.UTF_8).length > 16384
-                || o.capturedBytes() < o.text().getBytes(StandardCharsets.UTF_8).length) throw unavailable();
+    private static long displayBytes(Output output) {
+        if (output == null || output.text() == null || output.capturedBytes() < 0) throw unavailable();
+        long bytes = Utf8.length(output.text());
+        if (bytes < 0 || bytes > ExecutionLimits.MAX_OUTPUT_BYTES) throw unavailable();
+        return bytes;
     }
 
     static ApiProblemException error(HttpStatus status, String code, String detail) {

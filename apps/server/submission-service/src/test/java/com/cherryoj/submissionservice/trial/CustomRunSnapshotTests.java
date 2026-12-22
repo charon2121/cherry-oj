@@ -8,12 +8,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.identity.token.CallToken;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.PublicKeyDirectory;
 import com.cherryoj.identity.token.ServiceKeys;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.submissionservice.api.*;
+import com.cherryoj.submissionservice.integration.HttpSubmissionPrerequisites;
 import com.cherryoj.submissionservice.integration.SubmissionPrerequisites;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
 import java.time.Clock;
@@ -281,6 +284,42 @@ class CustomRunSnapshotTests {
         } finally {
             finishCleanup.countDown();
             controller.close();
+        }
+    }
+
+    @Test
+    void aFullyEscapedCoreSnapshotFitsButAnOversizedResponseDoesNot() throws Exception {
+        var json = new ObjectMapper();
+        String id = UUID.randomUUID().toString();
+        var snapshot = new ProblemJudgeSnapshot(
+                id,
+                "title",
+                "cpp",
+                "CORE",
+                "\001".repeat(ExecutionLimits.MAX_DRIVER_BYTES),
+                "\002".repeat(ExecutionLimits.MAX_PREFIX_BYTES - 1) + "\n");
+        byte[] body = json.writeValueAsBytes(snapshot);
+        var response = new java.util.concurrent.atomic.AtomicReference<>(body);
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/submission/problem-snapshot", exchange -> {
+            byte[] bytes = response.get();
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var client = new HttpSubmissionPrerequisites(json, url, url, SIGNER);
+            assertEquals(snapshot, client.resolveProblemJudgeSnapshot(id, "cpp"));
+            byte[] oversized = Arrays.copyOf(body, ExecutionJsonLimits.SNAPSHOT_BYTES + 1);
+            Arrays.fill(oversized, body.length, oversized.length, (byte) ' ');
+            response.set(oversized);
+            var failure = assertThrows(SubmissionException.class, () -> client.resolveProblemJudgeSnapshot(id, "cpp"));
+            assertEquals("JUDGING_NOT_READY", failure.code());
+        } finally {
+            server.stop(0);
         }
     }
 }

@@ -1,8 +1,12 @@
 package com.cherryoj.submissionservice.trial;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.States;
+import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.http.BoundedTasks;
 import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.identity.token.CallTokenSigner;
 import com.cherryoj.identity.token.ServiceNames;
 import com.cherryoj.submissionservice.api.SubmissionException;
@@ -13,7 +17,6 @@ import jakarta.annotation.PreDestroy;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.net.http.*;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -62,11 +65,14 @@ public class CustomRunController {
     public record Request(
             @NotNull UUID problemId,
 
-            @NotNull @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
+            @NotNull @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
             String languageId,
 
-            @NotBlank @Size(max = 262144) String source,
-            @NotNull @Size(max = 65536) String inputText) {
+            @NotBlank @Size(max = ExecutionLimits.MAX_SOURCE_BYTES)
+            String source,
+
+            @NotNull @Size(max = ExecutionLimits.MAX_INPUT_BYTES)
+            String inputText) {
         @Override
         public String toString() {
             return "CustomRunRequest[private]";
@@ -88,8 +94,8 @@ public class CustomRunController {
         long waitMs = deadline - System.currentTimeMillis();
         if (waitMs <= 0) throw timeout();
         String userSource = r.source();
-        if (userSource.getBytes(StandardCharsets.UTF_8).length > 262144
-                || r.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
+        if (!Utf8.fits(userSource, ExecutionLimits.MAX_SOURCE_BYTES)
+                || !Utf8.fits(r.inputText(), ExecutionLimits.MAX_INPUT_BYTES))
             throw failure(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "源码或输入超过大小限制。");
         return tasks.submit(
                 waitMs,
@@ -142,15 +148,7 @@ public class CustomRunController {
                 };
             }
             var result = json.readTree(response.body());
-            if (!result.isObject()
-                    || !Set.of(
-                                    "COMPLETED",
-                                    "COMPILE_ERROR",
-                                    "RUNTIME_ERROR",
-                                    "TIME_LIMIT_EXCEEDED",
-                                    "MEMORY_LIMIT_EXCEEDED",
-                                    "OUTPUT_LIMIT_EXCEEDED")
-                            .contains(result.path("status").asString())) throw unavailable();
+            if (!result.isObject() || !RunStatus.accepts(result.path("status").stringValue(null))) throw unavailable();
             var output = json.createObjectNode();
             for (String field : List.of(
                     "status", "cpuNs", "memoryBytes", "stdout", "stderr", "compileDiagnostic", "effectiveLimits"))

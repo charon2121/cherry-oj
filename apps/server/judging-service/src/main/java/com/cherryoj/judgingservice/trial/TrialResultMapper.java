@@ -2,6 +2,7 @@ package com.cherryoj.judgingservice.trial;
 
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.unavailable;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.States.RunStatus;
 import com.cherryoj.contract.TrialVerdict;
 import com.cherryoj.http.Utf8;
@@ -12,8 +13,6 @@ import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
 import tools.jackson.databind.JsonNode;
 
 final class TrialResultMapper {
-    private static final int OUTPUT_MAX_BYTES = 16 * 1024;
-
     private TrialResultMapper() {}
 
     static Result fromJudge(JsonNode tree, EffectiveLimits effective, String solutionFile, Integer prefixLines) {
@@ -79,22 +78,23 @@ final class TrialResultMapper {
         long bytes = nonnegative(n, "bytes");
         long excerptBytes = Utf8.length(text);
         if (excerptBytes < 0 || excerptBytes > bytes) throw unavailable();
-        boolean clip = excerptBytes > OUTPUT_MAX_BYTES;
+        boolean clip = excerptBytes > ExecutionLimits.MAX_OUTPUT_BYTES;
         return new Output(
-                clip ? Utf8.prefix(text, OUTPUT_MAX_BYTES) : text,
+                clip ? Utf8.prefix(text, ExecutionLimits.MAX_OUTPUT_BYTES) : text,
                 bytes,
                 clip || n.path("truncated").asBoolean(false));
     }
 
     private static String diagnostic(String text, String solutionFile, Integer prefixLines) {
-        return Utf8.prefix(JudgeDiagnostics.compiler(text, solutionFile, prefixLines), 8192);
+        return Utf8.prefix(
+                JudgeDiagnostics.compiler(text, solutionFile, prefixLines), ExecutionLimits.MAX_DIAGNOSTIC_BYTES);
     }
 
     private static Output stderr(Output raw, String solutionFile, Integer prefixLines) {
         if (solutionFile == null) return raw;
-        return new Output(
-                JudgeDiagnostics.forUser(raw.text(), solutionFile, prefixLines, raw.truncated()),
-                raw.capturedBytes(),
-                raw.truncated());
+        // [预置代码] 可能比文件名更长。展示文本再次按 UTF-8 截取，流的原始计数不随行号换算变化。
+        String mapped = JudgeDiagnostics.forUser(raw.text(), solutionFile, prefixLines, raw.truncated());
+        String display = Utf8.prefix(mapped, ExecutionLimits.MAX_OUTPUT_BYTES);
+        return new Output(display, raw.capturedBytes(), raw.truncated() || display.length() < mapped.length());
     }
 }

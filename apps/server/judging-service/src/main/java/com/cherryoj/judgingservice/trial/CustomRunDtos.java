@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.trial;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.judgingservice.api.JudgingDtos;
 import jakarta.validation.constraints.*;
 import java.util.UUID;
@@ -17,10 +18,17 @@ public final class CustomRunDtos {
             @Pattern(regexp = JudgingDtos.LANGUAGE_PATTERN) @NotNull
             String languageId,
 
-            @NotBlank @Size(max = 1048576) String source,
-            @Size(min = 1, max = 327680) String solutionSource,
+            @NotBlank @Size(max = ExecutionLimits.MAX_DRIVER_BYTES)
+            String source,
+
+            @Size(min = 1, max = ExecutionLimits.MAX_SOLUTION_BYTES)
+            String solutionSource,
+
             @Min(0) Integer solutionPrefixLineCount,
-            @NotNull @Size(max = 65536) String inputText,
+
+            @NotNull @Size(max = ExecutionLimits.MAX_INPUT_BYTES)
+            String inputText,
+
             @Positive long deadlineEpochMs) {
         @Override
         public String toString() {

@@ -1,6 +1,8 @@
 package com.cherryoj.judgingservice.formal;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.http.ContractDefinition;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.api.JudgingDtos;
 import com.cherryoj.judgingservice.judge.LanguageCatalog;
 import java.nio.charset.StandardCharsets;
@@ -24,7 +26,7 @@ final class JudgeInputValidator {
                 || judgeInput.languageId() == null
                 || !judgeInput.languageId().matches(JudgingDtos.LANGUAGE_PATTERN)
                 || judgeInput.completeSource() == null
-                || judgeInput.completeSource().getBytes(StandardCharsets.UTF_8).length > 1_048_576
+                || !Utf8.fits(judgeInput.completeSource(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || judgeInput.sourceSha256() == null
                 || !sha256(judgeInput.completeSource()).equals(judgeInput.sourceSha256())
                 || !validSolutionFile(judgeInput, languages)
@@ -72,7 +74,7 @@ final class JudgeInputValidator {
                 && judgeInput.solutionPrefixLineCount() != null
                 && judgeInput.solutionPrefixLineCount() >= 0
                 && languages.coreFiles(judgeInput.languageId()) != null
-                && solutionFileSource.getBytes(StandardCharsets.UTF_8).length <= 327_680;
+                && Utf8.fits(solutionFileSource, ExecutionLimits.MAX_SOLUTION_BYTES);
     }
 
     static String sha256(String text) {

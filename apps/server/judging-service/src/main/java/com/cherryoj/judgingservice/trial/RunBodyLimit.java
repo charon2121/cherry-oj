@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.trial;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import com.cherryoj.http.LimitedRequestBody;
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -13,8 +14,6 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAd
 
 @ControllerAdvice(assignableTypes = CustomRunController.class)
 public class RunBodyLimit extends RequestBodyAdviceAdapter {
-    private static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
-
     @Override
     public boolean supports(MethodParameter p, Type t, Class<? extends HttpMessageConverter<?>> c) {
         return true;
@@ -25,6 +24,8 @@ public class RunBodyLimit extends RequestBodyAdviceAdapter {
             HttpInputMessage input, MethodParameter p, Type t, Class<? extends HttpMessageConverter<?>> c)
             throws IOException {
         return LimitedRequestBody.read(
-                input, MAX_BODY_BYTES, () -> new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE));
+                input,
+                ExecutionJsonLimits.INTERNAL_RUN_BYTES,
+                () -> new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE));
     }
 }

@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.trial;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import org.springframework.core.io.buffer.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
@@ -13,7 +14,7 @@ public class RunBodyLimit implements WebFilter {
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!"/api/custom-runs".equals(exchange.getRequest().getPath().value())
                 || !"POST".equals(exchange.getRequest().getMethod().name())) return chain.filter(exchange);
-        return DataBufferUtils.join(exchange.getRequest().getBody(), 2 * 1024 * 1024)
+        return DataBufferUtils.join(exchange.getRequest().getBody(), ExecutionJsonLimits.PUBLIC_RUN_BYTES)
                 .defaultIfEmpty(exchange.getResponse().bufferFactory().wrap(new byte[0]))
                 .flatMap(buffer -> {
                     byte[] bytes = new byte[buffer.readableByteCount()];

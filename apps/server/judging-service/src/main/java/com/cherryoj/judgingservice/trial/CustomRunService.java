@@ -2,9 +2,11 @@ package com.cherryoj.judgingservice.trial;
 
 import static com.cherryoj.judgingservice.trial.CustomRunErrors.*;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.http.BoundedTasks;
 import com.cherryoj.http.InternalHttpRequest;
 import com.cherryoj.http.LimitedHttpBody;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.application.ExecutionProfileService;
 import com.cherryoj.judgingservice.application.JudgeNodeRouter;
@@ -19,7 +21,6 @@ import com.cherryoj.judgingservice.trial.CustomRunDtos.Result;
 import jakarta.annotation.PreDestroy;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,10 +75,10 @@ class CustomRunService {
     }
 
     CompletableFuture<Result> runAsync(Request request, String trace) {
-        if (request.source().getBytes(StandardCharsets.UTF_8).length > 1048576
+        if (!Utf8.fits(request.source(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || (request.solutionSource() != null
-                        && request.solutionSource().getBytes(StandardCharsets.UTF_8).length > 327680)
-                || request.inputText().getBytes(StandardCharsets.UTF_8).length > 65536)
+                        && !Utf8.fits(request.solutionSource(), ExecutionLimits.MAX_SOLUTION_BYTES))
+                || !Utf8.fits(request.inputText(), ExecutionLimits.MAX_INPUT_BYTES))
             throw error(HttpStatus.CONTENT_TOO_LARGE, "RUN_INPUT_TOO_LARGE", "代码或输入过大。");
         if ((request.solutionSource() == null) != (request.solutionPrefixLineCount() == null))
             throw error(HttpStatus.BAD_REQUEST, "INVALID_RUN_REQUEST", "用户文件与前缀行数必须同时给出。");

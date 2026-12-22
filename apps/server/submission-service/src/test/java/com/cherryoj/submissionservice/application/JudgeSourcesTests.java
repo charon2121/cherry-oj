@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ class JudgeSourcesTests {
     @Test
     void aSolutionFileOverTheLimitIsRejected() {
         var snapshot = new ProblemJudgeSnapshot("p", "t", "cpp", "CORE", DRIVER, PREFIX);
-        String userCode = "x".repeat(JudgeSources.MAX_SOLUTION_BYTES - PREFIX.length() + 1);
+        String userCode = "x".repeat(ExecutionLimits.MAX_SOLUTION_BYTES - PREFIX.length() + 1);
 
         var error = assertThrows(SubmissionException.class, () -> JudgeSources.of(snapshot, userCode));
         assertEquals("SOURCE_TOO_LARGE", error.code());
@@ -55,5 +56,13 @@ class JudgeSourcesTests {
         assertFalse(JudgeSources.consistent(
                 new ProblemJudgeSnapshot("p", "t", "cpp", "CORE", DRIVER, "no trailing newline")));
         assertFalse(JudgeSources.consistent(new ProblemJudgeSnapshot("p", "t", "cpp", "OTHER", null, null)));
+    }
+
+    @Test
+    void aSmallAnswerCannotMaskAnOversizedOrInvalidPrefix() {
+        String prefix = "和".repeat(21845) + "\n";
+        assertTrue(JudgeSources.consistent(new ProblemJudgeSnapshot("p", "t", "cpp", "CORE", DRIVER, prefix)));
+        assertFalse(JudgeSources.consistent(new ProblemJudgeSnapshot("p", "t", "cpp", "CORE", DRIVER, "x" + prefix)));
+        assertFalse(JudgeSources.consistent(new ProblemJudgeSnapshot("p", "t", "cpp", "CORE", DRIVER, "\ud800\n")));
     }
 }

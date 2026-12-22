@@ -209,7 +209,7 @@ class SubmissionServiceClientTests {
         var row = new SubmissionController.View(
                 UUID.randomUUID(),
                 problem,
-                "题目",
+                "🌸".repeat(512),
                 "cpp",
                 "DONE",
                 Instant.now(),
@@ -219,11 +219,13 @@ class SubmissionServiceClientTests {
                 null,
                 null,
                 null,
-                "\u0001".repeat(8192),
+                "🌸".repeat(8192),
                 Instant.now());
         var body = new ObjectMapper()
-                .writeValueAsBytes(new SubmissionController.HistoryPage(Collections.nCopies(100, row), 1, 100, 100, 1));
-        assertTrue(body.length > 2 * 1024 * 1024);
+                .writeValueAsString(new SubmissionController.HistoryPage(Collections.nCopies(100, row), 1, 100, 100, 1))
+                .replace("🌸", "\\ud83c\\udf38")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(body.length > 8 * 1024 * 1024);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/submissions", exchange -> {
             exchange.getResponseHeaders().add("Content-Type", "application/json");

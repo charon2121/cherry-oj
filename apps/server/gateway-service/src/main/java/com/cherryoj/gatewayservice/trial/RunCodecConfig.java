@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.trial;
 
+import com.cherryoj.http.ExecutionJsonLimits;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.ResolvableType;
 import org.springframework.http.codec.ServerCodecConfigurer;
@@ -20,7 +21,7 @@ public class RunCodecConfig implements WebFluxConfigurer {
                 return type.toClass() == CustomRunController.Request.class && super.canDecode(type, mime);
             }
         };
-        decoder.setMaxInMemorySize(2 * 1024 * 1024);
+        decoder.setMaxInMemorySize(ExecutionJsonLimits.PUBLIC_RUN_BYTES);
         codecs.customCodecs().register(decoder);
     }
 }

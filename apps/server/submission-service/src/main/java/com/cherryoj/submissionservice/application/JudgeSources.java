@@ -1,8 +1,9 @@
 package com.cherryoj.submissionservice.application;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.http.Utf8;
 import com.cherryoj.submissionservice.api.SubmissionException;
 import com.cherryoj.submissionservice.judging.ProblemJudgeSnapshot;
-import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -15,18 +16,13 @@ import org.springframework.http.HttpStatus;
  * @param solutionPrefixLineCount CORE 的前缀行数，ACM 为 null
  */
 public record JudgeSources(String mainFileSource, String solutionFileSource, Integer solutionPrefixLineCount) {
-    /** 与题目驱动代码的上限一致。 */
-    static final int MAX_DRIVER_BYTES = 1_048_576;
-    /** 用户代码 256 KiB 加上前缀 64 KiB。 */
-    static final int MAX_SOLUTION_BYTES = 327_680;
-
     public static JudgeSources of(ProblemJudgeSnapshot snapshot, String userSource) {
         if (!"CORE".equals(snapshot.codeMode())) {
             return new JudgeSources(userSource, null, null);
         }
         String solutionFileSource = snapshot.solutionPrefix() + userSource;
-        if (snapshot.judgeTemplate().getBytes(StandardCharsets.UTF_8).length > MAX_DRIVER_BYTES
-                || solutionFileSource.getBytes(StandardCharsets.UTF_8).length > MAX_SOLUTION_BYTES) {
+        if (!Utf8.fits(snapshot.judgeTemplate(), ExecutionLimits.MAX_DRIVER_BYTES)
+                || !Utf8.fits(solutionFileSource, ExecutionLimits.MAX_SOLUTION_BYTES)) {
             throw new SubmissionException(HttpStatus.CONTENT_TOO_LARGE, "SOURCE_TOO_LARGE", "代码超过大小限制。");
         }
         int prefixLines = (int) snapshot.solutionPrefix()
@@ -45,6 +41,7 @@ public record JudgeSources(String mainFileSource, String solutionFileSource, Int
                 && snapshot.judgeTemplate() != null
                 && !snapshot.judgeTemplate().isBlank()
                 && snapshot.solutionPrefix() != null
+                && Utf8.fits(snapshot.solutionPrefix(), ExecutionLimits.MAX_PREFIX_BYTES)
                 && snapshot.solutionPrefix().endsWith("\n");
     }
 
