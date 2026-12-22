@@ -127,13 +127,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - name: 构建并启动隔离环境
-        run: python3 scripts/dev.py init
       - name: 安装无头 Chromium 与浏览器依赖
         working-directory: apps/web
-        run: npx playwright install --with-deps --only-shell chromium
-      - name: 浏览器上传 ZIP、公开、运行、提交并检查历史
-        run: python3 scripts/dev.py check
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
+          npx --yes "playwright@$version" install --with-deps --only-shell chromium
+      - name: 全新隔离栈验证双管理员合并、ZIP 冲突、公开、作答与历史
+        run: python3 scripts/dev.py init --two-admins
       - name: 核对示例创建与重复执行
         run: |
           python3 scripts/dev.py examples --publish

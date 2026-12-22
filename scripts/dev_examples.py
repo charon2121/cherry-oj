@@ -7,6 +7,8 @@ import json
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -48,7 +50,7 @@ class _ProblemExists(Exception):
     """只跳过创建时明确的 slug 冲突，其他冲突都要中止。"""
 
 
-class _Admin:
+class Admin:
     def __init__(self, origin: str) -> None:
         match = re.fullmatch(r"http://(cherry-dev-[0-9a-f]{10}\.localhost:([1-9][0-9]{3,4}))", origin)
         if not match or not 1024 <= int(match[2]) <= 65535:
@@ -61,15 +63,19 @@ class _Admin:
         self.csrf = ""
 
     def request(self, method: str, path: str, body: dict[str, Any] | None = None,
-                expected: int = 200) -> dict[str, Any]:
-        headers = self.headers.copy()
+                expected: int = 200, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        if not path.startswith("/api/"):
+            raise ValueError("仅允许访问工作区网关的 API")
+        if headers and headers.keys() - {"Idempotency-Key", "X-Test-Data-Base", "X-Reuse-Limits"}:
+            raise ValueError("仅允许补充幂等键与测试数据确认头")
+        request_headers = {**self.headers, **(headers or {})}
         if method != "GET":
             self.csrf = self.csrf or self.request("GET", "/api/auth/csrf")["token"]
-            headers.update({"X-CSRF-Token": self.csrf, "Content-Type": "application/json"})
-            if path.startswith("/api/admin/"):
-                headers["X-Expected-User-Id"] = self.owner
+            request_headers.update({"X-CSRF-Token": self.csrf, "Content-Type": "application/json"})
+        if (method != "GET" and path.startswith("/api/admin/")) or path.startswith("/api/submissions"):
+            request_headers["X-Expected-User-Id"] = self.owner
         payload = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base + path, payload, headers, method=method)
+        req = urllib.request.Request(self.base + path, payload, request_headers, method=method)
         try:
             with self.opener.open(req, timeout=30) as response:
                 if response.status != expected:
@@ -126,8 +132,9 @@ class _Admin:
         print(f"{slug} 已公开")
 
 
-def create_examples(origin: str, password: str, publish: bool) -> None:
-    admin = _Admin(origin)
+@contextmanager
+def admin_session(origin: str, password: str) -> Iterator[Admin]:
+    admin = Admin(origin)
     session = admin.request("POST", "/api/auth/login", {"username": "admin", "password": password})
     admin.csrf = ""  # 登录会更换会话，首个写操作重新取令牌。
     try:
@@ -135,6 +142,13 @@ def create_examples(origin: str, password: str, publish: bool) -> None:
         if user["role"] != "ADMIN" or user["passwordChangeRequired"]:
             raise RuntimeError("请确认 admin 管理权限并在页面完成密码设置")
         admin.owner = str(UUID(user["id"]))
+        yield admin
+    finally:
+        admin.request("POST", "/api/auth/logout", expected=204)
+
+
+def create_examples(origin: str, password: str, publish: bool) -> None:
+    with admin_session(origin, password) as admin:
         pending = []
         for slug, title, mode in EXAMPLES:
             draft = admin.create(slug, title, mode)
@@ -142,5 +156,3 @@ def create_examples(origin: str, password: str, publish: bool) -> None:
                 pending.append((slug, *draft))
         for slug, path, version in pending:
             admin.publish(slug, path, version)
-    finally:
-        admin.request("POST", "/api/auth/logout", expected=204)

@@ -13,7 +13,7 @@ from email.message import Message
 from typing import Any
 from unittest.mock import patch
 
-from dev_examples import PROBLEMS, create_examples
+from dev_examples import PROBLEMS, admin_session, create_examples
 
 HOST = "cherry-dev-0123456789.localhost:15174"
 ORIGIN = "http://" + HOST
@@ -46,7 +46,8 @@ class DevExamplesTest(unittest.TestCase):
         self.calls.append((method, path, body))
         if method != "GET":
             self.assertEqual(req.get_header("X-csrf-token"), "signed" if self.login else "anon")
-            self.assertEqual(req.get_header("X-expected-user-id"), OWNER if path.startswith("/api/admin/") else None)
+        protected = (method != "GET" and path.startswith("/api/admin/")) or path.startswith("/api/submissions")
+        self.assertEqual(req.get_header("X-expected-user-id"), OWNER if protected else None)
         if self.login:
             self.assertEqual(req.get_header("Cookie"), "SESSION=account")
 
@@ -67,6 +68,13 @@ class DevExamplesTest(unittest.TestCase):
             data = {"user": {"id": OWNER, "role": "ADMIN", "passwordChangeRequired": False}}
         elif path == "/api/auth/logout":
             status = 204
+        elif path == "/api/submissions":
+            self.assertEqual(req.get_header("Idempotency-key"), CORE_ID)
+            self.assertIsNone(req.get_header("X-test-data-base"))
+            status, data = 201, {"id": ID}
+        elif path == "/api/submissions?scope=ALL":
+            self.assertIsNone(req.get_header("Idempotency-key"))
+            data = {"items": []}
         elif path == PROBLEMS:
             if self.conflict and body["slug"] == "a-plus-b":
                 status, data = 409, {"code": self.conflict}
@@ -75,6 +83,9 @@ class DevExamplesTest(unittest.TestCase):
                 data = {**body, "id": CORE_ID if body["codeMode"] == "CORE" else ID,
                         "visibility": "PRIVATE", "rowVersion": 0}
         elif path.endswith("/test-data"):
+            if body["baseDigest"]:
+                self.assertEqual(req.get_header("X-test-data-base"), body["baseDigest"])
+                self.assertEqual(req.get_header("X-reuse-limits"), CORE_ID)
             data = {"digest": "b" * 64}
         elif path.endswith("/limits"):
             status = 204
@@ -91,6 +102,23 @@ class DevExamplesTest(unittest.TestCase):
         response = urllib.response.addinfourl(io.BytesIO(content), headers, req.full_url, status)
         response.msg = "test"
         return response
+
+    def test_session_pins_identity_and_keeps_confirmations_local_to_one_request(self) -> None:
+        with admin_session(ORIGIN, "example-password") as admin:
+            self.assertEqual(admin.owner, OWNER)
+            digest = "a" * 64
+            admin.request("PATCH", f"{PROBLEMS}/{ID}/test-data", {"baseDigest": digest},
+                          headers={"X-Test-Data-Base": digest, "X-Reuse-Limits": CORE_ID})
+            submission = admin.request("POST", "/api/submissions", {"problemId": ID}, expected=201,
+                                       headers={"Idempotency-Key": CORE_ID})
+            self.assertEqual(submission["id"], ID)
+            admin.request("GET", "/api/submissions?scope=ALL")
+            for header in ("Host", "Origin", "X-Expected-User-Id", "x-csrf-token"):
+                with self.assertRaises(ValueError):
+                    admin.request("POST", "/api/submissions", headers={header: "other"})
+            with self.assertRaises(ValueError):
+                admin.request("GET", "@example.invalid/api/submissions")
+        self.assertEqual(self.calls[-1][:2], ("POST", "/api/auth/logout"))
 
     def test_creates_two_private_problems_with_manual_limits(self) -> None:
         with patch("urllib.request.getproxies", side_effect=AssertionError("不应读取代理配置")):

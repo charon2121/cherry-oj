@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / ".local/dev"
@@ -89,17 +90,20 @@ def write_cases(path: Path) -> None:
             archive.writestr(f"{index}.out", f"{sum(range(left, right + 1))}\n")
 
 
-def check(origin: str) -> None:
+def check(origin: str, peer: tuple[str, str] | None = None) -> None:
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "interval-sum.zip"
         write_cases(archive)
+        if peer:
+            (archive.parent / "peer-password").write_text(peer[1])
         subprocess.run(["npm", "run", "test:e2e", "--", "--config", "e2e/live.config.ts"],
                        cwd=ROOT / "apps/web", check=True,
-                       env={**os.environ, "CHERRY_LIVE_ORIGIN": origin, "CHERRY_LIVE_ZIP": str(archive)})
+                       env={**os.environ, "CHERRY_LIVE_ORIGIN": origin, "CHERRY_LIVE_ZIP": str(archive),
+                            "CHERRY_LIVE_PEER": peer[0] if peer else ""})
 
 
 class Development:
-    def __init__(self, config: dict[str, str]) -> None:
+    def __init__(self, config: dict[str, str], *, root: Path | None = None) -> None:
         name = config["COMPOSE_PROJECT_NAME"]
         if (not re.fullmatch("cherry-dev-[0-9a-f]{10}", name) or config["JUDGE_NODE_ID"] != name
                 or not re.fullmatch(r"[1-9][0-9]{3,4}", config["DEV_PORT"])
@@ -107,6 +111,8 @@ class Development:
                 or config["DEV_ORIGIN"] != f"http://{name}.localhost:{config['DEV_PORT']}"):
             raise ValueError("工作区名称、节点或本机地址不一致，请核对 .local/dev/settings.json")
         self.config = config
+        self.root = root or ROOT
+        self.home = root / ".local/dev" if root else HOME
         # 不读取根目录部署 .env，不继承宿主机其他项目的卷名、端口或凭据。
         self.env = {k: v for k, v in os.environ.items()
                     if k in ("PATH", "HOME", "TMPDIR", "LANG") or k.startswith("DOCKER_")}
@@ -115,8 +121,8 @@ class Development:
     def compose(self, *args: str, data: str | None = None, capture: bool = False) -> str:
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
                "-f", "compose.yaml", "-f", "compose.dev.yaml", *args]
-        return subprocess.run(cmd, cwd=ROOT, env=self.env, check=True, text=True, input=data,
-                              stdout=subprocess.PIPE if capture else None).stdout or ""
+        return subprocess.run(cmd, cwd=self.root, env=self.env, check=True, text=True, input=data,
+                              stdout=subprocess.PIPE if capture else None, timeout=300).stdout or ""
 
     def sql(self, statement: str) -> str:
         return self.compose("exec", "-T", "mysql", "sh", "-c",
@@ -125,8 +131,12 @@ class Development:
 
     def initialize(self) -> None:
         snapshot()
-        subprocess.run([str(ROOT / "scripts/service-identity-keys.sh"), str(HOME / "keys")],
-                       env=self.env, check=True)
+        self.prepare_storage()
+        self.bootstrap()
+
+    def prepare_storage(self) -> None:
+        subprocess.run([str(ROOT / "scripts/service-identity-keys.sh"), str(self.home / "keys")],
+                       env=self.env, check=True, timeout=60)
         self.compose("run", "--rm", "-T", "permissions")
         self.compose("up", "-d", "--wait", "mysql")
         for db in DATABASES:
@@ -137,9 +147,11 @@ class Development:
             self.sql(f"""CREATE DATABASE IF NOT EXISTS {name};
                 CREATE USER IF NOT EXISTS '{name}'@'%' IDENTIFIED BY '{password}';
                 GRANT ALL ON {name}.* TO '{name}'@'%';""")
+
+    def bootstrap(self) -> None:
         if not self.sql("SHOW TABLES IN cherry_user LIKE 'user_account'") or self.sql(
                 "SELECT COUNT(*) FROM cherry_user.user_account WHERE role='ADMIN'") == "0":
-            password_file = HOME / "admin-password"
+            password_file = self.home / "admin-password"
             if not password_file.exists():
                 password_file.write_text("Aa7-" + secrets.token_urlsafe(24) + "\n")
             self.compose("run", "--rm", "-T", "--no-deps", "user", "--cherry.auth.mode=bootstrap",
@@ -149,9 +161,9 @@ class Development:
 
     def start(self) -> None:
         for name in SERVICES:
-            if not (HOME / f"app/{name}.jar").is_file() or not (HOME / f"keys/{name}-service-private.pem").is_file():
+            if not (self.home / f"app/{name}.jar").is_file() or not (self.home / f"keys/{name}-service-private.pem").is_file():
                 raise RuntimeError(f"缺少 {name} 制品或密钥，请先执行 init")
-        if not (HOME / "app/web/index.html").is_file() or not (HOME / "admin-password").is_file():
+        if not (self.home / "app/web/index.html").is_file() or not (self.home / "admin-password").is_file():
             raise RuntimeError("初始化未完成，请先执行 init")
         self.compose("up", "-d", "--wait", "mysql", "kafka", "redis")
         self.compose("up", "-d", "--no-build", "--wait", *SERVICES)
@@ -188,6 +200,47 @@ class Development:
         raise RuntimeError(f"等待开发环境超时，{reason}")
 
 
+def check_two_admins(stack: Development) -> None:
+    """仅在新建的隔离栈中使用临时账号，真实登录、改密、写入仍走网关。"""
+    from dev_examples import admin_session
+
+    origin = stack.config["DEV_ORIGIN"]
+    if stack.sql("""SELECT COUNT(*) FROM cherry_user.user_account
+            HAVING COUNT(*)=1 AND SUM(username='admin' AND role='ADMIN' AND row_version=0)=1""") != "1":
+        raise RuntimeError("双管理员测试仅适用于刚初始化的单管理员环境")
+    username = "peer" + secrets.token_hex(10)
+    with admin_session(origin, (stack.home / "admin-password").read_text().strip()) as admin:
+        created = admin.request("POST", "/api/admin/users", {"username": username}, expected=201)
+        user = created["user"]
+        if user["username"] != username or user["role"] != "USER" or not user["passwordChangeRequired"]:
+            raise RuntimeError("未取得预期的新测试账号")
+        peer_id = UUID(user["id"])
+        owner = UUID(admin.owner)
+
+    # 产品只允许引导首个管理员。测试只处理本次 API 新建且尚未使用的账号。
+    target = f"id=UUID_TO_BIN('{peer_id}') AND username='{username}'"
+    try:
+        if stack.sql(f"""UPDATE cherry_user.user_account SET role='ADMIN', updated_at=UTC_TIMESTAMP(6),
+                row_version=row_version+1 WHERE {target} AND status='ACTIVE' AND role='USER'
+                AND password_change_required=1 AND row_version=0; SELECT ROW_COUNT()""") != "1":
+            raise RuntimeError("临时账号已变化，终止双管理员测试")
+        check(origin, (username, created["temporaryPassword"]))
+        # 只认同一道题上的两位编辑者，失败的 ZIP 不得产生第二次数据写入。
+        if not stack.sql(f"""SELECT 1 FROM cherry_problem.problem_audit_event GROUP BY problem_id
+                HAVING SUM(action='PROBLEM_UPDATED' AND actor_user_id=UUID_TO_BIN('{owner}'))=1
+                   AND SUM(action='PROBLEM_UPDATED' AND actor_user_id=UUID_TO_BIN('{peer_id}'))=1
+                   AND SUM(action='TEST_DATA_UPLOADED')=1
+                   AND SUM(action='TEST_DATA_UPLOADED' AND actor_user_id=UUID_TO_BIN('{owner}'))=1"""):
+            raise RuntimeError("未核对到两位管理员的题面审计与唯一一次测试数据写入")
+    finally:
+        if stack.sql(f"""UPDATE cherry_user.user_account SET role='USER', status='DISABLED',
+                session_version=session_version+1, updated_at=UTC_TIMESTAMP(6), row_version=row_version+1
+                WHERE {target} AND role='ADMIN';
+                SELECT COUNT(*) FROM cherry_user.user_account WHERE {target} AND role='ADMIN'""") != "0":
+            raise RuntimeError("未能确认临时管理员已停用，请检查此隔离栈")
+    print("双管理员题面合并和 ZIP 冲突审计通过，临时账号已停用")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["init", "start", "stop", "status", "examples", "check"])
@@ -195,15 +248,18 @@ def main() -> int:
     parser.add_argument("--port", type=int, help="首次初始化时指定 Web 端口，默认取 ports.env")
     parser.add_argument("--judge-image", help="使用已有的可信本地判题镜像")
     parser.add_argument("--built", action="store_true", help="使用已经构建的 JAR、Web 和判题镜像")
+    parser.add_argument("--two-admins", action="store_true", help="仅限全新 init，使用临时管理员运行浏览器回归")
     args = parser.parse_args()
     if args.command != "examples" and args.publish:
         parser.error("--publish 只适用于 examples")
-    if args.command != "init" and (args.built or args.judge_image or args.port is not None):
-        parser.error("--port、--judge-image、--built 只适用于 init")
+    if args.command != "init" and (args.built or args.judge_image or args.port is not None or args.two_admins):
+        parser.error("--port、--judge-image、--built、--two-admins 只适用于 init")
     os.umask(0o077)
     HOME.mkdir(parents=True, exist_ok=True)
     with (HOME / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.two_admins and any(item.name != "lock" for item in HOME.iterdir()):
+            parser.error("--two-admins 仅允许在没有开发环境的全新工作区初始化时使用")
         if not SETTINGS.exists():
             if args.command != "init":
                 parser.error("此工作区尚未初始化，请先运行 python3 scripts/dev.py init")
@@ -232,6 +288,8 @@ def main() -> int:
             stack.initialize()
             stack.start()
             print("管理员 admin 的初始密码在", HOME / "admin-password")
+            if args.two_admins:
+                check_two_admins(stack)
         elif args.command == "start":
             stack.start()
         elif args.command == "stop":

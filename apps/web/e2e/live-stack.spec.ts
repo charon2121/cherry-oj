@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { z } from 'zod';
 
 function button(scope: Page | Locator, name: string) {
   return scope.getByRole('button', { name, exact: true });
@@ -11,8 +13,25 @@ async function login(page: Page, username: string, password: string) {
   await page.goto('/login');
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码', { exact: true }).fill(password);
-  await button(page, '登录').click();
+  // 登录会整页跳转，核对新页面实际使用的会话，避免导航后再读取上一页的响应体。
+  const [session] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/auth/session')),
+    button(page, '登录').click(),
+  ]);
   await page.waitForURL((url) => !url.pathname.startsWith('/login'));
+  const user = z.object({ id: z.uuid(), username: z.literal(username), role: z.string() });
+  return z.object({ data: z.object({ user }) }).parse(await session.json()).data.user;
+}
+
+async function firstLogin(page: Page, username: string, temporary: string) {
+  await login(page, username, temporary);
+  const next = randomUUID();
+  await page.getByLabel('当前密码').fill(temporary);
+  await page.getByLabel('新密码（至少 12 位）').fill(next);
+  await page.getByLabel('确认新密码').fill(next);
+  await button(page, '修改密码并退出').click();
+  await page.waitForURL(/\/login/);
+  return login(page, username, next);
 }
 
 async function createLearner(admin: Page, username: string) {
@@ -108,7 +127,9 @@ function settings(baseURL?: string) {
   return { zip, password, origin: baseURL };
 }
 
-test('两个独立管理会话合并题面，过期 ZIP 不能替换刚写入的测试点', async ({
+const peer = process.env.CHERRY_LIVE_PEER;
+
+test(`${peer ? '两位管理员' : '两个独立管理会话'}合并题面，过期 ZIP 不能替换刚写入的测试点`, async ({
   page,
   browser,
   baseURL,
@@ -118,7 +139,15 @@ test('两个独立管理会话合并题面，过期 ZIP 不能替换刚写入的
   const title = '协同编辑 ' + id;
   const other = await browser.newPage({ baseURL: origin, viewport: page.viewportSize() });
   try {
-    await Promise.all([page, other].map((session) => login(session, 'admin', password)));
+    const [author, reviewer] = await Promise.all([
+      login(page, 'admin', password),
+      peer
+        ? firstLogin(other, peer, readFileSync(join(dirname(zip), 'peer-password'), 'utf8'))
+        : login(other, 'admin', password),
+    ]);
+    expect(author.role).toBe('ADMIN');
+    expect(reviewer.role).toBe('ADMIN');
+    expect(author.id !== reviewer.id).toBe(Boolean(peer));
     await createProblem(page, title, 'collab-' + id);
     await other.goto(page.url());
     const heading = other.getByLabel('题目标题');
@@ -134,14 +163,21 @@ test('两个独立管理会话合并题面，过期 ZIP 不能替换刚写入的
     const first = saved(page);
     await page.keyboard.insertText('留意负数');
     await page.keyboard.press('Control+s');
-    expect((await first).ok()).toBe(true);
+    const write = await first;
+    expect(write.ok()).toBe(true);
+    expect(await write.request().headerValue('x-expected-user-id')).toBe(author.id);
     const conflict = saved(other);
     await heading.fill(title + ' 修订');
-    expect((await conflict).status()).toBe(409);
+    const stale = await conflict;
+    expect(stale.status()).toBe(409);
+    expect(await stale.request().headerValue('x-expected-user-id')).toBe(reviewer.id);
+    expect(await stale.json()).toMatchObject({ code: 'ROW_VERSION_CONFLICT' });
     await button(other, '对比修改').click();
     const merged = saved(other);
     await button(other, '合并到题面').click();
-    expect((await merged).ok()).toBe(true);
+    const accepted = await merged;
+    expect(accepted.ok()).toBe(true);
+    expect(await accepted.request().headerValue('x-expected-user-id')).toBe(reviewer.id);
     await other.reload();
     await expect(heading).toHaveValue(title + ' 修订');
     await expect(hint(other)).toHaveText('留意负数');
@@ -168,7 +204,9 @@ test('两个独立管理会话合并题面，过期 ZIP 不能替换刚写入的
     await other.getByLabel('测试数据 ZIP').setInputFiles(zip);
     const rejected = await upload;
     expect(await rejected.request().headerValue('x-test-data-base')).toBe('NONE');
+    expect(await rejected.request().headerValue('x-expected-user-id')).toBe(reviewer.id);
     expect(rejected.status()).toBe(409);
+    expect(await rejected.json()).toMatchObject({ code: 'TEST_DATA_CHANGED' });
     await expect(other.getByText(/重新选择 ZIP/)).toBeVisible();
     await other.reload();
     const order = other.getByRole('list', { name: '判题顺序' });
@@ -193,14 +231,7 @@ test('真实服务从 ZIP 出题、公开到运行、判题与历史', async ({ 
 
   const learner = await browser.newPage({ baseURL: origin, viewport: page.viewportSize() });
   try {
-    await login(learner, user, temporary);
-    const next = randomUUID();
-    await learner.getByLabel('当前密码').fill(temporary);
-    await learner.getByLabel('新密码（至少 12 位）').fill(next);
-    await learner.getByLabel('确认新密码').fill(next);
-    await button(learner, '修改密码并退出').click();
-    await learner.waitForURL(/\/login/);
-    await login(learner, user, next);
+    await firstLogin(learner, user, temporary);
     await test.step('普通账号作答并重新加载提交记录', () => solve(learner, title, slug));
   } finally {
     await learner.close();

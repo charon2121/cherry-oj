@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import urllib.error
 import zipfile
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -88,3 +89,45 @@ class DevelopmentTest(unittest.TestCase):
                     self.assertEqual(item.external_attr >> 16, 0o600)
                 self.assertEqual(archive.read("1.out"), b"10\n")
                 self.assertEqual(archive.read("6.out"), b"5000050000\n")
+
+    def test_two_admins_only_uses_a_new_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, patch.object(dev, "HOME", Path(temp)), \
+                patch("dev.os.umask"), patch("dev.subprocess.run") as run, redirect_stderr(io.StringIO()):
+            (Path(temp) / "settings.json").write_text("{}")
+            for command in ("init", "check"):
+                with patch("sys.argv", ["dev.py", command, "--two-admins"]), self.assertRaises(SystemExit):
+                    dev.main()
+            run.assert_not_called()
+        stack = dev.Development(dev.settings(15174, None))
+        with patch.object(stack, "sql", return_value="") as sql, self.assertRaisesRegex(RuntimeError, "刚初始化"):
+            dev.check_two_admins(stack)
+        self.assertEqual(sql.call_count, 1)
+
+    def test_browser_failure_disables_only_the_new_account_and_removes_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            stack = dev.Development(dev.settings(15174, None), root=Path(temp))
+            stack.home.mkdir(parents=True)
+            (stack.home / "admin-password").write_text("fixture")
+            peer = "019c8e42-7f70-7000-8000-000000000002"
+            with patch("dev_examples.admin_session") as session, patch("dev.secrets.token_hex", return_value="ab"), \
+                    patch.object(stack, "sql", side_effect=["1", "1", "0"]) as sql, \
+                    patch("dev.subprocess.run", side_effect=RuntimeError("浏览器异常")) as browser:
+                admin = session.return_value.__enter__.return_value
+                admin.owner = "019c8e42-7f70-7000-8000-000000000001"
+                admin.request.return_value = {
+                    "user": {"username": "peerab", "id": peer, "role": "USER", "passwordChangeRequired": True},
+                    "temporaryPassword": "temporary-fixture",
+                }
+                with self.assertRaisesRegex(RuntimeError, "浏览器异常"):
+                    dev.check_two_admins(stack)
+                admin.request.assert_called_once_with("POST", "/api/admin/users", {"username": "peerab"}, expected=201)
+                enable, disable = [call.args[0] for call in sql.call_args_list[1:]]
+                self.assertIn("row_version=0", enable)
+                self.assertIn("status='DISABLED'", disable)
+                self.assertIn("session_version=session_version+1", disable)
+                for statement in (enable, disable):
+                    self.assertIn(f"id=UUID_TO_BIN('{peer}') AND username='peerab'", statement)
+                env = browser.call_args.kwargs["env"]
+                self.assertEqual(env["CHERRY_LIVE_PEER"], "peerab")
+                self.assertNotIn("temporary-fixture", env.values())
+                self.assertFalse(Path(env["CHERRY_LIVE_ZIP"]).with_name("peer-password").exists())

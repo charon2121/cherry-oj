@@ -52,6 +52,9 @@ python3 scripts/dev.py start
 - 从 `apps/web` 运行一次 `npx playwright install --only-shell chromium`，再回到根目录执行
   `python3 scripts/dev.py check`。每次都会在这个工作区新建普通账号和公开题，并保留一次正式提交。
   `check` 和 `examples` 使用本机密码文件，若手动改过管理员密码，需同步更新该文件。
+- 仅在全新的一次性工作区，可预装 Chromium 后运行 `python3 scripts/dev.py init --two-admins`。
+  它创建一个临时管理员，与初始管理员分别登录，验证并发编辑、过期 ZIP 保护和写入审计，再完成普通账号作答。
+  测试退出时撤下临时权限并停用账号。已有工作区仍用 `check` 验证同一管理员的两个会话。
 
 ## 用 Docker Compose 启动开发判题节点
 
