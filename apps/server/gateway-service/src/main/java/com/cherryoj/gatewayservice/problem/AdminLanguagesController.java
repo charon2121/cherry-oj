@@ -1,5 +1,7 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.auth.AdminGatewayAccess;
 import com.cherryoj.http.Utf8Size;
@@ -39,13 +41,15 @@ public class AdminLanguagesController {
 
     @PutMapping("/{languageId}")
     Mono<ResponseEntity<ApiSuccess<ProblemDtos.AdminLanguageSetting>>> update(
-            @PathVariable @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String languageId,
+            @PathVariable @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String languageId,
             @Valid @RequestBody UpdateLanguageSettingRequest request,
             ServerWebExchange exchange) {
         return admin.ok(exchange, identity -> problemService.updateLanguageSetting(identity, languageId, request));
     }
 
     record UpdateLanguageSettingRequest(
-            @NotNull @Utf8Size(min = 1, max = 65_536) String solutionPrefix,
+            @NotNull @Utf8Size(min = 1, max = ExecutionLimits.MAX_PREFIX_BYTES)
+            String solutionPrefix,
+
             @NotNull @Size(min = 1, max = 64) String expectedUpdatedAt) {}
 }

@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.problem;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.QueryParameters;
 import com.cherryoj.gatewayservice.auth.ActingUser;
 import com.cherryoj.gatewayservice.auth.InternalRequests;
@@ -384,7 +385,7 @@ final class ProblemServiceClient {
     }
 
     private static String safeCode(String code) {
-        return code != null && code.matches("^[A-Z][A-Z0-9_]{0,63}$") ? code : "UPSTREAM_ERROR";
+        return code != null && code.matches(States.ERROR_CODE_PATTERN) ? code : "UPSTREAM_ERROR";
     }
 
     private static String safeDetail(String detail) {

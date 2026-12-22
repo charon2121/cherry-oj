@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.judge;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.judgingservice.limits.LimitModel;
 import java.io.IOException;
 import java.util.HashMap;
@@ -32,7 +33,7 @@ public final class LanguageCatalog {
         var result = new HashMap<String, Entry>();
         for (var entry : catalog.path("languages").properties()) {
             String id = entry.getKey();
-            if (!id.matches("^[a-z][a-z0-9-]{0,31}$")) throw new IllegalStateException("invalid language id: " + id);
+            if (!id.matches(States.LANGUAGE_ID_PATTERN)) throw new IllegalStateException("invalid language id: " + id);
             try {
                 JsonNode value = entry.getValue();
                 var model = readModel(value.path("limitModel"));

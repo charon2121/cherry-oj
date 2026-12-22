@@ -1,5 +1,7 @@
 package com.cherryoj.judgingservice.api;
 
+import com.cherryoj.contract.ExecutionLimits;
+import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.ReadinessCode;
 import com.cherryoj.http.Utf8Size;
 import com.cherryoj.judgingservice.limits.LimitSetting;
@@ -59,7 +61,7 @@ public final class JudgingDtos {
 
     public static final String UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
     public static final String SHA_PATTERN = "^[a-f0-9]{64}$";
-    public static final String LANGUAGE_PATTERN = "^[a-z][a-z0-9-]{0,31}$";
+    public static final String LANGUAGE_PATTERN = States.LANGUAGE_ID_PATTERN;
     public static final String KIND_PATTERN = "^(BASE|OVERRIDE)$";
 
     public record OverrideRemoval(String problemId, String languageId, String calibrationId, String testDataDigest) {}
@@ -176,8 +178,13 @@ public final class JudgingDtos {
             @Min(1) long cpuNs,
             @Min(1) long memoryBytes,
             @Min(1) Long clockNs,
-            @NotBlank @Utf8Size(max = 1048576) String referenceSource,
-            @Utf8Size(min = 1, max = 327680) String referenceSolutionSource,
+
+            @NotBlank @Utf8Size(max = ExecutionLimits.MAX_DRIVER_BYTES)
+            String referenceSource,
+
+            @Utf8Size(min = 1, max = ExecutionLimits.MAX_SOLUTION_BYTES)
+            String referenceSolutionSource,
+
             @Min(0) Integer solutionPrefixLineCount) {
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
         public static CalibrationRequest fromJson(JsonNode body) {

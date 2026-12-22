@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.problemservice.application.ProblemJudgeSnapshotService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -22,6 +23,6 @@ public class ProblemJudgeSnapshotController {
     public record Request(
             @NotBlank @Pattern(regexp = "[0-9a-fA-F-]{36}") String problemId,
 
-            @NotBlank @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$")
+            @NotBlank @Pattern(regexp = States.LANGUAGE_ID_PATTERN)
             String languageId) {}
 }

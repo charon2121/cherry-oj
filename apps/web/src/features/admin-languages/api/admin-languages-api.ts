@@ -1,12 +1,13 @@
 import { z } from 'zod';
 
+import { languageIdSchema } from '@/features/languages/language';
 import type { AdminLanguageSetting, UpdateLanguageSettingRequest } from '@/generated/api';
 import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 import { prefixMaxBytes, utf8Size } from '@/lib/source-size';
 
 const languageSchema = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+  id: languageIdSchema,
   displayName: z.string().max(64),
   solutionPrefix: z
     .string()

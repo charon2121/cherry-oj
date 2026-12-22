@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { languageIdSchema as languageId } from '@/features/languages/language';
 import type {
   AnswerPlan,
   ProblemAuthoringApplyRequest,
@@ -22,7 +23,6 @@ import { utf8Size } from '@/lib/source-size';
 import { testDataSchema } from './problems-api';
 
 const id = z.string().uuid();
-const languageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 const caseName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const source = z

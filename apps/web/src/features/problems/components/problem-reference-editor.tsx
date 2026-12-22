@@ -6,6 +6,7 @@ import type { EditorSessions } from '@/components/editors/editor-sessions';
 import { editorSyntax } from '@/features/languages/language';
 import type { AdminProblem } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
+import { referenceSizeError } from '@/lib/source-size';
 
 import { useMaterialSnapshot } from '../hooks/use-package-materials';
 import { ConfirmationDialog } from './problem-workbench-dialogs';
@@ -132,11 +133,9 @@ export function ProblemReferenceEditor({
   const [confirm, setConfirm] = useState<'clear' | 'discard'>();
   const cleared = reference.text === '';
   const issue =
-    reference.text.length > 1_048_576
-      ? '标程最多 1,048,576 个字符。'
-      : !cleared && !reference.text.trim()
-        ? '标程不能仅包含空白。'
-        : undefined;
+    !cleared && !reference.text.trim()
+      ? '标程不能仅包含空白。'
+      : referenceSizeError(codeMode, reference.text);
   const disabled =
     !editable ||
     blocked ||

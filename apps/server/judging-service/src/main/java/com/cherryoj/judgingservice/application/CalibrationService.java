@@ -1,5 +1,6 @@
 package com.cherryoj.judgingservice.application;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.http.Utf8;
 import com.cherryoj.judgingservice.api.JudgingApiException;
 import com.cherryoj.judgingservice.api.JudgingDtos.BenchmarkSummary;
@@ -226,9 +227,9 @@ public class CalibrationService {
     }
 
     public Calibration calibrate(CalibrationRequest request, String actorId, String traceId, String limitSetId) {
-        if (!Utf8.fits(request.referenceSource(), 1 << 20)
+        if (!Utf8.fits(request.referenceSource(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || (request.referenceSolutionSource() != null
-                        && !Utf8.fits(request.referenceSolutionSource(), 320 << 10))) {
+                        && !Utf8.fits(request.referenceSolutionSource(), ExecutionLimits.MAX_SOLUTION_BYTES))) {
             throw new JudgingApiException(HttpStatus.CONTENT_TOO_LARGE, "REFERENCE_SOURCE_TOO_LARGE", "参考源码超过安全限额。");
         }
         if ((request.referenceSolutionSource() == null) != (request.solutionPrefixLineCount() == null)

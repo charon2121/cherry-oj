@@ -1,5 +1,6 @@
 package com.cherryoj.problemservice.api;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.identity.resource.CurrentCall;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.LanguageSetting;
 import com.cherryoj.problemservice.api.LanguageSettingDtos.LanguageSettingList;
@@ -35,7 +36,7 @@ public class LanguageSettingController {
 
     @PutMapping("/{languageId}")
     ResponseEntity<LanguageSetting> update(
-            @PathVariable @Pattern(regexp = "^[a-z][a-z0-9-]{0,31}$") String languageId,
+            @PathVariable @Pattern(regexp = States.LANGUAGE_ID_PATTERN) String languageId,
             @Valid @RequestBody UpdateLanguageSettingRequest request) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())

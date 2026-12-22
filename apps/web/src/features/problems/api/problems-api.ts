@@ -53,7 +53,7 @@ const sampleSchema = z
     explanationMarkdown: z.string().nullable(),
   })
   .strip();
-const languageSummarySchema = z.object({ id: z.string(), displayName: z.string() }).strip();
+const languageSummarySchema = z.object({ id: languageIdSchema, displayName: z.string() }).strip();
 const difficulty = z.enum(difficultyValues);
 const problemSummarySchema = z
   .object({
@@ -166,7 +166,7 @@ const calibrationSchema = z
   .object({
     id,
     problemId: id,
-    languageId: z.string(),
+    languageId: languageIdSchema,
     kind: z.enum(calibrationKindValues),
     status: z.enum(calibrationStatusValues),
     cpuNs: z.number().int().nullable(),

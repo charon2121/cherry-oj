@@ -2,6 +2,7 @@ package com.cherryoj.problemservice.application;
 
 import static com.cherryoj.problemservice.application.ProblemReadinessChecks.*;
 
+import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.contract.States.CalibrationStatus;
 import com.cherryoj.contract.States.CodeMode;
@@ -187,7 +188,9 @@ public class ProblemCalibrationService {
     private static JudgingDtos.CalibrationRequest calibrationRequest(
             String problemId, CalibrateProblemRequest request, PublicationSnapshot local) {
         boolean core = local.problem().codeMode() == CodeMode.CORE;
-        if (!Utf8.fits(request.referenceSource(), core ? 256 << 10 : 1 << 20)) {
+        if (!Utf8.fits(
+                request.referenceSource(),
+                core ? ExecutionLimits.MAX_SOURCE_BYTES : ExecutionLimits.MAX_DRIVER_BYTES)) {
             throw new ProblemApiException(
                     HttpStatus.UNPROCESSABLE_CONTENT,
                     "VALIDATION_FAILED",
@@ -195,7 +198,9 @@ public class ProblemCalibrationService {
         }
         String prefix = core ? local.prefixes().get(request.languageId()).solutionPrefix() : null;
         String main = core ? selected(local, request.languageId()).judgeTemplate() : request.referenceSource();
-        if (core && (!Utf8.fits(prefix, 64 << 10) || !Utf8.fits(main, 1 << 20))) {
+        if (core
+                && (!Utf8.fits(prefix, ExecutionLimits.MAX_PREFIX_BYTES)
+                        || !Utf8.fits(main, ExecutionLimits.MAX_DRIVER_BYTES))) {
             throw state("请检查该语言的前缀和驱动代码，分别不得超过 64 KiB 和 1 MiB。");
         }
         return new JudgingDtos.CalibrationRequest(

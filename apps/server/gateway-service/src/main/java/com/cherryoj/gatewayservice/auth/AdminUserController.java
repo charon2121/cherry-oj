@@ -1,5 +1,6 @@
 package com.cherryoj.gatewayservice.auth;
 
+import com.cherryoj.contract.States;
 import com.cherryoj.gatewayservice.api.ApiRequestContext;
 import com.cherryoj.gatewayservice.api.ApiSuccess;
 import com.cherryoj.gatewayservice.api.PagePagination;
@@ -117,7 +118,7 @@ public class AdminUserController {
             String username) {}
 
     record UpdateUserStatusRequest(
-            @NotBlank @Pattern(regexp = "^(ACTIVE|DISABLED)$")
+            @NotBlank @Pattern(regexp = States.USER_STATUS_PATTERN)
             String status,
 
             @Min(0) long rowVersion) {}
