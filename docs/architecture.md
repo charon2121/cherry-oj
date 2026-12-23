@@ -180,7 +180,7 @@ judging-service 不读取 problem-service 或 submission-service 数据库；需
 
 输入一个完整 JudgeRequest，负责：
 
-- 按请求里的 `testDataLocation` 读 `testdata.json`，复制并校验成对 `.in/.out`（任何失败都是 SE，不会误判为答案错误）。
+- 正式判题按 `testDataLocation` 先读 `testdata.json`。通过编译或无需编译时，再加载成对的 `.in/.out`，可按指纹复用已校验的副本。数据读取或校验最终失败时返回 SE。
 - 根据 language registry 编译完整源码。
 - 逐测试点调用进程内执行层。
 - 使用 checker 比对 stdout 与标准答案。
@@ -436,7 +436,8 @@ int main() {
 
 ### 8.1 测试数据（协议目录）
 
-题目只有一个当前测试数据地址，上传 ZIP 即整体替换。problem-service 把它写成[测试数据协议](./protocols/testdata.md)规定的目录：
+题目只有一个当前测试数据地址。ZIP 按整套替换，私有题核对选择文件时的基线，公开题更换指纹前核对沿用的限制。
+problem-service 把数据写成[测试数据协议](./protocols/testdata.md)规定的目录：
 
 ```text
 <root>/.store/published/<problemId>-<uploadId>/
@@ -452,10 +453,11 @@ int main() {
 
 ### 8.2 节点读取
 
-节点不预先安装数据：每次判题请求带 `testDataLocation`（本地绝对路径或 http(s) 地址），Go judge 读 `testdata.json`，
-把文件复制到私有工作目录并核对大小与 SHA-256。`.out` 不进入沙箱，`.in` 作为标准输入。
-本地路径要求节点能读到同一个路径（Compose 用必填的 `CHERRY_TEST_DATA_ROOT` 按同一绝对路径只读挂载）。
-安全（地址白名单、隐藏数据的访问控制）暂未作为约束，是已知缺口。
+节点无需预装测试数据。每次正式判题都读取清单；文件的加载、复用和重新校验见[引擎读取流程](./engine.md#52-测试数据在磁盘上长什么样)。
+`.out` 不进入沙箱，`.in` 作为标准输入。节点从服务端指定的地址取数。
+
+- 本地路径要求节点能读到同一绝对路径。Compose 用 `CHERRY_TEST_DATA_ROOT` 只读挂载。读取时不跟随文件本身的软链接，只接受普通文件。
+- HTTP(S) 地址禁止凭据、非空查询串和片段，不跟随重定向。当前读取器没有限定目标主机或本地发布根目录，部署时仍需控制地址来源及隐藏数据的访问范围。
 
 ### 8.3 LanguageCalibration
 
@@ -531,8 +533,9 @@ cherry-oj/
 
 ## 11. 安全与可观测性
 
-- 浏览器只持有 Session Cookie；gateway 在会话里保存 user-service 给的 `sessionId`，最多每 30 秒向
-  user-service 核对一次（被禁用、改密码、改角色在此后生效），`sessionId` 不发给浏览器。
+- 浏览器持有 Session Cookie。Gateway 在会话中保存 user-service 给的 `sessionId`，不将该编号发给浏览器。
+  普通会话可复用 30 秒内的核验结果，管理端读写均向 user-service 重新核验，同一会话可合并在途核验。
+  管理写入还核对 `X-Expected-User-Id` 与当前账号，避免页面打开后切换账号导致操作归属错误。
 - 服务之间的每次调用只有一种身份：**调用令牌**。调用方用自己的私钥现签（`aud` 为被调方，60 秒），代表用户时
   带 `user {id, role}`；被调方用公钥目录里调用方的公钥校验，再按自己声明的端点策略（允许的调用方、是否需要
   用户、所需角色）放行。代表用户调用下游时只能原样转发收到的 `user`。规则见
