@@ -1,8 +1,81 @@
 # Cherry OJ 产品体验审计
 
-审计日期为 2026 年 12 月 7 日。本轮以工作区提交 `27ee8a17` 为基线，交付审计报告和证据。
+## 2026 年 12 月 23 日复核
 
-## 结论
+以 `fffe551d` 为基线。**12 月 7 日复现的 14 项故障均已修复，对应的 Chromium 回归通过。** 另有 9 项当时的假设和产品机会，其中 6 项已有路径验证，3 项涉及功能范围取舍。后者不能直接计入缺陷数。
+
+本次按[产品基线](docs/product.md)、[交互规范](UX_SPEC.md)逐项核对实现与断言。下表的行号对应该提交。浏览器使用本地 Chromium 和模拟接口，覆盖正常、冲突、失败恢复、键盘和窄屏路径。[节点离线与恢复](apps/web/e2e/judge-node.spec.ts)另在本机隔离的五服务和 Compose 判题节点上实测，未停测试机。真实服务覆盖的范围另见[模块状态](docs/status.md)。结论仅针对原故障及所列路径，不代表用户已接受，也未覆盖真实使用频率、读屏兼容性或所有设备。
+
+### 原故障的复核结果
+
+| 编号 | 当前行为与验证边界 | 实现与浏览器回归 |
+| --- | --- | --- |
+| V01 | 切换条件保留待提交文本，搜索有可见入口。从题目返回恢复已应用筛选、排序、分页游标和原行焦点。未提交文本只在列表内保留。 | [题库](apps/web/src/features/problems/components/problem-list-page.tsx) · [返回列表](apps/web/e2e/problems.spec.ts#L174) · [键盘与待应用标签](apps/web/e2e/problems.spec.ts#L560) |
+| V02 | 顶部登录保留安全站内路径。首次改密前说明会退出会话，重新登录后返回原任务。另核对了从题面进入登录时选中的语言。 | [账号入口](apps/web/src/app/shells/account-menu.tsx#L278) · [改密后返回](apps/web/e2e/smoke.spec.ts#L597) · [题面登录](apps/web/e2e/problem-workspace.spec.ts#L171) |
+| V03 | 当前密码校验失败后留在表单，清空并聚焦当前密码，保留新密码输入。会话失效时才转到重新登录。 | [改密处理](apps/web/src/routes/_site.account.password.tsx#L38) · [输错后重试](apps/web/e2e/smoke.spec.ts#L643) |
+| V04 | 点选用例后运行该用例，空自定义输入也能单独发送。按钮和快捷键共用运行范围。选择全部时，非空自定义输入会和样例一起运行。 | [运行范围](apps/web/src/features/custom-runs/run-plan.ts) · [请求内容与快捷键](apps/web/e2e/custom-run.spec.ts#L461) |
+| V05 | 跨语言载入需先切换到就绪语言，再确认替换草稿。窄屏确认后聚焦编辑器，切回原语言仍保留原稿。语言不可用时可复制源码。 | [载入确认](apps/web/src/features/problems/components/problem-source-editor.tsx#L354) · [切换、取消与载入](apps/web/e2e/submission-history.spec.ts#L346) |
+| V06 | 账号菜单可打开个人提交记录。题目下线后，含提交编号的旧链接仍可转到本人的结果和源码，不能借此打开已下线的题目作答。 | [旧链接入口](apps/web/src/features/problems/components/problem-detail-page.tsx#L68) · [撤回后的记录](apps/web/e2e/submission-history.spec.ts#L885) |
+| V07 | 总览可继续准备私有题。公开检查可按语言查节点、查看最后在线时间、刷新并返回原题检查。读取失败时撤下旧在线状态。 | [管理总览](apps/web/src/app/pages/admin-dashboard-page.tsx) · [继续准备](apps/web/e2e/published-problem.spec.ts#L246) · [节点排查](apps/web/e2e/published-problem.spec.ts#L1646) |
+| V08 | 标定失败后在当前页面保留对应语言的参考程序，可修改重试。浏览器覆盖 WA、PE、OLE 和成功后清空。节点故障与数据变化另有提示。 | [失败处理](apps/web/src/features/problems/hooks/use-problem-calibration.ts#L48) · [参考程序重试](apps/web/e2e/multilanguage.spec.ts#L1510) |
+| V09 | 限制草稿按题目、语言和基准或覆盖分开。界面标明当前值、推导来源和已失效的上次设置，更换基准前说明对其他语言的影响。 | [草稿与基线](apps/web/src/features/problems/hooks/use-problem-calibration.ts#L107) · [切换草稿](apps/web/e2e/multilanguage.spec.ts#L1510) · [失效限制](apps/web/e2e/multilanguage.spec.ts#L2195) |
+| V10 | 公开题在线保存和 ZIP 导入共用影响确认。数据变化时只沿用已确认的数值，原标定转为手动限制，其他语言重新推导。冲突须重新核对。逐文件差异预览仍是待选方案。 | [共用确认](apps/web/src/features/problems/components/test-data-confirmation.tsx) · [两种入口及冲突](apps/web/e2e/published-problem.spec.ts#L1475) |
+| V11 | 连续换测试点时保留输入或输出侧。回归从首组输出切到下一组，再缩窄窗口，核对仍选中下一组输出。新建测试点从输入开始。 | [文件选择](apps/web/src/features/problems/components/test-data-panel.tsx) · [跨组切换](apps/web/e2e/published-problem.spec.ts#L1923) |
+| V12 | 用户名重复时在新建弹窗内提示并聚焦原输入。修订后错误消失，可以继续创建。 | [用户名字段](apps/web/src/features/admin-users/components/admin-users-page.tsx#L97) · [重名重试](apps/web/e2e/smoke.spec.ts#L676) |
+| V13 | 管理员行不再提供停用和重置密码。普通账号仍可按状态恢复、停用或重置密码。 | [角色判断](apps/web/src/features/admin-users/components/admin-users-page.tsx#L611) · [账号操作](apps/web/e2e/smoke.spec.ts#L676) |
+| V14 | 从题面和公开检查均可预览，区分当前编辑与最近保存。与作答页共用题面渲染，预览不发布，也不触发写请求。 | [题面预览](apps/web/src/features/problems/components/problem-statement-preview.tsx) · [320px 预览与焦点返回](apps/web/e2e/published-problem.spec.ts#L3081) |
+
+### 假设与产品机会的复核结果
+
+| 编号 | 状态 | 已有证据与剩余边界 |
+| --- | --- | --- |
+| H01 | 已验证 | 公开题题面已生效、语言写入失败时提示部分成功，并保留语言草稿。重试仅发送语言写入。[保存逻辑](apps/web/src/features/problems/components/use-problem-workbench-save.ts) · [503 后重试与写入次数](apps/web/e2e/multilanguage.spec.ts#L1373) |
+| H02 | 已验证 | 选中语言下线时保留草稿并暂停作答，主动切换前检查本机保存。切语言时同题自定义输入与运行范围保留，各语言不混用运行结果。[下线与恢复](apps/web/e2e/submission-history.spec.ts#L967) · [自定义输入](apps/web/e2e/custom-run.spec.ts#L310) |
+| H03 | 已验证 | 提交结果显示编号、语言、时间，终态同步到记录列表。仅当本机保存的请求与该次提交匹配时才判断同语言代码是否已改。打开其他旧链接可查看本人源码再对比。[匹配条件](apps/web/src/features/submissions/submission-panel.tsx#L226) · [改稿与刷新](apps/web/e2e/problem-workspace.spec.ts#L1025) · [终态同步](apps/web/e2e/submission-history.spec.ts#L916) |
+| H04 | 已验证 | [前缀刷新与冲突](apps/web/e2e/admin-languages.spec.ts#L109)会保留本地改动并阻止过期保存。[服务端测试](apps/server/problem-service/src/test/java/com/cherryoj/problemservice/persistence/ProblemPublicationIntegrationTests.java#L1399)覆盖前缀更新提示。补测两门已就绪的 CORE 语言，模拟第二门 C 收到前缀变更建议，刷新后[公开检查](apps/web/src/features/problems/components/problem-workbench-dialogs.tsx#L609)仅在 C 下提示，C++ 不受影响，公开按钮仍可用。 |
+| H05 | 已验证 | [未提交的构建计划](apps/web/e2e/published-problem.spec.ts#L468)切换工具后保留，离开有确认，显式保存材料后可重载。[AI 目标与修订输入](apps/web/src/features/problems/components/problem-authoring-dialog.tsx#L168)已纳入[离开保护](apps/web/src/features/problems/components/admin-problem-workbench.tsx#L1513)，此项按代码核对。补测先后编辑 `01.out` 和 `02.out`，切回第一份撤销，第二份仍保留改动。[文件切换](apps/web/src/features/problems/components/test-data-file-pane.test.tsx#L85)仅保留[最近 8 份编辑快照](apps/web/src/components/editors/editor-sessions.ts)，不保证更早文件可撤销。 |
+| H06 | 已验证 | 可从准备数据返回运行限制，从修复语言返回公开检查并恢复原行焦点，管理员返回列表可保留筛选。工具来源保存在工作台内存中，不保证刷新后仍保留整条路径。[工具来源](apps/web/src/features/problems/components/admin-problem-workbench.tsx#L321) · [数据与限制](apps/web/e2e/problems.spec.ts#L2119) · [检查与语言](apps/web/e2e/multilanguage.spec.ts#L384) |
+| H07 | 范围待定 | 提交历史已支持语言、判定和日期组合筛选，个人记录可搜题名。[题库](apps/web/src/features/problems/components/problem-list-page.tsx#L73)明确显示本批语言和标签，语言目录可补齐已选名称。是否应列出当前批次没有的语言，需结合跨页找题验证。[标签组合](apps/web/e2e/problems.spec.ts#L560) · [个人记录](apps/web/e2e/submission-history.spec.ts#L784) |
+| H08 | 范围待定 | [账号页](apps/web/src/features/admin-users/components/admin-users-page.tsx)支持本页用户名和状态筛选，临时密码弹窗标明目标账号及仅显示一次。跨页精确查找仍无入口，是否扩展到全库需结合账号规模决定。[冲突后保留筛选](apps/web/e2e/smoke.spec.ts#L825) · [一次性密码](apps/web/e2e/smoke.spec.ts#L676) |
+| H09 | 范围待定 | [题库进度](apps/web/e2e/problems.spec.ts#L93)及返回原行已覆盖。[编译诊断](apps/web/src/features/submissions/submission-result.tsx#L123)可复制，[编辑器](apps/web/src/features/problems/components/problem-source-editor.tsx#L285)可下载代码。诊断跳行、本地源码导入、跨会话接续上次列表仍需验证使用需求。 |
+
+H04 和 H05 的两项补测复用[本地模拟接口](apps/web/e2e/published-problem.spec.ts#L52)，在隔离构建目录用临时 Playwright 用例执行，均通过。两项均未计入仓库常规用例数，未修改线上前缀，未发起真实 AI 任务。
+
+### 四个关键界面
+
+以下截图来自本次 Chromium 复核。第 2 步使用本机隔离服务，其余使用模拟接口。各步是独立场景，题目和账号不连续。
+
+#### 1. 核对失效的运行限制
+
+公开题仍可阅读，但两门语言都不可作答。基准表单保留上次值，明确标出已失效。取消确认没有写入，保存基准后单独覆盖仍须另行确认。窄屏复测还核对了当前生效值和待保存值同时可见。
+
+![公开题的上次基准和单独设置都已失效](audit-evidence/2026-12-23/01-expired-limits.png)
+
+#### 2. 节点离线时尝试标定
+
+工作台说明当前没有支持该语言的在线节点，禁用运行按钮，保留手动设置入口。节点恢复后按钮重新可用。窄屏下原因位于编辑器之后，首屏未必能看到，需继续关注用户能否在填写标程前发现阻塞原因。
+
+![判题节点离线时的标定提示与禁用按钮](audit-evidence/2026-12-23/02-node-offline.png)
+
+#### 3. 运行样例后修改代码或输入
+
+320 像素宽的测试面板同时显示上次结果和未运行的改动。状态用文字表达，底栏可直接发起下一次运行。上方的「样例全部通过」属于上次运行，下方的「仅自定义」是下一次的范围，两处相距较远。
+
+![窄屏运行结果与未运行改动提示](audit-evidence/2026-12-23/03-modified-run.png)
+
+#### 4. 查看历史提交
+
+结果显示提交编号、语言、时间和文字判定，历史代码为只读。比较与载入是两个动作。另行验证了切换语言、取消覆盖和载入后焦点恢复，截图本身不能证明读屏软件的播报顺序。
+
+![历史 WA 结果、只读源码与对比入口](audit-evidence/2026-12-23/04-history.png)
+
+---
+
+## 2026 年 12 月 7 日原始审计
+
+以下保留提交 `27ee8a17` 的观察、截图、风险排序和当时建议，供对照复现。当前状态以上方复核表为准。
+
+### 当时的结论
 
 Cherry OJ 已经跑通从出题、准备测试数据、标定到作答和判题的核心闭环。体验上的主要风险出现在**跨步骤接续**。用户筛好题再返回，列表丢掉条件。历史代码和当前语言不同时，载入按钮没有反馈。管理员在同一道题上切换标定语言，输入框却带着上一门语言的值。不同入口产生相同后果时，确认规则也不统一，公开题从 ZIP 替换测试数据就是一例。
 
@@ -141,7 +214,7 @@ Cherry OJ 已经跑通从出题、准备测试数据、标定到作答和判题�
 - **实际表现** 正在看 `1.out`，点下一组测试点后选中的是 `2.in`。要逐组核对输出就要每次重选 `.out`。两个文件标签的完整文件名和当前高亮可辨认。
 - **预期与改进** 跨测试点连续浏览时，沿用正在查看的文件类型。新建测试点可以默认回到输入。保留每组文档的选择及编辑位置，撤销能力单独验证。
 - **影响范围** 批量核查输入或输出、编辑十几组以上测试点、键盘连续操作。
-- **验证证据** 在有多组数据的隔离题复现，记录切换前与切换后的实际选中标签。[已选输出](audit-evidence/2026-12-07/17-test-data-output.png) · [下一组选中输入](audit-evidence/2026-12-07/18-test-data-selection-reset.png) · [选中状态实现](apps/web/src/features/problems/components/test-data-dialog.tsx)
+- **验证证据** 在有多组数据的隔离题复现，记录切换前与切换后的实际选中标签。[已选输出](audit-evidence/2026-12-07/17-test-data-output.png) · [下一组选中输入](audit-evidence/2026-12-07/18-test-data-selection-reset.png) · [当时的选中状态实现](https://github.com/charon2121/cherry-oj/blob/27ee8a17806b3996ab7ede9817eb44db4a1fa1fe/apps/web/src/features/problems/components/test-data-dialog.tsx)
 
 ### V12 · P2 · 账号重名错误显示在弹窗后面
 
@@ -191,7 +264,7 @@ Cherry OJ 已经跑通从出题、准备测试数据、标定到作答和判题�
 | Kattis 允许通过题内编辑器使用本地源码文件。 | 可用轻量单文件导入补全本地写代码、网页自测的路径。先验证这条路径在 Cherry OJ 用户中的使用频率。 [Kattis 的提交指南](https://open.kattis.com/info/submit) |
 | DOMjudge 将判题、题目和节点作为裁判可定位的对象，并提供先核查影响再应用的工作方式。 | 从把节点状态呈现出来、让公开测试数据变更可确认开始。竞赛重判机制另受产品边界约束。 [DOMjudge 判题文档](https://www.domjudge.org/docs/manual/8.3/judging.html) · [DOMjudge 系统概览](https://www.domjudge.org/docs/manual/main/overview.html) |
 
-## 建议处理顺序与验收
+## 原审计建议的处理顺序与验收
 
 1. **先保护公开题和现有工作。** 处理 V08、V09、V10，复核 H01。验收以「一位管理员用同一题依次编辑文件、导入 ZIP、调整基础与覆盖标定」为任务。任何改变指纹和影响就绪语言的操作都有明确影响与确认。失败后能原地修订或继续。
 2. **补齐学生连续性。** 处理 V02、V04、V05、V06，复核 H02、H03。用首次账号深链接进入题目，跑一次空输入，提交后切语言和在窄屏载入，再做一次题目撤回后的历史回看。每一步都能识别当前题目、语言、草稿和提交尝试的关系。
