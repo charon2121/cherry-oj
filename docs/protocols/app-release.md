@@ -11,9 +11,14 @@ python3 deploy/app/release.py build --ref HEAD --output /absolute/new-release
 python3 deploy/app/release.py inspect --package /absolute/new-release/app.tar.gz --sha256 <打包输出的64位摘要>
 # 已部署的测试服务器：沿用现有 MySQL 客户端凭据文件，不在命令行传密码
 python3 deploy/app/manage.py upgrade --package /absolute/app.tar.gz --sha256 <同一摘要> \
-  --mysql-container cherry-test-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+  --mysql-container cherry-p5-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+```
+
+若需回滚，按第 5 节核对回退条件后单独执行。
+
+```sh
 python3 deploy/app/manage.py rollback \
-  --mysql-container cherry-test-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+  --mysql-container cherry-p5-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
 ```
 
 成功退出 0；检查或操作失败退出非 0，输出安全的阶段与错误原因。发布包核验不执行其中的程序。

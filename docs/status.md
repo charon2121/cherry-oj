@@ -4,9 +4,59 @@
 隔离栈、原生节点和浏览器的验证范围见各自的记录。
 
 规范怎么写见 [`coding-standards/README.md`](./coding-standards/README.md)，架构为什么这样分见
-[`architecture.md`](./architecture.md)。
+[`architecture.md`](./architecture.md)。本次复核的历史问题与剩余风险分列在[代码质量](../CODE_AUDIT.md)、[系统设计](../DESIGN_AUDIT.md)和[产品体验](../PRODUCT_AUDIT.md)三份审计中。
 
-**完整 MVP（PRD §3.4 六条基线）2026-10-19 起已交付**，证据见 [`product.md`](./product.md) §3.4；
+## 当前测试环境
+
+2026-12-23 部署并复核 [`fffe551d`](https://github.com/charon2121/cherry-oj/commit/fffe551d53ebace2e8b16ef7ff5681c536fc228c)。
+[首期 MVP 六条基线](./product.md#34-mvp-完成基线)已有验证记录。以下结果适用于内部测试环境，公网安全、生产容量及整机恢复需另行验证。
+
+| 核对对象 | 当前状态 |
+|---|---|
+| 应用和 Web | `app-fffe551d53eb-cab6e16250d4`。应用回执为 `HEALTHY`，清单中 149 个文件核验通过，五个 Java 服务健康。Web 首页与发布包一致，仅通过 SSH 转发访问回环地址 `127.0.0.1:18080`。 |
+| 判题节点 | `cherry-p5-fffe551d`。安装回执、运行版本和执行器权限一致，复核时有一个在线节点。 |
+| 业务数据 | 新建隔离的 MySQL、Redis、Kafka 和测试数据目录。四个业务库均已应用各自的 [V1 基线](./database-design.md#9-flyway-落地方案)。MySQL 容器为 `cherry-p5-mysql`，库名前缀仍为 `cherry_test_`。 |
+| 回退和恢复 | 旧环境、旧数据库、文件、配置与回退备份已清理。应用和节点回执的 `previous` 均为空，没有可直接回退的旧版。升级记录中的旧备份摘要仅记录当时操作。隔离恢复演练不能证明这台机器已有可用的持续备份。 |
+
+### 验收覆盖
+
+- **测试服务器。** 管理员在浏览器创建题目、导入七组数据、设置限制并公开。普通账号首次改密、运行样例、正式提交得到 7/7 AC，刷新及窄屏回看历史通过。取消公开后仍可查看本人结果和源码。双会话题面合并与过期 ZIP 拒绝通过。
+- **真实判题。** C、C++、PyPy、Java 各完成 ACM 和 CORE 两种 A+B 的自测及正式提交。另核对公开换数据、WA 与 CE。清理旧版后，八组自测均再次通过。复核时 12 条正式记录全部结束，含 10 条 AC、1 条 WA 和 1 条 CE。
+- **出题和迁移。** 核对了生成候选、追加、按同名输入更新输出、标程标定，以及同站改标识导入题包。六组重建候选与原包逐字节一致。跨实例导入和修改答案后的差异检测另在原生 Linux 节点验证。
+- **同一提交的自动化检查。** [主分支 CI](https://github.com/charon2121/cherry-oj/actions/runs/51277703780) 的七项常规任务和 [Linux Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/51277703834) 通过。[手动 CI](https://github.com/charon2121/cherry-oj/actions/runs/51039165166) 另通过同版发布包、四个业务库与历史及当前测试数据的联合恢复演练。
+- **本机复核。** 从同一提交导出 Web 后运行默认 Chromium 套件，252 项分批通过。题包用例补齐协议示例后复跑，节点离线与恢复用例连接独立五服务环境。该环境使用本次发布包的五个 JAR，在已有开发镜像中替换为本提交编译的 Linux ARM64 判题程序，仅运行可信测试代码。故障恢复和清理通过。原生隔离的验证范围以 Linux Benchmark 为准。
+
+## 模块能力与边界
+
+| 部分 | 状态 |
+|---|---|
+| 应用发布与升级 | ✅ [仓库工具](../deploy/app/README.md)支持指定提交构建、包核验、升级、回滚与中断恢复。回滚要求两个发布的数据库迁移一致。[联合恢复演练](../deploy/app/README.md#隔离恢复演练)单独覆盖同版应用、四个业务库与测试文件，整机恢复和跨版本数据迁移不在此范围内。 |
+| 同题多语言与限制标定 | ✅ C、C++、PyPy、Java 的 ACM、CORE 同题配置，支持手动设置和标程标定，均可建立基准、推导与单语言覆盖。至少一门就绪即可公开，作答只列就绪语言并按语言恢复草稿。四门语言均已在当前测试环境验证。模型及实测范围见[运行限制协议](./protocols/limits.md#11-实测记录)。 |
+| 自动出题与验题 | ✅ `6bf97611` 接通私有题后台验题、报告、测试数据 ZIP 和显式审核应用，随后沿用独立的标定和公开流程。测试机已配置构建工具并运行 BUILD。OpenAI 提案仅有模拟端点验证记录。后台验题默认关闭，需配置 [problem-build](../apps/judge-engine/cmd/problem-build/README.md#管理工作台)。[实测范围](./protocols/problem-authoring.md#实测记录) |
+| 单题迁移 | 已接通 v1 题包预检、私有新题导入、完整导出、出题材料维护和重建比对。MySQL 8.4 集成覆盖事务回滚和并发重试，浏览器以模拟接口验证管理入口，测试机另验证同站导入和重建。原生 Linux [Benchmark](../.github/workflows/benchmark.yml) 在两个独立题目服务环境间验证题包导入、重建及差异检测。[题包协议](./protocols/problem-package.md) |
+| `contracts/` | ✅ Web 与内部 API、判题事件、语言、测试数据和自动出题使用机读契约。各接口版本见[协议索引](./protocols/README.md)。 |
+| 执行层（store, runner, pool, backend）与 C 执行器 | ✅ judge 进程内使用。日常 CI 编译执行器，[原生 Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/45126872782) 在真实 Linux 上验证执行器协议、资源回收和 judge、sandbox 两个入口 |
+| `internal/config` | ✅ YAML + 环境变量 |
+| judge：`contract`、`testcase`、`language`、`checker`、`client`、`flow` | ✅ `testcase` 按请求里的 `testDataLocation` 读[协议](./protocols/testdata.md)目录（本地路径与 HTTP 都实测过） |
+| judge：`api`、`cmd/judge` | ✅ `POST /judge`，执行层在进程内；可带 CORE 的用户文件（`solutionSource`），文件名按 `contracts/languages.json` 的 `files`；benchmark 的 `core-add` 在本机 judge 镜像（devhost）上 7 项全过（2026-10-17） |
+| Docker 开发环境 | ✅ 根 Compose 可单独启动 judge，[开发命令](../README.md#一键启动本地开发环境)叠加 Web、五个 Java 服务和存储依赖。devhost 仅执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
+| `apps/server`（五个 Java 服务） | ✅ 已实现认证、题库、异步判题和管理业务。题目无版本，测试数据写成协议目录，CORE 支持核心代码文件组织和用户行号换算。本次发布构建的 `verify` 有 704 项通过。需要真实节点的客户端与跨实例题包测试在该构建中跳过，由同提交的 Linux Benchmark 单独执行。 |
+| 公开题更新测试数据 | ✅ 在线保存与 ZIP 替换都需确认直接限制，数据与新限制同步生效。隔离五服务和 Compose Judge 已验证更换前后排队提交仍按各自指纹执行。[协议实测](./protocols/testdata.md#8-实测记录) |
+| 五服务 + judge 全链路 | ✅ [隔离栈](../scripts/e2e.py)覆盖判题、Kafka 恢复、节点离线、判题进程中断与排队期间数据切换。测试服务器只做业务验收和健康检查，未在那里注入故障。 |
+| `apps/web` | ✅ 已接通题库、答题、提交、自测与管理工作台。Web 统一使用 [HeroUI v3](./design-system.md)，本次发布构建有 406 项 Web 单元和组件测试通过。Playwright 提供模拟后端的主题与业务用例，`judge-node` 可按需连接隔离的真实业务栈。 |
+| 提交历史 | 已接通账号菜单的个人记录和题内记录，支持组合筛选、分页、历史源码查看与同语言草稿对比。题目下线后可从个人记录查看自己的提交。MySQL 集成测试和模拟接口浏览器用例覆盖组合筛选，测试机另核对历史、源码归属和取消公开。[PRD §3.3](./product.md#33-mvp-必备能力) |
+
+「✅」表示已有实现与验证记录。更新时引用对应提交、CI 运行或协议实测，并注明验证和部署范围。
+
+## 历史发布记录
+
+以下版本、旧备份和可回滚情况均为当时的记录。当前环境见[本页开头](#当前测试环境)。
+
+2026-10-07，隔离栈验证上传、标定、公开、AC/WA/CE/TLE、Kafka 和节点故障恢复、换数据后重新标定与取消公开。
+测试服务器原生节点另验证按地址判题、篡改后返回 SE 和崩溃恢复。10 月 17 日原生 Benchmark 通过 `core-add` 7 项。
+10 月 18 日，`5c8562c` 验证 C++ CORE 的驱动代码检查、用户与驱动行号换算、冻结输入、驱动保密和修改后重标定。
+10 月 19 日，已退役的 [Business 工作流](https://github.com/charon2121/cherry-oj/actions/runs/39196126198) 在一次性 Linux 主机上通过 15 项验证（`946ba8f`），覆盖原生节点、五服务、Kafka 与真实页面。首期 MVP 六条基线见 [PRD §3.4](./product.md#34-mvp-完成基线)。
+
 测试服务器节点 2026-11-02 按 `a80fd173` 重装为每门语言独立工具链的新布局（`cherry-home-v6`，C 与 C++ 两套 rootfs，
 启动冒烟两门都通过），随后演练原地升级：升级到 v7、回滚到 v6、再回滚到 v7，每次 judge 停顿约 2.5–8 秒；升级到 rootfs
 被改过的发布时启动脚本拒绝启动、自动切回 v7（健康检查改为单元退出即失败后，停顿约 5.5 秒）；`prune` 只删掉了失败的发布。
@@ -67,33 +117,12 @@ rootfs 52 项、CI 工具 120 项、Web 181 项、浏览器多语言 5 项与缩
 Main.java / Solution.java 下载及 CORE 运行错误行号和 320px 页面。
 服务端 verify 共 343 项，342 项通过、1 项需要另行连接原生节点的客户端测试默认跳过；
 Go 竞态测试与 vet、Web 183 项测试和构建、多语言浏览器 7 项通过。
-本轮只升级原生节点，测试环境应用仍为 `app-31e60df07ee0-209b5d088b57`，尚未发布 Java 的应用迁移与 Web。
-应用回执已使用新格式，不再把旧 `judgeRelease` 当作实际判题版本；旧发布清单、备份与操作记录均保留。
+11 月 16 日只升级了原生节点，当时测试环境应用为 `app-31e60df07ee0-209b5d088b57`，尚未发布 Java 的应用迁移与 Web。
+应用回执已使用新格式，不再把旧 `judgeRelease` 当作实际判题版本；当时保留了旧发布清单、备份与操作记录。
 数据库迁移后拒绝自动回退由隔离故障测试覆盖。
 
 2026-12-22 只读核对测试服务器。应用实际运行 `app-f808318189bb-309ce9828b71`（源码 `f8083181`），
 发布链接、部署回执、101 个文件的摘要与权限均核对通过。五服务健康，Web 首页与清单一致，
 应用与 Web 端口仅监听回环地址。原生节点发布为 `cherry-home-sandbox-mem-20261210-r2`，运行中，链接与节点回执一致。
 核对时 `main` 为 `1be39f9b`，比部署版本多 226 个提交。四个业务库的 Flyway 基线都已变化，
-下一次部署需按[空库基线](./database-design.md#9-flyway-落地方案)隔离旧数据、消息、会话和测试文件。
-这次核对未升级服务器，也未向现有数据库写入数据。
-
-| 部分 | 状态 |
-|---|---|
-| 应用发布与升级 | ✅ [仓库工具](../deploy/app/README.md)支持指定提交构建、包核验、升级、回滚与中断恢复。回滚要求两个发布的数据库迁移一致。[联合恢复演练](../deploy/app/README.md#隔离恢复演练)单独覆盖同版应用、四个业务库与测试文件，整机恢复和跨版本数据迁移不在此范围内。 |
-| 同题多语言与限制标定 | ✅ C、C++、PyPy、Java 的 ACM、CORE 同题配置，支持手动设置和标程标定，均可建立基准、推导与单语言覆盖。至少一门就绪即可公开，作答只列就绪语言并按语言恢复草稿。11 月 16 日记录显示前三门已部署应用，Java 已验证原生节点、隔离业务栈和真实浏览器，应用迁移与 Web 当时尚未发布。模型及实测范围见[运行限制协议](./protocols/limits.md#11-实测记录)。 |
-| 自动出题与验题 | ✅ `6bf97611` 接通私有题后台验题、报告、测试数据 ZIP 和显式审核应用，随后沿用独立的标定和公开流程。11 月 24 日在隔离环境以原生节点验证四语言 CORE 验题和 ACM 正式提交，OpenAI 提案使用模拟端点验证。后台验题默认关闭，需配置 [problem-build](../apps/judge-engine/cmd/problem-build/README.md#管理工作台)。[实测范围](./protocols/problem-authoring.md#实测记录) |
-| 单题迁移 | 已接通 v1 题包预检、私有新题导入、完整导出、出题材料维护和重建比对。MySQL 8.4 集成覆盖事务回滚和并发重试，浏览器以接口夹具验证管理入口。原生 Linux [Benchmark](../.github/workflows/benchmark.yml) 在两个独立题目服务环境间验证题包导入、重建及差异检测。[题包协议](./protocols/problem-package.md) |
-| `contracts/` | ✅ Web 与内部 API、判题事件、语言、测试数据和自动出题使用机读契约。各接口版本见[协议索引](./protocols/README.md)。 |
-| 执行层（store, runner, pool, backend）与 C 执行器 | ✅ judge 进程内使用。日常 CI 编译执行器，[原生 Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/45126872782) 在真实 Linux 上验证执行器协议、资源回收和 judge、sandbox 两个入口 |
-| `internal/config` | ✅ YAML + 环境变量 |
-| judge：`contract`、`testcase`、`language`、`checker`、`client`、`flow` | ✅ `testcase` 按请求里的 `testDataLocation` 读[协议](./protocols/testdata.md)目录（本地路径与 HTTP 都实测过） |
-| judge：`api`、`cmd/judge` | ✅ `POST /judge`，执行层在进程内；可带 CORE 的用户文件（`solutionSource`），文件名按 `contracts/languages.json` 的 `files`；benchmark 的 `core-add` 在本机 judge 镜像（devhost）上 7 项全过（2026-10-17） |
-| Docker 开发环境 | ✅ 根 Compose 可单独启动 judge，[开发命令](../README.md#一键启动本地开发环境)叠加 Web、五个 Java 服务和存储依赖。devhost 仅执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
-| `apps/server`（五个 Java 服务） | ✅ 已实现认证、题库、异步判题和管理业务。题目无版本，测试数据写成协议目录，CORE 支持核心代码文件组织和用户行号换算。2026-11-16 的 `verify` 共 343 项，342 项通过，1 项需要连接原生节点的客户端测试默认跳过。 |
-| 公开题更新测试数据 | ✅ 在线保存与 ZIP 替换都需确认直接限制，数据与新限制同步生效。隔离五服务和 Compose Judge 已验证更换前后排队提交仍按各自指纹执行。[协议实测](./protocols/testdata.md#8-实测记录) |
-| 五服务 + judge 全链路 | ✅ `scripts/e2e.py` 在隔离栈（MySQL/Redis/Kafka + 真实 judge 容器）通过：上传→校准→公开→AC/WA/CE/TLE、Kafka 与节点故障恢复、测试数据替换后旧校准过期并重新校准、公开题原地修改与取消公开（2026-10-07）；C++ 核心代码 A+B：公开检查拦住没有驱动代码的题、标定、公开、AC/WA、用户文件编译错误报在编辑器行号 `solution.cpp:4`、签名错误报在 `Main.cpp:6`、自测运行错误的 stderr 同样换算、冻结输入含驱动文件与前缀 + 用户代码、驱动代码不出现在公开接口/Kafka/服务日志、改驱动代码后提示重新标定（2026-10-18，提交 `5c8562c`）；测试服务器上的原生节点已按新发布重装并实测（真实 systemd 单元与 setuid 执行器下按地址判题、篡改得 SE、崩溃恢复，2026-10-07）；**Linux 业务闭环**（一次性 GitHub VM 上正式安装原生节点 + Kafka + 五服务 + 真实页面 `e2e-live`）通过 15 项验证（已退役的 Business 工作流，2026-10-19，run 39196126198，提交 `946ba8f`）；原生节点上的 CORE 由 Benchmark 工作流验证（`core-add` 7 项，2026-10-17） |
-| `apps/web` | ✅ 已接通题库、答题、提交、自测与管理工作台。Web 统一使用 [HeroUI v3](./design-system.md)，主题和组件测试纳入 `npm run check`。Playwright 提供模拟后端的主题与业务用例，`judge-node` 可按需连接隔离的真实业务栈。 |
-| 提交历史 | 已接通账号菜单的个人记录和题内记录，支持组合筛选、分页、历史源码查看与同语言草稿对比。题目下线后可从个人记录查看自己的提交。服务端查询由 MySQL 集成测试覆盖，浏览器使用模拟接口验证。[PRD §3.3](./product.md#33-mvp-必备能力) |
-
-「✅」表示已有实现与验证记录。更新时引用对应提交、CI 运行或协议实测，并注明验证和部署范围。
+12 月 22 日未升级服务器或写入数据库。次日部署时按[空库基线](./database-design.md#9-flyway-落地方案)隔离了数据、消息、会话和测试文件。

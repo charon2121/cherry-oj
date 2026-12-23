@@ -19,14 +19,20 @@ python3 deploy/app/release.py inspect --package /absolute/new-output/app.tar.gz 
 
 ## 测试环境升级与回滚
 
+以下示例使用[当前测试环境](../../docs/status.md#当前测试环境)的 MySQL 容器和库名前缀。客户端配置路径按容器内实际文件填写。
 先上传归档与本目录五个运行模块（`artifacts.py`、`host.py`、`state.py`、`manage.py`、`release.py`），
 在已安装应用的 Linux 服务器上由 root 执行：
 
 ```sh
 python3 manage.py upgrade --package /absolute/app.tar.gz --sha256 <期望摘要> \
-  --mysql-container cherry-test-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+  --mysql-container cherry-p5-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+```
+
+需要回滚时，先核对回执中有可用的 `previous`，且两版数据库迁移一致。旧环境清理后没有可直接回退的发布。
+
+```sh
 python3 manage.py rollback \
-  --mysql-container cherry-test-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+  --mysql-container cherry-p5-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
 ```
 
 MySQL 凭据通过容器内既有客户端配置提供；容器需要 `mysql`、`mysqldump` 和 GNU `timeout`。
@@ -43,7 +49,7 @@ MySQL 凭据通过容器内既有客户端配置提供；容器需要 `mysql`、
 
 ```sh
 python3 manage.py recover \
-  --mysql-container cherry-test-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
+  --mysql-container cherry-p5-mysql --mysql-defaults-file /run/cherry-client.cnf --database-prefix cherry_test_
 ```
 
 数据库参数须与原操作一致。恢复工具核对实际链接与已保存的发布摘要，而非只信日志中的最后一步。
