@@ -1,13 +1,32 @@
 # Cherry OJ 代码质量审计与修复清单
 
-**29 项均已完成实现与针对性验证。** 下方按原问题列出修复提交与回归范围，实际流水线结果以对应提交的 GitHub 检查为准。
+**2026-12-23 复核 `fffe551d`。原清单 29/29 项仍有对应实现和回归用例，未发现需要重开的原问题。** 其中 P0 共 16 项，P1 共 13 项。后端手写生产代码从重构开始至今增加 489 行，减少 50% 的目标未达到。
 
-2026-12-21 更新。两轮审计基线为 `575a2a81`。原审计的 12 组问题对应下方 29 个分项。
-判题和提交服务的 V1 空库基线已更新，已有开发库按[数据库基线约定](./docs/database-design.md#9-flyway-落地方案)处理。
+## 当前验证范围
 
-- 本轮在独立源码目录执行 `./mvnw clean verify`，634 项通过，未设置 `CHERRY_REAL_JUDGE_URL` 的真实节点测试跳过。浏览器使用本地 Chromium 和模拟接口。
-- 模拟异常用于检验失败路径。目前没有证据表明已发生真实数据损失或误判。
-- [产品原则](./PRODUCT.md)、[交互规范](./UX_SPEC.md)和[协议与契约](./docs/protocols/README.md)仍为依据。涉及新协议、权限或产品取舍的具体改动，按 [AGENTS.md](./AGENTS.md) 先审核。本文记录问题及核对方法，不代表用户验收。
+按原编号核对修复提交、当前调用路径及测试断言。以下列出后续重构改变的实现位置、补充的验证和适用边界。各分项保留首次修复时的提交与证据。
+
+| 原编号 | 当前实现和验证 |
+| --- | --- |
+| 01–04 编辑与账号 | [真实服务双会话](./apps/web/e2e/live-stack.spec.ts)覆盖题面合并、手写数据与过期 ZIP 冲突。临时读取失败、账号切换和语言下线仍由模拟接口覆盖。[契约测试](./scripts/contracts_test.py)遍历全部 24 个管理写操作，[网关测试](./apps/server/gateway-service/src/test/java/com/cherryoj/gatewayservice/auth/AdminGatewayAccessTests.java)核对实际请求头与会话。 |
+| 05–07 判题结果 | 分数、最坏判定和逐点顺序由 [JudgeGateway](./apps/server/judging-service/src/main/java/com/cherryoj/judgingservice/judge/JudgeGateway.java) 统一核对。[判题回归](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/formal/FormalResultTests.java)与[提交持久化测试](./apps/server/submission-service/src/test/java/com/cherryoj/submissionservice/application/SubmissionPersistenceTests.java)分别验证诊断处理和终态写入。 |
+| 08–12 公开与容量 | [批量就绪测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/persistence/JudgingReadinessIntegrationTests.java)覆盖 1 门和 32 门语言的查询次数与整题预算。[公开测试](./apps/server/problem-service/src/test/java/com/cherryoj/problemservice/persistence/ProblemPublicationIntegrationTests.java)核对就绪后文件变化和超限答案。[候选回归](./apps/server/problem-service/src/test/java/com/cherryoj/problemservice/application/PackageRebuildIntegrationTests.java)验证只预览一组也会拒绝其他组输入被改写的候选。 |
+| 13–16 故障恢复 | 两个服务共用[事件信封](./apps/server/messaging-support/src/main/java/com/cherryoj/messaging/JudgeEvents.java)与重投规则。[隔离栈](./scripts/e2e.py)验证 Kafka 恢复、节点下线、租约接管和排队提交按原指纹执行。[并发测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/persistence/JudgeNodeRegistryIntegrationTests.java)用共享 MySQL 验证容量、冷却与过期回收，未测生产吞吐量。 |
+| 17–20 契约与复用 | 契约生成范围扩展至[限制请求](./scripts/limit_contracts.py)、[题面请求](./scripts/problem_contracts.py)和[执行容量](./scripts/execution_contracts.py)。[生成器测试](./scripts/generate_contracts_test.py)检查投影漂移和重复定义的语言编号、错误码格式，覆盖范围限于指定规则。 |
+| 21–26 输入与输出 | [Go 请求测试](./apps/judge-engine/judge/api/server_test.go)区分省略、空值和显式零。[判题输入测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/formal/HttpJudgeInputClientTests.java)覆盖 CORE 两份源码逐字节转义后的传输容量。[自测解析测试](./apps/server/judging-service/src/test/java/com/cherryoj/judgingservice/trial/TrialResultMapperTests.java)核对有效 UTF-8 前缀与原始字节数。圣保罗日期边界见[完整历史用例](./apps/web/e2e/submission-history.spec.ts)，该用例在 `@core` 集合之外。 |
+| 27–29 回归检查 | [原生 Linux 工作流](./.github/workflows/benchmark.yml)核查 Java 客户端与跨实例题包测试报告，缺失、未执行或跳过都会失败。常规 Web CI 的 `@core` 已增至 5 个文件、28 个用例。 |
+
+同一提交的[主分支 CI](https://github.com/charon2121/cherry-oj/actions/runs/51277703780) 七项常规任务与[原生 Linux Benchmark](https://github.com/charon2121/cherry-oj/actions/runs/51277703834)通过。仅手动运行的[联合恢复演练](https://github.com/charon2121/cherry-oj/actions/runs/51039165166)也通过，范围为同版应用、四个业务库和测试数据。整机恢复、持续备份和公网安全验收需各自核对。
+
+本地复核中，生成物一致性检查、32 个契约测试和 3 个 Benchmark 判定断言测试通过。Chromium 使用模拟接口通过 28 个核心用例和第 26 项日期边界用例。部署和真实环境的验证范围见[模块状态](./docs/status.md)。
+
+另有一项检查缺口。[文档检查脚本](./scripts/docs_test.py)仅扫描指定入口和 `docs/`，根目录三份审计报告的链接不在常规检查范围内。本次单独核对了本清单的仓库链接。
+
+## 原审计背景
+
+两轮审计基线为 `575a2a81`。2026-12-21 汇总修复时，独立源码目录的 `./mvnw clean verify` 有 634 项通过，未设置 `CHERRY_REAL_JUDGE_URL` 的真实节点测试跳过。浏览器当时使用本地 Chromium 和模拟接口。模拟异常用于检验失败路径，不能据此认定发生过真实数据损失或误判。
+
+已有开发库按[数据库基线约定](./docs/database-design.md#9-flyway-落地方案)处理。[产品原则](./PRODUCT.md)、[交互规范](./UX_SPEC.md)和[协议与契约](./docs/protocols/README.md)仍为依据。涉及新协议、权限或产品取舍的具体改动，按 [AGENTS.md](./AGENTS.md) 先审核。本文记录工程验证范围，不代表用户验收。
 
 ## 原审计索引
 
@@ -78,7 +97,7 @@
 ## 第六轮 · 统一边界校验（P1）
 
 - [x] **21 缺省与显式值**。`440ad84c`。Go 测试区分省略墙钟和显式零，区分缺少标准答案、空字符串及显式空值。无预期输出时只运行，空字符串仍执行比较。[解析](./apps/judge-engine/judge/api/judge.go) · [测试点构造](./apps/judge-engine/judge/testcase/testcase.go)
-- [x] **22 样例和标签**。`e45dd0c9`。拒绝 `samples: [null]`，保留单侧空值与原始空白。校验表单、题包与查询的标签码点、纯空白和含逗号场景。浏览器复测录入与筛选。[表单类型](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/api/AdminProblemDtos.java) · [题包校验](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/storage/ProblemPackageValidation.java)
+- [x] **22 样例和标签**。`e45dd0c9`。拒绝 `samples: [null]`，保留单侧空值与原始空白。校验表单、题包与查询的标签码点、纯空白和含逗号场景。浏览器复测录入与筛选。[表单类型](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/api/ProblemRequests.java) · [题包校验](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/storage/ProblemPackageValidation.java)
 - [x] **23 推导依据完整性**。`5ddb1901`。按推导契约检查冻结前和接收后的原始字段，缺少基准语言、记录或模型参数时拒绝。测试验证缺失字段不会被补成零或 false。[提交校验](./apps/server/submission-service/src/main/java/com/cherryoj/submissionservice/application/SubmissionService.java) · [判题校验](./apps/server/judging-service/src/main/java/com/cherryoj/judgingservice/formal/JudgeInputValidator.java)
 - [x] **24 字符与 UTF-8 字节**。`8e6ceecb`。AI 知识点按 160 个码点。ACM 标程、CORE 驱动各限 1 MiB，用户标程 256 KiB，前缀 64 KiB，拼接后 320 KiB。测试覆盖中文、emoji、换行和超限一字节，自动出题独立上限保持不变。[出题输入](./apps/server/problem-service/src/main/java/com/cherryoj/problemservice/application/AuthoringInput.java) · [执行请求](./apps/server/judging-service/src/main/java/com/cherryoj/judgingservice/api/JudgingDtos.java)
 - [x] **25 非 UTF-8 输出**。`9739a6be`、`7cf45bdf`。按原始字节数计算输出长度，展示文本处理无效编码。Go 与 Java 自测回归覆盖替代字符、多字节截断和空前缀。[Go 输出](./apps/judge-engine/judge/flow/result.go) · [自测解析](./apps/server/judging-service/src/main/java/com/cherryoj/judgingservice/trial/TrialResultMapper.java)
@@ -88,19 +107,21 @@
 
 - [x] **27 Benchmark 误通过**。`041dd286`。Benchmark 先核对响应结构和判定，再执行样本断言。空对象、未知值和正式判题中的 RAN 均无法通过。语料再生成与锁文件一致。[Benchmark 断言](./benchmark/tools/judge.py)
 - [x] **28 契约与真实消息**。`3f4fd4d2`、`4a00eacb`、`96da86cf`。CI 核对四端生成物。Maven 测试使用真实发件箱、冻结输入、两端消费者和独立数据库，覆盖成功、失败、字段缺失、重复、乱序与恢复。这组测试使用模拟的消息传输和执行节点。[跨服务回归](./apps/server/message-contract-tests/src/test/java/com/cherryoj/judgingservice/formal/MessageContractTests.java) · [契约检查](./scripts/contracts_test.py) · [端到端](./scripts/e2e.py)
-- [x] **29 核心浏览器回归**。`32d09db9`。在原有两组浏览器检查之外，常规 Web CI 运行 26 个 `@core` 用例，覆盖创建、跨会话修改、数据与限制、公开、多语言作答、历史和账号切换。已在本地 Chromium 以模拟接口验证。[CI](./.github/workflows/ci.yml) · [浏览器用例](./apps/web/e2e)
+- [x] **29 核心浏览器回归**。`32d09db9`。在原有两组浏览器检查之外，首次纳入常规 Web CI 的 26 个 `@core` 用例覆盖创建、跨会话修改、数据与限制、公开、多语言作答、历史和账号切换。此后增加私有题 ZIP 冲突和 Unicode 标题编辑回归。[CI](./.github/workflows/ci.yml) · [浏览器用例](./apps/web/e2e)
 
 ## 代码规模对比
 
-按 Git 树统计 Java、Go、C 后端和 Web 的源文件物理行，含注释与空行。后端计入 `apps/server` 的主代码、测试和 SQL、XML 资源，以及 `apps/judge-engine` 和 `apps/sandbox` 的源码与测试。Web 计入 `src` 与 `e2e`。生成目录、`.gen.` 文件与带生成标头的代码单列。排除构建产物、样本数据、第三方目录和仓库工具脚本。三个版本使用同一统计口径。
+四个版本均按 Git 树统计源文件物理行，含注释与空行。后端计入 `apps/server` 的 `src/main`、`src/test` 下的 Java、SQL 和 XML，以及 `apps/judge-engine` 的 Go 与 `apps/sandbox` 的 C、头文件和 Python 测试。Web 计入 `src` 与 `e2e` 内的 TS、TSX 和 CSS，其中 `e2e` 与 `.test.` 文件计为测试。生成目录、`.gen.` 文件与带生成标头的代码单列。排除构建产物、样本数据、第三方目录和仓库工具脚本。
 
 | 范围 | 版本 | 手写生产代码 | 生成代码 | 测试代码 |
 | --- | --- | ---: | ---: | ---: |
 | 后端 | 审计基线 `575a2a81` | 33,662 | 0 | 26,780 |
 | 后端 | 本轮开始 `38b4d38b` | 33,850 | 0 | 27,495 |
 | 后端 | 修复完成 `96da86cf` | 34,456 | 319 | 29,353 |
+| 后端 | 复核 `fffe551d` | 34,339 | 861 | 30,925 |
 | Web | 审计基线 `575a2a81` | 35,054 | 3,950 | 21,554 |
 | Web | 本轮开始 `38b4d38b` | 35,080 | 3,946 | 21,619 |
 | Web | 修复完成 `96da86cf` | 35,464 | 4,208 | 22,060 |
+| Web | 复核 `fffe551d` | 35,612 | 4,230 | 22,620 |
 
-后端手写生产代码相对本轮开始增加 606 行，约 1.8%。此次增加了节点容量租约、消息恢复、测试数据完整性检查和账号隔离。抽取共用实现时保留了各服务独立的数据访问、错误语义和事务边界。减少 50% 的挑战目标未达到。
+从重构开始到首次修复完成，后端手写生产代码增加 606 行，涉及节点容量租约、消息恢复、测试数据完整性检查和账号隔离。此后至 `fffe551d`，手写生产代码减少 117 行，生成代码增加 542 行。相对重构开始，手写生产代码净增约 1.4%，测试增加 3,430 行。行数反映代码规模，无法单独证明维护成本或故障率下降。
