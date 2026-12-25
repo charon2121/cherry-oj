@@ -4,12 +4,14 @@ import static com.cherryoj.messaging.TaskMessage.*;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.github.shyiko.mysql.binlog.BinaryLogClient;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Delivery;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -57,8 +59,11 @@ class TaskDeliveryTests {
     @Test
     void committedRowsDrivePushAndDuplicatePublishHasOneEffect() throws Exception {
         var rolledBack = task(Kind.JUDGE);
-        var judge = task(Kind.JUDGE);
-        var build = task(Kind.AUTHORING);
+        // MySQL 在行事件中省略 BINARY(16) 的尾零。两条路由的编号都必须原样到达。
+        var judge = new TaskMessage(
+                1, UUID.fromString("019c026a-d017-7711-a31b-09d419767b00"), Kind.JUDGE, UUID.randomUUID(), 1);
+        var build = new TaskMessage(
+                1, UUID.fromString("019c026a-db1d-799b-8703-eb4112ad0000"), Kind.AUTHORING, UUID.randomUUID(), 1);
         try (var stream = new TaskChangeStream(MYSQL, db.jdbc);
                 var connection = RABBIT.connect();
                 var publisher = connection.createChannel();
@@ -86,6 +91,12 @@ class TaskDeliveryTests {
             });
             assertEquals(judge.eventId(), stream.nextCommit());
             assertEquals(build.eventId(), stream.nextCommit());
+
+            // 改期走 UPDATE，重新读取同一编号。
+            db.jdbc.update(
+                    "UPDATE task_outbox SET available_at=UTC_TIMESTAMP(6) WHERE event_id=UUID_TO_BIN(?)",
+                    judge.eventId().toString());
+            assertEquals(judge.eventId(), stream.nextCommit());
 
             publish(publisher, db.notification(build.eventId()));
             db.published(build.eventId());
@@ -123,6 +134,27 @@ class TaskDeliveryTests {
                     db.count(
                             "SELECT COUNT(*) FROM submission WHERE task_id=? AND row_version=1 AND status='DONE'",
                             judge.taskId().toString()));
+        }
+    }
+
+    @Test
+    void failedCommitCallbackRequestsRecoveryWithoutLosingTheNotification() throws Exception {
+        var pending = task(Kind.JUDGE);
+        var recovery = new CountDownLatch(1);
+        var client = new BinaryLogClient(MYSQL.getHost(), MYSQL.getMappedPort(3306), "root", MYSQL.getPassword());
+        try (var stream = new OutboxStream(
+                client,
+                db.jdbc,
+                id -> {
+                    throw new IllegalStateException("failed callback");
+                },
+                recovery::countDown)) {
+            db.tx.executeWithoutResult(status -> db.accept(pending));
+            assertTrue(recovery.await(10, SECONDS));
+            assertEquals(pending, db.notification(pending.eventId()));
+            assertTrue(db.recoverUnconfirmed().contains(pending.eventId()));
+        } finally {
+            db.settle(pending);
         }
     }
 

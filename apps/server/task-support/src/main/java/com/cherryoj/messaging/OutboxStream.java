@@ -13,15 +13,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 监听 ROW/FULL 的事务提交标记，只把 Outbox 的主键交给投递线程。 */
 final class OutboxStream implements AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(OutboxStream.class);
     private final BinaryLogClient client;
     private final String database;
     private final List<UUID> transaction = new ArrayList<>();
     private final Consumer<UUID> committed;
     private long outboxTableId = -1;
+    private boolean failed;
 
     OutboxStream(BinaryLogClient client, JdbcTemplate jdbc, Consumer<UUID> committed, Runnable disconnected)
             throws Exception {
@@ -33,7 +37,18 @@ final class OutboxStream implements AutoCloseable {
         client.setEventDeserializer(decoder);
         // 由复制连接在订阅时读取当前位点，业务 JDBC 账号不需要查看 binlog 的权限。
         client.setKeepAlive(false);
-        client.registerEventListener(this::receive);
+        client.registerEventListener(event -> {
+            if (failed) return;
+            try {
+                receive(event);
+            } catch (RuntimeException error) {
+                // 连接器会吞掉监听异常并继续读。废弃这条流，由重连流程核对未结清的通知。
+                failed = true;
+                LOG.warn(
+                        "tasks.stream.listener.failed type={}", error.getClass().getSimpleName());
+                disconnected.run();
+            }
+        });
         client.registerLifecycleListener(new BinaryLogClient.AbstractLifecycleListener() {
             @Override
             public void onDisconnect(BinaryLogClient ignored) {
@@ -87,7 +102,8 @@ final class OutboxStream implements AutoCloseable {
     private void collect(Object[] row) {
         // task_outbox 中的 published_at 与 settled_at 都为空才需要发送。
         if (row[5] != null || row[6] != null) return;
-        var id = ByteBuffer.wrap((byte[]) row[0]);
+        // MySQL 行事件会省略 BINARY(16) 末尾的 0x00。按列宽右补零，保留原始字节顺序。
+        var id = ByteBuffer.allocate(2 * Long.BYTES).put((byte[]) row[0]).rewind();
         transaction.add(new UUID(id.getLong(), id.getLong()));
     }
 
