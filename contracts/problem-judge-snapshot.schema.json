@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/problem-judge-snapshot.schema.json",
   "title": "ProblemJudgeSnapshot v1",
-  "description": "题目模块 → 提交模块 的内部判题快照。只在题目 ACTIVE/PUBLIC、语言已允许且已有测试数据时返回；不含测试数据地址，地址由 判题模块 在判题时向 题目模块 取。CORE 另返回驱动代码与该语言的前缀代码：驱动代码不得透传浏览器、日志或 消息队列。",
+  "description": "题目模块向提交模块提供的判题快照。只在题目 ACTIVE/PUBLIC、语言已允许且已有测试数据时返回；不含测试数据地址，判题模块在判题时向题目模块读取地址。CORE 另返回驱动代码与该语言的前缀代码：驱动代码不得透传浏览器、日志或消息队列。",
   "x-contract-version": 1,
   "type": "object",
   "additionalProperties": false,

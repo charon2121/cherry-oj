@@ -24,7 +24,7 @@
 
 - [`product.md`](./product.md)：全局产品定位、范围、路线和已确认决定；
 - [`architecture.md`](./architecture.md)：系统拓扑、服务职责和通信边界；
-- [`data-model.md`](./data-model.md)：跨服务领域模型和所有权；
+- [`data-model.md`](./data-model.md)：领域模型与模块数据归属；
 - [`database-design.md`](./database-design.md)：数据库级设计；
 - [`engine.md`](./engine.md)：judge 与 sandbox 引擎设计；
 - [`protocols/`](./protocols/README.md)：协议目录：全部协议的总览与文档结构要求，含测试数据协议（`testdata.md`）和 sandbox 执行器协议（`sandbox-executor.md`）；

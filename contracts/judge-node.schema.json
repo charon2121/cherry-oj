@@ -59,7 +59,7 @@
         "clockRatio": {
           "type": "integer",
           "minimum": 1,
-          "description": "未显式给定墙钟时的 CPU 倍率，须与 judging-service 的 cherry.formal.wall-ratio 相同。三个配置项缺失、非法或倍率不匹配时注册返回 400。"
+          "description": "未显式给定墙钟时的 CPU 倍率，须与单体判题模块的 cherry.formal.wall-ratio 相同。三个配置项缺失、非法或倍率不匹配时注册返回 400。"
         },
         "languages": {
           "type": "array",

@@ -9,7 +9,7 @@
 具体版本号与选型理由见 [`backend.md`](../../backend.md) §2.1，这里只写写代码时要守的规矩：
 
 - **单体由 Spring MVC 承载 HTTP，模块之间直接调用业务接口。**
-- **版本放父 POM / BOM，子服务不单独声明 Spring 组件版本。** 稳定正式版优先，主链路不用
+- **版本放父 POM / BOM，子模块不单独声明 Spring 组件版本。** 稳定正式版优先，主链路不用
   alpha / beta / RC 依赖。
 - **Jakarta Validation 只做 HTTP DTO 的结构校验**；业务不变量仍由应用层显式检查——别指望注解
   能表达「这个版本必须已发布」这类规则。
@@ -17,7 +17,7 @@
 
 ## 2. HTTP 接口
 
-- `contracts/web-api.openapi.json` 是浏览器 ↔ Web 入口 的唯一真源。内部服务 DTO 不直接暴露，
+- `contracts/web-api.openapi.json` 是浏览器与 Web 入口的唯一真源。模块间传递的 DTO 不直接暴露，
   也不套用浏览器 envelope。
 - 请求 body 由 endpoint schema 直接描述，**不要为了复用造一个万能请求对象**。
 - 普通 JSON 成功响应统一为 `{ data: T, meta: { requestId, pagination? } }`；无 body 的成功用 204。
@@ -25,7 +25,7 @@
   `meta.requestId` 和可选 `violations`。Bean Validation 失败是 **422**，请求解析不了是 **400**，
   未知 5xx 只返回安全摘要。
 - `204`、二进制和流式响应是明确例外，不要为了形式统一强行包装。
-- **Web 入口 忽略客户端传入的 request ID**，每次公开请求自己生成 opaque `X-Request-Id`；响应
+- **Web 入口忽略客户端传入的 request ID**，每次公开请求自己生成 opaque `X-Request-Id`；响应
   header、成功 `meta` 和 Problem `meta` 三处必须一致。request ID、内部 trace ID、Session 和
   Idempotency-Key 各自独立，不能互相顶替。
 - 响应 schema 新增可选字段属于兼容演进；破坏性修改必须给迁移窗口或开 `/api/v2`。
@@ -56,7 +56,7 @@
 - 时间字段统一 UTC；资源限制沿用跨语言契约——时间 ns、内存 bytes，单位写进字段名，
   **不要在 Java 侧改成 `timeoutMs` 之类**。
 - 日志必须带 `traceId`，判题链路另带 `submissionId`、`taskId`、`attemptNo`；
-  **不得记录源码、Cookie、内部 JWT、密码、密码摘要或完整敏感请求体**。字段规则见
+  **不得记录源码、Cookie、节点控制令牌等凭据、密码、密码摘要或完整敏感请求体**。字段规则见
   [`logging.md`](../../logging.md)。
 - 内部 Trace 只用 W3C `traceparent` / `tracestate`，baseline 禁用 baggage。public `X-Request-Id`
   可以在同步内部 HTTP 上传播，但**不写入 RabbitMQ 或数据库**，也不承担 trace、身份、幂等或业务主键语义。
@@ -67,7 +67,7 @@
 - **Mapper、Flyway migration、事务、锁和索引行为使用 Testcontainers + MySQL 8.4，不用 H2 模拟**——
   H2 的方言差异会让「测试全绿但线上报错」成为常态。
 - RabbitMQ 的序列化、任务幂等、重复投递和消费提交边界必须有集成测试。
-- 服务间 HTTP 在单元测试里用假客户端；跨模块关键路径在集成测试中启动真实依赖。
+- 调用外部 HTTP 接口的单元测试用假客户端；跨模块关键路径在集成测试中启动真实依赖。
 - JSON Schema 示例必须能被 Java DTO 正确反序列化，并断言字段单位与可选语义。
 - 关键故障必须可重复测试：Relay 重发、RabbitMQ 重投、Worker 租约过期、旧 token 迟到、Judge 超时、毒消息。
 

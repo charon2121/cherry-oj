@@ -3,7 +3,7 @@
   "info": {
     "title": "Cherry OJ Web API",
     "version": "0.3.0",
-    "description": "浏览器与 Gateway 之间的公开 REST 契约。请求使用 endpoint DTO，普通 JSON 成功响应使用 ApiSuccess，失败响应使用 RFC 9457 Problem Details。 题目公开要求至少一门配置语言同时具备有效配置、在线节点与当前测试数据的有效限制；就绪语言通过独立只读接口查询。"
+    "description": "浏览器与 cherry-server 的公开 REST 契约。请求使用 endpoint DTO，普通 JSON 成功响应使用 ApiSuccess，失败响应使用 RFC 9457 Problem Details。 题目公开要求至少一门配置语言同时具备有效配置、在线节点与当前测试数据的有效限制；就绪语言通过独立只读接口查询。"
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "paths": {
@@ -20,7 +20,7 @@
             "name": "X-Expected-User-Id",
             "in": "header",
             "required": true,
-            "description": "编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。",
+            "description": "编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -84,7 +84,7 @@
             "name": "X-Expected-User-Id",
             "in": "header",
             "required": true,
-            "description": "编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。",
+            "description": "编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -229,7 +229,7 @@
             "name": "X-Expected-User-Id",
             "in": "header",
             "required": true,
-            "description": "编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。",
+            "description": "编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -320,7 +320,7 @@
             "name": "X-Expected-User-Id",
             "in": "header",
             "required": true,
-            "description": "编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。",
+            "description": "编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -394,7 +394,7 @@
             "name": "X-Expected-User-Id",
             "in": "header",
             "required": true,
-            "description": "编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。",
+            "description": "编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -1327,7 +1327,7 @@
       "put": {
         "operationId": "replaceTestData",
         "summary": "上传 ZIP，替换题目的测试数据",
-        "description": "题目只有一份测试数据，确认后整体替换。ZIP 的逻辑根只允许成对的 <case>.in/.out UTF-8 普通文件；文件可直接位于根目录或统一位于一个外层文件夹。未声明 Unix 文件类型、至多含 rwx 权限位（如 0600）的可读非目录条目也按普通文件接收。拒绝链接、特殊文件和加密条目。服务端新建普通文件，不沿用包内权限。已知 macOS 元数据（.DS_Store、__MACOSX、._*）会被忽略。校验通过后写成协议目录并原子切换，非法 ZIP 不改变已有数据。网关和下游按配置限额流式处理；超限返回 413 PAYLOAD_TOO_LARGE。私有题必须单独提供 X-Test-Data-Base，首次上传为 NONE，替换为已核对的指纹。保存时在题目行锁内复核，指纹改变时旧限制失效。公开题更换数据时先确认并准备全部直接限制，再一次切换，成功才影响后续提交。同指纹不重写限制。公开题同指纹可省略两个请求头。私有题缺少基线、重复请求头、语法错误返回 400。缺少公开确认、可见性或数据已变化返回 409 TEST_DATA_CHANGED，限制冲突返回 409，失败不得部分应用。",
+        "description": "题目只有一份测试数据，确认后整体替换。ZIP 的逻辑根只允许成对的 <case>.in/.out UTF-8 普通文件；文件可直接位于根目录或统一位于一个外层文件夹。未声明 Unix 文件类型、至多含 rwx 权限位（如 0600）的可读非目录条目也按普通文件接收。拒绝链接、特殊文件和加密条目。服务端新建普通文件，不沿用包内权限。已知 macOS 元数据（.DS_Store、__MACOSX、._*）会被忽略。校验通过后写成协议目录并原子切换，非法 ZIP 不改变已有数据。Web 入口和题目模块按配置限额流式处理；超限返回 413 PAYLOAD_TOO_LARGE。私有题必须单独提供 X-Test-Data-Base，首次上传为 NONE，替换为已核对的指纹。保存时在题目行锁内复核，指纹改变时旧限制失效。公开题更换数据时先确认并准备全部直接限制，再一次切换，成功才影响后续提交。同指纹不重写限制。公开题同指纹可省略两个请求头。私有题缺少基线、重复请求头、语法错误返回 400。缺少公开确认、可见性或数据已变化返回 409 TEST_DATA_CHANGED，限制冲突返回 409，失败不得部分应用。",
         "security": [
           {
             "cookieAuth": []
@@ -1890,7 +1890,7 @@
       "post": {
         "operationId": "calibrateProblem",
         "summary": "用指定语言的参考解标定基准或单语言限制",
-        "description": "参考源码仅用于本次同步验证，不进入响应、业务表、日志或审计正文。只有当前测试数据全 AC 才产生 VALID 校准；校准记录它所用测试数据的指纹，数据更新后即过期。 languageId 必须是本题已配置语言；kind 省略为 BASE。CORE 使用请求语言自己的驱动代码与平台前缀。基础语言资格、上限与覆盖冲突由 judging-service 按运行限制协议检查；配置不完整返回 409 RESOURCE_STATE_CONFLICT，语言未配置返回 422 UNSUPPORTED_LANGUAGE。",
+        "description": "参考源码仅用于本次同步验证，不进入响应、业务表、日志或审计正文。只有当前测试数据全 AC 才产生 VALID 校准；校准记录它所用测试数据的指纹，数据更新后即过期。 languageId 必须是本题已配置语言；kind 省略为 BASE。CORE 使用请求语言自己的驱动代码与平台前缀。基础语言资格、上限与覆盖冲突由判题模块按运行限制协议检查；配置不完整返回 409 RESOURCE_STATE_CONFLICT，语言未配置返回 422 UNSUPPORTED_LANGUAGE。",
         "security": [
           {
             "cookieAuth": []
@@ -2410,7 +2410,7 @@
       "get": {
         "operationId": "getProblemLanguageLimits",
         "summary": "读取本题各语言的限制及来源",
-        "description": "problem-service 提供本题当前指纹、IO 规模与配置的 languageIds，按配置顺序返回。不要求在线节点；没有测试数据返回 404 TEST_DATA_NOT_FOUND；某门语言不能解析限制仍返回 200，以该行 unavailableReason 说明原因。推导超上限只截断并标出 cpuCapped/memoryCapped，不关闭语言。",
+        "description": "题目模块提供本题当前指纹、IO 规模与配置的 languageIds，按配置顺序返回。不要求在线节点；没有测试数据返回 404 TEST_DATA_NOT_FOUND；某门语言不能解析限制仍返回 200，以该行 unavailableReason 说明原因。推导超上限只截断并标出 cpuCapped/memoryCapped，不关闭语言。",
         "security": [
           {
             "cookieAuth": []
@@ -2499,7 +2499,7 @@
       "get": {
         "operationId": "getReadyProblemLanguages",
         "summary": "读取当前可作答的语言",
-        "description": "匿名可读，仅 ACTIVE/PUBLIC 题目；私有、归档或不存在均返回 404 PROBLEM_NOT_FOUND。仅返回本题配置完整且通过当前数据、限制和在线节点检查的语言，顺序与配置一致。没有测试数据、数据不可读或没有就绪语言时返回 200 和空 items；judging-service 故障返回 503，不能伪装为空列表。不返回驱动代码、前缀、标定或限制。响应 no-store；这是读取时的快照，自测与正式提交仍重新解析并校验。",
+        "description": "匿名可读，仅 ACTIVE/PUBLIC 题目；私有、归档或不存在均返回 404 PROBLEM_NOT_FOUND。仅返回本题配置完整且通过当前数据、限制和在线节点检查的语言，顺序与配置一致。没有测试数据、数据不可读或没有就绪语言时返回 200 和空 items；判题模块故障返回 503，不能伪装为空列表。不返回驱动代码、前缀、标定或限制。响应 no-store；这是读取时的快照，自测与正式提交仍重新解析并校验。",
         "security": [],
         "parameters": [
           {
@@ -4119,7 +4119,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "CHERRY_SESSION",
-        "description": "浏览器随机 Session Cookie；不是内部 JWT。"
+        "description": "浏览器使用的随机会话 Cookie，由 Web 入口校验。"
       }
     },
     "parameters": {
@@ -4202,7 +4202,7 @@
     },
     "headers": {
       "XRequestId": {
-        "description": "Gateway 生成的公开请求标识；必须与响应 body 的 meta.requestId 相同。",
+        "description": "Web 入口生成的公开请求标识；必须与响应 body 的 meta.requestId 相同。",
         "required": true,
         "schema": {
           "$ref": "#/components/schemas/RequestId"
@@ -4226,7 +4226,7 @@
         }
       },
       "ApiProblemResponse": {
-        "description": "符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。",
+        "description": "符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/XRequestId"
@@ -4671,7 +4671,7 @@
       "RequestId": {
         "type": "string",
         "pattern": "^req_[A-Za-z0-9_-]{16,64}$",
-        "description": "Gateway 生成的 opaque public request ID，不等同于 session、trace 或幂等键。"
+        "description": "Web 入口生成的 opaque public request ID，不等同于 session、trace 或幂等键。"
       },
       "ApiMeta": {
         "type": "object",
@@ -6408,7 +6408,7 @@
             "items": {
               "$ref": "#/components/schemas/PublishLanguageCheck"
             },
-            "description": "新服务总是返回，旧服务可省略。按本题配置顺序列出每门语言的检查。总览六项保持不变：语言、节点、标定三项取第一门已就绪语言；没有就绪语言则取配置顺序第一门。"
+            "description": "该字段可省略，当前单体始终返回。按本题配置顺序列出每门语言的检查。总览六项保持不变：语言、节点、标定三项取第一门已就绪语言；没有就绪语言则取配置顺序第一门。"
           }
         },
         "description": "ready = 题面、样例、测试数据均通过，且至少一门语言配置、在线节点与限制同时就绪。公开要求至少一组连续编号的样例，每组输入或输出至少一项不是空字符串。不能把不同语言分别通过的检查拼成一门可用语言。"
@@ -6638,7 +6638,7 @@
             "minLength": 1,
             "maxLength": 65536,
             "x-max-utf8-bytes": 65536,
-            "description": "以换行结尾；前缀行数 = 换行个数，judging-service 据此把报错里的用户文件行号换算成编辑器行号"
+            "description": "以换行结尾；前缀行数 = 换行个数，判题模块据此把报错里的用户文件行号换算成编辑器行号"
           },
           "updatedAt": {
             "type": "string",
@@ -6904,7 +6904,7 @@
               "BENCHMARK",
               null
             ],
-            "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
+            "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。该字段可省略。"
           },
           "previous": {
             "$ref": "#/components/schemas/PreviousLanguageLimits"
@@ -7297,7 +7297,7 @@
             "description": "任务应用后实际生效的整套测试数据指纹。未应用时省略。"
           }
         },
-        "description": "只有当前尝试可回填。阶段状态由任务服务维护。用户可从同题现有公开检查查看当前在线节点与标定；验题报告记录运行时的验证事实。"
+        "description": "只有当前尝试可回填。阶段状态由题目模块维护。用户可从同题现有公开检查查看当前在线节点与标定；验题报告记录运行时的验证事实。"
       },
       "ProblemAuthoringJobList": {
         "type": "object",

@@ -125,7 +125,7 @@ Web 入口 Session 在 Redis。账号模块按会话标识摘要查询登录记�
 | `action` | `VARCHAR(64)` | 否 | 稳定的审计操作类型。 |
 | `subject_digest` | `BINARY(32)` | 是 | 审计主体摘要。 |
 | `trace_id` | `VARCHAR(128)` | 是 | 跨模块调用与日志关联标识。 |
-| `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、JWT 或其它敏感正文。 |
+| `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、令牌或其他敏感正文。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，使用 UTC。 |
 
 ## 4. 题目模块
@@ -223,7 +223,7 @@ problem
 | `actor_user_id` | `BINARY(16)` | 否 | 执行题目操作的账号模块用户 UUID，仅作跨模块引用。 |
 | `action` | `VARCHAR(64)` | 否 | 稳定的审计操作类型，包括测试数据上传、设置限制、公开与取消公开。 |
 | `trace_id` | `VARCHAR(128)` | 是 | 跨模块调用与日志关联标识。 |
-| `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、JWT 或其它敏感正文。 |
+| `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、令牌或其他敏感正文。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，UTC。 |
 
 ### 4.4 数据库不能单独表达的不变量

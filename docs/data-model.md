@@ -105,17 +105,17 @@ JudgeInput 与 Submission 在同一个提交模块本地事务创建。修改题
 单管理员是部署策略，不用“全表只能有一个 ADMIN”的脆弱约束。注册接口只能创建 USER；管理员由初始化
 流程或受控管理操作创建。
 
-Web 入口 的浏览器 Session 存在 Redis，不复制到账号模块业务表。账号模块通过 sessionVersion
-和安全事件支持失效已有会话。
+Web 入口将浏览器会话保存在 Redis。账号模块保存会话标识摘要和登录记录，通过 `sessionVersion` 和安全事件使已有会话失效。
 
 ### 3.2 账号模块表
 
 ```text
 user_account
+user_login_session
 user_audit_event
 ```
 
-其它服务只保存 `userId` 和必要展示快照，不对 user_account 建数据库外键。
+其他模块只保存 `userId` 和必要展示快照，不对 user_account 建数据库外键。
 
 ---
 
@@ -158,7 +158,7 @@ user_audit_event
 | 字段 | 必填 | 含义 |
 |---|---:|---|
 | `id` | 是 | UUIDv7 |
-| `problemId` | 是 | 本库外键 |
+| `problemId` | 是 | 题目模块内的外键，指向 `problem.id` |
 | `ordinal` | 是 | 从 1 开始的展示顺序 |
 | `inputText` | 是 | stdin 文本 |
 | `expectedOutputText` | 是 | 期望 stdout |
@@ -172,7 +172,7 @@ user_audit_event
 
 | 字段 | 必填 | 含义 |
 |---|---:|---|
-| `problemId` | 是 | 本库外键 |
+| `problemId` | 是 | 题目模块内的外键，指向 `problem.id` |
 | `languageId` | 是 | 稳定 token，例如 cpp |
 | `displayOrder` | 是 | 前端顺序 |
 | `starterCode` | 是 | 用户编辑器起始内容，允许空字符串 |
@@ -216,7 +216,7 @@ ProblemJudgeSnapshot {
   problemTitle,
   languageId,
   codeMode,
-  judgeTemplate?,      // CORE 必填：驱动代码；内部接口字段
+  judgeTemplate?,      // CORE 必填，驱动代码仅在模块间传递
   solutionPrefix?      // CORE 必填：该语言的前缀代码
 }
 ```
@@ -226,14 +226,14 @@ ProblemJudgeSnapshot {
 
 ### 4.7 公开流程与跨模块检查
 
-题目模块在公开前完成本库检查，并调用判题模块的只读 readiness API：
+题目模块在公开前校验题目和数据，并调用判题模块的批量就绪检查。
 
 1. 校验题面、样例、已配置语言和测试数据（`CONTENT / SAMPLES / LANGUAGE / TEST_DATA`）。
 2. 逐门语言检查配置、在线节点和当前数据下的生效限制（`LANGUAGE / ONLINE_JUDGE_NODE / CALIBRATION`）。
    至少一门语言须同时通过三项。ACM 不要求起始代码或标程，CORE 还要有驱动与前缀配置。
 3. 检查成功后，仅在题目模块本地事务写 PUBLIC、首次公开时间和审计事件；若检查之后测试数据被替换，拒绝公开。
 
-没有跨模块事务。readiness 是公开前置证据，最终创建 Submission 时仍会重新解析 ExecutionProfile。取消公开把题目变回
+公开检查在题目写入事务外完成。就绪结果只用于本次公开，最终创建 Submission 时仍会重新解析 ExecutionProfile。取消公开把题目变回
 PRIVATE，已有提交保留。
 
 ### 4.8 题目模块表
@@ -291,7 +291,7 @@ problem_package_import
 | `approvedBy` | 否 | VALID 时外部 userId |
 | `approvedAt` | 否 | VALID 时必填 |
 | `createdAt` | 是 | 创建时间 |
-| `supersedesId` | 否 | 被替代的本库记录 |
+| `supersedesId` | 否 | 同表中被替代的限制记录 |
 
 同一题目同一限制组内最多一条 `VALID` 基准，每门语言最多一条 `VALID` 显式限制。换基准时替代旧基准及新基准语言的旧覆盖，
 其他语言的覆盖保留。撤销覆盖后，有可用基准和语言模型时恢复推导。推导值不单独插入本表。
@@ -372,11 +372,11 @@ ExecutionProfile {
 
 ### 6.2 JudgeInput
 
-JudgeInput 与 Submission 一对一，只能由提交模块内部读取：
+JudgeInput 与 Submission 一对一，由提交模块保存，判题任务通过模块接口按提交编号读取。
 
 | 字段 | 必填 | 含义 |
 |---|---:|---|
-| `submissionId` | 是 | 主键、本库外键 |
+| `submissionId` | 是 | 主键，同时是指向 `submission.id` 的外键 |
 | `contractVersion` | 是 | JudgeRequest 契约版本 |
 | `problemId` | 是 | 日志与对账，和指纹一起定位测试数据 |
 | `testDataDigest` | 是 | 取自同一执行配置，判题与重试按此指纹读取数据 |
@@ -392,7 +392,7 @@ JudgeInput 与 Submission 一对一，只能由提交模块内部读取：
 | `limitDerivation` | 是 | 推导时的参数、计算与截断记录，非推导时显式为 `null` |
 | `createdAt` | 是 | 冻结时间 |
 
-JudgeInput 创建后禁止 UPDATE。它不包含密码、JWT、题面、隐藏输入或标准答案。
+JudgeInput 创建后禁止 UPDATE。它不包含密码、令牌、题面、隐藏输入或标准答案。
 
 ### 6.3 SubmissionRequest
 
@@ -426,7 +426,7 @@ Go judge 逐点返回执行判定和资源用量。正式提交按[读模型](..
 
 ### 8.1 公开题目
 
-1. 题目模块做本库检查（内容、样例、语言、模板、测试数据）。
+1. 题目模块检查内容、样例、语言、模板和测试数据。
 2. 调用判题模块验证至少一门已配置语言同时具有在线节点和适用于当前数据的生效限制。
 3. 本地事务写 PUBLIC、首次公开时间、追加审计；检查之后数据被替换则拒绝。
 
@@ -464,7 +464,7 @@ JudgeRequest {
 Go judge 不知道：userId、codeMode、LanguageCalibration、Submission 状态、RabbitMQ 或 Java
 数据库，也不改写报错。它只按请求执行；JudgeResult 带回 `testDataDigest`（这次读取的数据指纹）。
 
-执行层（judge 进程内）与 sandbox 执行器不需要因微服务、测试数据交付方式或 CORE 改变。
+judge 进程内的执行层与 sandbox 执行器只接收执行所需的文件和参数，无需了解业务模块、测试数据的交付方式或代码模式。
 
 ---
 
@@ -479,8 +479,7 @@ problemId, slug,
 title, difficulty, tags, codeMode, allowedLanguages
 ```
 
-用户 solveStatus 属于提交模块。Web 入口 需要时通过批量接口组合，不让题目模块跨库
-查询 Submission。
+个人作答进度属于提交模块。浏览器通过 `GET /api/submissions/progress` 批量查询，再按题号与题库列表关联。题目模块不读取提交表。
 
 ### 10.2 ProblemDetail
 
@@ -510,13 +509,9 @@ createdAt, startedAt?, finishedAt?
 
 ### 10.4 管理读模型
 
-管理页面可以由 Web 入口/BFF 组合：
-
-- 题目模块：题目、语言、驱动代码、前缀修改时间、测试数据指纹。
-- 判题模块：节点、生效限制及其设置方式、标定、任务和 Attempt。
-- 提交模块：结果与失败分布。
-
-组合查询不是跨模块写事务；各响应必须保留 source service。
+管理页面通过[单体 Web 入口](../contracts/web-api.openapi.json)读取账号、题目和判题节点信息。
+题目工作台按题号读取题目模块的题面、语言、测试数据指纹和出题任务。查询生效限制和公开条件时，
+题目模块在进程内调用判题模块。各模块只读取自己负责的表，组合查询不写入业务数据。
 
 ---
 

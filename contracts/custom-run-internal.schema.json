@@ -45,7 +45,7 @@
     "deadlineEpochMs": {
       "type": "integer",
       "minimum": 1,
-      "description": "Gateway 生成并逐层传递的绝对调用期限（Unix epoch 毫秒，保留现有字段与单位）；浏览器不能指定此期限。它不是程序的 clockNs。"
+      "description": "Web 入口生成并在模块间传递的绝对调用期限（Unix epoch 毫秒，保留现有字段与单位）；浏览器不能指定此期限。它不是程序的 clockNs。"
     }
   },
   "dependencies": {

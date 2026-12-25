@@ -508,7 +508,7 @@
           "maxItems": 4
         }
       },
-      "description": "UTF-8 input.json，上限 8 MiB。题目语言、题面摘要、原样样例、前缀拼接和驱动仅由 problem-service 冻结；不由模型或客户端指定节点或文件路径。生成器、校验器、独立核对解都是 C++ ACM。"
+      "description": "UTF-8 input.json，上限 8 MiB。题目语言、题面摘要、原样样例、前缀拼接和驱动仅由题目模块冻结；不由模型或客户端指定节点或文件路径。生成器、校验器、独立核对解都是 C++ ACM。"
     },
     "RunnerAnswerInput": {
       "type": "object",

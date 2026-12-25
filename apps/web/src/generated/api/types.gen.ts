@@ -117,7 +117,7 @@ export type SubmissionSuccess = {
 };
 
 /**
- * Gateway 生成的 opaque public request ID，不等同于 session、trace 或幂等键。
+ * Web 入口生成的 opaque public request ID，不等同于 session、trace 或幂等键。
  */
 export type RequestId = string;
 
@@ -573,7 +573,7 @@ export type PublishCheck = {
         PublishCheckItem
     ];
     /**
-     * 新服务总是返回，旧服务可省略。按本题配置顺序列出每门语言的检查。总览六项保持不变：语言、节点、标定三项取第一门已就绪语言；没有就绪语言则取配置顺序第一门。
+     * 该字段可省略，当前单体始终返回。按本题配置顺序列出每门语言的检查。总览六项保持不变：语言、节点、标定三项取第一门已就绪语言；没有就绪语言则取配置顺序第一门。
      */
     languages?: Array<PublishLanguageCheck>;
 };
@@ -648,7 +648,7 @@ export type AdminLanguageSetting = {
     id: string;
     displayName: string;
     /**
-     * 以换行结尾；前缀行数 = 换行个数，judging-service 据此把报错里的用户文件行号换算成编辑器行号
+     * 以换行结尾；前缀行数 = 换行个数，判题模块据此把报错里的用户文件行号换算成编辑器行号
      */
     solutionPrefix: string;
     /**
@@ -735,7 +735,7 @@ export type ProblemLanguageLimits = {
      */
     unavailableReason: 'NO_CALIBRATION' | 'NO_LIMIT_MODEL' | 'BASE_LIMIT_MODEL_REMOVED' | null;
     /**
-     * MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。
+     * MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。该字段可省略。
      */
     method?: 'MANUAL' | 'BENCHMARK' | null;
     previous?: PreviousLanguageLimits;
@@ -828,7 +828,7 @@ export type ProblemAuthoringJobSummary = {
 };
 
 /**
- * 只有当前尝试可回填。阶段状态由任务服务维护。用户可从同题现有公开检查查看当前在线节点与标定；验题报告记录运行时的验证事实。
+ * 只有当前尝试可回填。阶段状态由题目模块维护。用户可从同题现有公开检查查看当前在线节点与标定；验题报告记录运行时的验证事实。
  */
 export type ProblemAuthoringJobDetail = {
     job: ProblemAuthoringJobSummary;
@@ -1280,7 +1280,7 @@ export type CreateCustomRunData = {
     body: CustomRunRequest;
     headers: {
         /**
-         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         * 编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。
          */
         'X-Expected-User-Id': string;
         'X-CSRF-Token': string;
@@ -1292,7 +1292,7 @@ export type CreateCustomRunData = {
 
 export type CreateCustomRunErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1312,7 +1312,7 @@ export type ListProblemSubmissionsData = {
     body?: never;
     headers: {
         /**
-         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         * 编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。
          */
         'X-Expected-User-Id': string;
     };
@@ -1348,7 +1348,7 @@ export type ListProblemSubmissionsData = {
 
 export type ListProblemSubmissionsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1368,7 +1368,7 @@ export type CreateSubmissionData = {
     body: CreateSubmissionRequest;
     headers: {
         /**
-         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         * 编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。
          */
         'X-Expected-User-Id': string;
         'X-CSRF-Token': string;
@@ -1381,7 +1381,7 @@ export type CreateSubmissionData = {
 
 export type CreateSubmissionErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1405,7 +1405,7 @@ export type GetProblemProgressData = {
     body?: never;
     headers: {
         /**
-         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         * 编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。
          */
         'X-Expected-User-Id': string;
     };
@@ -1418,7 +1418,7 @@ export type GetProblemProgressData = {
 
 export type GetProblemProgressErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1438,7 +1438,7 @@ export type GetSubmissionSourceData = {
     body?: never;
     headers: {
         /**
-         * 编辑器所属账号的一致性前置条件；Gateway 与已验证会话比较，此值不参与授权。
+         * 编辑器所属账号的一致性前置条件；Web 入口与已验证会话比较，此值不参与授权。
          */
         'X-Expected-User-Id': string;
     };
@@ -1451,7 +1451,7 @@ export type GetSubmissionSourceData = {
 
 export type GetSubmissionSourceErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1478,7 +1478,7 @@ export type GetSubmissionData = {
 
 export type GetSubmissionErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1505,7 +1505,7 @@ export type GetSubmissionRequestData = {
 
 export type GetSubmissionRequestErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1530,7 +1530,7 @@ export type ListPublicLanguagesData = {
 
 export type ListPublicLanguagesErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1571,7 +1571,7 @@ export type ListProblemsData = {
 
 export type ListProblemsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1598,7 +1598,7 @@ export type GetProblemData = {
 
 export type GetProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1623,7 +1623,7 @@ export type GetCsrfTokenData = {
 
 export type GetCsrfTokenErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1648,7 +1648,7 @@ export type GetAuthSessionData = {
 
 export type GetAuthSessionErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1676,7 +1676,7 @@ export type LoginData = {
 
 export type LoginErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1704,7 +1704,7 @@ export type LogoutData = {
 
 export type LogoutErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1732,7 +1732,7 @@ export type ChangePasswordData = {
 
 export type ChangePasswordErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1766,7 +1766,7 @@ export type ListAdminProblemsData = {
 
 export type ListAdminProblemsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1798,15 +1798,15 @@ export type CreateProblemData = {
 
 export type CreateProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1845,15 +1845,15 @@ export type DeleteProblemData = {
 
 export type DeleteProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1880,7 +1880,7 @@ export type GetAdminProblemData = {
 
 export type GetAdminProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1914,15 +1914,15 @@ export type UpdateProblemData = {
 
 export type UpdateProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1956,15 +1956,15 @@ export type ArchiveProblemData = {
 
 export type ArchiveProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -1991,7 +1991,7 @@ export type GetTestDataData = {
 
 export type GetTestDataErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2033,19 +2033,19 @@ export type EditTestDataData = {
 
 export type EditTestDataErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2087,19 +2087,19 @@ export type ReplaceTestDataData = {
 
 export type ReplaceTestDataErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2129,15 +2129,15 @@ export type GetTestDataFileData = {
 
 export type GetTestDataFileErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2165,7 +2165,7 @@ export type ListUsersData = {
 
 export type ListUsersErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2197,15 +2197,15 @@ export type CreateUserData2 = {
 
 export type CreateUserErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2239,15 +2239,15 @@ export type UpdateUserStatusData = {
 
 export type UpdateUserStatusErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2281,15 +2281,15 @@ export type ResetUserPasswordData2 = {
 
 export type ResetUserPasswordErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2316,7 +2316,7 @@ export type PreviewProblemData = {
 
 export type PreviewProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2350,15 +2350,15 @@ export type CalibrateProblemData = {
 
 export type CalibrateProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2385,7 +2385,7 @@ export type CheckProblemPublicationData = {
 
 export type CheckProblemPublicationErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2419,15 +2419,15 @@ export type PublishProblemData = {
 
 export type PublishProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2461,15 +2461,15 @@ export type UnpublishProblemData = {
 
 export type UnpublishProblemErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2494,7 +2494,7 @@ export type ListJudgeNodesData = {
 
 export type ListJudgeNodesErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2519,7 +2519,7 @@ export type ListLanguageSettingsData = {
 
 export type ListLanguageSettingsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2553,15 +2553,15 @@ export type UpdateLanguageSettingData = {
 
 export type UpdateLanguageSettingErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2595,15 +2595,15 @@ export type ReplaceProblemLanguagesData = {
 
 export type ReplaceProblemLanguagesErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2641,15 +2641,15 @@ export type RevokeProblemCalibrationOverrideData = {
 
 export type RevokeProblemCalibrationOverrideErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2676,7 +2676,7 @@ export type GetProblemLanguageLimitsData = {
 
 export type GetProblemLanguageLimitsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2710,15 +2710,15 @@ export type SetProblemLimitsData = {
 
 export type SetProblemLimitsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -2745,7 +2745,7 @@ export type GetReadyProblemLanguagesData = {
 
 export type GetReadyProblemLanguagesErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     default: ApiProblem;
 };
@@ -3218,35 +3218,35 @@ export type ExportProblemPackageData = {
 
 export type ExportProblemPackageErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3278,35 +3278,35 @@ export type PreviewProblemPackageData = {
 
 export type PreviewProblemPackageErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3341,35 +3341,35 @@ export type ImportProblemPackageData = {
 
 export type ImportProblemPackageErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3396,35 +3396,35 @@ export type GetProblemPackageMaterialsData = {
 
 export type GetProblemPackageMaterialsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3458,35 +3458,35 @@ export type PutProblemPackageMaterialsData = {
 
 export type PutProblemPackageMaterialsErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3521,35 +3521,35 @@ export type RebuildProblemPackageData = {
 
 export type RebuildProblemPackageErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3580,35 +3580,35 @@ export type GetProblemAuthoringCandidateData = {
 
 export type GetProblemAuthoringCandidateErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };
@@ -3636,35 +3636,35 @@ export type CompareProblemPackageData = {
 
 export type CompareProblemPackageErrors = {
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     400: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     401: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     403: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     404: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     409: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     413: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     422: ApiProblem;
     /**
-     * 符合 RFC 9457 且经过 Gateway 脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
     503: ApiProblem;
 };

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/calibration.schema.json",
   "title": "Calibration internal v1",
-  "description": "题目与判题模块之间的标定和就绪检查模型。只有管理员可操作标定和限制。测试点数 1–1000，题目开放语言 1–32 门且不重复。手动设置或标定超预算返回 400 LIMIT_ABOVE_PLATFORM。时间按 UTC 微秒。公开就绪只读，不执行程序，未就绪返回 ready=false。撤销覆盖核对指纹、语言、当前标定编号并保留审计。限制按 limitSetId 隔离，预备组不改变当前组。参考源码禁止写入日志。详见 docs/protocols/limits.md。",
+  "description": "题目与判题模块之间的标定和就绪检查模型。只有管理员可操作标定和限制。测试点数 1–1000，题目开放语言 1–32 门且不重复。手动设置或标定超预算时，判题模块报告 LIMIT_ABOVE_PLATFORM（对应 400），管理端收到 422 JUDGING_VALIDATION_FAILED。时间按 UTC 微秒。公开就绪只读，不执行程序，未就绪返回 ready=false。撤销覆盖核对指纹、语言、当前标定编号并保留审计。限制按 limitSetId 隔离，预备组不改变当前组。参考源码禁止写入日志。详见 docs/protocols/limits.md。",
   "x-contract-version": 1,
   "definitions": {
     "CalibrationRequest": {
@@ -522,7 +522,7 @@
             "BENCHMARK",
             null
           ],
-          "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。旧服务可能不返回此字段。"
+          "description": "MANUAL 表示手动设置，BENCHMARK 表示运行标程验证。推导行沿用基准记录的方式，无有效限制时为 null。该字段可省略。"
         },
         "previous": {
           "$ref": "#/definitions/PreviousLanguageLimits"

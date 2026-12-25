@@ -46,8 +46,7 @@
 - **npm**：包管理器；`apps/web/package-lock.json` 是依赖锁文件。
 - **Vite**：开发服务器、构建和静态资源处理。
 
-不使用 Create React App。`apps/web` 独立构建，生产产物是静态文件，由 CDN、静态
-Web 服务或网关托管。
+不使用 Create React App。`apps/web` 独立构建，生产产物是静态文件，由 Nginx 等静态 Web 服务器或 CDN 托管。
 
 ### 2.2 TanStack 核心
 
@@ -123,10 +122,9 @@ Query / Form / localStorage / useState 各管什么）见
 
 ## 4. 数据、鉴权与异步流程
 
-### 4.1 Web 入口 与 HTTP 边界
+### 4.1 Web 入口与 HTTP 边界
 
-- 浏览器只访问 cherry-server 暴露的 `/api`，不知道 identity、problem、submission、judging
-  等微服务地址，也不直接调用 judge / sandbox。
+- 浏览器只访问 cherry-server 暴露的 `/api`。单体在进程内调用业务模块，浏览器不直接调用 judge 或 sandbox。
 - 生产环境优先让静态站与 `/api` 同源；开发环境由 Vite proxy 转发。跨源开发请求统一使用
   `credentials: 'include'`，不在业务调用点重复配置。
 - 使用原生 `fetch` 的项目级薄封装，不引入 Axios。薄封装只处理 base URL、JSON、Cookie、
@@ -156,7 +154,7 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 ### 4.3 登录态与权限
 
 - Web 入口 接收用户名和密码，调用账号模块验证后建立浏览器会话。浏览器使用 `HttpOnly`、
-  `SameSite=Lax` 的会话 Cookie，HTTPS 部署可启用 `Secure`。服务调用令牌留在后端。参见
+  `SameSite=Lax` 的会话 Cookie，HTTPS 部署可启用 `Secure`。判题节点控制令牌留在后端。参见
   [登录会话契约](../contracts/web-api.openapi.json)。
 - 前端通过 `GET /api/auth/session` 恢复登录态，由 TanStack Query 缓存。TanStack Router
   `beforeLoad` 使用该 Query 改善导航体验，真正鉴权和授权仍由 Web 入口 / 后端执行。
