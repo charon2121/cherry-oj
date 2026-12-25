@@ -7,7 +7,7 @@ import languageCatalog from '../../../../../contracts/languages.json';
 
 /**
  * 语言编号只核对格式：平台支持哪些语言、显示成什么名字都由服务端决定
- * （contracts/languages.json 与 problem-service 的语言表），前端不维护语言名单。
+ * （contracts/languages.json 与 题目模块的语言表），前端不维护语言名单。
  */
 export const languageIdSchema = z.string().regex(languageIdPattern);
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在 urllib 传输层模拟网关，核对示例的会话、写入顺序和失败边界。"""
+"""在 urllib 传输层模拟 Web 入口，核对示例的会话、写入顺序和失败边界。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class DevExamplesTest(unittest.TestCase):
         self.conflict = ""
         self.ready = True
         self.login = False
-        handler = patch("urllib.request.HTTPHandler.http_open", side_effect=self.gateway)
+        handler = patch("urllib.request.HTTPHandler.http_open", side_effect=self.web_api)
         handler.start()
         self.addCleanup(handler.stop)
         self.output = io.StringIO()
@@ -37,7 +37,7 @@ class DevExamplesTest(unittest.TestCase):
         capture.__enter__()
         self.addCleanup(capture.__exit__, None, None, None)
 
-    def gateway(self, req: urllib.request.Request) -> urllib.response.addinfourl:
+    def web_api(self, req: urllib.request.Request) -> urllib.response.addinfourl:
         method, path = req.get_method(), req.selector
         self.assertEqual(req.host, "127.0.0.1:15174")
         self.assertEqual(req.get_header("Host"), HOST)

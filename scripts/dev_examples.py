@@ -73,7 +73,7 @@ class Admin:
     def request(self, method: str, path: str, body: dict[str, Any] | None = None,
                 expected: int = 200, headers: dict[str, str] | None = None) -> dict[str, Any]:
         if not path.startswith("/api/"):
-            raise ValueError("仅允许访问工作区网关的 API")
+            raise ValueError("仅允许访问工作区的 Web API")
         if headers and headers.keys() - {"Idempotency-Key", "X-Test-Data-Base", "X-Reuse-Limits"}:
             raise ValueError("仅允许补充幂等键与测试数据确认头")
         request_headers = {**self.headers, **(headers or {})}

@@ -7,7 +7,7 @@ import { runStatusValues } from '@/generated/states';
 import { ApiError, requestJson } from '@/lib/api/api-client';
 import { utf8Size } from '@/lib/source-size';
 
-// docs/protocols/custom-run.md：外层等待覆盖 Gateway 的总调用与错误返回余量。
+// docs/protocols/custom-run.md：外层等待覆盖 服务端的总调用与错误返回余量。
 const CUSTOM_RUN_TIMEOUT_NS = 210_000_000_000;
 
 const bytes = (limit: number) =>

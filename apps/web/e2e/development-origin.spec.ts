@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { createServer } from 'vite';
 
-test('development page aliases redirect to the gateway origin with the same path and query', async ({
+test('development page aliases redirect to the configured web origin with the same path and query', async ({
   request,
 }, testInfo) => {
   const vite = await createServer({

@@ -98,14 +98,14 @@ function retryAfterNs(response: Response) {
 function requireRequestId(response: Response) {
   const result = requestIdSchema.safeParse(response.headers.get('x-request-id'));
   if (!result.success) {
-    throw contractError('Gateway 响应缺少有效的 X-Request-Id。', response);
+    throw contractError('服务端响应缺少有效的 X-Request-Id。', response);
   }
   return result.data;
 }
 
 async function readJson(response: Response, expectedMediaType: string, preserveIntegers = false) {
   if (mediaType(response) !== expectedMediaType) {
-    throw contractError(`Gateway 返回了不受支持的媒体类型，应为 ${expectedMediaType}。`, response);
+    throw contractError(`服务端返回了不受支持的媒体类型，应为 ${expectedMediaType}。`, response);
   }
 
   try {
@@ -128,7 +128,7 @@ async function readJson(response: Response, expectedMediaType: string, preserveI
     return (await response.json()) as unknown;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw contractError('Gateway 返回了无法解析的 JSON。', response);
+    throw contractError('服务端返回了无法解析的 JSON。', response);
   }
 }
 
@@ -157,7 +157,7 @@ function failureMessage(kind: 'aborted' | 'network' | 'timeout') {
     case 'timeout':
       return '请求超时。';
     case 'network':
-      return '无法连接 Gateway。';
+      return '无法连接服务器。';
   }
 }
 
@@ -223,13 +223,13 @@ async function throwProblem(response: Response): Promise<never> {
   const result = apiProblemSchema.safeParse(body);
 
   if (!result.success) {
-    throw contractError('Gateway 错误响应不符合 ApiProblem 契约。', response);
+    throw contractError('服务端错误响应不符合 ApiProblem 契约。', response);
   }
   if (result.data.status !== response.status) {
-    throw contractError('Gateway 错误响应的 HTTP status 与 body.status 不一致。', response);
+    throw contractError('服务端错误响应的 HTTP status 与 body.status 不一致。', response);
   }
   if (result.data.meta.requestId !== requestId) {
-    throw contractError('Gateway 错误响应的 header 与 body request ID 不一致。', response);
+    throw contractError('服务端错误响应的 header 与 body request ID 不一致。', response);
   }
 
   const problem = result.data as ApiProblem;
@@ -261,10 +261,10 @@ export async function requestJson<T>(
   const body = await readJson(response, 'application/json', options.preserveIntegers);
   const result = apiSuccessSchema(dataSchema).safeParse(body);
   if (!result.success) {
-    throw contractError('Gateway 成功响应不符合 ApiSuccess 契约。', response);
+    throw contractError('服务端成功响应不符合 ApiSuccess 契约。', response);
   }
   if (result.data.meta.requestId !== requestId) {
-    throw contractError('Gateway 成功响应的 header 与 body request ID 不一致。', response);
+    throw contractError('服务端成功响应的 header 与 body request ID 不一致。', response);
   }
 
   const location = response.headers.get('location') ?? undefined;
