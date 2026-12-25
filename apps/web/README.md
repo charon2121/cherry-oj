@@ -25,7 +25,7 @@ npm ci
 npm run dev
 ```
 
-浏览器打开 `http://cherry.localhost:5174`（`*.localhost` 由浏览器直接解析到本机）。使用默认网关来源配置时，从 `localhost` 或 `127.0.0.1` 打开前端页面也会自动跳转到同端口的 `cherry.localhost`，并保留页面路径和查询参数。登录等有状态请求使用网关信任的来源。浏览器按主机名隔离 Cookie，使用独立主机名可以避免 `localhost` 上其他项目的 Cookie 累积过大，导致网关返回 431。端口和下面的代理目标都读自仓库根目录的 `ports.env`。Vite 会在文件保存后刷新页面。
+浏览器打开 `http://cherry.localhost:5174`（`*.localhost` 由浏览器直接解析到本机）。使用默认开发来源配置时，从 `localhost` 或 `127.0.0.1` 打开前端页面也会自动跳转到同端口的 `cherry.localhost`，并保留页面路径和查询参数。登录等有状态请求使用单体 Web 入口信任的来源。浏览器按主机名隔离 Cookie，使用独立主机名可以避免 `localhost` 上其他项目的 Cookie 累积过大，导致服务器返回 431。端口和下面的代理目标都读自仓库根目录的 `ports.env`。Vite 会在文件保存后刷新页面。
 
 前端访问 `/api` 时，开发服务器会把请求转发到 `ports.env` 里的单体端口（`CHERRY_SERVER_PORT`，默认 9080）。只查看静态页面不需要启动后端；需要真实接口时，再启动 cherry-server。
 
@@ -118,7 +118,7 @@ npm run test:e2e
 - Storybook 默认运行在 `http://127.0.0.1:6006`，适合脱离完整页面审核按钮、表单及其各种状态。打开「HeroUI / 题目表单 / 排版与按钮尺寸」可在两种主题下对照字号和按钮大小。
 - 日常 Web CI 执行 `npm run check`、`npm run build` 和 `npm run test:e2e -- e2e/development-origin.spec.ts e2e/design-system.spec.ts --workers=2`。开发入口测试使用独立的 Vite 缓存，验证地址跳转和依赖变化前后的首页渲染。登录页与语言管理页使用固定视口及模拟数据，在双主题下运行 axe-core 并比对截图。主动调整布局时先检查差异图，确认变化符合设计后再用 `npm run test:e2e -- e2e/design-system.spec.ts --grep "login and language list" --update-snapshots` 更新基线。
 - 日常 Web CI 还会运行 `npm run test:e2e -- --grep '@core' --workers=2 --timeout=60000`，覆盖出题、作答、草稿归属与提交历史。
-- 普通 Playwright 回归会启动或复用生产预览服务器。多数场景使用模拟接口，`judge-node.spec.ts` 需要用 `E2E_DIRECTORY` 指向 `scripts/e2e.py --keep` 保留的隔离栈目录。
+- 普通 Playwright 回归使用生产预览服务器和模拟接口。真实节点离线与恢复回归单独运行。构建 Java、Web 和[开发判题镜像](../server/README.md#隔离端到端验证)后，在仓库根目录执行 `python3 scripts/e2e.py --judge-node-ui`。测试在临时单体中登录、创建私有题并上传 ZIP，仅启停该环境的判题节点，结束后清理临时项目。
 - 真实出题与提交使用独立配置 `e2e/live.config.ts`，默认浏览器套件不会执行写入。按[本地开发说明](../../README.md#一键启动本地开发环境)启动后，在根目录运行 `python3 scripts/dev.py check`。日常门禁见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
 
 ## 目录怎么分工

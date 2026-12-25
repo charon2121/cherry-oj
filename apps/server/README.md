@@ -59,6 +59,8 @@ java -jar cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar
 ```sh
 docker build --target judge -t cherry-oj-judge:local apps/judge-engine
 python3 scripts/e2e.py --judge-image cherry-oj-judge:local
+# 可选，已安装 Playwright Chromium 时单独验证出题工作台的节点离线与恢复
+python3 scripts/e2e.py --judge-node-ui --judge-image cherry-oj-judge:local
 ```
 
 脚本创建随机命名的临时项目，测试登录、权限、上传、标定、公开、自测、判题和出题，

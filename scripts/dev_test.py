@@ -17,6 +17,14 @@ import dev
 
 
 class DevelopmentTest(unittest.TestCase):
+    def test_workspace_check_excludes_node_fault_injection(self) -> None:
+        origin = dev.settings(15174, None)["DEV_ORIGIN"]
+        with patch("dev.subprocess.run") as browser:
+            dev.check(origin)
+        browser.assert_called_once()
+        self.assertEqual(browser.call_args.args[0][-1], "live-stack.spec.ts")
+        self.assertEqual(browser.call_args.kwargs["env"]["CHERRY_LIVE_ORIGIN"], origin)
+
     def test_fresh_init_only_uses_the_monolith(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(dev, "HOME", Path(tmp)), \
                 patch.object(dev, "SETTINGS", Path(tmp) / "settings.json"), patch("dev.os.umask"), \
@@ -38,7 +46,9 @@ class DevelopmentTest(unittest.TestCase):
             dev.workspace({"DEV_CLUSTER": "legacy"})
 
     def test_monolith_compose_does_not_load_the_five_service_overlay(self) -> None:
-        stack = dev.workspace(dev.settings(5174, None))
+        config = dev.settings(5174, None)
+        stack = dev.workspace({**config, "DEV_CLUSTER": "legacy", "DB_PROBLEM_PASSWORD": "unused"})
+        self.assertEqual(stack.env, dev.workspace(config).env)
         with patch("dev.subprocess.run") as run:
             stack.compose("config", "--services")
         command = run.call_args.args[0]

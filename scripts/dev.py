@@ -76,7 +76,7 @@ def check(origin: str, peer: tuple[str, str] | None = None) -> None:
         write_cases(archive)
         if peer:
             (archive.parent / "peer-password").write_text(peer[1])
-        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "e2e/live.config.ts"],
+        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "e2e/live.config.ts", "live-stack.spec.ts"],
                        cwd=ROOT / "apps/web", check=True,
                        env={**os.environ, "CHERRY_LIVE_ORIGIN": origin, "CHERRY_LIVE_ZIP": str(archive),
                             "CHERRY_LIVE_PEER": peer[0] if peer else ""})

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 from uuid import UUID
 
-from dev import Development
+from dev import Development, write_cases
 from dev_examples import PROBLEMS, Admin, admin_session, problem_body
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -570,9 +570,23 @@ def exercise(stack: Development) -> None:
         authoring(admin)
 
 
+def check_judge_node_ui(stack: Development) -> None:
+    """只在临时栈运行，Playwright 按容器所属目录再次核对节点。"""
+    stack.start()
+    archive = stack.home / "interval-sum.zip"
+    write_cases(archive)
+    subprocess.run(
+        ["npm", "run", "test:e2e", "--", "--config", "e2e/live.config.ts", "judge-node.spec.ts"],
+        cwd=ROOT / "apps/web", check=True, timeout=240,
+        env={**os.environ, "CHERRY_LIVE_ORIGIN": stack.config["DEV_ORIGIN"], "CHERRY_LIVE_ZIP": str(archive)},
+    )
+    stack.wait_ready()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--judge-node-ui", action="store_true", help="只运行真实判题节点离线与恢复的浏览器回归")
     parser.add_argument("--judge-image", default="cherry-oj-judge:local")
     args = parser.parse_args()
     if not __debug__:
@@ -588,10 +602,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="cherry-recovery-") as temp:
         with isolated(Path(temp) / "trial", args.judge_image) as stack:
             stack.bootstrap()
-            stack.compose("up", "-d", "--wait", "server")
-            stack.compose("up", "-d", "--wait", "web")
-            stack.wait_subscriptions()
-            exercise(stack)
+            if args.judge_node_ui:
+                check_judge_node_ui(stack)
+            else:
+                stack.compose("up", "-d", "--wait", "server")
+                stack.compose("up", "-d", "--wait", "web")
+                stack.wait_subscriptions()
+                exercise(stack)
     print("E2E PASS，隔离服务已清理。", flush=True)
     return 0
 
