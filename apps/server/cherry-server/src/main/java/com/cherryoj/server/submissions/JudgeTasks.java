@@ -2,15 +2,14 @@ package com.cherryoj.server.submissions;
 
 import static com.cherryoj.messaging.TaskMessage.Kind.JUDGE;
 
-import com.cherryoj.judgingservice.formal.*;
-import com.cherryoj.judgingservice.formal.AttemptStore.Task;
-import com.cherryoj.judgingservice.judge.JudgeGateway;
+import com.cherryoj.contract.judging.FormalResult;
+import com.cherryoj.contract.judging.JudgeInput;
+import com.cherryoj.judging.formal.*;
+import com.cherryoj.judging.formal.AttemptStore.Task;
 import com.cherryoj.messaging.*;
-import com.cherryoj.submissionservice.application.SubmissionService;
-import com.cherryoj.submissionservice.messaging.SubmissionResults;
+import com.cherryoj.submission.application.SubmissionService;
+import com.cherryoj.submission.messaging.SubmissionResults;
 import java.time.*;
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.*;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -52,32 +51,7 @@ final class JudgeTasks implements TaskHandler, EventJudge.Lifecycle, JudgeInputC
 
     @Override
     public JudgeInput get(String id, String trace) {
-        var input = submissions.getObject().getJudgeInput(id);
-        var limits = input.effectiveLimits();
-        return new JudgeInput(
-                input.submissionId(),
-                input.contractVersion(),
-                input.problemId(),
-                input.languageId(),
-                input.completeSource(),
-                input.sourceSha256(),
-                input.solutionSource(),
-                input.solutionSha256(),
-                input.solutionPrefixLineCount(),
-                input.languageCalibrationId(),
-                new JudgeGateway.JudgeLimits(limits.cpuNs(), limits.memoryBytes(), limits.clockNs()),
-                input.limitSource(),
-                input.limitDerivation(),
-                input.createdAt(),
-                input.testDataDigest());
-    }
-
-    @Override
-    public boolean testDataInUse(String id, String digest, String trace) {
-        return submissions
-                .getObject()
-                .testDataUsage(List.of(id), List.of(digest))
-                .inUse();
+        return submissions.getObject().getJudgeInput(id);
     }
 
     @Override
@@ -86,7 +60,7 @@ final class JudgeTasks implements TaskHandler, EventJudge.Lifecycle, JudgeInputC
     }
 
     @Override
-    public void finished(Task task, Instant at, Map<String, Object> result) {
+    public void finished(Task task, Instant at, FormalResult result) {
         results.finished(task.submissionId(), task.id(), task.attemptNo(), at, result);
         outbox.settle(JUDGE, task.id(), task.attemptNo());
     }

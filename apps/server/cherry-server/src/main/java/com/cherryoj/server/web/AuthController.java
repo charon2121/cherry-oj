@@ -3,7 +3,7 @@ package com.cherryoj.server.web;
 import static com.cherryoj.server.web.AccountDtos.*;
 
 import com.cherryoj.account.application.AuthenticationService;
-import com.cherryoj.http.api.ApiSuccess;
+import com.cherryoj.server.web.api.ApiSuccess;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;

@@ -1,7 +1,7 @@
 package com.cherryoj.messaging;
 
+import com.cherryoj.id.UuidV7;
 import com.cherryoj.messaging.TaskMessage.Kind;
-import com.cherryoj.persistence.UuidV7;
 import java.time.*;
 import java.util.UUID;
 import java.util.function.Consumer;

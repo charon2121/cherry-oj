@@ -99,16 +99,16 @@ def problem_files(web: Schema, notice: str) -> dict[str, str]:
                 or allowed["maxItems"] != projection["maxItems"]):
             raise ValueError(f"题目写入与 {name} 的语言数量约束不一致")
     records = "\n\n".join(record(web, name) for name in REQUESTS)
-    path = "apps/server/problem-module/src/main/java/com/cherryoj/problemservice/api/ProblemRequests.java"
+    path = "apps/server/problem-module/src/main/java/com/cherryoj/problem/api/ProblemRequests.java"
     return {path: f"""// {notice}
-package com.cherryoj.problemservice.api;
+package com.cherryoj.problem.api;
 
 import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States;
-import com.cherryoj.http.ClosedRequest;
-import com.cherryoj.http.OmittableString;
-import com.cherryoj.http.Utf8Size;
+import com.cherryoj.json.ClosedRequest;
+import com.cherryoj.json.OmittableString;
+import com.cherryoj.validation.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;

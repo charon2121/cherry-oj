@@ -1,14 +1,14 @@
 package com.cherryoj.server.web;
 
 import com.cherryoj.contract.States;
-import com.cherryoj.http.api.ApiSuccess;
-import com.cherryoj.problemservice.api.AdminProblemDtos.LanguageCalibration;
-import com.cherryoj.problemservice.api.LanguageSettingDtos.*;
-import com.cherryoj.problemservice.api.LimitRequests.*;
-import com.cherryoj.problemservice.application.LanguageSettingService;
-import com.cherryoj.problemservice.application.ProblemCalibrationService;
-import com.cherryoj.problemservice.integration.judging.JudgingDtos.LanguageLimitsList;
-import com.cherryoj.problemservice.integration.judging.JudgingDtos.OverrideRemoval;
+import com.cherryoj.contract.judging.JudgingDtos.LanguageLimitsList;
+import com.cherryoj.contract.judging.JudgingDtos.OverrideRemoval;
+import com.cherryoj.problem.api.AdminProblemDtos.LanguageCalibration;
+import com.cherryoj.problem.api.LanguageSettingDtos.*;
+import com.cherryoj.problem.api.LimitRequests.*;
+import com.cherryoj.problem.application.LanguageSettingService;
+import com.cherryoj.problem.application.ProblemCalibrationService;
+import com.cherryoj.server.web.api.ApiSuccess;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.http.HttpStatus;

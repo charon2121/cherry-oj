@@ -1,10 +1,10 @@
 package com.cherryoj.server.problems;
 
-import com.cherryoj.judgingservice.problem.ProblemTestData;
-import com.cherryoj.judgingservice.problem.ProblemTestDataClient;
-import com.cherryoj.judgingservice.problem.ProblemTestDataException;
-import com.cherryoj.problemservice.api.ProblemApiException;
-import com.cherryoj.problemservice.application.TestDataService;
+import com.cherryoj.contract.judging.ProblemTestData;
+import com.cherryoj.judging.problem.ProblemTestDataClient;
+import com.cherryoj.judging.problem.ProblemTestDataException;
+import com.cherryoj.problem.api.ProblemApiException;
+import com.cherryoj.problem.application.TestDataService;
 import org.springframework.beans.factory.ObjectProvider;
 
 final class LocalTestData implements ProblemTestDataClient {
@@ -28,14 +28,7 @@ final class LocalTestData implements ProblemTestDataClient {
 
     private ProblemTestData read(String id, String digest) {
         try {
-            var result = data.getObject().forJudging(id, digest);
-            return new ProblemTestData(
-                    result.location(),
-                    result.digest(),
-                    result.testcaseCount(),
-                    result.totalBytes(),
-                    result.maxTestcaseIoBytes(),
-                    result.limitSetId());
+            return data.getObject().forJudging(id, digest);
         } catch (ProblemApiException error) {
             throw new ProblemTestDataException(error.code());
         }

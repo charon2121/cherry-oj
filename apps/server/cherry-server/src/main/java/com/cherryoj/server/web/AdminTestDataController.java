@@ -1,14 +1,12 @@
 package com.cherryoj.server.web;
 
 import com.cherryoj.contract.States;
-import com.cherryoj.http.TestDataHeaders;
-import com.cherryoj.http.api.ApiSuccess;
-import com.cherryoj.problemservice.api.JsonObjectRequest;
-import com.cherryoj.problemservice.api.TestDataDtos;
-import com.cherryoj.problemservice.api.TestDataDtos.EditTestDataRequest;
-import com.cherryoj.problemservice.api.TestDataDtos.TestData;
-import com.cherryoj.problemservice.application.TestDataService;
-import com.cherryoj.problemservice.application.TestDataService.*;
+import com.cherryoj.problem.api.TestDataDtos;
+import com.cherryoj.problem.api.TestDataDtos.EditTestDataRequest;
+import com.cherryoj.problem.api.TestDataDtos.TestData;
+import com.cherryoj.problem.application.TestDataService;
+import com.cherryoj.problem.application.TestDataService.*;
+import com.cherryoj.server.web.api.ApiSuccess;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Pattern;
@@ -79,7 +77,8 @@ final class AdminTestDataController {
         UploadConfirmation review = check.base() != null && check.ids().isEmpty()
                 ? new PrivateBaseline(check.base().equals("NONE") ? null : check.base())
                 : reuse(check);
-        return ApiSuccess.of(data.upload(id, file, admin, review), request.getHeader(BrowserRequests.HEADER));
+        var archive = new ZipUpload(file.isEmpty() ? 0 : file.getSize(), file::getInputStream);
+        return ApiSuccess.of(data.upload(id, archive, admin, review), request.getHeader(BrowserRequests.HEADER));
     }
 
     private static ReuseLimits reuse(TestDataHeaders check) {

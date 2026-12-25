@@ -13,9 +13,9 @@ on:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
       - 'apps/server/cherry-server/**'
-      - 'apps/server/limits-module/**'
+      - 'apps/server/judging-module/**'
       - 'apps/server/problem-module/**'
-      - 'apps/server/http-support/**'
+      - 'apps/server/common/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
@@ -31,9 +31,9 @@ on:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
       - 'apps/server/cherry-server/**'
-      - 'apps/server/limits-module/**'
+      - 'apps/server/judging-module/**'
       - 'apps/server/problem-module/**'
-      - 'apps/server/http-support/**'
+      - 'apps/server/common/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
       - 'benchmark/**'
@@ -225,8 +225,8 @@ jobs:
           from pathlib import Path
 
           for module, suite in (
-              ("cherry-server", "com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests"),
-              ("cherry-server", "com.cherryoj.problemservice.application.RealPackageTransferIntegrationTests"),
+              ("cherry-server", "com.cherryoj.judging.judge.RealLinuxJudgeIntegrationTests"),
+              ("cherry-server", "com.cherryoj.problem.application.RealPackageTransferIntegrationTests"),
           ):
               reports = Path(module, "target/surefire-reports")
               summary = ET.parse(reports / f"TEST-{suite}.xml").getroot().attrib

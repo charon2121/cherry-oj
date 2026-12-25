@@ -4,8 +4,8 @@ import static com.cherryoj.server.web.AccountDtos.*;
 
 import com.cherryoj.account.application.UserAdministrationService;
 import com.cherryoj.account.domain.UserStatus;
-import com.cherryoj.http.api.ApiSuccess;
-import com.cherryoj.http.api.PagePagination;
+import com.cherryoj.server.web.api.ApiSuccess;
+import com.cherryoj.server.web.api.PagePagination;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;

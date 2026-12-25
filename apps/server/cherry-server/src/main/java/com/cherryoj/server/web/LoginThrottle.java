@@ -1,6 +1,5 @@
 package com.cherryoj.server.web;
 
-import com.cherryoj.http.LoginClientIp;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;

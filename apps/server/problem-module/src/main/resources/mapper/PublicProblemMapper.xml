@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.cherryoj.problemservice.persistence.PublicProblemMapper">
+<mapper namespace="com.cherryoj.problem.persistence.PublicProblemMapper">
     <sql id="publicProblemColumns">
         BIN_TO_UUID(p.id) AS problem_id,
         p.slug,
@@ -21,7 +21,7 @@
         WHERE id = UUID_TO_BIN(#{problemId}) AND visibility = 'PUBLIC' AND status = 'ACTIVE'
     </select>
 
-    <select id="findPublicProblems" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$ProblemRow">
+    <select id="findPublicProblems" resultType="com.cherryoj.problem.persistence.PublicProblemRows$ProblemRow">
         SELECT <include refid="publicProblemColumns"/>
         FROM problem p
         <if test="problemId == null">FORCE INDEX (idx_problem_listing)</if>
@@ -65,7 +65,7 @@
         LIMIT #{limit}
     </select>
 
-    <select id="findPublicProblemBySlug" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$ProblemRow">
+    <select id="findPublicProblemBySlug" resultType="com.cherryoj.problem.persistence.PublicProblemRows$ProblemRow">
         SELECT <include refid="publicProblemColumns"/>
         FROM problem p
         WHERE p.slug = #{slug}
@@ -75,7 +75,7 @@
     </select>
 
     <!-- 左连接区分无配置的公开题与非公开题。语言表强制前缀非空，无需取回前缀正文。 -->
-    <select id="findAnswerLanguages" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$AnswerLanguage">
+    <select id="findAnswerLanguages" resultType="com.cherryoj.problem.persistence.PublicProblemRows$AnswerLanguage">
         SELECT BIN_TO_UUID(p.id) AS problem_id, p.test_data_location, BIN_TO_UUID(p.limit_set_id) AS limit_set_id,
                p.code_mode = 'CORE' AS core, l.language_id, l.display_name, pl.starter_code, pl.judge_template
         FROM problem p
@@ -85,7 +85,7 @@
         ORDER BY pl.display_order
     </select>
 
-    <select id="findSamples" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$SampleRow">
+    <select id="findSamples" resultType="com.cherryoj.problem.persistence.PublicProblemRows$SampleRow">
         SELECT BIN_TO_UUID(problem_id) AS problem_id,
                ordinal, input_text, expected_output_text, explanation_markdown
         FROM problem_sample
@@ -93,7 +93,7 @@
         ORDER BY ordinal ASC
     </select>
 
-    <select id="findLanguages" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$LanguageRow">
+    <select id="findLanguages" resultType="com.cherryoj.problem.persistence.PublicProblemRows$LanguageRow">
         SELECT BIN_TO_UUID(pl.problem_id) AS problem_id,
                pl.language_id, l.display_name, pl.display_order, pl.starter_code
         FROM problem_language pl JOIN language l ON l.language_id = pl.language_id
@@ -103,7 +103,7 @@
         </foreach>
         ORDER BY pl.problem_id, pl.display_order ASC
     </select>
-    <select id="findLanguageNames" resultType="com.cherryoj.problemservice.persistence.PublicProblemRows$LanguageNameRow">
+    <select id="findLanguageNames" resultType="com.cherryoj.problem.persistence.PublicProblemRows$LanguageNameRow">
         SELECT language_id, display_name
         FROM language
         ORDER BY language_id

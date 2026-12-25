@@ -36,7 +36,7 @@ def limit_files(web: dict[str, Any], kinds: list[str], notice: str) -> dict[str,
             @Min({fields["clockNs"]["minimum"]}) Long clockNs,"""
     body = f"""
 import com.cherryoj.contract.States;
-import com.cherryoj.http.Utf8Size;
+import com.cherryoj.validation.Utf8Size;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -131,6 +131,6 @@ public final class LimitRequests {{
 }}
 """
     return {
-        "apps/server/problem-module/src/main/java/com/cherryoj/problemservice/api/LimitRequests.java":
-            f"// {notice}\npackage com.cherryoj.problemservice.api;\n{body}"
+        "apps/server/problem-module/src/main/java/com/cherryoj/problem/api/LimitRequests.java":
+            f"// {notice}\npackage com.cherryoj.problem.api;\n{body}"
     }

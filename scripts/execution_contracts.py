@@ -119,7 +119,7 @@ def check_package_limits(package: dict[str, Any], limits: dict[str, int], text: 
     same("starterCode", text["StarterCodePoints"], language["starterCode"]["maxLength"])
 
 
-def execution_files(notice: str) -> dict[str, str]:
+def execution_files(notice: str, java_dir: str) -> dict[str, str]:
     def load(name: str) -> dict[str, Any]:
         return json.loads((ROOT / "contracts" / name).read_text(encoding="utf-8"))
 
@@ -138,12 +138,12 @@ def execution_files(notice: str) -> dict[str, str]:
     text = problem_text_limits(web)
     check_package_limits(load("problem-package.schema.json"), limits, text)
     return {
-        **render_limits(notice, "ExecutionLimits", "execution-limits", limits),
-        **render_limits(notice, "ProblemTextLimits", "problem-text-limits", text),
+        **render_limits(notice, java_dir, "ExecutionLimits", "execution-limits", limits),
+        **render_limits(notice, java_dir, "ProblemTextLimits", "problem-text-limits", text),
     }
 
 
-def render_limits(notice: str, name: str, filename: str, limits: dict[str, int]) -> dict[str, str]:
+def render_limits(notice: str, java_dir: str, name: str, filename: str, limits: dict[str, int]) -> dict[str, str]:
     java, ts = [], []
     for key, value in limits.items():
         field = re.sub(r"[A-Z]", r"_\g<0>", key).upper()
@@ -151,7 +151,7 @@ def render_limits(notice: str, name: str, filename: str, limits: dict[str, int])
         ts.append(f"  {key[0].lower() + key[1:]}: {value:_},")
     header = f"// {notice}\n"
     return {
-        f"apps/server/http-support/src/main/java/com/cherryoj/contract/{name}.java": (
+        f"{java_dir}/{name}.java": (
             header + "package com.cherryoj.contract;\n\n"
             f"public final class {name} {{\n    private {name}() {{}}\n\n"
             + "\n".join(java) + "\n}\n"

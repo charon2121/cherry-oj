@@ -1,12 +1,12 @@
 package com.cherryoj.server.submissions;
 
-import com.cherryoj.judgingservice.application.ExecutionProfileService;
-import com.cherryoj.judgingservice.trial.CustomRunProperties;
-import com.cherryoj.judgingservice.trial.CustomRunService;
-import com.cherryoj.submissionservice.application.SubmissionDispatch;
-import com.cherryoj.submissionservice.application.SubmissionService;
-import com.cherryoj.submissionservice.messaging.SubmissionResults;
-import com.cherryoj.submissionservice.persistence.SubmissionRecords;
+import com.cherryoj.judging.application.ExecutionProfileService;
+import com.cherryoj.judging.trial.CustomRunProperties;
+import com.cherryoj.judging.trial.CustomRunService;
+import com.cherryoj.submission.application.SubmissionDispatch;
+import com.cherryoj.submission.application.SubmissionService;
+import com.cherryoj.submission.messaging.SubmissionResults;
+import com.cherryoj.submission.persistence.SubmissionRecords;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;

@@ -10,7 +10,6 @@ from typing import Any
 from execution_contracts import same as same_limit
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = "apps/server/http-support/src/main/java/com/cherryoj/contract"
 
 
 def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
@@ -73,7 +72,7 @@ def check_package_tools(package: dict[str, Any], limits: dict[str, int]) -> None
         same_limit(field, limits[field[0].upper() + field[1:]], package["BuildLimits"]["properties"][field]["maximum"])
 
 
-def authoring_files(notice: str) -> dict[str, str]:
+def authoring_files(notice: str, java_dir: str) -> dict[str, str]:
     schema = json.loads((ROOT / "contracts/problem-authoring.schema.json").read_text(encoding="utf-8"))
     limits = authoring_limits(schema["$defs"])
     package = json.loads((ROOT / "contracts/problem-package.schema.json").read_text(encoding="utf-8"))
@@ -91,7 +90,7 @@ def authoring_files(notice: str) -> dict[str, str]:
     return {
         "apps/judge-engine/cmd/problem-build/authoring_limits.go":
             header + "\npackage main\n\nconst (\n" + "\n".join(go) + "\n)\n",
-        f"{JAVA}/AuthoringLimits.java": (
+        f"{java_dir}/AuthoringLimits.java": (
             header + "package com.cherryoj.contract;\n\n"
             "public final class AuthoringLimits {\n    private AuthoringLimits() {}\n\n"
             + "\n".join(java) + "\n}\n"

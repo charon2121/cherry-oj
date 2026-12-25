@@ -1,8 +1,8 @@
 package com.cherryoj.server;
 
 import com.cherryoj.account.AccountModule;
-import com.cherryoj.http.StrictJson;
-import com.cherryoj.persistence.PersistenceConfiguration;
+import com.cherryoj.json.StrictJson;
+import com.cherryoj.server.config.PersistenceConfiguration;
 import com.cherryoj.server.problems.ProblemAssembly;
 import com.cherryoj.server.submissions.SubmissionAssembly;
 import com.cherryoj.server.web.BrowserModule;
@@ -11,7 +11,9 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 /** 模块显式装配。离线初始化不会加载浏览器入口。 */
@@ -20,12 +22,16 @@ import org.springframework.context.annotation.Import;
 @Import({
     PersistenceConfiguration.class,
     AccountModule.class,
-    StrictJson.class,
     BrowserModule.class,
     SubmissionAssembly.class,
     ProblemAssembly.class
 })
 public class CherryServer {
+    @Bean
+    JsonMapperBuilderCustomizer strictJson() {
+        return StrictJson::configure;
+    }
+
     public static void main(String[] args) {
         var app = new SpringApplication(CherryServer.class);
         if (Arrays.asList(args).contains("--cherry.auth.mode=bootstrap")) {

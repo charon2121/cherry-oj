@@ -15,12 +15,7 @@
     <dependencies>
         <dependency>
             <groupId>com.cherryoj</groupId>
-            <artifactId>http-support</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.cherryoj</groupId>
-            <artifactId>persistence-support</artifactId>
+            <artifactId>common</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -30,7 +25,6 @@
         <dependency>
             <groupId>com.networknt</groupId>
             <artifactId>json-schema-validator</artifactId>
-            <version>3.0.6</version>
         </dependency>
         <dependency>
             <groupId>com.rabbitmq</groupId>
@@ -40,6 +34,11 @@
             <groupId>io.debezium</groupId>
             <artifactId>mysql-binlog-connector-java</artifactId>
             <version>0.43.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
     <build>

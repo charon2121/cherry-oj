@@ -9,7 +9,7 @@ import com.cherryoj.account.domain.UsernamePolicy;
 import com.cherryoj.account.persistence.LoginSessionMapper;
 import com.cherryoj.account.persistence.UserAccountMapper;
 import com.cherryoj.account.security.PasswordService;
-import com.cherryoj.persistence.UuidV7;
+import com.cherryoj.id.UuidV7;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;

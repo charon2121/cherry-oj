@@ -140,6 +140,10 @@ class AccountHttpTests extends BrowserHttpTest {
         assertThat(invalidPage.at("/violations/0/path").asString()).isEqualTo("page");
         assertThat(invalidPage.at("/violations/0/code").asString()).isEqualTo("MIN");
         admin.post(path + "/password-reset", Map.of(), 422);
+        assertThat(admin.post(path + "/password-reset", Map.of("rowVersion", "0"), 400)
+                        .get("code")
+                        .asString())
+                .isEqualTo("MALFORMED_REQUEST");
         String first = created.at("/temporaryPassword").asString();
         String changed = "Aa2!" + UUID.randomUUID();
         var user = new Browser();
@@ -190,6 +194,7 @@ class AccountHttpTests extends BrowserHttpTest {
         browser.post("/internal/auth/authenticate", Map.of("username", ADMIN, "password", PASSWORD), 403);
         browser.get("/actuator/env", 403);
         browser.post("/internal/judge-nodes/v1/register", Map.of(), 403);
+        browser.post("/internal/judge-nodes/v1/heartbeat", Map.of(), 403);
         browser.get("/internal/public/problems", 403);
         var admin = administrator();
         admin.expected = admin.id;

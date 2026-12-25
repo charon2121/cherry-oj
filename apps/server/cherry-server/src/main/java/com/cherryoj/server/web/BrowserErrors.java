@@ -5,11 +5,12 @@ import com.cherryoj.account.domain.IdentityConflictException;
 import com.cherryoj.account.domain.IdentityNotFoundException;
 import com.cherryoj.account.domain.IdentityValidationException;
 import com.cherryoj.account.domain.SessionInvalidException;
-import com.cherryoj.http.api.FieldViolation;
-import com.cherryoj.http.api.ProblemDescription;
-import com.cherryoj.judgingservice.api.JudgingApiException;
-import com.cherryoj.problemservice.api.ProblemApiException;
-import com.cherryoj.submissionservice.api.SubmissionException;
+import com.cherryoj.judging.api.JudgingApiException;
+import com.cherryoj.problem.api.ProblemApiException;
+import com.cherryoj.server.web.api.FieldViolation;
+import com.cherryoj.server.web.api.HttpFailures;
+import com.cherryoj.server.web.api.ProblemDescription;
+import com.cherryoj.submission.api.SubmissionException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
@@ -55,9 +56,9 @@ final class BrowserErrors {
         return switch (error) {
             case Rejection rejected -> problem(request, rejected.status, rejected.code, rejected.getMessage());
             case SubmissionException rejected ->
-                problem(request, rejected.status().value(), rejected.code(), rejected.getMessage());
+                problem(request, HttpFailures.status(rejected.kind()).value(), rejected.code(), rejected.getMessage());
             case JudgingApiException rejected ->
-                problem(request, rejected.status().value(), rejected.code(), rejected.getMessage());
+                problem(request, HttpFailures.status(rejected.kind()).value(), rejected.code(), rejected.getMessage());
             case ProblemApiException rejected -> problemFailure(request, rejected);
             case MaxUploadSizeExceededException ignored -> standard(request, HttpStatus.CONTENT_TOO_LARGE);
             case MultipartException ignored -> standard(request, HttpStatus.BAD_REQUEST);
@@ -108,7 +109,8 @@ final class BrowserErrors {
     }
 
     private static ProblemDetail problemFailure(HttpServletRequest request, ProblemApiException error) {
-        if (error.status().is5xxServerError()) {
+        var status = HttpFailures.status(error.kind());
+        if (status.is5xxServerError()) {
             return switch (error.code()) {
                 case "NO_ONLINE_JUDGE_NODE", "JUDGE_NODE_UNREACHABLE", "AUTHORING_UNAVAILABLE" ->
                     problem(request, 503, error.code(), error.getMessage());
@@ -117,7 +119,7 @@ final class BrowserErrors {
                 default -> standard(request, HttpStatus.SERVICE_UNAVAILABLE);
             };
         }
-        return problem(request, error.status().value(), error.code(), error.getMessage());
+        return problem(request, status.value(), error.code(), error.getMessage());
     }
 
     private static ProblemDetail validation(HttpServletRequest request, List<FieldViolation> violations) {

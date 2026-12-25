@@ -4,7 +4,7 @@ import com.cherryoj.account.application.UserView;
 import com.cherryoj.account.domain.UserRole;
 import com.cherryoj.account.domain.UserStatus;
 import com.cherryoj.contract.States;
-import com.cherryoj.http.ClosedRequest;
+import com.cherryoj.json.ClosedRequest;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;

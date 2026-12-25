@@ -1,0 +1,710 @@
+package com.cherryoj.problem.storage;
+
+import com.cherryoj.json.StrictJson;
+import com.cherryoj.problem.config.TestDataStorageProperties;
+import com.cherryoj.problem.domain.Sha256;
+import com.cherryoj.problem.storage.TestDataMetadata.TestcaseEntry;
+import com.cherryoj.text.Utf8;
+import jakarta.annotation.PostConstruct;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.DigestInputStream;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.util.unit.DataSize;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 把上传的 ZIP 校验后解成按测试数据协议组织的目录：
+ *
+ * <pre>
+ * &lt;root&gt;/tmp/                          暂存上传的 ZIP，私有
+ * &lt;root&gt;/.store/published/&lt;problemId&gt;-&lt;uploadId&gt;/  每次上传的独立目录
+ * </pre>
+ *
+ * 每次上传交付独立目录。当前地址由题目行指定，仍被提交引用的目录按指纹保留。
+ */
+@Component
+public final class FileTestDataStore implements TestDataStore {
+
+    private static final Logger LOG = LoggerFactory.getLogger(FileTestDataStore.class);
+    private static final String UUID_FORMAT = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    private static final Pattern PROBLEM_ID = Pattern.compile(UUID_FORMAT);
+    private static final Pattern PUBLISHED_GENERATION = Pattern.compile("(" + UUID_FORMAT + ")-" + UUID_FORMAT);
+    private static final Pattern STAGING_DIRECTORY = Pattern.compile("\\." + PUBLISHED_GENERATION.pattern() + "\\.tmp");
+    private static final Pattern STAGED_FILE = Pattern.compile("(?:" + UUID_FORMAT + "|export-[a-zA-Z0-9-]+)\\.upload");
+    private static final String STORE_DIRECTORY = ".store";
+    private static final String TEMPORARY_DIRECTORY = "tmp";
+    // 覆盖正式判题和标定的最长调用预算。计时始于在题目行锁内首次确认地址已退役。
+    private static final Duration RETIRED_RETENTION = Duration.ofHours(24);
+    private static final int MAX_METADATA_BYTES = 1 << 20;
+    private static final int MAX_EDIT_FILE_BYTES = 512 << 10;
+    // judge 与 题目模块 通常不是同一个系统用户，所以测试数据目录要让其他用户可读；
+    // 暂存的 ZIP 只有本服务自己读，保持私有。
+    private static final Set<PosixFilePermission> SHARED_DIRECTORY = PosixFilePermissions.fromString("rwxr-xr-x");
+    private static final Set<PosixFilePermission> SHARED_FILE = PosixFilePermissions.fromString("rw-r--r--");
+    private static final Set<PosixFilePermission> PRIVATE_DIRECTORY = PosixFilePermissions.fromString("rwx------");
+    private static final Set<PosixFilePermission> PRIVATE_FILE = PosixFilePermissions.fromString("r--------");
+
+    private final TestDataStorageProperties properties;
+    private final TestDataArchiveReader archives;
+    private final Clock clock;
+    private final ObjectMapper json;
+    private Path root;
+    private Path temporaryDirectory;
+    private Path publishedDirectory;
+
+    public FileTestDataStore(TestDataStorageProperties properties, Clock clock, ObjectMapper json) {
+        this.properties = properties;
+        this.archives = new TestDataArchiveReader(properties);
+        this.clock = clock;
+        this.json = StrictJson.configure(json.rebuild())
+                .enable(
+                        DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                        DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+                .build();
+    }
+
+    @PostConstruct
+    void initialize() {
+        try {
+            root = properties.root().toAbsolutePath().normalize();
+            if (Files.exists(root, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(root)) {
+                throw new IllegalStateException("Test data root must not be a symbolic link");
+            }
+            temporaryDirectory = root.resolve(TEMPORARY_DIRECTORY);
+            Path storeDirectory = root.resolve(STORE_DIRECTORY);
+            publishedDirectory = storeDirectory.resolve("published");
+            createStorageRoot(root);
+            createDirectory(temporaryDirectory, PRIVATE_DIRECTORY);
+            createDirectory(storeDirectory, SHARED_DIRECTORY);
+            createDirectory(publishedDirectory, SHARED_DIRECTORY);
+            forceDirectory(storeDirectory);
+            forceDirectory(root);
+        } catch (IOException error) {
+            throw new IllegalStateException("Could not initialize test data storage", error);
+        }
+    }
+
+    @Override
+    public Prepared prepare(String problemId, InputStream zip) throws AssetException {
+        return prepareArchive(problemId, zip, null);
+    }
+
+    @Override
+    public Prepared prepareArchive(String problemId, InputStream zip, List<String> order) throws AssetException {
+        Path staged = temporaryDirectory.resolve(UUID.randomUUID() + ".upload");
+        try {
+            return prepareDirectory(problemId, building -> {
+                archives.stage(zip, staged);
+                setPermissions(staged, PRIVATE_FILE);
+                return archives.extract(staged, building, order);
+            });
+        } finally {
+            deletePath(staged);
+        }
+    }
+
+    @Override
+    public Info describe(String problemId, String location) throws AssetException {
+        return describeDirectory(resolvePublishedDirectory(problemId, location));
+    }
+
+    @Override
+    public void verifyFiles(String problemId, String location, Info info) throws AssetException {
+        Path directory = resolvePublishedDirectory(problemId, location);
+        try (var sink = OutputStream.nullOutputStream()) {
+            for (var item : info.testcases()) {
+                verifyFile(directory.resolve(item.name() + ".in"), item.input(), sink);
+                verifyFile(directory.resolve(item.name() + ".out"), item.output(), sink);
+            }
+        } catch (IOException error) {
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
+        }
+    }
+
+    /** 先在私有目录完整写入并校验数据，再按正常流程交付。 */
+    Prepared prepareDirectory(String problemId, Materializer reader) throws AssetException {
+        requireProblemId(problemId);
+        String generation = problemId + "-" + UUID.randomUUID();
+        Path building = stagingDirectory(generation);
+        boolean prepared = false;
+        try {
+            Files.createDirectory(building);
+            setPermissions(building, PRIVATE_DIRECTORY);
+            var document = reader.materialize(building);
+            for (var entry : document.testcases()) {
+                sealFile(building.resolve(entry.name() + ".in"));
+                sealFile(building.resolve(entry.name() + ".out"));
+            }
+            writeMetadata(building, document);
+            var result = new Staged(problemId, generation, info(document), building);
+            prepared = true;
+            return result;
+        } catch (IOException error) {
+            throw new AssetException(Reason.STORAGE_WRITE_FAILED, error);
+        } finally {
+            if (!prepared) deleteTree(building);
+        }
+    }
+
+    private record Staged(String problemId, String generation, Info info, Path building) implements Prepared {
+        @Override
+        public void close() {
+            // 交付后目录已经原子改名；只清理创建时的私有暂存路径。
+            deleteTree(building);
+        }
+    }
+
+    @FunctionalInterface
+    interface Materializer {
+        TestDataMetadata.Document materialize(Path building) throws IOException, AssetException;
+    }
+
+    @Override
+    public Prepared prepareAppend(String location, Info original, Prepared candidate) throws AssetException {
+        Path current = resolvePublishedDirectory(candidate.problemId(), location);
+        Path staged = candidateDirectory(candidate);
+        var entries = new ArrayList<>(original.testcases());
+        entries.addAll(candidate.info().testcases());
+        validateMergedCases(entries);
+        return prepareDirectory(candidate.problemId(), building -> {
+            for (var item : original.testcases()) copyCase(current, current, building, item);
+            for (var item : candidate.info().testcases()) copyCase(staged, staged, building, item);
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    @Override
+    public Prepared prepareOutputUpdate(String location, Info original, Prepared candidate) throws AssetException {
+        if (original == null) {
+            throw new AssetException(
+                    Reason.SOURCE_CASE_NOT_FOUND,
+                    candidate.info().testcases().getFirst().name());
+        }
+        Path current = resolvePublishedDirectory(candidate.problemId(), location);
+        Path staged = candidateDirectory(candidate);
+        var entries = new ArrayList<>(original.testcases());
+        var ordinals = new HashMap<String, Integer>();
+        for (int i = 0; i < entries.size(); i++) {
+            ordinals.put(entries.get(i).name(), i);
+        }
+        var updated = new HashSet<String>();
+        for (var candidateCase : candidate.info().testcases()) {
+            String name = candidateCase.name();
+            Integer index = ordinals.get(name);
+            if (index == null) throw new AssetException(Reason.SOURCE_CASE_NOT_FOUND, name);
+            if (!updated.add(name)) throw new AssetException(Reason.DUPLICATE_CASES, name);
+            var input = entries.get(index).input();
+            if (!input.equals(candidateCase.input())) throw new AssetException(Reason.INPUT_MISMATCH, name);
+            entries.set(index, new TestcaseEntry(name, input, candidateCase.output()));
+        }
+        validateMergedCases(entries);
+        return prepareDirectory(candidate.problemId(), building -> {
+            for (var item : entries) {
+                // 输入始终来自原目录，复制时再次核对实际字节数和 SHA-256，保留原始换行和空白。
+                copyCase(current, updated.contains(item.name()) ? staged : current, building, item);
+            }
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    private Path candidateDirectory(Prepared candidate) throws AssetException {
+        if (!belongsTo(candidate.problemId(), candidate.generation())) {
+            throw new AssetException(Reason.GENERATION_INVALID);
+        }
+        return stagingDirectory(candidate.generation());
+    }
+
+    private void validateMergedCases(List<TestcaseEntry> entries) throws AssetException {
+        if (entries.size() > TestDataMetadata.MAX_CASES || entries.size() * 2 > properties.maxFiles()) {
+            throw new AssetException(Reason.EDIT_TOO_MANY_FILES);
+        }
+        var names = new HashSet<String>();
+        long remaining = properties.maxExpandedSize().toBytes();
+        long maxFileBytes = properties.maxEntrySize().toBytes();
+        for (var item : entries) {
+            if (!TestDataMetadata.NAME.matcher(item.name()).matches()) {
+                throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
+            }
+            if (!names.add(item.name())) throw new AssetException(Reason.DUPLICATE_CASES, item.name());
+            checkEditSize(item.name() + ".in", item.input().sizeBytes(), maxFileBytes, remaining);
+            remaining -= item.input().sizeBytes();
+            checkEditSize(item.name() + ".out", item.output().sizeBytes(), maxFileBytes, remaining);
+            remaining -= item.output().sizeBytes();
+        }
+    }
+
+    private static void copyCase(Path inputs, Path outputs, Path target, TestcaseEntry item) throws IOException {
+        String input = item.name() + ".in";
+        String output = item.name() + ".out";
+        copyVerified(inputs.resolve(input), target.resolve(input), item.input());
+        copyVerified(outputs.resolve(output), target.resolve(output), item.output());
+    }
+
+    @Override
+    public String readCandidateFile(Prepared candidate, String fileName, int maxBytes) throws AssetException {
+        var entry = fileEntry(candidate.info(), fileName);
+        if (entry.sizeBytes() > maxBytes)
+            throw new AssetException(
+                    Reason.ENTRY_TOO_LARGE, fileName, TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
+        var path = candidateDirectory(candidate).resolve(fileName);
+        try (var file = openRegularFile(path, entry.sizeBytes())) {
+            var bytes = file.readNBytes(maxBytes + 1);
+            if (bytes.length != entry.sizeBytes() || !Sha256.hex(bytes).equals(entry.sha256())) {
+                throw new IOException("Candidate file does not match the manifest");
+            }
+            return StandardCharsets.UTF_8
+                    .newDecoder()
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException error) {
+            throw new AssetException(Reason.FILE_NOT_UTF8, fileName);
+        } catch (IOException error) {
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
+        }
+    }
+
+    private static TestDataMetadata.FileEntry fileEntry(Info info, String fileName) throws AssetException {
+        var name = TestDataMetadata.CASE_FILE.matcher(fileName);
+        if (!name.matches()) throw new AssetException(Reason.FILE_NOT_FOUND);
+        var testcase = info.testcases().stream()
+                .filter(entry -> entry.name().equals(name.group(1)))
+                .findFirst()
+                .orElseThrow(() -> new AssetException(Reason.FILE_NOT_FOUND));
+        return name.group(2).equals("in") ? testcase.input() : testcase.output();
+    }
+
+    @Override
+    public OpenFile openFile(String problemId, String location, Info info, String fileName) throws AssetException {
+        long size = fileEntry(info, fileName).sizeBytes();
+        Path file = resolvePublishedDirectory(problemId, location).resolve(fileName);
+        try {
+            return new OpenFile(openRegularFile(file, size), size);
+        } catch (IOException error) {
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
+        }
+    }
+
+    @Override
+    public Prepared prepareEdits(String problemId, String location, Info original, List<EditedCase> edits)
+            throws AssetException {
+        requireProblemId(problemId);
+        if (edits.isEmpty() || edits.size() > TestDataMetadata.MAX_CASES) {
+            throw new AssetException(Reason.CASE_COUNT_INVALID);
+        }
+        if (edits.size() * 2 > properties.maxFiles()) {
+            throw new AssetException(Reason.EDIT_TOO_MANY_FILES);
+        }
+        var originalCases = new HashMap<String, TestDataMetadata.TestcaseEntry>();
+        Path sourceDirectory = original == null ? null : resolvePublishedDirectory(problemId, location);
+        if (original != null) {
+            for (var testcase : original.testcases()) {
+                if (originalCases.put(testcase.name(), testcase) != null) {
+                    throw new AssetException(Reason.METADATA_INVALID);
+                }
+            }
+        }
+        var names = new HashSet<String>();
+        var sources = new HashSet<String>();
+        for (var edit : edits) {
+            if (!TestDataMetadata.NAME.matcher(edit.name()).matches()) {
+                throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
+            }
+            if (!names.add(edit.name())) throw new AssetException(Reason.DUPLICATE_CASES, edit.name());
+            if (edit.sourceName() == null) {
+                if (edit.input() == null || edit.output() == null) {
+                    throw new AssetException(Reason.EDIT_PAIR_REQUIRED, edit.name());
+                }
+            } else {
+                if (!TestDataMetadata.NAME.matcher(edit.sourceName()).matches()) {
+                    throw new AssetException(Reason.EDIT_CASE_NAME_INVALID);
+                }
+                if (!originalCases.containsKey(edit.sourceName())) {
+                    throw new AssetException(Reason.SOURCE_CASE_NOT_FOUND, edit.sourceName());
+                }
+                if (!sources.add(edit.sourceName()))
+                    throw new AssetException(Reason.DUPLICATE_SOURCES, edit.sourceName());
+            }
+        }
+
+        return prepareDirectory(problemId, building -> {
+            var entries = new ArrayList<TestDataMetadata.TestcaseEntry>();
+            long remainingBytes = properties.maxExpandedSize().toBytes();
+            for (var edit : edits) {
+                var originalCase = originalCases.get(edit.sourceName());
+                var input = writeEditFile(building, sourceDirectory, originalCase, edit, true, remainingBytes);
+                remainingBytes -= input.sizeBytes();
+                var output = writeEditFile(building, sourceDirectory, originalCase, edit, false, remainingBytes);
+                remainingBytes -= output.sizeBytes();
+                entries.add(new TestDataMetadata.TestcaseEntry(edit.name(), input, output));
+            }
+            return TestDataMetadata.Document.of(entries);
+        });
+    }
+
+    private TestDataMetadata.FileEntry writeEditFile(
+            Path building,
+            Path sourceDirectory,
+            TestDataMetadata.TestcaseEntry original,
+            EditedCase edit,
+            boolean input,
+            long remainingBytes)
+            throws IOException, AssetException {
+        String extension = input ? ".in" : ".out";
+        String name = edit.name() + extension;
+        String text = input ? edit.input() : edit.output();
+        Path target = building.resolve(name);
+        if (text == null) {
+            var result = input ? original.input() : original.output();
+            checkEditSize(name, result.sizeBytes(), properties.maxEntrySize().toBytes(), remainingBytes);
+            copyVerified(sourceDirectory.resolve(original.name() + extension), target, result);
+            return result;
+        }
+        long size = Utf8.length(text);
+        if (size < 0) throw new AssetException(Reason.EDIT_NOT_UTF8, name);
+        checkEditSize(
+                name,
+                size,
+                Math.min(MAX_EDIT_FILE_BYTES, properties.maxEntrySize().toBytes()),
+                remainingBytes);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        Files.write(target, bytes, StandardOpenOption.CREATE_NEW);
+        return new TestDataMetadata.FileEntry(bytes.length, Sha256.hex(bytes));
+    }
+
+    private void checkEditSize(String fileName, long fileBytes, long maxBytes, long remainingBytes)
+            throws AssetException {
+        if (fileBytes > maxBytes) {
+            throw new AssetException(
+                    Reason.EDIT_ENTRY_TOO_LARGE,
+                    fileName,
+                    TestDataStorageProperties.readable(DataSize.ofBytes(maxBytes)));
+        }
+        if (fileBytes > remainingBytes) {
+            throw new AssetException(
+                    Reason.EDIT_SIZE_EXCEEDED, null, TestDataStorageProperties.readable(properties.maxExpandedSize()));
+        }
+    }
+
+    private static InputStream openRegularFile(Path path, long size) throws IOException {
+        var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isRegularFile() || attributes.size() != size) {
+            throw new IOException("Test data file does not match the manifest");
+        }
+        return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static void verifyFile(Path source, TestDataMetadata.FileEntry entry, OutputStream sink)
+            throws IOException, AssetException {
+        if (!transferMatches(source, entry, sink))
+            throw new AssetException(Reason.CHANGED, source.getFileName().toString());
+    }
+
+    private static void copyVerified(Path source, Path target, TestDataMetadata.FileEntry entry) throws IOException {
+        try (var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+            if (!transferMatches(source, entry, output))
+                throw new IOException("Test data source file does not match the manifest");
+        }
+    }
+
+    private static boolean transferMatches(Path source, TestDataMetadata.FileEntry entry, OutputStream output)
+            throws IOException {
+        var digest = Sha256.newDigest();
+        try (var input = new DigestInputStream(openRegularFile(source, entry.sizeBytes()), digest)) {
+            long bytes = input.transferTo(output);
+            return bytes == entry.sizeBytes()
+                    && HexFormat.of().formatHex(digest.digest()).equals(entry.sha256());
+        }
+    }
+
+    @Override
+    public String seal(Prepared prepared) throws AssetException {
+        Path building = candidateDirectory(prepared);
+        Path target = publishedDirectory.resolve(prepared.generation());
+        try {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isDirectory(building, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(building.resolve(TestDataMetadata.FILE_NAME), LinkOption.NOFOLLOW_LINKS)) {
+                throw new AssetException(Reason.GENERATION_UNAVAILABLE);
+            }
+            setPermissions(building, SHARED_DIRECTORY);
+            forceDirectory(building);
+            Files.move(building, target, StandardCopyOption.ATOMIC_MOVE);
+            forceDirectory(publishedDirectory);
+        } catch (IOException | UnsupportedOperationException error) {
+            throw new AssetException(Reason.SEAL_FAILED, error);
+        }
+        return target.toString();
+    }
+
+    @Override
+    public List<StoredDirectory> storedDirectories() {
+        var directories = new ArrayList<StoredDirectory>();
+        try (var children = Files.list(publishedDirectory)) {
+            children.filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+                    .forEach(path -> {
+                        String name = path.getFileName().toString();
+                        var match = PUBLISHED_GENERATION.matcher(name);
+                        if (match.matches()) directories.add(new StoredDirectory(match.group(1), name));
+                    });
+        } catch (IOException error) {
+            LOG.warn("testdata.cleanup.scan_failed");
+        }
+        return directories;
+    }
+
+    @Override
+    public void reclaim(StoredDirectory directory, Predicate<String> isReferenced) {
+        String generation = directory.generation();
+        if (!belongsTo(directory.problemId(), generation)) return;
+        Path path = publishedDirectory.resolve(generation);
+        Path marker = temporaryDirectory.resolve(generation + ".retired");
+        try {
+            if (isReferenced.test(path.toString())) {
+                Files.deleteIfExists(marker);
+                return;
+            }
+            // 有的目录刚被替换或提交结果曾不明确。第一次看到无引用时只记时间，保留期后才删除。
+            try {
+                Files.createFile(marker);
+                Files.setLastModifiedTime(marker, FileTime.from(clock.instant()));
+                return;
+            } catch (FileAlreadyExistsException ignored) {
+                // 使用之前记录的时间，重启后也按同一保留期处理。
+            }
+            Instant retiredAt =
+                    Files.getLastModifiedTime(marker, LinkOption.NOFOLLOW_LINKS).toInstant();
+            if (clock.instant().isBefore(retiredAt.plus(RETIRED_RETENTION))) return;
+            deleteTree(path);
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(marker);
+        } catch (IOException error) {
+            LOG.warn("testdata.cleanup.reclaim_failed problemId={}", directory.problemId());
+        }
+    }
+
+    private Path resolvePublishedDirectory(String problemId, String location) throws AssetException {
+        requireProblemId(problemId);
+        if (location == null) throw invalidLocation();
+        try {
+            Path directory = Path.of(location);
+            if (!publishedDirectory.equals(directory.getParent())
+                    || !belongsTo(problemId, directory.getFileName().toString())
+                    || Files.isSymbolicLink(directory)) {
+                throw invalidLocation();
+            }
+            Path expected = root.toRealPath().resolve(root.relativize(directory));
+            if (!expected.equals(directory.toRealPath()) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+                throw invalidLocation();
+            }
+            return directory;
+        } catch (NoSuchFileException missing) {
+            throw new AssetException(Reason.NOT_FOUND);
+        } catch (InvalidPathException | IOException error) {
+            throw invalidLocation();
+        }
+    }
+
+    private static AssetException invalidLocation() {
+        return new AssetException(Reason.LOCATION_INVALID);
+    }
+
+    private Info describeDirectory(Path directory) throws AssetException {
+        byte[] bytes;
+        Path metadata = directory.resolve(TestDataMetadata.FILE_NAME);
+        try {
+            var attributes = Files.readAttributes(metadata, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) throw new IOException("Test data manifest is not a regular file");
+            try (var input = Files.newInputStream(metadata, LinkOption.NOFOLLOW_LINKS)) {
+                bytes = input.readNBytes(MAX_METADATA_BYTES + 1);
+            }
+        } catch (NoSuchFileException error) {
+            throw new AssetException(Reason.NOT_FOUND);
+        } catch (IOException error) {
+            throw new AssetException(Reason.STORAGE_READ_FAILED, error);
+        }
+        if (bytes.length > MAX_METADATA_BYTES) {
+            throw new AssetException(Reason.METADATA_TOO_LARGE);
+        }
+        TestDataMetadata.Document document;
+        try {
+            document = json.readValue(bytes, TestDataMetadata.Document.class);
+        } catch (RuntimeException error) {
+            throw new AssetException(Reason.METADATA_INVALID, error);
+        }
+        if (document == null || document.problem() != null) {
+            throw new AssetException(Reason.METADATA_INVALID);
+        }
+        return info(document);
+    }
+
+    @Override
+    public RecoveryResult recover() {
+        Instant cutoff = clock.instant().minus(properties.staleAge());
+        int files = deleteStale(temporaryDirectory, cutoff, STAGED_FILE, false);
+        int directories = deleteStale(publishedDirectory, cutoff, STAGING_DIRECTORY, true);
+        return new RecoveryResult(files, directories);
+    }
+
+    private void writeMetadata(Path building, TestDataMetadata.Document document) throws IOException {
+        // 元数据最后写；数据与目录都落盘后，数据库才能发布这个地址。
+        Path metadata = building.resolve(TestDataMetadata.FILE_NAME);
+        Files.write(metadata, json.writeValueAsBytes(document), StandardOpenOption.CREATE_NEW);
+        sealFile(metadata);
+    }
+
+    private static void sealFile(Path path) throws IOException {
+        setPermissions(path, SHARED_FILE);
+        try (var channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    private static void forceDirectory(Path path) throws IOException {
+        try (var channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            channel.force(true);
+        }
+    }
+
+    private Path stagingDirectory(String generation) {
+        return publishedDirectory.resolve("." + generation + ".tmp");
+    }
+
+    private static boolean belongsTo(String problemId, String generation) {
+        if (generation == null) return false;
+        var match = PUBLISHED_GENERATION.matcher(generation);
+        return match.matches() && match.group(1).equals(problemId);
+    }
+
+    private static Info info(TestDataMetadata.Document document) {
+        long maxTestcaseIoBytes = document.testcases().stream()
+                .mapToLong(testcase ->
+                        testcase.input().sizeBytes() + testcase.output().sizeBytes())
+                .max()
+                .orElse(0L);
+        return new Info(
+                document.digest(),
+                document.testcaseCount(),
+                document.totalBytes(),
+                maxTestcaseIoBytes,
+                document.testcases());
+    }
+
+    private int deleteStale(Path directory, Instant cutoff, Pattern pattern, boolean directories) {
+        int deleted = 0;
+        try (var children = Files.list(directory)) {
+            for (Path child : children.toList()) {
+                if (!pattern.matcher(child.getFileName().toString()).matches()) continue;
+                try {
+                    var attributes = Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    if (directories ? !attributes.isDirectory() : !attributes.isRegularFile()) continue;
+                    if (!attributes.lastModifiedTime().toInstant().isBefore(cutoff)) continue;
+                    if (directories ? deleteTree(child) : deletePath(child)) deleted++;
+                } catch (IOException ignored) {
+                    // 无法确认类型和过期时间时保留，继续核对其余目录。
+                }
+            }
+        } catch (IOException ignored) {
+            // 恢复只处理明确命名的临时项，失败时下次再试。
+        }
+        return deleted;
+    }
+
+    private static void requireProblemId(String problemId) throws AssetException {
+        if (problemId == null || !PROBLEM_ID.matcher(problemId).matches()) {
+            throw new AssetException(Reason.PROBLEM_ID_INVALID);
+        }
+    }
+
+    private static void createStorageRoot(Path directory) throws IOException {
+        var parentsOfNewDirectories = new ArrayList<Path>();
+        for (Path path = directory;
+                path.getParent() != null && Files.notExists(path, LinkOption.NOFOLLOW_LINKS);
+                path = path.getParent()) {
+            parentsOfNewDirectories.add(path.getParent());
+        }
+        createDirectory(directory, SHARED_DIRECTORY);
+        // 首次启动可能创建多级目录。父目录也要落盘，才能在断电后找到已发布的数据。
+        for (Path parent : parentsOfNewDirectories) forceDirectory(parent);
+    }
+
+    private static void createDirectory(Path path, Set<PosixFilePermission> permissions) throws IOException {
+        Files.createDirectories(path);
+        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(path)) {
+            throw new IOException("Not a directory: " + path);
+        }
+        setPermissions(path, permissions);
+    }
+
+    private static void setPermissions(Path path, Set<PosixFilePermission> permissions) throws IOException {
+        try {
+            Files.setPosixFilePermissions(path, permissions);
+        } catch (UnsupportedOperationException ignored) {
+            // 非 POSIX 平台依靠部署目录的 ACL。
+        }
+    }
+
+    private static boolean deletePath(Path path) {
+        try {
+            return Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    /** 递归删除，不跟随符号链接。 */
+    private static boolean deleteTree(Path path) {
+        try {
+            Files.walkFileTree(path, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                    Files.deleteIfExists(file);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+                    Files.deleteIfExists(directory);
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            return true;
+        } catch (IOException ignored) {
+            // 残留的临时目录由 recover 清理。
+            return false;
+        }
+    }
+}

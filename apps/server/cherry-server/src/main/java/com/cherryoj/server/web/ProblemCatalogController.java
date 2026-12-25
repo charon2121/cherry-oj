@@ -2,11 +2,11 @@ package com.cherryoj.server.web;
 
 import com.cherryoj.contract.ProblemTextLimits;
 import com.cherryoj.contract.States;
-import com.cherryoj.http.api.ApiSuccess;
-import com.cherryoj.http.api.CursorPagination;
-import com.cherryoj.problemservice.api.PublicProblemDtos.*;
-import com.cherryoj.problemservice.application.ProblemLanguagesService;
-import com.cherryoj.problemservice.application.PublicProblemService;
+import com.cherryoj.problem.api.PublicProblemDtos.*;
+import com.cherryoj.problem.application.ProblemLanguagesService;
+import com.cherryoj.problem.application.PublicProblemService;
+import com.cherryoj.server.web.api.ApiSuccess;
+import com.cherryoj.server.web.api.CursorPagination;
 import jakarta.validation.constraints.*;
 import java.util.List;
 import org.hibernate.validator.constraints.CodePointLength;

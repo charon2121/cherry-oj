@@ -3,11 +3,11 @@ package com.cherryoj.server;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-import com.cherryoj.judgingservice.formal.EventJudge;
+import com.cherryoj.judging.formal.EventJudge;
 import com.cherryoj.messaging.TaskMessage.Kind;
 import com.cherryoj.messaging.TaskOutbox;
-import com.cherryoj.submissionservice.api.SubmissionDtos.View;
-import com.cherryoj.submissionservice.persistence.SubmissionRecords;
+import com.cherryoj.submission.api.SubmissionDtos.View;
+import com.cherryoj.submission.persistence.SubmissionRecords;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.*;
@@ -63,6 +63,8 @@ class TaskHttpTests extends BrowserHttpTest {
                 () -> "amqp://cherry:" + SECRET + "@" + BROKER.getHost() + ":" + BROKER.getMappedPort(5672));
         properties.add("cherry.judging.node.enabled", () -> true);
         properties.add("cherry.judging.node.control-token", () -> TOKEN);
+        // 模拟节点只注册一次，不发心跳。让租约覆盖两次提交和 RabbitMQ 停启，单独验证消息恢复。
+        properties.add("cherry.judging.node.lease-duration", () -> "2m");
         properties.add("cherry.problem.authoring.openai-api-key", () -> "");
         var root = Files.createDirectories(storage.resolve("fixtures"));
         // 仅返回固定的测试产物，绝不执行上传的参考解。

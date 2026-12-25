@@ -27,7 +27,7 @@
         </dependency>
         <dependency>
             <groupId>com.cherryoj</groupId>
-            <artifactId>limits-module</artifactId>
+            <artifactId>judging-module</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -37,22 +37,25 @@
         </dependency>
         <dependency>
             <groupId>com.cherryoj</groupId>
-            <artifactId>persistence-support</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.cherryoj</groupId>
-            <artifactId>http-support</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.cherryoj</groupId>
-            <artifactId>logging-support</artifactId>
+            <artifactId>common</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter</artifactId>
+            <version>4.0.1</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -118,16 +121,4 @@
             </dependencies>
         </profile>
     </profiles>
-    <build>
-        <resources>
-            <resource>
-                <directory>src/main/resources</directory>
-            </resource>
-            <resource>
-                <directory>${project.basedir}/../../../contracts</directory>
-                <targetPath>contracts</targetPath>
-                <includes><include>languages.json</include><include>execution-profile.schema.json</include></includes>
-            </resource>
-        </resources>
-    </build>
 </project>

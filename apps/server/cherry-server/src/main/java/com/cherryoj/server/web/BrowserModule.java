@@ -1,6 +1,7 @@
 package com.cherryoj.server.web;
 
-import com.cherryoj.http.TestDataHeaders;
+import com.cherryoj.server.logging.ServletHttpLoggingFilter;
+import com.cherryoj.server.nodes.JudgeNodeModule;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
@@ -28,8 +30,14 @@ import tools.jackson.databind.json.JsonMapper;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ComponentScan
+@Import(JudgeNodeModule.class)
 @EnableRedisHttpSession(redisNamespace = "cherry:server:sessions")
 public class BrowserModule {
+    @Bean
+    ServletHttpLoggingFilter servletHttpLoggingFilter() {
+        return new ServletHttpLoggingFilter();
+    }
+
     @Bean
     CookieSerializer sessionCookie(@Value("${server.servlet.session.cookie.secure}") boolean secure) {
         var cookies = new DefaultCookieSerializer();

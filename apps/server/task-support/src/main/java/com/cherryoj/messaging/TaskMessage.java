@@ -1,6 +1,6 @@
 package com.cherryoj.messaging;
 
-import com.cherryoj.http.StrictJson;
+import com.cherryoj.json.StrictJson;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.dialect.Dialects;

@@ -1,6 +1,7 @@
 package com.cherryoj.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -14,6 +15,9 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
@@ -26,6 +30,38 @@ class ProblemHttpTests extends BrowserHttpTest {
     static void nodes(DynamicPropertyRegistry properties) {
         properties.add("cherry.judging.node.enabled", () -> true);
         properties.add("cherry.judging.node.control-token", () -> TOKEN);
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void completionLogCorrelatesTheServerRequestIdWithoutLoggingTheRawUrl(CapturedOutput output) throws Exception {
+        var response = new Browser()
+                .request(
+                        "GET",
+                        "/api/problems/private-slug?ignored=private-query",
+                        null,
+                        404,
+                        "X-Request-Id",
+                        "client-supplied");
+        var id = response.at("/meta/requestId").asString();
+        // 客户端可能先收到响应，Servlet 过滤器随后才写完成事件。
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            var events = output.getOut()
+                    .lines()
+                    .filter(line -> line.contains("http.server.completed") && line.contains(id))
+                    .toList();
+            assertThat(events).hasSize(1);
+            var line = events.getFirst();
+            assertThat(line).doesNotContain("private-slug", "private-query", "client-supplied");
+            var event = JSON.readTree(line);
+            assertThat(event.required("request_id").asString()).isEqualTo(id);
+            assertThat(event.required("http_method").asString()).isEqualTo("GET");
+            assertThat(event.required("http_route").asString()).isEqualTo("/api/problems/{slug}");
+            assertThat(event.required("http_status").asInt()).isEqualTo(404);
+            assertThat(event.required("duration_ms").longValue()).isNotNegative();
+            assertThat(event.required("trace_id").asString()).matches("[a-f0-9]{32}");
+            assertThat(event.required("span_id").asString()).matches("[a-f0-9]{16}");
+        });
     }
 
     private Browser editor() throws Exception {
@@ -129,6 +165,8 @@ class ProblemHttpTests extends BrowserHttpTest {
               {"id":"c","starterCode":"// c","judgeTemplate":null}]}
             """);
         admin.request("PUT", path + "/languages", languages, 200);
+        assertThat(admin.patch(path + "/test-data", List.of(), 400).path("code").asString())
+                .isEqualTo("VALIDATION_FAILED");
         var tests = JSON.readTree("""
             {"baseDigest":null,"testcases":[{"name":"01","input":"2 3\\n","output":"5\\n"}]}
             """);
@@ -220,6 +258,30 @@ class ProblemHttpTests extends BrowserHttpTest {
         assertThat(admin.get(path + "/limits", 200).at("/data/languages/1")).isEqualTo(derived);
     }
 
+    @Test
+    void nodeErrorsStayIndependentOfBrowserSessionsAndProblemDetails() throws Exception {
+        var admin = editor();
+        var heartbeat = request("/internal/judge-nodes/v1/heartbeat")
+                .header("Cookie", admin.cookie)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{}"));
+        assertNodeError(heartbeat.build(), 401, "NODE_UNAUTHORIZED");
+        heartbeat.header("Authorization", "Bearer " + TOKEN);
+        assertNodeError(heartbeat.build(), 400, "NODE_INVALID_REQUEST");
+        heartbeat.POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(Map.of(
+                "nodeId", "unregistered-node", "sessionId", UUID.randomUUID().toString()))));
+        assertNodeError(heartbeat.build(), 404, "NODE_NOT_REGISTERED");
+    }
+
+    private void assertNodeError(HttpRequest request, int status, String code) throws Exception {
+        var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(status);
+        var error = JSON.readTree(response.body());
+        assertThat(error.propertyNames()).containsExactlyInAnyOrder("code", "detail");
+        assertThat(error.required("code").asString()).isEqualTo(code);
+        assertThat(error.required("detail").asString()).isNotBlank().doesNotContain(TOKEN);
+    }
+
     private void registerNode() throws Exception {
         var session = UUID.randomUUID().toString();
         var body = Map.of(
@@ -269,6 +331,7 @@ class ProblemHttpTests extends BrowserHttpTest {
         var material = admin.get(path + "/package/materials", 200).get("data");
         admin.request("PUT", path + "/package/materials", material, 200);
         var tasks = path + "/authoring/jobs";
+        assertThat(admin.post(tasks, List.of(), 400).path("code").asString()).isEqualTo("VALIDATION_FAILED");
         var capabilities = admin.get(tasks, 200).at("/data/capabilities");
         assertThat(capabilities.get("build").asBoolean()).isFalse();
         assertThat(capabilities.get("ai").asBoolean()).isFalse();

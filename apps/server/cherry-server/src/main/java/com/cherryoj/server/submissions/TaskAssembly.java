@@ -1,10 +1,10 @@
 package com.cherryoj.server.submissions;
 
-import com.cherryoj.judgingservice.formal.EventJudge;
-import com.cherryoj.judgingservice.formal.FormalAttemptRunner;
+import com.cherryoj.id.UuidV7;
+import com.cherryoj.judging.formal.EventJudge;
+import com.cherryoj.judging.formal.FormalAttemptRunner;
 import com.cherryoj.messaging.*;
-import com.cherryoj.persistence.UuidV7;
-import com.cherryoj.problemservice.config.AuthoringProperties;
+import com.cherryoj.problem.config.AuthoringProperties;
 import com.github.shyiko.mysql.binlog.BinaryLogClient;
 import com.rabbitmq.client.ConnectionFactory;
 import java.util.List;
@@ -25,7 +25,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
     EventJudge.class,
     FormalAttemptRunner.class,
     AuthoringTasks.class,
-    com.cherryoj.problemservice.application.AuthoringAttempts.class
+    com.cherryoj.problem.application.AuthoringAttempts.class
 })
 class TaskAssembly {
     @ConfigurationProperties("cherry.tasks")

@@ -1,7 +1,7 @@
 package com.cherryoj.account.application;
 
 import com.cherryoj.account.persistence.AuditEventMapper;
-import com.cherryoj.persistence.UuidV7;
+import com.cherryoj.id.UuidV7;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;

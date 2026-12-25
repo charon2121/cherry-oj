@@ -3,7 +3,7 @@ package com.cherryoj.server.submissions;
 import static com.cherryoj.messaging.TaskMessage.Kind.AUTHORING;
 
 import com.cherryoj.messaging.*;
-import com.cherryoj.problemservice.application.AuthoringAttempts;
+import com.cherryoj.problem.application.AuthoringAttempts;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import org.springframework.beans.factory.ObjectProvider;

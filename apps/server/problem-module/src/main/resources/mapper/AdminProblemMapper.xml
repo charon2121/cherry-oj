@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.cherryoj.problemservice.persistence.AdminProblemMapper">
+<mapper namespace="com.cherryoj.problem.persistence.AdminProblemMapper">
     <sql id="problemColumns">
         BIN_TO_UUID(id) AS id, slug, visibility, status, code_mode, title,
         statement_markdown, input_description_markdown, output_description_markdown,
@@ -21,20 +21,20 @@
     <select id="countProblems" resultType="long">
         SELECT COUNT(*) FROM problem <include refid="problemFilters"/>
     </select>
-    <select id="listProblems" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$ProblemRow">
+    <select id="listProblems" resultType="com.cherryoj.problem.persistence.AdminProblemRows$ProblemRow">
         SELECT <include refid="problemColumns"/> FROM problem
         <include refid="problemFilters"/>
         ORDER BY updated_at DESC, id DESC
         LIMIT #{limit} OFFSET #{offset}
     </select>
-    <select id="findProblem" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$ProblemRow">
+    <select id="findProblem" resultType="com.cherryoj.problem.persistence.AdminProblemRows$ProblemRow">
         SELECT <include refid="problemColumns"/> FROM problem WHERE id = UUID_TO_BIN(#{id})
     </select>
-    <select id="findProblemForUpdate" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$ProblemRow">
+    <select id="findProblemForUpdate" resultType="com.cherryoj.problem.persistence.AdminProblemRows$ProblemRow">
         SELECT <include refid="problemColumns"/> FROM problem WHERE id = UUID_TO_BIN(#{id}) FOR UPDATE
     </select>
-    <!-- 审计事务内复核时，与切换数据、改动语言和归档共用题目行锁。调用判题服务前的查询在事务外。 -->
-    <select id="findLimitTarget" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$LimitTarget">
+    <!-- 审计事务内复核时，与切换数据、改动语言和归档共用题目行锁。调用判题模块前的查询在事务外。 -->
+    <select id="findLimitTarget" resultType="com.cherryoj.problem.persistence.AdminProblemRows$LimitTarget">
         SELECT p.status, p.test_data_location, BIN_TO_UUID(p.limit_set_id) AS limit_set_id,
                EXISTS(SELECT 1 FROM problem_language pl
                       WHERE pl.problem_id = p.id AND pl.language_id = #{languageId}) AS language_enabled
@@ -49,29 +49,29 @@
         LEFT JOIN language l ON p.code_mode = 'CORE' AND l.language_id = pl.language_id
         WHERE p.id = UUID_TO_BIN(#{id}) AND p.visibility = 'PUBLIC' AND p.status = 'ACTIVE'
     </sql>
-    <select id="findJudgeTarget" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$JudgeTarget">
+    <select id="findJudgeTarget" resultType="com.cherryoj.problem.persistence.AdminProblemRows$JudgeTarget">
         <include refid="judgeTargetQuery"/>
     </select>
-    <select id="lockJudgeTarget" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$JudgeTarget">
+    <select id="lockJudgeTarget" resultType="com.cherryoj.problem.persistence.AdminProblemRows$JudgeTarget">
         <include refid="judgeTargetQuery"/> FOR SHARE
     </select>
-    <select id="findSamples" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$SampleRow">
+    <select id="findSamples" resultType="com.cherryoj.problem.persistence.AdminProblemRows$SampleRow">
         SELECT ordinal, input_text, expected_output_text, explanation_markdown FROM problem_sample
         WHERE problem_id = UUID_TO_BIN(#{problemId}) ORDER BY ordinal
     </select>
-    <select id="findLanguages" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$LanguageRow">
+    <select id="findLanguages" resultType="com.cherryoj.problem.persistence.AdminProblemRows$LanguageRow">
         SELECT pl.language_id, l.display_name, pl.display_order, pl.starter_code, pl.judge_template,
                pl.judge_template_updated_at
         FROM problem_language pl JOIN language l ON l.language_id = pl.language_id
         WHERE pl.problem_id = UUID_TO_BIN(#{problemId}) ORDER BY pl.display_order
     </select>
-    <select id="findLanguagePrefix" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$LanguagePrefixRow">
+    <select id="findLanguagePrefix" resultType="com.cherryoj.problem.persistence.AdminProblemRows$LanguagePrefixRow">
         SELECT language_id, display_name, solution_prefix, updated_at FROM language WHERE language_id = #{languageId}
     </select>
     <select id="findLanguageIds" resultType="string">
         SELECT language_id FROM language ORDER BY language_id
     </select>
-    <select id="findLanguagePrefixes" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$LanguagePrefixRow">
+    <select id="findLanguagePrefixes" resultType="com.cherryoj.problem.persistence.AdminProblemRows$LanguagePrefixRow">
         SELECT language_id, display_name, solution_prefix, updated_at
         FROM language
         WHERE language_id IN
@@ -79,7 +79,7 @@
         ORDER BY language_id
         <if test="lock">FOR SHARE</if>
     </select>
-    <select id="findLanguageSettings" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$LanguagePrefixRow">
+    <select id="findLanguageSettings" resultType="com.cherryoj.problem.persistence.AdminProblemRows$LanguagePrefixRow">
         SELECT language_id, display_name, solution_prefix, updated_at FROM language ORDER BY language_id
     </select>
     <update id="updateLanguagePrefix">
@@ -166,11 +166,11 @@
     <sql id="retiredDataColumns">
         BIN_TO_UUID(problem_id) AS problem_id, digest, location, BIN_TO_UUID(limit_set_id) AS limit_set_id
     </sql>
-    <select id="findRetiredTestData" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$RetiredData">
+    <select id="findRetiredTestData" resultType="com.cherryoj.problem.persistence.AdminProblemRows$RetiredData">
         SELECT <include refid="retiredDataColumns"/> FROM problem_retired_test_data
         WHERE problem_id = UUID_TO_BIN(#{problemId}) AND digest = #{digest}
     </select>
-    <select id="expiredTestData" resultType="com.cherryoj.problemservice.persistence.AdminProblemRows$RetiredData">
+    <select id="expiredTestData" resultType="com.cherryoj.problem.persistence.AdminProblemRows$RetiredData">
         SELECT <include refid="retiredDataColumns"/> FROM problem_retired_test_data
         WHERE retired_at &lt;= UTC_TIMESTAMP(6) - INTERVAL 24 HOUR
         ORDER BY retired_at, problem_id, digest

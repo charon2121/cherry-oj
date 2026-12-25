@@ -1,12 +1,12 @@
 package com.cherryoj.server.web;
 
 import com.cherryoj.contract.States;
-import com.cherryoj.http.api.ApiSuccess;
-import com.cherryoj.http.api.PagePagination;
-import com.cherryoj.judgingservice.api.JudgeNodeDtos.NodeStatusList;
-import com.cherryoj.judgingservice.application.JudgeNodeRegistry;
-import com.cherryoj.submissionservice.api.SubmissionDtos.*;
-import com.cherryoj.submissionservice.application.SubmissionService;
+import com.cherryoj.judging.api.JudgeNodeDtos.NodeStatusList;
+import com.cherryoj.judging.application.JudgeNodeRegistry;
+import com.cherryoj.server.web.api.ApiSuccess;
+import com.cherryoj.server.web.api.PagePagination;
+import com.cherryoj.submission.api.SubmissionDtos.*;
+import com.cherryoj.submission.application.SubmissionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;

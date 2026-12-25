@@ -19,12 +19,10 @@
     <description>Cherry OJ modular server</description>
 
     <modules>
-        <module>logging-support</module>
-        <module>http-support</module>
-        <module>persistence-support</module>
+        <module>common</module>
         <module>account-module</module>
         <module>problem-module</module>
-        <module>limits-module</module>
+        <module>judging-module</module>
         <module>submission-module</module>
         <module>task-support</module>
         <module>cherry-server</module>
@@ -33,6 +31,26 @@
     <properties>
         <java.version>21</java.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.networknt</groupId>
+                <artifactId>json-schema-validator</artifactId>
+                <version>3.0.6</version>
+            </dependency>
+            <dependency>
+                <groupId>org.mybatis</groupId>
+                <artifactId>mybatis</artifactId>
+                <version>3.5.19</version>
+            </dependency>
+            <dependency>
+                <groupId>org.mybatis</groupId>
+                <artifactId>mybatis-spring</artifactId>
+                <version>4.0.0</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <build>
         <plugins>

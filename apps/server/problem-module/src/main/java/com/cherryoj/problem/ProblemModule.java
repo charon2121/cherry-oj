@@ -1,10 +1,10 @@
 package com.cherryoj.problem;
 
-import com.cherryoj.problemservice.application.AdminProblemService;
-import com.cherryoj.problemservice.config.ProblemPackageProperties;
-import com.cherryoj.problemservice.config.TestDataStorageProperties;
-import com.cherryoj.problemservice.persistence.AdminProblemMapper;
-import com.cherryoj.problemservice.storage.FileTestDataStore;
+import com.cherryoj.problem.application.AdminProblemService;
+import com.cherryoj.problem.config.ProblemPackageProperties;
+import com.cherryoj.problem.config.TestDataStorageProperties;
+import com.cherryoj.problem.persistence.AdminProblemMapper;
+import com.cherryoj.problem.storage.FileTestDataStore;
 import org.apache.ibatis.annotations.Mapper;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
