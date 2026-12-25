@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/problem-test-data.schema.json",
   "title": "ProblemTestData v1",
-  "description": "problem-service → judging-service，GET /internal/judging/problems/{problemId}/test-data。仅服务身份。无查询参数取当前数据，可选 testDataDigest 按题号和指纹精确读取，缺失返回 404，禁止回退。返回地址、指纹、用量及可选限制组编号。",
+  "description": "判题模块从题目模块读取测试数据位置、指纹、用量与限制组。正式判题按题号和冻结指纹精确读取，缺失不得回退到当前版本。",
   "x-contract-version": 1,
   "type": "object",
   "additionalProperties": false,

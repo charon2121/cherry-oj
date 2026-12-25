@@ -16,39 +16,23 @@
     <packaging>pom</packaging>
 
     <name>cherry-oj-server</name>
-    <description>Cherry OJ Java services</description>
+    <description>Cherry OJ modular server</description>
 
     <modules>
         <module>logging-support</module>
-        <module>identity-token-support</module>
-        <module>identity-resource-support</module>
         <module>http-support</module>
-        <module>messaging-support</module>
         <module>persistence-support</module>
-        <module>gateway-service</module>
-        <module>user-service</module>
-        <module>problem-service</module>
-        <module>submission-service</module>
-        <module>judging-service</module>
-        <module>message-contract-tests</module>
+        <module>account-module</module>
+        <module>problem-module</module>
+        <module>limits-module</module>
+        <module>submission-module</module>
+        <module>task-support</module>
+        <module>cherry-server</module>
     </modules>
 
     <properties>
         <java.version>21</java.version>
-        <spring-cloud.version>2025.1.2</spring-cloud.version>
     </properties>
-
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>org.springframework.cloud</groupId>
-                <artifactId>spring-cloud-dependencies</artifactId>
-                <version>${spring-cloud.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
 
     <build>
         <plugins>

@@ -32,7 +32,7 @@ curl -sS --noproxy '*' -X POST http://127.0.0.1:5051/judge -H 'Content-Type: app
 
 | 角色 | 做什么 |
 |---|---|
-| 调用方（judging-service、benchmark 运行者等） | 发 `POST /judge`，**同步等待**结果 |
+| 调用方（cherry-server、benchmark 运行者等） | 发 `POST /judge`，**同步等待**结果 |
 | judge | 读测试数据、编译、逐测试点执行、比对，返回结论 |
 
 - HTTP/1.1，JSON，UTF-8。judge 监听配置里的 `httpAddr`，没有鉴权：只放在可信网络里。
@@ -106,7 +106,7 @@ curl -sS --noproxy '*' -X POST http://127.0.0.1:5051/judge -H 'Content-Type: app
 - 字段的版本由 `judge.schema.json` 的 `x-contract-version` 标识，目前为 `2`。
 - 请求侧拒绝未知字段，所以调用方加字段前必须先升级 judge。响应侧新增字段由契约控制，调用方应拒绝未知字段和未知 verdict。
 - `GET /version` 的 `version` 是 judge 自报的字符串，**不暴露节点配置**（后端类型、`strictWhitespace` 等）；需要这些值的运行者必须自行声明。
-- 改动端点、状态码语义、过载行为或字段，必须同时修改 judge、judging-service、benchmark 运行者、契约和相关测试。
+- 改动端点、状态码语义、过载行为或字段，必须同时修改 judge、cherry-server、benchmark 运行者、契约和相关测试。
 
 ## 8. 实测记录
 

@@ -1,0 +1,167 @@
+spring:
+  application:
+    name: cherry-server
+  datasource:
+    url: "${CHERRY_SERVER_DB_URL}"
+    username: "${CHERRY_SERVER_DB_USERNAME}"
+    password: "${CHERRY_SERVER_DB_PASSWORD}"
+  data:
+    redis:
+      host: "${CHERRY_REDIS_HOST:127.0.0.1}"
+      port: "${CHERRY_REDIS_PORT:6379}"
+      password: "${CHERRY_REDIS_PASSWORD:}"
+      connect-timeout: 2s
+      timeout: 2s
+  servlet:
+    multipart:
+      max-file-size: "${CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:100MB}"
+      max-request-size: "${CHERRY_TEST_DATA_MAX_REQUEST_SIZE:101MB}"
+  web:
+    resources:
+      add-mappings: false
+
+mybatis:
+  mapper-locations: classpath*:/mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true
+
+server:
+  address: 127.0.0.1
+  port: 0
+  servlet:
+    session:
+      cookie:
+        secure: "${CHERRY_SESSION_SECURE:false}"
+
+cherry:
+  auth:
+    session-absolute-timeout-seconds: "${CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:2592000}"
+  problem:
+    package:
+      max-size: "${CHERRY_PROBLEM_PACKAGE_MAX_SIZE:128MB}"
+    authoring:
+      binary: "${CHERRY_SERVER_AUTHORING_BINARY:}"
+      judge-url: "${CHERRY_SERVER_AUTHORING_JUDGE_URL:}"
+      toolchain-root: "${CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT:}"
+      work-root: "${CHERRY_SERVER_AUTHORING_WORK_ROOT:}"
+      openai-model: "${CHERRY_SERVER_AUTHORING_OPENAI_MODEL:}"
+      openai-api-key: "${CHERRY_SERVER_AUTHORING_OPENAI_API_KEY:}"
+    test-data:
+      check-retired-on-startup: true
+      root: "${CHERRY_SERVER_TEST_DATA_ROOT:./data/cherry-server/testdata}"
+      max-archive-size: "${CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:100MB}"
+      max-expanded-size: "${CHERRY_TEST_DATA_MAX_EXPANDED_SIZE:1GB}"
+      max-entry-size: "${CHERRY_TEST_DATA_MAX_ENTRY_SIZE:64MB}"
+      max-files: "${CHERRY_TEST_DATA_MAX_FILES:2000}"
+      max-compression-ratio: "${CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO:100}"
+      stale-age: 24h
+    judging:
+      request-timeout: "${cherry.judging.judge-timeout}"
+  submission:
+    accepting: "${cherry.tasks.enabled}"
+    messaging-enabled: "${cherry.tasks.enabled}"
+  tasks:
+    rabbit-uri: "${CHERRY_SERVER_RABBIT_URI:}"
+    mysql-host: "${CHERRY_SERVER_BINLOG_HOST:}"
+    mysql-port: "${CHERRY_SERVER_BINLOG_PORT:3306}"
+    replication-user: "${CHERRY_SERVER_BINLOG_USER:}"
+    replication-password: "${CHERRY_SERVER_BINLOG_PASSWORD:}"
+    server-id: "${CHERRY_SERVER_BINLOG_ID:0}"
+    enabled: "${CHERRY_SERVER_TASKS_ENABLED:false}"
+  custom-run:
+    enabled: "${CHERRY_CUSTOM_RUN_ENABLED:true}"
+    max-execution-budget: "${CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET:180s}"
+    max-concurrency: "${CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:1}"
+  formal:
+    enabled: "${cherry.tasks.enabled}"
+    parallelism: 2
+    max-attempts: 3
+    lease-duration: 30s
+    compile-budget: 30s
+    wall-ratio: 10
+    testcase-overhead: 1s
+  judging:
+    judge-timeout: "${CHERRY_JUDGE_TIMEOUT:10m}"
+    limits:
+      max-cpu-ns: 10000000000
+      max-memory-bytes: 1073741824
+    node:
+      enabled: "${CHERRY_SERVER_NODE_ENABLED:false}"
+      lease-duration: "${CHERRY_JUDGE_NODE_LEASE_DURATION:35s}"
+      control-token: "${CHERRY_SERVER_NODE_TOKEN:}"
+  browser:
+    origin: "${CHERRY_WEB_ORIGIN:http://cherry.localhost:5173}"
+    trusted-proxies: "${CHERRY_GATEWAY_TRUSTED_PROXIES:}"
+    login-ip-rate-limit-per-minute: "${CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE:120}"
+    login-rate-limit-per-minute: 10
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+    propagation:
+      produce: [w3c]
+      # Web 入口是公开信任边界：忽略浏览器传入的 Trace，始终建立内部 root。
+      consume: []
+    export:
+      otlp:
+        enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      enabled: false
+  endpoints:
+    servlet:
+    multipart:
+      max-file-size: "${CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:100MB}"
+      max-request-size: "${CHERRY_TEST_DATA_MAX_REQUEST_SIZE:101MB}"
+  web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
+
+logging:
+  file:
+    # 可用 CHERRY_LOG_PATH 覆盖；当前文件在午夜滚动为带 UTC 日期的归档文件。
+    name: "${CHERRY_LOG_PATH:./logs}/${spring.application.name}.log"
+  structured:
+    format:
+      console: logstash
+      file: logstash
+    json:
+      add:
+        service: "${spring.application.name}"
+      exclude: ["@version", "level_value"]
+      rename:
+        logger_name: logger
+        thread_name: thread
+        traceId: trace_id
+        spanId: span_id
+      stacktrace:
+        max-length: 8192
+  logback:
+    rollingpolicy:
+      file-name-pattern: "${LOG_FILE}.%d{yyyy-MM-dd,UTC}.%i.gz"
+      max-file-size: 10MB
+      max-history: 30
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "prod | production"
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true

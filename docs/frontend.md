@@ -25,7 +25,7 @@
 - **语言与运行时**：React 19、TypeScript strict、浏览器原生 Web API。
 - **构建与包管理**：Vite、npm、`package-lock.json`。
 - **TanStack 核心**包括 Router、Query 和 Form。Virtual 仅在性能数据证明需要时引入。
-- **数据契约**：Gateway OpenAPI 生成 TypeScript 类型，Zod 校验不可信运行时输入。
+- **数据契约**：Web OpenAPI 生成 TypeScript 类型，Zod 校验不可信运行时输入。
 - **网络边界**：原生 `fetch` 薄封装、RFC 9457 Problem Details、`AbortSignal`、Request ID、
   Cookie/CSRF；不使用 Axios。
 - **本地持久化**：`localStorage` 保存按用户、题目、语言隔离的代码草稿和提交恢复记录。
@@ -123,9 +123,9 @@ Query / Form / localStorage / useState 各管什么）见
 
 ## 4. 数据、鉴权与异步流程
 
-### 4.1 Gateway 与 HTTP 边界
+### 4.1 Web 入口 与 HTTP 边界
 
-- 浏览器只访问 Gateway BFF 暴露的 `/api`，不知道 identity、problem、submission、judging
+- 浏览器只访问 cherry-server 暴露的 `/api`，不知道 identity、problem、submission、judging
   等微服务地址，也不直接调用 judge / sandbox。
 - 生产环境优先让静态站与 `/api` 同源；开发环境由 Vite proxy 转发。跨源开发请求统一使用
   `credentials: 'include'`，不在业务调用点重复配置。
@@ -136,7 +136,7 @@ Query / Form / localStorage / useState 各管什么）见
   `application/problem+json`；`X-Request-Id` 与 body 的 `meta.requestId` 不一致属于契约错误。
 - `ApiError` 区分 `http | network | timeout | aborted | contract`；HTTP error 保留 status、稳定 code、
   request ID、Problem 和按 ns 表示的 `Retry-After`。公共 client 不自动导航、toast 或重试。
-- Gateway OpenAPI 由 `@hey-api/openapi-ts` 仅生成 `src/generated/api` 的 TypeScript 类型，配置入口为
+- Web OpenAPI 由 `@hey-api/openapi-ts` 仅生成 `src/generated/api` 的 TypeScript 类型，配置入口为
   `openapi-ts.config.mjs`。`npm run generate:api` 更新生成物，`generate:api:check` 重建并逐文件检查
   漂移；生成物不得手改，且生成器固定精确版本。该命令继续读取
   `contracts/web-api.openapi.json`：这是保留的 monorepo API 契约依赖，不属于设计文档依赖，也不承诺
@@ -155,11 +155,11 @@ Query key factory、失效范围、重试策略和 loader 预取规则见
 
 ### 4.3 登录态与权限
 
-- Gateway 接收用户名和密码，调用 user-service 验证后建立浏览器会话。浏览器使用 `HttpOnly`、
+- Web 入口 接收用户名和密码，调用账号模块验证后建立浏览器会话。浏览器使用 `HttpOnly`、
   `SameSite=Lax` 的会话 Cookie，HTTPS 部署可启用 `Secure`。服务调用令牌留在后端。参见
-  [服务身份与登录会话](./protocols/service-identity.md#5-登录会话接口)。
+  [登录会话契约](../contracts/web-api.openapi.json)。
 - 前端通过 `GET /api/auth/session` 恢复登录态，由 TanStack Query 缓存。TanStack Router
-  `beforeLoad` 使用该 Query 改善导航体验，真正鉴权和授权仍由 Gateway / 后端执行。
+  `beforeLoad` 使用该 Query 改善导航体验，真正鉴权和授权仍由 Web 入口 / 后端执行。
 - 有状态写请求携带 CSRF token。`401` 表示会话失效，应清理 session Query 并引导重新登录；
   `403` 表示已经登录但无权限，两者不能共用同一个错误页。
 - 公开题库与题面允许匿名访问；用户工作台和个人提交需要登录；管理路由按角色懒加载，但前端
@@ -271,7 +271,7 @@ HeroUI React、Storybook、ESLint、Prettier、Vitest、Testing Library、MSW。
 ### 阶段 2：业务组件
 
 按页面落地 TanStack Form、Zod、HeroUI Table、Monaco Editor、Markdown 渲染、本机草稿、
-Gateway OpenAPI 类型生成和 Playwright 关键路径。
+Web OpenAPI 类型生成和 Playwright 关键路径。
 
 ### 阶段 3：有证据再优化
 
@@ -301,7 +301,7 @@ Gateway OpenAPI 类型生成和 Playwright 关键路径。
 - **前端错误监控与产品分析**：尚未决定 Sentry、PostHog 或其它服务；先保留统一日志/错误入口，
   不在业务组件散落厂商 SDK。
 - **图表库**：排行榜和统计需求尚未形成，不提前选择 Recharts、ECharts 等库。
-- **托管与 CDN**：前端产物是 Vite 静态文件，但由 Gateway、对象存储/CDN 或独立静态服务托管
+- **托管与 CDN**：前端产物是 Vite 静态文件，但由 Web 入口、对象存储/CDN 或独立静态服务托管
   仍属于部署阶段决策。
 - **云端视觉回归**：Storybook 与本地 story 已确定，是否接入 Chromatic 等服务等 CI 和协作需求
   出现后再决定。

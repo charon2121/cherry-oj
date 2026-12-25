@@ -24,7 +24,7 @@
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | 改动跨进程、跨语言的约定（接口、报文、文件格式） | [`docs/protocols/`](./docs/protocols/README.md) 的总览与对应协议；改动先交用户审核                                 |
 | 改动涉及用户能力、流程、权限或可见信息     | [`PRODUCT.md`](./PRODUCT.md)、[`UX_SPEC.md`](./UX_SPEC.md)、[`docs/product.md`](./docs/product.md) 与关联已确认设计 |
-| 需要知道服务职责、数据所有权、消息与接口边界 | [`docs/architecture.md`](./docs/architecture.md)：拓扑图、逐服务数据所有权、Kafka 与 HTTP 契约                            |
+| 需要知道服务职责、数据所有权、消息与接口边界 | [`docs/architecture.md`](./docs/architecture.md)：拓扑图、模块数据所有权、RabbitMQ 与 HTTP 契约                            |
 | 写 Go（judge / 执行层）                    | [`coding-standards/languages/go.md`](./docs/coding-standards/languages/go.md)                                                       |
 | 写 Java（`apps/server`）                   | [`coding-standards/languages/java.md`](./docs/coding-standards/languages/java.md) + [`coding-standards/frameworks/spring.md`](./docs/coding-standards/frameworks/spring.md) + [`apps/server/TOOLCHAIN.md`](./apps/server/TOOLCHAIN.md) |
 | 写 TypeScript                              | [`coding-standards/languages/typescript.md`](./docs/coding-standards/languages/typescript.md) + [`apps/web/TOOLCHAIN.md`](./apps/web/TOOLCHAIN.md) |
@@ -77,9 +77,8 @@
 - **外部字符串拼进路径前先用正则关死。** 已经踩过三次。
 - **执行层完全不懂判题。** 编译、比对、verdict 全在判题编排；执行层（judge 进程内）与 sandbox
   执行器只报告执行事实。这条守不住，整个分层就没意义了。
-- **每个服务只写自己的数据库。** 跨服务不连表、不共享 Mapper、不直接读对方 schema。
-- **源码不进 Kafka。** submission-service 先冻结不可变 JudgeInput，judging-service 再按
-  submissionId 从受保护的内部 API 拉取。
+- **每个模块只写自己负责的表。** 跨模块通过业务接口协作，不共享 Mapper。
+- **源码不进 RabbitMQ。** 提交模块先冻结不可变 JudgeInput，判题任务通过模块接口按提交编号读取。
 
 ## 四、提交
 

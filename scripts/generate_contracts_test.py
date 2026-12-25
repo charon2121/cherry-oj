@@ -79,7 +79,7 @@ class GeneratedContractsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rowVersion"):
             problem_files(web, "test")
 
-    def test_problem_validation_tracks_nested_web_limits_in_both_services(self) -> None:
+    def test_problem_validation_tracks_nested_web_limits_in_problem_module(self) -> None:
         web = load("web-api.openapi.json")["components"]["schemas"]
         web["ProblemSample"]["properties"]["ordinal"]["maximum"] = 77
         web["ProblemTag"]["maxLength"] = 11
@@ -89,7 +89,8 @@ class GeneratedContractsTest(unittest.TestCase):
         for name in ("AdminProblem", "ProblemDetail"):
             web[name]["properties"]["allowedLanguages"]["maxItems"] = 26
         files = problem_files(web, "test")
-        self.assertEqual(len(files), 2)
+        self.assertEqual(len(files), 1)
+        self.assertIn('problem-module', str(next(iter(files))))
         for dto in files.values():
             self.assertIn("@Max(77) int ordinal", dto)
             self.assertIn("@CodePointLength(max = 11)", dto)

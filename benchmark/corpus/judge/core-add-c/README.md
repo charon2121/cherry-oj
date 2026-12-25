@@ -10,6 +10,6 @@
 |---|---|---|---|
 | `ac_func` | AC | AC AC AC | 基线 |
 | `wa_minus` | WA | WA WA AC | 返回 `a - b` |
-| `ce_solution` | CE | （空） | 用户文件第 5 行引用未定义的名字：报错必须落在 `solution.c:5:`，judging-service 据此换算成编辑器行号 |
+| `ce_solution` | CE | （空） | 用户文件第 5 行引用未定义的名字：报错必须落在 `solution.c:5:`，cherry-server 据此换算成编辑器行号 |
 | `ce_signature` | CE | （空） | 签名少一个参数：报错落在驱动文件调用处 `Main.c:8:` |
 | `re_abort` | RE | RE RE RE | 用户函数里 `abort()` |

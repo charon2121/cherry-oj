@@ -6,7 +6,7 @@
 ## 一次判题经过的进程
 
 ```
-judging-service ──HTTP /judge──▶ judge（非特权）
+cherry-server ──HTTP /judge──▶ judge（非特权）
                                    判题编排 flow ──Upload/Run/Delete──▶ 执行层 execution
                                                                          │ 写 box 目录，exec，读一行 JSON
                               ────────── 信任边界：以下以 root 运行 ──────────

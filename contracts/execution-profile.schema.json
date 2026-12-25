@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/execution-profile.schema.json",
   "title": "ExecutionProfile v1",
-  "description": "judging-service 为 submission-service 解析的执行配置。只有目标语言有在线节点、题目已有可读取的测试数据，并且能按 docs/protocols/limits.md 解析出限制（该语言有对应当前指纹的覆盖限制，或题目有对应当前指纹的基准限制且该语言有限制参数），且执行预算在对应上限以内时返回。失败时禁止生成默认限制。",
+  "description": "判题模块 为 提交模块 解析的执行配置。只有目标语言有在线节点、题目已有可读取的测试数据，并且能按 docs/protocols/limits.md 解析出限制（该语言有对应当前指纹的覆盖限制，或题目有对应当前指纹的基准限制且该语言有限制参数），且执行预算在对应上限以内时返回。失败时禁止生成默认限制。",
   "x-contract-version": 1,
   "type": "object",
   "additionalProperties": false,

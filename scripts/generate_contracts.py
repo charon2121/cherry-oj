@@ -197,8 +197,7 @@ def state_values() -> tuple[dict[str, list[str]], str]:
     if not set(states["BuildStage"]) <= set(states["JobStage"]):
         raise ValueError("Web 必须能表示构建器返回的阶段")
     error = field(web, "ApiProblem.code")["pattern"]
-    event = load("judge-events.schema.json")["definitions"]
-    if error != field(web, "FieldViolation.code")["pattern"] or error != field(event, "JudgeFailed.errorCode")["pattern"]:
+    if error != field(web, "FieldViolation.code")["pattern"]:
         raise ValueError("错误码格式不一致")
     return states, error
 
@@ -257,8 +256,8 @@ def state_files() -> dict[str, str]:
     for name, values in states.items():
         ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")
         if name in {"UserRole", "UserStatus"}:
-            domain = "com.cherryoj.userservice.domain"
-            path = f"apps/server/user-service/src/main/java/{domain.replace('.', '/')}/{name}.java"
+            domain = "com.cherryoj.account.domain"
+            path = f"apps/server/account-module/src/main/java/{domain.replace('.', '/')}/{name}.java"
             output[path] = (f"// {NOTICE}\npackage {domain};\n\npublic enum {name} {{\n    "
                             + ",\n    ".join(values) + "\n}\n")
             continue

@@ -1,0 +1,47 @@
+package com.cherryoj.server.submissions;
+
+import static com.cherryoj.messaging.TaskMessage.Kind.AUTHORING;
+
+import com.cherryoj.messaging.*;
+import com.cherryoj.problemservice.application.AuthoringAttempts;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import org.springframework.beans.factory.ObjectProvider;
+
+record AuthoringTasks(TaskOutbox outbox, ObjectProvider<AuthoringAttempts> jobs)
+        implements TaskHandler, AuthoringAttempts.Events {
+    @Override
+    public TaskMessage.Kind kind() {
+        return AUTHORING;
+    }
+
+    @Override
+    public int concurrency() {
+        return 1;
+    }
+
+    @Override
+    public void queued(String job, int attempt, LocalDateTime due) {
+        outbox.enqueue(AUTHORING, job, attempt, due);
+    }
+
+    @Override
+    public void settled(String job, int attempt) {
+        outbox.settle(AUTHORING, job, attempt);
+    }
+
+    @Override
+    public void defer(String job, int attempt, LocalDateTime due) {
+        outbox.defer(AUTHORING, job, attempt, due);
+    }
+
+    @Override
+    public Instant recover(TaskMessage message) {
+        return jobs.getObject().recover(message.taskId().toString(), message.attemptNo());
+    }
+
+    @Override
+    public void handle(TaskMessage message, Runnable claimed) {
+        jobs.getObject().execute(message.taskId().toString(), message.attemptNo(), claimed);
+    }
+}

@@ -1,7 +1,7 @@
 # 自定义运行预算与期限
 
-规定浏览器 → Gateway → submission-service → judging-service → Go judge 的同步自测调用。
-字段以 [公开 API](../../contracts/web-api.openapi.json)、[内部请求](../../contracts/custom-run-internal.schema.json)
+规定浏览器 → cherry-server → Go judge 的同步自测调用。
+字段以 [公开 API](../../contracts/web-api.openapi.json)、[进程内执行模型](../../contracts/custom-run-internal.schema.json)
 和 [执行配置](../../contracts/execution-profile.schema.json) 为准。本文规定自测的预算上限、期限和取消行为。
 
 ## 最小调用
@@ -12,17 +12,17 @@
 {"problemId":"0198cafe-0000-7000-8000-000000000002","languageId":"c","source":"int main(void){return 0;}","inputText":""}
 ```
 
-同时带当前账号的 `X-Expected-User-Id` 和 CSRF header；Cookie 只到 Gateway。
-内部调用按[服务身份协议](./service-identity.md)认证；源码、输入、Cookie 与调用令牌不得记日志。请求只发一次，不自动重试。
+同时带当前账号的 `X-Expected-User-Id` 和 CSRF header；Cookie 只到 Web 入口。
+入口核对当前会话和预期账号。源码、输入、Cookie 与调用令牌不得记日志。请求只发一次，不自动重试。
 
 ## 1. 执行预算
 
-judging-service 为自测和正式提交解析同一门语言在当前测试数据下的有效限制。
+判题模块为自测和正式提交解析同一门语言在当前测试数据下的有效限制。
 自测也需要该语言有在线节点，执行配置必须包含 `testDataDigest` 和 `executionBudgetNs`。
 自测只运行请求中的一份输入，在[调用预算公式](./limits.md#41-正式判题预算与任务期限)中固定取 `N = 1`，
 即 `executionBudgetNs = K × C + W + H`。正式数据的测试点数不参与这次预算计算。
 
-自测的预算上限由 judging-service 配置 `cherry.custom-run.max-execution-budget`
+自测的预算上限由判题模块配置 `cherry.custom-run.max-execution-budget`
 （环境变量 `CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET`）控制，默认 180 s，允许大于 0 且不超过 180 s；
 非法配置拒绝启动。预算大于上限返回 `422 RUN_LIMIT_UNSUPPORTED`，等于上限可以准入。
 调低自测上限只影响自测。正式提交按整份数据核对独立的 180 s 上限，任务总期限为 5–8 分钟。
@@ -35,19 +35,17 @@ judging-service 为自测和正式提交解析同一门语言在当前测试数�
 
 | 层 | 上限与行为 |
 |---|---|
-| Gateway 发起内部调用 | 生成 `now + 195 s` 的绝对期限；其中 180 s 为最大执行预算，15 s 为配置解析、调度与传输余量 |
-| Gateway → submission-service | 受信 header `X-Custom-Run-Deadline`，Unix epoch 毫秒；忽略浏览器同名 header |
-| submission-service → judging-service | 原有 `deadlineEpochMs`；取上游期限与本地 `now + 195 s` 的较早者；上游缺省时仍有本地界限 |
-| judging-service | 同样只缩短期限；配置解析计入期限。剩余时间不足完整执行预算时返回 504，不缩短题目运行限制 |
-| judging-service → Go judge | 等待不超过完整执行预算与剩余期限的较小值；编译、排队、运行不能各自重新获得一份预算 |
-| Gateway 等待结果 | 最多 200 s，为下游返回与错误映射留余量 |
+| Web 入口 发起内部调用 | 生成 `now + 195 s` 的绝对期限；其中 180 s 为最大执行预算，15 s 为配置解析、调度与传输余量 |
+| 提交模块 → 判题模块 | 进程内传递 `deadlineEpochMs`，浏览器不能指定或延长绝对期限 |
+| 判题模块 | 同样只缩短期限；配置解析计入期限。剩余时间不足完整执行预算时返回 504，不缩短题目运行限制 |
+| 判题模块 → Go judge | 等待不超过完整执行预算与剩余期限的较小值；编译、排队、运行不能各自重新获得一份预算 |
 | 浏览器等待一次自测 | 最多 210 s；用户取消与切换账号仍可提前终止等待 |
-| Gateway 账号在途租约 | 215 s 崩溃兜底；按 owner 释放，正常完成不等待 TTL |
-| 部署反向代理 | 读取超时至少 210 s，不能先于 Gateway 截断合法自测 |
+| Web 入口 账号在途租约 | 215 s 崩溃兜底；按 owner 释放，正常完成不等待 TTL |
+| 部署反向代理 | 读取超时至少 210 s，不能先于 Web 入口 截断合法自测 |
 
 上述秒数对应的跨语言常量与测试均使用 ns，只有已有的绝对期限字段保留 epoch 毫秒。
 各进程需同步系统时钟。每层用绝对期限计算剩余时间，禁止往后延长。
-降低 judging-service 的预算上限无需同时修改浏览器或 Gateway；提高到 180 s 以上需要另行审核整条调用链。
+降低判题模块的预算上限无需同时修改浏览器或 Web 入口；提高到 180 s 以上需要另行审核整条调用链。
 自测保留独立并发槽位，槽位不足直接 429 RUN_BUSY，不在业务服务内无限排队。
 
 ## 3. 错误与取消
@@ -55,14 +53,14 @@ judging-service 为自测和正式提交解析同一门语言在当前测试数�
 - 程序正常执行、CE、RE、TLE、MLE、OLE 都是 HTTP 200，读取正文状态区分。
 - 422 RUN_LIMIT_UNSUPPORTED 仅表示单点自测预算超过部署上限。传输或解析耗时不能误报为题目配置不支持。
 - 504 CUSTOM_RUN_TIMEOUT 表示结果未确认；浏览器不据此宣称程序 TLE，也不自动重发。
-- 取消或期限耗尽时，调用方取消未完成的 HTTP future；judging-service 中断工作任务，槽位只能释放一次。
+- 取消或期限耗尽时，调用方取消未完成的 HTTP future；判题模块中断工作任务，槽位只能释放一次。
   Go judge 断连取消请求上下文，并用独立的清理上下文释放执行器进程、cgroup、工作目录和临时引用。
 - 浏览器断连不保证同步 MVC 服务立即感知；已接收的工作仍受完整执行预算及绝对期限约束，不能无限存活。
-  Gateway 的租约清理覆盖成功、失败与断连；Redis 清理失败由 TTL 兜底，不得删除他人的租约。
+  Web 入口 的租约清理覆盖成功、失败与断连；Redis 清理失败由 TTL 兜底，不得删除他人的租约。
 
 ## 4. 兼容与发布
 
-公开自测请求与响应字段、内部自测请求字段不变。`deadlineEpochMs` 保留已有单位。
+公开自测请求与响应字段、进程内执行模型字段不变。`deadlineEpochMs` 保留已有单位。
 语言目录 v2 中正式登记的语言须声明 `requiresCompilation`，开发用语言桩不因此变成平台可用语言。
 部署时应核对第 2 节各层等待窗口。调整正式判题总期限不会改变同步自测的等待窗口或取消规则。
 

@@ -2,7 +2,7 @@
 
 > 2026-11-02 确认推导模型，2026-11-10 确认同题多语言接口。手动设置、标定和覆盖撤销流程见第 12 节。
 
-管理员给一门**基准语言**设置每个测试点的 CPU 时间和内存，其余语言由 judging-service 按公式推导。
+管理员给一门**基准语言**设置每个测试点的 CPU 时间和内存，其余语言由判题模块按公式推导。
 个别语言可单独设置**覆盖限制**。手动保存无需参考程序，想用正式测试数据验证参考解时再做标定。
 结果随提交冻结。judge 只接收算好的绝对限制，不计算语言倍率。
 
@@ -25,9 +25,9 @@ M_java = 1.25 × 256MiB + 40MiB                = 360MiB
 
 | 参与方 | 职责 |
 |---|---|
-| problem-service | 核对题目、语言与数据，从同一份测试数据读取指纹、测试点数和最大单点 I/O。代表管理员设置限制或发起标定，标定时另给地址与参考解 |
-| judging-service | 保存基准与覆盖限制，记录设置方式和审计，按语言参数推导，解析就绪状态与执行配置 |
-| submission-service | 创建提交时取执行配置，把限制和推导记录一起冻结进 JudgeInput |
+| 题目模块 | 核对题目、语言与数据，从同一份测试数据读取指纹、测试点数和最大单点 I/O。代表管理员设置限制或发起标定，标定时另给地址与参考解 |
+| 判题模块 | 保存基准与覆盖限制，记录设置方式和审计，按语言参数推导，解析就绪状态与执行配置 |
+| 提交模块 | 创建提交时取执行配置，把限制和推导记录一起冻结进 JudgeInput |
 | judge（Go） | 只接收 `JudgeLimits` 里的绝对值 |
 | `contracts/languages.json` | 每门语言的限制参数，唯一真源，改动走代码审核 |
 
@@ -69,7 +69,7 @@ C++ 固定为 `1000 / null / 0 / 0 / 1000 / 0 / true`，它是"C++ 当量"的定
 ## 4. 推导公式
 
 记 `IO = maxTestcaseIoBytes`，即题目当前测试数据里各测试点 `input.sizeBytes + output.sizeBytes` 的最大值，由
-problem-service 从 `testdata.json` 读出，跟着测试数据指纹走。
+题目模块从 `testdata.json` 读出，跟着测试数据指纹走。
 
 **第 1 步，从基准限制反推 C++ 当量**（X 为基准语言，用 X 的原始倍数，不套用上限）
 
@@ -89,11 +89,11 @@ M_L = ceilMiB( k_L × M_ref + m_L )
 - 计算用整数和有理数完成，最后一步向上取整：时间取到 10ms，内存取到 1MiB。实现必须和本文的黄金用例（见第 8 节）逐位一致。
 - 墙钟上限：推导值不带 `clockNs`，由 judge 现有的运行策略按 `cpuNs` 推算；BASE 和 OVERRIDE 仍然可以显式给出。
 - **推导值超出单点平台上限就截断。** 推导的 `cpuNs` 或 `memoryBytes` 超过平台上限时取上限，保留 `cpuCapped`、`memoryCapped`，管理端标出被截断的语言。截断本身不阻止作答，仍需用截断后的值核对整题预算。需要更多资源的程序会得到 TLE 或 MLE。
-- **平台上限的配置：** `cherry.judging.limits.max-cpu-ns` 与 `cherry.judging.limits.max-memory-bytes`，**必填、没有默认值**，缺失或不大于 0 时 judging-service 拒绝启动。CPU 不得超过 60 s，内存不得超过 1 GiB，CPU 乘墙钟倍率不得超过 120 s。超过任一[执行器硬界](./sandbox-executor.md#5-请求-spec)均拒绝启动。编译和运行均受上述硬界约束。判题节点 stdout 配置必须满足 1 MiB 的公开题答案容量，且每路输出不得超过 1 MiB。本文示例按 20s / 1GiB 计，不是默认值；按 judging-service 现在的 `wall-ratio` 10，`max-cpu-ns` 最多只能到 12s。
+- **平台上限的配置：** `cherry.judging.limits.max-cpu-ns` 与 `cherry.judging.limits.max-memory-bytes`，**必填、没有默认值**，缺失或不大于 0 时判题模块拒绝启动。CPU 不得超过 60 s，内存不得超过 1 GiB，CPU 乘墙钟倍率不得超过 120 s。超过任一[执行器硬界](./sandbox-executor.md#5-请求-spec)均拒绝启动。编译和运行均受上述硬界约束。判题节点 stdout 配置必须满足 1 MiB 的公开题答案容量，且每路输出不得超过 1 MiB。本文示例按 20s / 1GiB 计，不是默认值；按判题模块现在的 `wall-ratio` 10，`max-cpu-ns` 最多只能到 12s。
 
 ### 4.1 正式判题预算与任务期限
 
-judging-service 以整数 ns 计算一次完整 `/judge` 调用的预算 `B`，溢出即拒绝。
+判题模块以整数 ns 计算一次完整 `/judge` 调用的预算 `B`，溢出即拒绝。
 正式提交和[自测](./custom-run.md#1-执行预算)使用同一公式，分别准入。
 
 换算为秒时，公式为
@@ -146,8 +146,8 @@ B = K × C + N × (W + H)
 | `judge-input.schema.json` | `limitSource` 与 `limitDerivation` 随 `effectiveLimits` 一起冻结。`contractVersion` 保持 `"2"` |
 | `judge.schema.json` | `JudgeLimits` 只传绝对限制 |
 
-`GET /internal/admin/limits?problemId=&testDataDigest=&maxTestcaseIoBytes=&languageIds=...`
-接收 problem-service 给出的题目开放语言（1–32 个不重复的 `languageIds`），无需在线节点。
+判题模块的限制列表查询
+接收题目模块给出的题目开放语言（1–32 个不重复的 `languageIds`），无需在线节点。
 响应按请求顺序返回每门语言的 `LanguageLimits`，含 `languageId`、`limitSource`、`method`、
 `cpuNs`、`memoryBytes`、`clockNs`、`calibrationId`、`cpuCapped`、`memoryCapped`、`unavailableReason`。
 内部与管理端列表可额外返回 `previous {kind, method, cpuNs, memoryBytes, clockNs}`。
@@ -228,7 +228,7 @@ CPython 与 Ruby 的补偿上限 5.0（2026-11-02 定）：按 CodeNet 估算，
 
 - `contracts/languages.json` 带 `x-contract-version`。参数取值的变化不算协议变化；字段的增删和语义改变才算。
 - 手动设置复用 `language_calibration.source_type`。历史标定保留 `BENCHMARK`，已有提交和冻结输入保持不变。
-- 消费者包括 judging-service（推导、就绪检查）、problem-service（语言配置、数据指纹与 IO 规模）、submission-service（冻结）、Gateway（浏览器接口与权限）、Web（运行限制与作答语言选择）。
+- 消费者包括判题模块（推导、就绪检查）、题目模块（语言配置、数据指纹与 IO 规模）、提交模块（冻结）、Web 入口（浏览器接口与权限）、Web（运行限制与作答语言选择）。
 
 ## 10. 真源
 
@@ -279,11 +279,11 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   原有基准限制仍可用于推导其余语言的限制。
 - 旧 `PATCH /api/admin/problems/{problemId}` 保持兼容：`starterCode` 与 `judgeTemplate`
   继续只修改配置顺序第一门语言，不增删或重排语言。新工作台通过专用接口修改语言配置。
-- 读取 `GET /api/admin/problems/{problemId}/limits` 时，problem-service 取当前数据指纹与 IO 规模，
+- 读取 `GET /api/admin/problems/{problemId}/limits` 时，题目模块取当前数据指纹与 IO 规模，
   将题目配置的 languageIds 传给内部 limits 接口，按配置顺序返回来源、设置方式、绝对限制、截断与不可用原因。
   没有测试数据返回 `404 TEST_DATA_NOT_FOUND`。节点离线仍可读取、手动设置和撤销。
 - 手动设置时取题目详情的 `testData.digest`，以及**所选语言**在限制列表中的 `calibrationId`。
-  例如，首次给 C++ 设置基准限制可通过 Gateway 发送以下请求。
+  例如，首次给 C++ 设置基准限制可通过 Web 入口 发送以下请求。
 
   ```http
   PUT /api/admin/problems/0198cafe-0000-7000-8000-000000000012/limits HTTP/1.1
@@ -306,22 +306,22 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   `clockNs` 为 null 时沿用默认墙钟策略。`expectedCalibrationId` 在没有有效限制时显式填 null，
   在推导时填基准记录编号，已有覆盖时填覆盖编号。即使本次要切换基准语言，也按所选语言当前生效的记录填写。
 
-  Gateway 转交给 `PUT /internal/admin/problems/{problemId}/limits`。problem-service 校验题目在用、
+  题目模块校验题目在用、
   语言已配置、当前数据指纹一致，补入 `problemId`、`testcaseCount` 和 `maxTestcaseIoBytes`，以原管理员身份调用
-  [PUT /internal/admin/limits](../../contracts/calibration.schema.json#/definitions/SetProblemLimitsRequest)。
-  judging-service 复核生效编号，跨指纹替换前回查当前数据，在本地事务中重新核对基准和目标记录、
-  替换有效限制并记审计。problem-service 返回前再次核对题目、语言和指纹。跨服务调用期间不持有数据库行锁。
+  [手动限制写入](../../contracts/calibration.schema.json#/definitions/SetProblemLimitsRequest)。
+  判题模块复核生效编号，跨指纹替换前回查当前数据，在本地事务中重新核对基准和目标记录、
+  替换有效限制并记审计。题目模块返回前再次核对题目、语言和指纹。跨模块调用期间不持有数据库行锁。
 
   成功返回 204，客户端重读限制列表。题目不存在返回 404。归档、语言移除、缺少数据、指纹或生效记录变化返回 409。
-  判题服务已写入后才发现题目变化时，题目服务在审计中记录复核冲突码并在错误详情中说明。409 不能作为跨服务回滚的凭据。超时或冲突后先刷新题目与限制，核对当前值再操作。
+  判题服务已写入后才发现题目变化时，题目服务在审计中记录复核冲突码并在错误详情中说明。409 不能作为跨模块回滚的凭据。超时或冲突后先刷新题目与限制，核对当前值再操作。
 - 标定作为可选的验证路径。浏览器请求中的 `kind` 可取 `BASE | OVERRIDE`，省略按 BASE 处理，拒绝 null 或未知值。
   请求语言必须已配置。按 UTF-8 字节计，ACM 标程和 CORE 驱动分别最多 1 MiB。CORE 标程原文最多 256 KiB，前缀最多 64 KiB，直接拼接后最多 320 KiB。自动出题执行器仍使用独立的 64 KiB 源码上限。题目服务向
-  [POST /internal/admin/calibrations](../../contracts/calibration.schema.json#/definitions/CalibrationRequest)
+  [标定逻辑](../../contracts/calibration.schema.json#/definitions/CalibrationRequest)
   传递同一份数据的 `testDataLocation`、`testDataDigest` 和 `testcaseCount`。标定按正式预算准入，
   参考解使用独立的同步调用超时。有效性、替换与资源上限见第 2–7 节。
   若标定期间基准或目标记录已变，迟到的标定结果不能替换新的限制。
 - 管理员可撤销在用题目的有效覆盖。取题目详情的 `testData.digest` 和上述限制中
-  `limitSource=OVERRIDE` 那一行的 `calibrationId`，确认后通过 Gateway 发出请求，例如
+  `limitSource=OVERRIDE` 那一行的 `calibrationId`，确认后通过 Web 入口 发出请求，例如
 
   ```http
   DELETE /api/admin/problems/0198cafe-0000-7000-8000-000000000012/calibration/overrides/c?calibrationId=0198cafe-0000-7000-8000-000000000006&testDataDigest=6c67e6d15542f93808352ac2b692f3772e1243d09bd34b2366b9b212345a07e4 HTTP/1.1
@@ -329,11 +329,10 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   X-CSRF-Token: <当前令牌>
   ```
 
-  Gateway 转交同路径参数与查询参数给 `/internal/admin/problems/{problemId}/calibration/overrides/{languageId}`。
-  problem-service 核对题目在用、语言仍在配置中、当前测试数据指纹一致，以原管理员身份调用
-  `DELETE /internal/admin/calibrations/overrides/{languageId}?problemId=…&calibrationId=…&testDataDigest=…`。
+  题目模块核对题目在用、语言仍在配置中、当前测试数据指纹一致，以原管理员身份调用
+  判题模块撤销对应覆盖。
   参数见 [OverrideRemoval](../../contracts/calibration.schema.json#/definitions/OverrideRemoval)，全程无请求体。
-  judging-service 在同一事务核对并撤销指定的有效覆盖、写入审计。无需在线节点，不执行代码。
+  判题模块在同一事务核对并撤销指定的有效覆盖、写入审计。无需在线节点，不执行代码。
   成功返回 204。题目不存在返回 404。题目已归档、语言已移除、指纹不匹配、覆盖已变更或重复撤销均返回 409。
   请求超时或冲突后先重读题目与运行限制，重新确认目标。基准限制、其他覆盖及已冻结的提交不变。
 
@@ -344,16 +343,16 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   题面、样例、测试数据须通过，且至少一门语言同时满足三项，禁止跨语言拼接条件。
   管理端保留六项总览，语言相关项取第一门已就绪语言，没有就绪语言时取配置顺序第一门。
   `languages` 数组供管理端逐门解释。
-- 单语言管理查询 `GET /internal/admin/readiness` 必须传 `problemId`、`languageId`、
+- 单语言管理查询必须传 `problemId`、`languageId`、
   `testDataDigest`、`testcaseCount` 和 `maxTestcaseIoBytes`。两种批量查询使用同一
   [ProblemReadinessRequest](../../contracts/calibration.schema.json#/definitions/ProblemReadinessRequest)，
   以 1–32 个不同编号的 `languageIds` 代替 `languageId`。各请求的指纹、测试点数和最大单点 I/O 均从同一份数据读取。
-  结果按请求顺序返回。参数无效返回 400，未就绪仍返回 200，响应使用 `no-store`。
+  结果按请求顺序返回。参数无效时拒绝使用，未就绪属于正常业务结果。
   返回语言缺失、重复或错序，检查项缺失、重复或与 `ready` 矛盾时，拒绝使用该响应。
-- 后台公开检查由 problem-service 代表 ADMIN 一次调用 `POST /internal/admin/readiness/batch`，
+- 后台公开检查核对 ADMIN 后，由题目模块一次调用判题模块的管理批量就绪检查，
   成功返回 `{languages: [{languageId, readiness}]}`，每项 `readiness` 沿用单语言结构。
   仅就绪时 `executionProfile` 非空，包含 `calibratedAt`。
-- 公开作答查询由 problem-service 以服务身份调用 `POST /internal/problems/readiness`，
+- 公开作答查询由题目模块调用判题模块的批量就绪检查，
   返回每门语言的 `languageId`、`ready` 与 `checks`，不含执行配置。不需要用户，不能伪造管理员。
   管理接口仍要求 ADMIN。就绪查询不执行程序、不产生标定。
 - 匿名只读 `GET /api/problems/{slug}/languages`，响应 `{data: {items: [...]}, meta}`；
@@ -366,7 +365,7 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
 ### 12.3 兼容与冻结
 
 内部请求的 `testcaseCount`、第五项就绪检查和执行配置中的 `executionBudgetNs` 均须随服务一起升级。
-浏览器无需提交测试点数，Web API、judge、sandbox、Kafka 和 JudgeInput 格式不变。
+浏览器无需提交测试点数，Web API、judge、sandbox、任务通知和 JudgeInput 格式不变。
 客户端切换语言时按 userId、problemId、languageId 分别保存草稿，
 自测和提交必须使用当前所选语言。已经冻结的提交不随后续语言配置、运行限制或参数变化而改变。
 
@@ -386,7 +385,7 @@ CORE 的 C 编译错误仍按用户编辑器行号显示。Java 集成测试另�
   不允许静默采用请求后更新的数值。成功仍返回 TestData，超时后重读题目与限制再做判断。
   公开题指纹未变时保留原限制及标定证据。原目录完整时保留现有地址，原文件缺失或损坏但清单有效时可用同指纹 ZIP 修复目录。
 - 公开题换数据时，题目服务先写完整候选目录，再以原管理员身份请求
-  [POST /internal/admin/limits/prepare](../../contracts/calibration.schema.json#/definitions/PrepareLimitsRequest)。
+  [准备新限制组](../../contracts/calibration.schema.json#/definitions/PrepareLimitsRequest)。
   `problemId`、新组 `limitSetId`、旧组 `previousLimitSetId`（初始组省略）、新旧指纹、
   新数据的 `testcaseCount` 和 `maxTestcaseIoBytes`、已配置语言和已确认的直接记录编号共同确定此次准备。
   判题服务校验旧组、旧指纹和实际生效记录。对每门具有有效限制的已配置语言，用新数据核对单点上限和整题预算，

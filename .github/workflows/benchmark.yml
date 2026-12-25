@@ -12,8 +12,9 @@ on:
     paths:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
-      - 'apps/server/judging-service/**'
-      - 'apps/server/problem-service/**'
+      - 'apps/server/cherry-server/**'
+      - 'apps/server/limits-module/**'
+      - 'apps/server/problem-module/**'
       - 'apps/server/http-support/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
@@ -29,8 +30,9 @@ on:
     paths:
       - 'apps/judge-engine/**'
       - 'apps/sandbox/**'
-      - 'apps/server/judging-service/**'
-      - 'apps/server/problem-service/**'
+      - 'apps/server/cherry-server/**'
+      - 'apps/server/limits-module/**'
+      - 'apps/server/problem-module/**'
       - 'apps/server/http-support/**'
       - 'apps/server/pom.xml'
       - 'deploy/sandbox-linux/**'
@@ -199,9 +201,9 @@ jobs:
       - name: Java 生产客户端判 A+B，跨实例导入区间求和题包并重建六组数据
         env:
           CHERRY_REAL_PACKAGE_OUTPUT: ${{ runner.temp }}/problem-build-first
-          CHERRY_AUTHORING_BINARY: ${{ runner.temp }}/problem-build
-          CHERRY_AUTHORING_JUDGE_URL: ${{ env.JUDGE_URL }}
-          CHERRY_AUTHORING_TOOLCHAIN_ROOT: ${{ runner.temp }}/release/toolchains
+          CHERRY_SERVER_AUTHORING_BINARY: ${{ runner.temp }}/problem-build
+          CHERRY_SERVER_AUTHORING_JUDGE_URL: ${{ env.JUDGE_URL }}
+          CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: ${{ runner.temp }}/release/toolchains
           CHERRY_REAL_JUDGE_URL: ${{ env.JUDGE_URL }}
           CHERRY_REAL_JUDGE_TEST_DATA_LOCATION: ${{ env.PUBLISHED_ROOT }}/java-a-plus-b
         run: |
@@ -214,7 +216,7 @@ jobs:
           python3 scripts/testdata_pack.py "$CHERRY_REAL_JUDGE_TEST_DATA_LOCATION"
 
           cd apps/server
-          ./mvnw -B -ntp -pl judging-service,problem-service -am \
+          ./mvnw -B -ntp -pl cherry-server -am \
             -Dtest=RealLinuxJudgeIntegrationTests,RealPackageTransferIntegrationTests \
             -Dsurefire.failIfNoSpecifiedTests=false clean test
           # 上游模块可以没有匹配的测试，但两项集成都必须实际执行，环境变量填错导致的跳过也算失败。
@@ -223,8 +225,8 @@ jobs:
           from pathlib import Path
 
           for module, suite in (
-              ("judging-service", "com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests"),
-              ("problem-service", "com.cherryoj.problemservice.application.RealPackageTransferIntegrationTests"),
+              ("cherry-server", "com.cherryoj.judgingservice.judge.RealLinuxJudgeIntegrationTests"),
+              ("cherry-server", "com.cherryoj.problemservice.application.RealPackageTransferIntegrationTests"),
           ):
               reports = Path(module, "target/surefire-reports")
               summary = ET.parse(reports / f"TEST-{suite}.xml").getroot().attrib

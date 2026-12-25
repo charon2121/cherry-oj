@@ -1,0 +1,484 @@
+package com.cherryoj.problemservice.application;
+
+import static com.cherryoj.contract.AuthoringLimits.*;
+import static com.cherryoj.problemservice.application.AuthoringInput.*;
+
+import com.cherryoj.contract.States.ApplyMode;
+import com.cherryoj.contract.States.ComparisonStatus;
+import com.cherryoj.contract.States.JobError;
+import com.cherryoj.contract.States.JobKind;
+import com.cherryoj.contract.States.JobStage;
+import com.cherryoj.contract.States.JobStatus;
+import com.cherryoj.contract.States.ProblemStatus;
+import com.cherryoj.contract.States.Visibility;
+import com.cherryoj.persistence.UuidV7;
+import com.cherryoj.problemservice.api.ProblemApiException;
+import com.cherryoj.problemservice.api.TestDataDtos.TestData;
+import com.cherryoj.problemservice.config.AuthoringProperties;
+import com.cherryoj.problemservice.domain.Sha256;
+import com.cherryoj.problemservice.persistence.AdminProblemMapper;
+import com.cherryoj.problemservice.persistence.AdminProblemRows.ProblemRow;
+import com.cherryoj.problemservice.persistence.AuthoringMapper;
+import com.cherryoj.problemservice.persistence.AuthoringMapper.Job;
+import com.cherryoj.problemservice.persistence.AuthoringMapper.Summary;
+import com.cherryoj.problemservice.storage.TestDataMetadata;
+import com.cherryoj.problemservice.storage.TestDataStore.Info;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.io.ByteArrayInputStream;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+public class AuthoringService {
+    public record JobSummary(
+            String id,
+            JobKind kind,
+            JobStatus status,
+            JobStage stage,
+            long rowVersion,
+            int attempt,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant appliedAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String mode) {
+        static JobSummary from(Summary summary) {
+            return new JobSummary(
+                    summary.id(),
+                    summary.kind(),
+                    summary.status(),
+                    summary.stage(),
+                    summary.rowVersion(),
+                    summary.attempt(),
+                    utc(summary.createdAt()),
+                    utc(summary.updatedAt()),
+                    utc(summary.appliedAt()),
+                    summary.jobMode());
+        }
+
+        private static Instant utc(LocalDateTime date) {
+            return date == null ? null : date.toInstant(ZoneOffset.UTC);
+        }
+    }
+
+    public record Capabilities(boolean build, boolean ai) {}
+
+    public record JobList(List<JobSummary> items, Capabilities capabilities) {}
+
+    public record JobDetail(
+            JobSummary job,
+            JsonNode buildResult,
+            JsonNode proposal,
+            JobError errorCode,
+            boolean reportAvailable,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String appliedTestDataDigest) {}
+
+    public record Candidate(String testDataDigest, List<String> names, int ordinal, String input, String output) {}
+
+    private record Review(PackageComparison comparison, Candidate candidate) {}
+
+    private static ApplyMode applyMode(JsonNode body) {
+        if (!body.has("mode")) return ApplyMode.REPLACE;
+        return parseEnum(ApplyMode.class, requiredText(body, "mode", 32), "应用方式只能是 APPEND、REPLACE 或 UPDATE_OUTPUTS。");
+    }
+
+    public interface Notifications {
+        void queued(String job, int attempt, LocalDateTime due);
+
+        void settled(String job, int attempt);
+    }
+
+    private final java.util.Optional<Notifications> notifications;
+    private final AuthoringMapper jobs;
+    private final AdminProblemMapper problems;
+    private final AuthoringInput inputs;
+    private final AuthoringProperties settings;
+    private final ProblemPackageService packages;
+    private final ProblemAuditWriter audit;
+    private final TestDataService testData;
+    private final ObjectMapper json;
+    private final UuidV7 ids;
+    private final Clock clock;
+    private final TransactionTemplate transactions;
+
+    AuthoringService(
+            AuthoringMapper jobs,
+            AdminProblemMapper problems,
+            AuthoringInput inputs,
+            AuthoringProperties settings,
+            ProblemPackageService packages,
+            ProblemAuditWriter audit,
+            TestDataService testData,
+            ObjectMapper json,
+            UuidV7 ids,
+            Clock clock,
+            PlatformTransactionManager manager,
+            java.util.Optional<Notifications> notifications) {
+        this.notifications = notifications;
+        this.jobs = jobs;
+        this.problems = problems;
+        this.inputs = inputs;
+        this.settings = settings;
+        this.packages = packages;
+        this.audit = audit;
+        this.testData = testData;
+        this.json = json;
+        this.ids = ids;
+        this.clock = clock;
+        transactions = new TransactionTemplate(manager);
+    }
+
+    public JobList list(String problemId) {
+        problem(problemId, false);
+        return new JobList(
+                jobs.list(problemId).stream().map(JobSummary::from).toList(),
+                new Capabilities(settings.buildEnabled(), settings.modelEnabled()));
+    }
+
+    public JobDetail get(String problemId, String id) {
+        return detail(require(jobs.get(problemId, id)));
+    }
+
+    public String report(String problemId, String id) {
+        require(jobs.get(problemId, id));
+        String report = jobs.report(problemId, id);
+        if (report == null) throw unavailable("当前尝试的报告暂不可用。");
+        return report;
+    }
+
+    public JobDetail create(String problemId, JsonNode body, String actor) {
+        String kindText = requiredText(body, "kind", 8);
+        long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
+        return transactions.execute(tx -> {
+            jobs.lockQueue();
+            var draft = problem(problemId, true);
+            requireDraft(draft, rowVersion);
+            var snapshot = inputs.snapshot(draft);
+            var kind = parseEnum(JobKind.class, kindText, "任务类型无效。");
+            var request = switch (kind) {
+                case BUILD -> inputs.build(body, snapshot);
+                case PROPOSAL -> inputs.proposal(body, snapshot, id -> previousProposal(problemId, id));
+            };
+            String requestDigest = request.requestDigest();
+            String existing = jobs.existing(problemId, requestDigest);
+            if (existing != null) return get(problemId, existing);
+            requireEnabled(kind);
+            requireQueueCapacity();
+            return enqueue(draft, actor, request, requestDigest, false);
+        });
+    }
+
+    public JobDetail rebuild(String problemId, long rowVersion, String idempotencyKey, String actor) {
+        String requestDigest = Sha256.hex("PACKAGE_REBUILD\n" + actor + "\n" + identifier(idempotencyKey));
+        return transactions.execute(tx -> {
+            jobs.lockQueue();
+            var draft = problem(problemId, true);
+            String existing = jobs.existing(problemId, requestDigest);
+            if (existing != null) {
+                var job = require(jobs.get(problemId, existing));
+                if (job.rowVersion() != rowVersion) throw conflict("IDEMPOTENCY_CONFLICT", "此重试标识用于另一行版本。");
+                return detail(job);
+            }
+            requireDraft(draft, rowVersion);
+            var materials = packages.buildMaterials(draft);
+            var runner = PackageBuildInput.runner(materials, inputs, json);
+            if (json.writeValueAsBytes(runner).length > MAX_JOB_BYTES) throw tooLarge();
+            requireEnabled(JobKind.BUILD);
+            requireQueueCapacity();
+            var baseline = testData.baseline(draft, false);
+            var frozen = json.createObjectNode();
+            frozen.set("runner", runner);
+            frozen.put("baselineDigest", baseline == null ? null : baseline.digest());
+            String environment = PackageBuildEnvironment.fingerprint(settings, runner);
+            if (environment == null) throw unavailable("无法读取构建器或所需语言的工具链清单。");
+            frozen.put("environmentDigest", environment);
+            var request = new Frozen(JobKind.BUILD, packageSnapshot(draft, materials), json.writeValueAsString(frozen));
+            return enqueue(draft, actor, request, requestDigest, true);
+        });
+    }
+
+    private JobDetail enqueue(
+            ProblemRow draft, String actor, Frozen request, String requestDigest, boolean fromPackage) {
+        String id = ids.next().toString();
+        jobs.insert(
+                id,
+                draft.id(),
+                requestDigest,
+                request.snapshotDigest(),
+                draft.rowVersion(),
+                request.kind(),
+                request.json(),
+                DatabaseTime.utcMicros(clock));
+        notifications.ifPresent(n -> n.queued(id, 1, DatabaseTime.utcMicros(clock)));
+        String kind = request.kind().name();
+        audit.append(
+                draft.id(),
+                actor,
+                "AUTHORING_JOB_CREATED",
+                fromPackage
+                        ? Map.of("jobId", id, "kind", kind, "source", "PACKAGE")
+                        : Map.of("jobId", id, "kind", kind));
+        return get(draft.id(), id);
+    }
+
+    public PackageComparison comparison(String problemId, String id) {
+        return review(problemId, id, null, 0).comparison();
+    }
+
+    public Candidate candidate(String problemId, String id, String digest, int ordinal) {
+        if (!TestDataMetadata.validDigest(digest) || ordinal < 1 || ordinal > MAX_BUILD_CASES)
+            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "候选指纹或测试点序号无效。");
+        var candidate = review(problemId, id, digest, ordinal).candidate();
+        if (candidate == null) throw inputChanged();
+        return candidate;
+    }
+
+    // 成功入库、比对、逐组查看和应用共用同一组冻结任务与归档检查。
+    private Review review(String problemId, String id, String requestedDigest, int ordinal) {
+        return transactions.execute(tx -> {
+            var draft = problem(problemId, true);
+            var job = require(jobs.lock(problemId, id));
+            if (!job.hasResult(JobKind.BUILD)) {
+                throw conflict("RESOURCE_STATE_CONFLICT", "成功完成的构建才能比对测试数据。");
+            }
+            var frozen = json.readTree(job.inputJson());
+            var expectedArtifact = AuthoringArtifact.from(frozen, json.readTree(job.resultJson()));
+            String actual = expectedArtifact.digest();
+            if (requestedDigest != null && !actual.equals(requestedDigest))
+                throw conflict("AUTHORING_ARTIFACT_CHANGED", "产物与审核指纹不一致。");
+            String expected = frozen.path("baselineDigest").stringValue(null);
+            var stale = new Review(new PackageComparison(ComparisonStatus.STALE, expected, actual, List.of()), null);
+            if (draft.visibility() != Visibility.PRIVATE
+                    || draft.status() != ProblemStatus.ACTIVE
+                    || draft.rowVersion() != job.rowVersion()
+                    || !materialsMatch(draft, job, frozen)) {
+                return stale;
+            }
+            var baseline = testData.baseline(draft, true);
+            if (!baselineMatches(frozen, baseline)) return stale;
+            var artifact = jobs.archive(problemId, id);
+            if (artifact == null || artifact.archive() == null) {
+                throw conflict("AUTHORING_COMPARISON_UNAVAILABLE", "当前任务的产物已不可读取，请重新构建。");
+            }
+            return testData.inspectArtifact(
+                    problemId,
+                    new ByteArrayInputStream(artifact.archive()),
+                    expectedArtifact,
+                    ordinal,
+                    (prepared, preview) -> {
+                        if (!PackageBuildEnvironment.matches(settings, frozen)) return stale;
+                        var comparison = PackageComparison.between(baseline, prepared.info());
+                        if (requestedDigest == null) return new Review(comparison, null);
+                        if (preview == null)
+                            throw new ProblemApiException(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "测试点序号超出候选范围。");
+                        return new Review(
+                                comparison,
+                                new Candidate(
+                                        actual, expectedArtifact.order(), ordinal, preview.input(), preview.output()));
+                    });
+        });
+    }
+
+    private static boolean baselineMatches(JsonNode frozen, Info baseline) {
+        return !frozen.has("runner")
+                || Objects.equals(
+                        frozen.path("baselineDigest").stringValue(null), baseline == null ? null : baseline.digest());
+    }
+
+    private String packageSnapshot(ProblemRow row, JsonNode materials) {
+        return Sha256.hex(row.rowVersion() + "\n" + row.testDataLocation() + "\n" + digestJson(json, materials));
+    }
+
+    public JobDetail retry(String problemId, String id, String actor) {
+        return transactions.execute(tx -> {
+            jobs.lockQueue();
+            var draft = problem(problemId, true);
+            var job = require(jobs.lock(problemId, id));
+            requireSnapshot(draft, job);
+            if (job.status() == JobStatus.QUEUED || job.status() == JobStatus.RUNNING) return detail(job);
+            requireEnabled(job.kind());
+            if (job.attempt() >= 5 || (job.status() != JobStatus.FAILED && job.status() != JobStatus.CANCELLED)) {
+                throw conflict("RESOURCE_STATE_CONFLICT", "当前任务不可重试。");
+            }
+            requireQueueCapacity();
+            if (jobs.retry(id, DatabaseTime.utcMicros(clock)) != 1)
+                throw conflict("RESOURCE_STATE_CONFLICT", "任务状态已变化。");
+            notifications.ifPresent(n -> n.queued(id, job.attempt() + 1, DatabaseTime.utcMicros(clock)));
+            audit.append(problemId, actor, "AUTHORING_JOB_RETRIED", Map.of("jobId", id, "attempt", job.attempt() + 1));
+            return get(problemId, id);
+        });
+    }
+
+    public JobDetail cancel(String problemId, String id, String actor) {
+        return transactions.execute(tx -> {
+            if (notifications.isPresent()) jobs.lockQueue();
+            // 与物理删除沿用同一锁序。
+            problem(problemId, true);
+            var job = require(jobs.lock(problemId, id));
+            if (job.status() == JobStatus.CANCELLED) return detail(job);
+            if (jobs.cancel(id, DatabaseTime.utcMicros(clock)) != 1)
+                throw conflict("RESOURCE_STATE_CONFLICT", "当前任务不可取消。");
+            notifications.ifPresent(n -> {
+                jobs.release(id, job.attempt());
+                n.settled(id, job.attempt());
+            });
+            audit.append(problemId, actor, "AUTHORING_JOB_CANCELLED", Map.of("jobId", id, "attempt", job.attempt()));
+            return get(problemId, id);
+        });
+    }
+
+    public TestData apply(String problemId, String id, JsonNode body, String actor) {
+        fields(body, "rowVersion", "testDataDigest", "mode");
+        ApplyMode mode = applyMode(body);
+        long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
+        String digest = requiredText(body, "testDataDigest", 64);
+        if (!TestDataMetadata.validDigest(digest)) throw invalid("产物指纹格式无效。");
+        var job = require(jobs.get(problemId, id));
+        var expectedArtifact = checkArtifact(job, digest, rowVersion);
+        if (job.appliedJson() != null) return json.readValue(job.appliedJson(), TestData.class);
+        if (mode == ApplyMode.UPDATE_OUTPUTS && !ANSWERS_ONLY.equals(job.jobMode())) {
+            throw invalid("只有用标程生成答案的任务可以仅更新输出。");
+        }
+        var artifact = jobs.archive(problemId, id);
+        byte[] archive = artifact == null ? null : artifact.archive();
+        if (archive == null) {
+            var current = require(jobs.get(problemId, id));
+            if (current.appliedJson() != null) return json.readValue(current.appliedJson(), TestData.class);
+            throw unavailable("验题产物暂不可用。");
+        }
+        return testData.applyAuthoring(
+                problemId,
+                new ByteArrayInputStream(archive),
+                actor,
+                expectedArtifact,
+                mode,
+                draft -> {
+                    var current = require(jobs.lock(problemId, id));
+                    if (!expectedArtifact.equals(checkArtifact(current, digest, rowVersion)))
+                        throw AuthoringArtifact.changed();
+                    if (current.appliedJson() != null) return json.readValue(current.appliedJson(), TestData.class);
+                    requireDraft(draft, current.rowVersion());
+                    var frozen = json.readTree(current.inputJson());
+                    if (!materialsMatch(draft, current, frozen)) throw inputChanged();
+                    var baseline = testData.baseline(draft, true);
+                    if (!baselineMatches(frozen, baseline)) {
+                        throw conflict("TEST_DATA_CHANGED", "审核时的测试数据已变化，请重新构建。");
+                    }
+                    if (!PackageBuildEnvironment.matches(settings, frozen)) throw inputChanged();
+                    return null;
+                },
+                result -> {
+                    if (jobs.applied(id, json.writeValueAsString(result), DatabaseTime.utcMicros(clock)) != 1) {
+                        throw conflict("RESOURCE_STATE_CONFLICT", "任务应用状态已变化。");
+                    }
+                    audit.append(
+                            problemId,
+                            actor,
+                            "AUTHORING_ARTIFACT_APPLIED",
+                            Map.of(
+                                    "jobId",
+                                    id,
+                                    "mode",
+                                    mode.name(),
+                                    "digest",
+                                    digest,
+                                    "appliedDigest",
+                                    result.digest()));
+                });
+    }
+
+    private AuthoringArtifact checkArtifact(Job job, String expectedDigest, long rowVersion) {
+        if (!job.hasResult(JobKind.BUILD)) {
+            throw conflict("RESOURCE_STATE_CONFLICT", "只有成功完成的构建可以应用。");
+        }
+        if (job.rowVersion() != rowVersion) throw conflict("ROW_VERSION_CONFLICT", "题目已更新，请重新验题。");
+        var artifact = AuthoringArtifact.from(json.readTree(job.inputJson()), json.readTree(job.resultJson()));
+        if (!expectedDigest.equals(artifact.digest())) throw AuthoringArtifact.changed();
+        return artifact;
+    }
+
+    private void requireSnapshot(ProblemRow draft, Job job) {
+        requireDraft(draft, job.rowVersion());
+        var frozen = json.readTree(job.inputJson());
+        if (!materialsMatch(draft, job, frozen) || !PackageBuildEnvironment.matches(settings, frozen))
+            throw inputChanged();
+    }
+
+    private static ProblemApiException inputChanged() {
+        return conflict("AUTHORING_INPUT_CHANGED", "题目材料、当前数据或构建环境已变化，请重新构建。");
+    }
+
+    private boolean materialsMatch(ProblemRow draft, Job job, JsonNode frozen) {
+        if (!frozen.has("runner")) return inputs.snapshot(draft).digest().equals(job.snapshotDigest());
+        return packageSnapshot(draft, packages.buildMaterials(draft)).equals(job.snapshotDigest());
+    }
+
+    private static void requireDraft(ProblemRow draft, long rowVersion) {
+        if (draft.status() != ProblemStatus.ACTIVE || draft.visibility() != Visibility.PRIVATE) {
+            throw conflict("RESOURCE_STATE_CONFLICT", "只有在用的私有题目可以出题。");
+        }
+        if (draft.rowVersion() != rowVersion) throw conflict("ROW_VERSION_CONFLICT", "题目已更新，请刷新后重试。");
+    }
+
+    private JsonNode previousProposal(String problemId, String id) {
+        var previous = require(jobs.get(problemId, id));
+        if (!previous.hasResult(JobKind.PROPOSAL)) {
+            throw conflict("RESOURCE_STATE_CONFLICT", "请选择同题已生成的 AI 提案。");
+        }
+        return json.readTree(previous.resultJson());
+    }
+
+    private void requireEnabled(JobKind kind) {
+        if (kind == JobKind.BUILD && !settings.buildEnabled()) throw unavailable("当前部署尚未启用验题执行器。");
+        if (kind == JobKind.PROPOSAL && !settings.modelEnabled()) throw unavailable("当前部署尚未启用 AI 出题。");
+    }
+
+    private void requireQueueCapacity() {
+        if (jobs.queuedCount() >= 16) {
+            throw new ProblemApiException(HttpStatus.TOO_MANY_REQUESTS, "AUTHORING_QUEUE_FULL", "待执行任务已满，请稍后再试。");
+        }
+    }
+
+    private ProblemRow problem(String id, boolean lock) {
+        var row = lock ? problems.findProblemForUpdate(id) : problems.findProblem(id);
+        if (row == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
+        return row;
+    }
+
+    private static Job require(Job job) {
+        if (job == null) throw new ProblemApiException(HttpStatus.NOT_FOUND, "AUTHORING_JOB_NOT_FOUND", "找不到这道题的出题任务。");
+        return job;
+    }
+
+    private JobDetail detail(Job job) {
+        JsonNode result = job.resultJson() == null ? null : json.readTree(job.resultJson());
+        boolean build = job.kind() == JobKind.BUILD;
+        return new JobDetail(
+                JobSummary.from(job.summary()),
+                build ? result : null,
+                build ? null : result,
+                job.errorCode(),
+                job.reportAvailable(),
+                job.appliedJson() == null
+                        ? null
+                        : json.readValue(job.appliedJson(), TestData.class).digest());
+    }
+
+    private static ProblemApiException conflict(String code, String detail) {
+        return new ProblemApiException(HttpStatus.CONFLICT, code, detail);
+    }
+
+    private static ProblemApiException unavailable(String detail) {
+        return new ProblemApiException(HttpStatus.SERVICE_UNAVAILABLE, "AUTHORING_UNAVAILABLE", detail);
+    }
+}

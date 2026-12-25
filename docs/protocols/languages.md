@@ -2,7 +2,7 @@
 
 规定各语言在题目配置、提交冻结、judge 与工具链之间如何对齐。字段真源为
 [`languages.json`](../../contracts/languages.json)；本文规定运行与失败语义。显示名与前缀代码仍由
-problem-service 的语言表拥有，不在契约里复制产品字段。
+题目模块的语言表拥有，不在契约里复制产品字段。
 
 ## 快速使用
 
@@ -21,8 +21,8 @@ curl -sS -X POST http://127.0.0.1:15051/judge -H 'Content-Type: application/json
 
 ## 1. 参与方与传输
 
-problem-service 管理语言显示名、前缀与题目驱动/模板；submission-service 按现有规则冻结源码、
-用户文件、前缀行数与绝对限制；judging-service 用目录计算预算并处理允许公开的报错；
+题目模块管理语言显示名、前缀与题目驱动/模板；提交模块按现有规则冻结源码、
+用户文件、前缀行数与绝对限制；判题模块用目录计算预算并处理允许公开的报错；
 Go judge 根据目录对应的语言注册选择命令和文件名，经执行器在独立工具链中执行。
 HTTP、冻结字段与执行器请求继续使用既有协议，不新增请求字段。
 
@@ -143,7 +143,7 @@ class Solution:
   初次接入时目录不配置 `limitModel`，只能通过 OVERRIDE 开放；完成真实节点的启动、计算、IO 和内存对照后，
   再按限制协议更新参数并验证 BASE / DERIVED / OVERRIDE。现有 CodeNet 参数只作为拟合起点。
 - 目录仍为版本 2，执行器请求与应用接口不增加字段；新增产品语言使用追加迁移，不改写已有迁移与历史提交。
-  受影响的消费者为 problem-service、judging-service、submission-service、Web、Go judge、独立工具链构建与部署校验。
+  受影响的消费者为题目模块、判题模块、提交模块、Web、Go judge、独立工具链构建与部署校验。
   只有具备目录、产品语言记录、对应 judge 注册、通过冒烟的独立工具链和有效限制时，题目才可向用户开放 Java。
 
 CORE 示例驱动：

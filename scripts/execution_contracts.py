@@ -56,7 +56,7 @@ def problem_text_limits(web: dict[str, Any]) -> dict[str, int]:
 
 
 def execution_limits(web: dict[str, Any], trial: dict[str, Any], snapshot: dict[str, Any],
-                     calibration: dict[str, Any], events: dict[str, Any]) -> dict[str, int]:
+                     calibration: dict[str, Any]) -> dict[str, int]:
     def size(field: dict[str, Any]) -> int:
         return same("UTF-8", field["x-max-utf8-bytes"], field["maxLength"])
 
@@ -77,7 +77,6 @@ def execution_limits(web: dict[str, Any], trial: dict[str, Any], snapshot: dict[
         # 正式提交的消息按 Unicode 码点计，自测的诊断仍按 UTF-8 字节计。
         "MessageCodePoints": same(
             "message", web["SubmissionData"]["properties"]["message"]["maxLength"],
-            *(events[event]["properties"]["message"]["maxLength"] for event in ("JudgeFailed", "SafeJudgeResult")),
         ),
         "SourceBytes": source,
         "PrefixBytes": prefix,
@@ -130,7 +129,6 @@ def execution_files(notice: str) -> dict[str, str]:
         load("custom-run-internal.schema.json"),
         load("problem-judge-snapshot.schema.json")["properties"],
         load("calibration.schema.json")["definitions"]["CalibrationRequest"]["properties"],
-        load("judge-events.schema.json")["definitions"],
     )
     parameters = web["paths"]["/api/submissions"]["get"]["parameters"]
     page_size, = (p["schema"]["maximum"] for p in parameters if p.get("name") == "size")

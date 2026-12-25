@@ -16,8 +16,9 @@ EXPECTED_CONTRACTS = frozenset({
     "judge.schema.json", "calibration.schema.json", "custom-run-internal.schema.json",
     "judge-node.schema.json", "submission.json", "problem-judge-snapshot.schema.json",
     "problem-test-data.schema.json", "problem-authoring.schema.json", "problem-package.schema.json",
-    "execution-profile.schema.json", "judge-input.schema.json", "judge-events.schema.json",
-    "languages.json", "verdict.json", "web-api.openapi.json", "submission-internal.openapi.json",
+    "execution-profile.schema.json", "judge-input.schema.json",
+    "languages.json", "verdict.json", "web-api.openapi.json",
+    "task-message.schema.json",
 })
 REMOVED_VERSION_FIELDS = frozenset({"problemVersionId", "problemVersionNo", "testDataVersionId", "testDataContentSha256"})
 W3C_TRACE = {"propagation": "w3c-trace-context", "headers": ["traceparent", "tracestate"], "baggage": False}
@@ -105,23 +106,31 @@ class ContractsTest(unittest.TestCase):
                         if node.get("additionalProperties") is False:
                             self.assertFalse(set(ex) - props, f"{name}: example 含未知字段 {sorted(set(ex) - props)}")
 
-    def test_events_and_http_security_boundaries(self) -> None:
-        events = load("judge-events.schema.json")
-        defs = events["definitions"]
-        forbidden_event = ("source", "completeSource", "judgeTemplate", "testData", "password", "jwt", "token")
-        for name in ("JudgeRequested", "JudgeStarted", "JudgeCompleted", "JudgeFailed"):
-            self.assertIs(defs[name].get("additionalProperties"), False, name)
-            self.assert_keys(defs[name]["properties"], absent=forbidden_event, msg=name)
-        self.assertEqual(set(defs["JudgeRequested"]["properties"]), {"submissionId", "judgeInputContractVersion"})
-        self.assert_transport(events, {"carrier": "kafka-headers", **W3C_TRACE})
-        self.assertEqual(defs["EventEnvelope"]["properties"]["traceId"]["pattern"], "^[0-9a-f]{32}$")
-        self.assertEqual(defs["JudgeCompleted"]["properties"]["result"]["$ref"], "#/definitions/SafeJudgeResult")
+    def test_task_notifications_are_closed_and_route_by_kind(self) -> None:
+        schema = load("task-message.schema.json")
+        fields = {"version", "eventId", "kind", "taskId", "attemptNo"}
+        self.assertEqual(set(schema["properties"]), fields)
+        self.assertEqual(set(schema["required"]), fields)
+        self.assertIs(schema["additionalProperties"], False)
+        self.assertEqual(schema["x-max-utf8-bytes"], 1024)
+        transport = schema["x-transport"]
+        self.assertEqual(transport["exchange"], "cherry.tasks.v1")
+        self.assertEqual(transport["exchangeType"], "direct")
+        self.assertEqual(transport["queueType"], "quorum")
+        self.assertEqual(transport["routingKeys"], {"JUDGE": "judge.v1", "AUTHORING": "authoring.v1"})
+        for key in ("durable", "queueNameEqualsRoutingKey", "persistent", "mandatory", "publisherConfirms", "manualAck"):
+            self.assertIs(transport[key], True, key)
+        self.assertEqual(set(schema["properties"]["kind"]["enum"]), set(transport["routingKeys"]))
+        self.assertEqual({msg["kind"] for msg in schema["examples"]}, set(transport["routingKeys"]))
+        protocol = (ROOT / "docs/protocols/task-messages.md").read_text(encoding="utf-8")
+        example = json.loads(protocol.split("```json\n", 1)[1].split("\n```", 1)[0])
+        self.assertIn(example, schema["examples"])
 
+    def test_http_security_boundaries(self) -> None:
         forbidden_out = ("source", "completeSource", "output", "diff", "testcaseResults", "stdout", "stderr")
-        openapi = load("web-api.openapi.json")
-        for schema in (defs["SafeJudgeResult"], openapi["components"]["schemas"]["SubmissionData"]):
-            self.assertIs(schema["additionalProperties"], False)
-            self.assert_keys(schema["properties"], absent=forbidden_out)
+        schema = load("web-api.openapi.json")["components"]["schemas"]["SubmissionData"]
+        self.assertIs(schema["additionalProperties"], False)
+        self.assert_keys(schema["properties"], absent=forbidden_out)
 
         judge = load("judge.schema.json")
         self.assert_transport(judge, {"carrier": "http-headers", "requestIdHeader": "X-Request-Id", **W3C_TRACE})
@@ -240,12 +249,6 @@ class ContractsTest(unittest.TestCase):
             for example in schema["examples"]:
                 self.assertRegex(example["testDataDigest"], digest)
             self.assertNotIn("testDataLocation", fields)
-        usage = load("submission-internal.openapi.json")["paths"]["/internal/judging/test-data-in-use"]["get"]
-        self.assertEqual(usage["x-caller"], "judging-service")
-        self.assertEqual({p["name"] for p in usage["parameters"] if p["required"]}, {"problemId", "testDataDigest"})
-        result = usage["responses"]["200"]["content"]["application/json"]["schema"]
-        self.assertEqual(result["properties"], {"inUse": {"type": "boolean"}})
-        self.assertFalse(result["additionalProperties"])
 
     def test_language_id_pattern_across_protocols(self) -> None:
         pattern = load("web-api.openapi.json")["components"]["schemas"]["LanguageId"]["pattern"]

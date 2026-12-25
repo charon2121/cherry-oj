@@ -1,4 +1,4 @@
-"""从同一份 Web 契约投影两个服务的题目写入类型，服务之间不共享 DTO。"""
+"""按 Web 契约生成题目模块的写入类型。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ TEXT_LIMITS = {"title": "TITLE", "starterCode": "STARTER", "input": "SAMPLE",
                "output": "SAMPLE", "explanationMarkdown": "SAMPLE"}
 
 
-def component(web: Schema, key: str, field: Schema, gateway: bool, required: bool) -> str:
+def component(web: Schema, key: str, field: Schema, required: bool) -> str:
     ref = field.get("$ref", "").removeprefix("#/components/schemas/")
     if ref:
         field = web
@@ -26,8 +26,6 @@ def component(web: Schema, key: str, field: Schema, gateway: bool, required: boo
         return f'@JsonProperty(required = true) @Min({field["minimum"]}){maximum} {java} {key}'
     if ref in ENUMS:
         enum = f"States.{ENUMS[ref]}"
-        if gateway:
-            return f"@NotBlank @Pattern(regexp = {enum}.PATTERN)\n            String {key}"
         return f"@NotNull {enum} {key}"
     if field["type"] == "array":
         minimum = f'min = {field["minItems"]}, ' if "minItems" in field else ""
@@ -66,7 +64,7 @@ def component(web: Schema, key: str, field: Schema, gateway: bool, required: boo
     return f"{prefix}{constraint}\n            String {key}"
 
 
-def record(web: Schema, name: str, gateway: bool) -> str:
+def record(web: Schema, name: str) -> str:
     schema = web[name]
     fields = schema["properties"]
     required = set(schema["required"])
@@ -77,7 +75,7 @@ def record(web: Schema, name: str, gateway: bool) -> str:
         # 保持 Java 构造参数顺序，版本号放在可选驱动之后。
         fields = {**{k: v for k, v in fields.items() if k != "rowVersion"}, "rowVersion": fields["rowVersion"]}
     title = "SampleInput" if name == "AdminProblemSample" else name
-    parts = [component(web, k, v, gateway, k in required) for k, v in fields.items()]
+    parts = [component(web, k, v, k in required) for k, v in fields.items()]
     # 与 Palantir 的 record 参数换行规则对齐。
     body = []
     for i, part in enumerate(parts):
@@ -100,12 +98,10 @@ def problem_files(web: Schema, notice: str) -> dict[str, str]:
         if (allowed["minItems"] != 1 or projection["minItems"] != 1
                 or allowed["maxItems"] != projection["maxItems"]):
             raise ValueError(f"题目写入与 {name} 的语言数量约束不一致")
-    output = {}
-    for service, package in (("gateway", "problem"), ("problem", "api")):
-        records = "\n\n".join(record(web, name, service == "gateway") for name in REQUESTS)
-        path = f"apps/server/{service}-service/src/main/java/com/cherryoj/{service}service/{package}"
-        output[f"{path}/ProblemRequests.java"] = f"""// {notice}
-package com.cherryoj.{service}service.{package};
+    records = "\n\n".join(record(web, name) for name in REQUESTS)
+    path = "apps/server/problem-module/src/main/java/com/cherryoj/problemservice/api/ProblemRequests.java"
+    return {path: f"""// {notice}
+package com.cherryoj.problemservice.api;
 
 import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.ProblemTextLimits;
@@ -133,5 +129,4 @@ public final class ProblemRequests {{
 
 {records}
 }}
-"""
-    return output
+"""}

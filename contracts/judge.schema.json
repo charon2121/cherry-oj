@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/judge.schema.json",
   "title": "Judge v2",
-  "description": "judging-service ↔ Go judge 跨语言契约（唯一真源）。时间单位 ns，内存单位 bytes。正式判题按 testDataLocation 指向的目录读取测试数据（协议见 docs/protocols/testdata.md）；problemId 只用于日志与对账。source 对 ACM/CORE 都是 submission-service 已准备好的完整源码。Go judge 不知道用户、代码模式、模板、标定、Kafka 或 Submission 生命周期。",
+  "description": "判题模块 ↔ Go judge 跨语言契约（唯一真源）。时间单位 ns，内存单位 bytes。正式判题按 testDataLocation 指向的目录读取测试数据（协议见 docs/protocols/testdata.md）；problemId 只用于日志与对账。source 对 ACM/CORE 都是 提交模块 已准备好的完整源码。Go judge 不知道用户、代码模式、模板、标定、消息队列 或 Submission 生命周期。",
   "x-contract-version": 2,
   "x-transport-context": {
     "carrier": "http-headers",
@@ -163,7 +163,7 @@
         },
         "solutionSource": {
           "type": "string",
-          "description": "仅 CORE：用户文件全文（语言前缀 + 用户代码）。带上它时，judge 把 source 写成 contracts/languages.json 中该语言 files 的 driverFile、把它写成 solutionFile，一起编译运行；不带时 source 就是完整程序。judge 不改写报错，原始位置由 judging-service 换算"
+          "description": "仅 CORE：用户文件全文（语言前缀 + 用户代码）。带上它时，judge 把 source 写成 contracts/languages.json 中该语言 files 的 driverFile、把它写成 solutionFile，一起编译运行；不带时 source 就是完整程序。judge 不改写报错，原始位置由 判题模块 换算"
         },
         "limits": {
           "$ref": "#/definitions/JudgeLimits"

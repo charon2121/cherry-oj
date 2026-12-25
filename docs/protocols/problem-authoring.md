@@ -37,7 +37,7 @@ curl -fsS -b "$COOKIE_JAR" \
 `testDataDigest` 取任务结果中的候选指纹。`ordinal` 从 1 起，省略时读取第一组。响应见
 [ProblemAuthoringCandidate](../../contracts/web-api.openapi.json#/components/schemas/ProblemAuthoringCandidate)，
 `names` 是全部文件主名，`input` 和 `output` 是本组 UTF-8 原文，各自至多 64 KiB，保留空白和换行。
-Gateway 和题目服务均返回 `Cache-Control: no-store`。内部请求使用对应的 `/internal/admin/problems` 路径及同名参数。
+Web 入口返回 `Cache-Control: no-store`。
 
 仅在用私有题可读取，沿用比对的材料、运行环境、原数据和候选校验。指纹格式或序号无效返回 400。
 基线过期、指纹不匹配或候选已不可读取时返回 409，需重新核对或构建。预览不发布数据，也不改变应用确认流程。
@@ -45,9 +45,9 @@ Gateway 和题目服务均返回 `Cache-Control: no-store`。内部请求使用�
 
 ## 参与方
 
-- 浏览器使用 [Web API](../../contracts/web-api.openapi.json)，Gateway 以现有调用令牌代表 ADMIN。
-- problem-service 拥有任务、输入快照、产物和应用审计。内部路由使用对应的 `/internal/admin/problems/{problemId}/authoring/jobs`，返回未包装的业务对象。
-- problem-service 在私有目录启动 `problem-build`。进程参数、大小限制、进度和结果的真源为 [RunnerInput、RunnerProgress 和 RunnerResult](../../contracts/problem-authoring.schema.json)。代码通过现有原生节点的 [试运行协议](./judge-api.md) 执行。
+- 浏览器使用 [Web API](../../contracts/web-api.openapi.json)，单体入口核验管理员会话、角色及写入前置条件。
+- 题目模块拥有任务、输入快照、产物和应用审计。任务与[通知](./task-messages.md)同事务保存，消费者按任务编号读取。
+- 题目模块在私有目录启动 `problem-build`。进程参数、大小限制、进度和结果的真源为 [RunnerInput、RunnerProgress 和 RunnerResult](../../contracts/problem-authoring.schema.json)。代码通过现有原生节点的 [试运行协议](./judge-api.md) 执行。
 - 可选的 OpenAI Responses 只接收管理员提交的知识点、难度、目标和明确选中的既有 AI 提案及修订指令。AI 结果存为候选，管理员确认后可填入私有题目编辑器，再运行确定性验题。
 
 ## 并发与失败
@@ -67,7 +67,7 @@ Gateway 和题目服务均返回 `Cache-Control: no-store`。内部请求使用�
 对同一任务再次应用只返回首次收据，即使改了模式也不会再次写入。已应用任务的详情以 `appliedTestDataDigest` 返回该收据中的整套指纹，未应用时省略。
 追加和更新输出后，整套指纹可能与候选指纹不同。判断是否仍为当前数据时对比整套指纹。
 
-执行器按冻结输入中的 `cases` 顺序执行、生成产物和计算指纹。普通构建仍按名字冻结；题包重建保留作者保存的判题顺序。题包的原测试数据由 problem-service 在成功后独立比对，执行器只收到展开后的构建输入。
+执行器按冻结输入中的 `cases` 顺序执行、生成产物和计算指纹。普通构建仍按名字冻结；题包重建保留作者保存的判题顺序。题包的原测试数据由题目模块在成功后独立比对，执行器只收到展开后的构建输入。
 
 执行器使用 `schemaVersion: 1`。任务输入出现未知字段或未知版本时拒绝。进程退出成功且结果完整才可应用产物。语言验证记录参考解、CORE 起始代码和实际资源使用，当前在线节点和运行限制由公开检查提供。
 

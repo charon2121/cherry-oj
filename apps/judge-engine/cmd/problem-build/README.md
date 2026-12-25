@@ -36,14 +36,14 @@ sh cmd/problem-build/testdata/range-sum/run.sh \
 
 ## 管理工作台
 
-problem-service 可调用同一二进制运行后台验题。先构建目标平台的 `problem-build`，将下列配置注入 problem-service。
+cherry-server 可调用同一二进制运行后台验题。先构建目标平台的 `problem-build`，将下列配置注入 cherry-server。
 
 | 配置 | 取值 |
 | --- | --- |
-| `CHERRY_AUTHORING_BINARY` | 可执行文件绝对路径 |
-| `CHERRY_AUTHORING_JUDGE_URL` | 受信原生 Linux 判题节点的回环 HTTP 地址，可由 SSH 转发提供 |
-| `CHERRY_AUTHORING_TOOLCHAIN_ROOT` | 原生节点发布的 `toolchains/` 副本，各语言子目录必须有 `manifest.json` |
-| `CHERRY_AUTHORING_WORK_ROOT` | problem-service 可写的私有工作目录绝对路径 |
-| `CHERRY_AUTHORING_OPENAI_MODEL` 与 `CHERRY_AUTHORING_OPENAI_API_KEY` | 可选的 OpenAI 模型与部署密钥 |
+| `CHERRY_SERVER_AUTHORING_BINARY` | 可执行文件绝对路径 |
+| `CHERRY_SERVER_AUTHORING_JUDGE_URL` | 受信原生 Linux 判题节点的回环 HTTP 地址，可由 SSH 转发提供 |
+| `CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT` | 原生节点发布的 `toolchains/` 副本，各语言子目录必须有 `manifest.json` |
+| `CHERRY_SERVER_AUTHORING_WORK_ROOT` | cherry-server 可写的私有工作目录绝对路径 |
+| `CHERRY_SERVER_AUTHORING_OPENAI_MODEL` 与 `CHERRY_SERVER_AUTHORING_OPENAI_API_KEY` | 可选的 OpenAI 模型与部署密钥 |
 
 在线构建和 AI 提案默认关闭。管理页使用固定构建输入和现有标定、公开流程。目录、字段和失败约定见 [自动出题协议](../../../../docs/protocols/problem-authoring.md)。

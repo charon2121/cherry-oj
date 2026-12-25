@@ -1,4 +1,4 @@
-"""按 Web 契约生成两端独立的限制请求。判题内部请求具有额外的冻结字段，不共用这些类型。"""
+"""按 Web 契约生成题目模块的限制请求。判题内部请求具有额外的冻结字段，不共用这些类型。"""
 
 from __future__ import annotations
 
@@ -131,7 +131,6 @@ public final class LimitRequests {{
 }}
 """
     return {
-        f"apps/server/{service}-service/src/main/java/com/cherryoj/{service}service/{package}/LimitRequests.java":
-            f"// {notice}\npackage com.cherryoj.{service}service.{package};\n{body}"
-        for service, package in (("gateway", "problem"), ("problem", "api"))
+        "apps/server/problem-module/src/main/java/com/cherryoj/problemservice/api/LimitRequests.java":
+            f"// {notice}\npackage com.cherryoj.problemservice.api;\n{body}"
     }

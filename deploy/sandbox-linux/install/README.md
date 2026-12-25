@@ -26,7 +26,7 @@
 
 ## 控制面地址
 
-`--control-url` 是 judge 注册与心跳要访问的 judging-service，`--advertise-url` 是控制面回访 judge 的地址。
+`--control-url` 是 judge 注册与心跳要访问的 cherry-server，`--advertise-url` 是控制面回访 judge 的地址。
 节点只在回环上监听；控制面不在同一台机器上时，用 SSH 隧道把两个回环端口接起来，例如：
 
 ```sh

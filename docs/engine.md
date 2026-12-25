@@ -158,7 +158,7 @@ apps/judge-engine/
 │   ├── config/                 #   judge 的配置与校验（含 execution 段）
 │   └── node/                   #   节点身份与注册（见 §5.5）
 │       ├── identity/           #     节点身份、语言、容量与墙钟倍率
-│       ├── registry/           #     向 judging-service 注册与心跳
+│       ├── registry/           #     向判题模块注册与心跳
 │       ├── preflight/          #     注册前自检：执行层隔离后端、原生部署清单
 │       └── wire/               #     严格 JSON 解码
 │
@@ -259,7 +259,7 @@ apps/sandbox/                   # ★ 执行器（C，setuid-root），不在 Go
 |---|---|---|
 | 浏览器 ↔ server | `contracts/submission.json` | server 持久化模型 |
 | server(Java) ↔ judge(Go) | `contracts/judge.schema.json` | **这份 schema 是唯一真源** |
-| judging-service ↔ judge 节点 | `contracts/judge-node.schema.json` | schema 是真源 |
+| 判题模块 ↔ judge 节点 | `contracts/judge-node.schema.json` | schema 是真源 |
 | 判题编排 ↔ 执行层 | `internal/contract` 的 `RunSpec`/`RunResult` | **进程内 Go 类型，没有 schema** |
 | 执行层 ↔ 执行器 | [sandbox-executor.md](./protocols/sandbox-executor.md) | **box 目录约定、NUL 分隔的请求与一行 JSON 事实，没有机读 schema** |
 | 全链路 verdict | `contracts/verdict.json` | 已有 |
@@ -331,8 +331,8 @@ apps/sandbox/                   # ★ 执行器（C，setuid-root），不在 Go
 
 `problemId` 用于日志、追踪与对账。判题按请求中的地址读取那一份完整目录，题目后续发布的新数据会通过新地址下发。
 
-时空限制由 judging-service 根据题目和语言的标定解析成绝对值，冻结进 JudgeInput 后随 `JudgeRequest` 下发；
-正式提交同时冻结数据指纹。judging-service 在每次尝试时按题号和指纹向 problem-service 取地址。
+时空限制由判题模块根据题目和语言的标定解析成绝对值，冻结进 JudgeInput 后随 `JudgeRequest` 下发；
+正式提交同时冻结数据指纹。判题模块在每次尝试时按题号和指纹向题目模块取地址。
 
 ### 5.3 语言配置
 
@@ -803,7 +803,7 @@ server              judge（判题编排 → 执行层）                 执行
 注册前先核对进程内执行层与部署是否匹配，原生部署还要核对清单和发布文件。后台心跳失败时
 重试且不关闭健康入口；控制面租约过期后停止路由。
 
-测试数据**不再由控制面推送**：problem-service 按[测试数据协议](./protocols/testdata.md)写出目录，judging-service
+测试数据**不再由控制面推送**：题目模块按[测试数据协议](./protocols/testdata.md)写出目录，判题模块
 判题时只把目录地址放进 `JudgeRequest.testDataLocation`，Go judge 自己读 `testdata.json`，按 §5.2 加载文件。
 没有安装接口、没有逐节点回执，节点重启也不需要重新交付数据。本地路径要求节点能读到同一个路径：
 Compose 用必填的 `CHERRY_TEST_DATA_ROOT` 按同一绝对路径只读挂载。`judge-testdata` 卷用于节点工作目录和缓存，进程启动时清理遗留副本。

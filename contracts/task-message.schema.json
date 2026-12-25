@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cherry-oj.dev/schema/task-message.schema.json",
+  "title": "RabbitMQ task message v1",
+  "description": "模块化单体的任务通知。按任务号和尝试号核对已提交的业务记录，不携带源码、输入、测试数据、凭证或结果。",
+  "x-contract-version": 1,
+  "x-max-utf8-bytes": 1024,
+  "x-transport": {
+    "exchange": "cherry.tasks.v1",
+    "exchangeType": "direct",
+    "durable": true,
+    "queueType": "quorum",
+    "routingKeys": { "JUDGE": "judge.v1", "AUTHORING": "authoring.v1" },
+    "queueNameEqualsRoutingKey": true,
+    "persistent": true,
+    "mandatory": true,
+    "publisherConfirms": true,
+    "manualAck": true
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "eventId", "kind", "taskId", "attemptNo"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "eventId": { "$ref": "#/definitions/uuid" },
+    "kind": { "type": "string", "enum": ["JUDGE", "AUTHORING"] },
+    "taskId": { "$ref": "#/definitions/uuid" },
+    "attemptNo": { "type": "integer", "minimum": 1 }
+  },
+  "if": { "properties": { "kind": { "const": "JUDGE" } } },
+  "then": { "properties": { "attemptNo": { "maximum": 3 } } },
+  "else": { "properties": { "attemptNo": { "maximum": 5 } } },
+  "definitions": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "maxLength": 36,
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "eventId": "019c026a-d017-7711-a31b-09d419762b05",
+      "kind": "JUDGE",
+      "taskId": "019c026a-d015-7678-9b49-eccbe8e412fb",
+      "attemptNo": 1
+    },
+    {
+      "version": 1,
+      "eventId": "019c026a-db1d-799b-8703-eb4112ad806b",
+      "kind": "AUTHORING",
+      "taskId": "019c026a-db19-797c-a752-13d55b9d1c05",
+      "attemptNo": 2
+    }
+  ]
+}

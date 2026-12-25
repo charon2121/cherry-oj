@@ -13,10 +13,10 @@ Trace ID 查询，同时让日志可以直接被 JSON 日志采集器读取；�
 | `@timestamp` | 必需 | RFC 3339 时间；允许 `Z` 或明确时区偏移 |
 | `level` | 必需 | `DEBUG`、`INFO`、`WARN` 或 `ERROR` |
 | `message` | 必需 | 简短、可读的事件说明，不拼接源码或请求正文 |
-| `service` | 必需 | 固定部署服务名，例如 `submission-service`、`judge` |
+| `service` | 必需 | 固定部署服务名，例如 `cherry-server`、`judge` |
 | `trace_id` | 活动 Trace 时必需 | 32 位小写十六进制 W3C Trace ID |
 | `span_id` | 活动 Trace 时必需 | 当前服务边界的 16 位小写十六进制 Span ID |
-| `request_id` | 有同步请求 ID 时必需 | Gateway 生成的 `req_...`；不承担 Trace 或幂等语义 |
+| `request_id` | 有同步请求 ID 时必需 | Web 入口 生成的 `req_...`；不承担 Trace 或幂等语义 |
 | `event` | 边界/领域事件时必需 | 稳定事件名，例如 `http.server.completed` |
 
 Java 运行时还会提供 `logger`、`thread` 和受限的 `stack_trace`；Go 可按事件增加类型明确的结构化字段。
@@ -31,20 +31,10 @@ DTO、异常对象或请求对象。
 
 - HTTP 只使用 W3C `traceparent` 和 `tracestate`；不传播 `baggage`，Trace 字段不进入 JudgeRequest、
   RunSpec 或业务响应 body。
-- Gateway 是公开信任边界：忽略浏览器传入的 Trace header，生成新的内部 root；public
-  `X-Request-Id` 仍由 Gateway 覆盖生成，并放入下游同步请求。
-- Java MVC/WebFlux 入站请求自动建立或继续 Trace。使用 Spring 注入的 `RestClient.Builder`、
-  `WebClient.Builder` 或 Gateway route 发起出站请求时，框架自动注入 W3C header；不要手工 new 一个
-  未受 Spring 管理的客户端后期待它自动传播。
-- Go judge 的 HTTP middleware 建立或继续 Trace。执行层在 judge 进程内，同一次判题的执行日志天然带着
-  同一个请求的上下文，不再经过 HTTP 传播。`tracing.Transport` 负责出站透传 `traceparent`、`tracestate`
-  和合法的 `X-Request-Id` 并删除 baggage；它原来的唯一调用方是已删除的 sandbox 客户端，judge 调用
-  控制面的客户端目前没有接入它。
-- Kafka 正式判题链已传递 `traceparent`。submission-service 将当前上下文写入判题请求的 header，
-  judging-service 读取后用于下游 HTTP 调用，并随生命周期事件传回。submission-service 消费生命周期事件时
-  尚未从 header 恢复父上下文，Kafka `tracestate` 透传和 Spring Kafka Observation 也尚未接入。
-  [判题事件契约](../contracts/judge-events.schema.json)规定 Kafka header 承载父上下文，事件信封的
-  `traceId` 是供查询的 32 位十六进制副本。
+- 单体作为公开入口，从请求中隔离不可信的身份和追踪信息，生成公开 `X-Request-Id`。
+- 进程内调用不需要传播 HTTP 身份。判题任务保存 trace_id 和 trace_parent；
+  [任务通知](./protocols/task-messages.md)只传约定的五个字段，按任务编号关联执行过程。
+- Go judge 的 HTTP middleware 建立或继续 Trace，进程内执行层沿用请求上下文。
 
 日志只保证按 Trace ID 关联执行链，不在当前应用内向远端推送完整 Trace。采集、存储、查询和留存平台
 可在部署层独立选择，不能成为业务健康检查或请求成功的前置条件。

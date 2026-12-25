@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cherry-oj.dev/schema/custom-run-internal.schema.json",
   "title": "Custom run internal",
-  "description": "submission-service→judging-service POST /internal/submission/trials，服务凭据认证。正文禁止日志，无重试。deadlineEpochMs为传输期限，非程序资源度量。CORE 时 source 为驱动文件，另带用户文件 solutionSource 与前缀行数，judging-service 据此换算报错行号。 调用期限、预算上限、取消与兼容规则见 docs/protocols/custom-run.md；各层只能缩短 deadlineEpochMs，不能重置或延长。",
+  "description": "提交与判题模块的自测模型。正文禁止日志，无重试。deadlineEpochMs 只可缩短。CORE 时 source 为驱动文件，另带用户文件与前缀行数。见 docs/protocols/custom-run.md。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,7 +25,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 1048576,
-      "description": "ACM 为用户程序（UTF-8 最多 256 KiB，由 submission-service 在入口检查）；CORE 为驱动文件"
+      "description": "ACM 为用户程序（UTF-8 最多 256 KiB，由 提交模块 在入口检查）；CORE 为驱动文件"
     },
     "solutionSource": {
       "type": "string",

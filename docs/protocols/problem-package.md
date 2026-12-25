@@ -179,7 +179,7 @@
 
 ## 8. 管理后台接口
 
-以下路径相对于 `/api/admin/problems`。Gateway 核对管理员身份，写请求携带 `X-CSRF-Token`，响应使用 `Cache-Control: no-store`。除下载外，成功响应沿用 `ApiSuccess` 信封。字段与响应定义见 [Web OpenAPI](../../contracts/web-api.openapi.json)。
+以下路径相对于 `/api/admin/problems`。Web 入口核对管理员身份，写请求携带 `X-CSRF-Token`，响应使用 `Cache-Control: no-store`。除下载外，成功响应沿用 `ApiSuccess` 信封。字段与响应定义见 [Web OpenAPI](../../contracts/web-api.openapi.json)。
 
 | 请求 | 输入与结果 |
 | --- | --- |
