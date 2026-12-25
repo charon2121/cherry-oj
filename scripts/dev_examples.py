@@ -12,8 +12,6 @@ from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
-from e2e import problem_body
-
 PROBLEMS = "/api/admin/problems"
 EXAMPLES = (("a-plus-b", "A+B Problem", "ACM"), ("core-a-plus-b", "A+B（核心代码）", "CORE"))
 CORE_STARTER = """class Solution {
@@ -39,6 +37,16 @@ int main() {
     return 0;
 }
 """
+
+
+def problem_body(row: dict[str, Any], slug: str, title: str, statement: str,
+                 output_desc: str, starter_code: str = "", **changes: Any) -> dict[str, Any]:
+    return {
+        "slug": slug, "title": title, "statementMarkdown": statement, "inputDescriptionMarkdown": "两个整数。",
+        "outputDescriptionMarkdown": output_desc, "constraintsMarkdown": None, "hintMarkdown": None,
+        "difficulty": "EASY", "tags": [], "samples": [{"ordinal": 1, "input": "1 2", "output": "3", "explanationMarkdown": None}],
+        "starterCode": starter_code, "rowVersion": row["rowVersion"], **changes,
+    }
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

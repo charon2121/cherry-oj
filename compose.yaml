@@ -36,7 +36,7 @@ services:
       # 开发环境没有部署清单与包锁，节点声明的语言写在这里，启动时逐门冒烟实测；逗号分隔。
       CHERRY_OJ_JUDGE_NODE_LANGUAGES: ${JUDGE_NODE_LANGUAGES:-cpp}
       CHERRY_OJ_JUDGE_NODE_ID: ${JUDGE_NODE_ID:-judge-local-1}
-      CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: ${JUDGE_CONTROL_PLANE_URL:-http://host.docker.internal:${CHERRY_JUDGING_PORT:-8084}}
+      CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: ${JUDGE_CONTROL_PLANE_URL:-http://host.docker.internal:${CHERRY_SERVER_PORT:-9080}}
       CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: ${JUDGE_ADVERTISE_URL:-http://127.0.0.1:5051}
       CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN: ${CHERRY_JUDGE_CONTROL_TOKEN:-local-judge-control-token}
       CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL: ${JUDGE_HEARTBEAT_INTERVAL:-10s}
@@ -47,10 +47,10 @@ services:
       - engine-logs:/var/log/cherry-oj
       # 测试数据的本地副本：每次判题复制一份，判完删除，启动时清空遗留。
       - judge-testdata:/var/lib/cherry-oj/testdata
-      # problem-service 写出的测试数据目录，按**同一个绝对路径**只读挂进来：题目上记的是宿主机上的绝对路径，
+      # cherry-server 写出的测试数据目录，按**同一个绝对路径**只读挂进来：题目上记的是宿主机上的绝对路径，
       # judge 容器里必须能用同一个路径读到。
       - type: bind
-        source: ${CHERRY_TEST_DATA_ROOT:?set CHERRY_TEST_DATA_ROOT to the absolute directory problem-service writes test data to}
+        source: ${CHERRY_TEST_DATA_ROOT:?set CHERRY_TEST_DATA_ROOT to the absolute directory cherry-server writes test data to}
         target: ${CHERRY_TEST_DATA_ROOT}
         read_only: true
     tmpfs:
@@ -79,7 +79,7 @@ services:
 
 networks:
   backend:
-    # judge 的北向入口；后续 apps/server 接入此网络。
+    # judge 的北向入口；单体与判题节点使用同一个私有网络。
 
 volumes:
   engine-logs:

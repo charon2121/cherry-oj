@@ -14,24 +14,23 @@ from unittest.mock import patch
 
 import artifacts
 import host
-from fixtures import MYSQL, PORTS, TempDirTestCase, bundle, legacy
+from fixtures import MYSQL, PORTS, TempDirTestCase, bundle, installed
 from host import Host, Mysql
 from release import package, snapshot
 
 
 class ArtifactsAndHostTests(TempDirTestCase):
-    def test_bundle_legacy_tree_and_manifest_validation(self) -> None:
+    def test_v2_bundle_tree_and_manifest_validation(self) -> None:
         archive, expected, name = bundle(self.root)
         manifest = artifacts.unpack(archive, expected, self.root / 'release')
-        self.assertEqual((manifest.release, manifest.source_sha, (self.root / 'release' / artifacts.OPS).stat().st_mode & 0o777), (name, 'a' * 40, 0o755))
-        self.assertEqual(artifacts.migration_files(self.root / 'release')['user'], {'BOOT-INF/classes/db/migration/V1__fixture.sql': hashlib.sha256(b'schema').hexdigest()})
-        legacy(self.root / 'legacy')
-        orig_legacy = (self.root / 'legacy/release.json').read_bytes()
+        self.assertEqual((manifest.release, manifest.source_sha, (self.root / 'release' / artifacts.BUILDER).stat().st_mode & 0o777), (name, 'a' * 40, 0o755))
+        self.assertEqual(artifacts.migration_files(self.root / 'release'), {'BOOT-INF/classes/db/migration/V1__fixture.sql': hashlib.sha256(b'schema').hexdigest()})
         with self.assertRaises(ValueError):
-            artifacts.verify_tree(self.root / 'legacy')
-        self.assertTrue(artifacts.verify_tree(self.root / 'legacy', legacy=True).legacy and (self.root / 'legacy/release.json').read_bytes() == orig_legacy)
+            artifacts.Manifest.parse({'files': manifest.files, 'sourceSha': None})
+        for path in ('jars/user-service.jar', 'ops/service-identity-keys.sh', 'server.jar'):
+            self.assertFalse(artifacts.allowed_file(path))
         for kind in ('tamper', 'extra', 'missing', 'link', 'directory-link', 'extra-directory'):
-            legacy((root := self.temp_root()) / 'release')
+            installed((root := self.temp_root()) / 'release')
             path = root / 'release/web/index.html'
             if kind == 'tamper':
                 path.write_text('changed')
@@ -47,9 +46,9 @@ class ArtifactsAndHostTests(TempDirTestCase):
             else:
                 (path.parent / 'empty').mkdir()
             with self.assertRaises(ValueError):
-                artifacts.verify_tree(root / 'release', legacy=True)
+                artifacts.verify_tree(root / 'release')
         original = artifacts.read_json(self.root / 'release/release.json')
-        for key, value in (('version', True), ('version', 2), ('sourceSha', None), ('release', '../bad'), ('artifactSetSha256', '0' * 64), ('unknown', 'field')):
+        for key, value in (('version', True), ('version', 1), ('sourceSha', None), ('release', '../bad'), ('artifactSetSha256', '0' * 64), ('unknown', 'field')):
             with self.assertRaises(ValueError):
                 artifacts.Manifest.parse(dict(original, **{key: value}))
         for key in original:
@@ -113,7 +112,7 @@ class ArtifactsAndHostTests(TempDirTestCase):
         for val in (('--privileged', '/run/client.cnf', 'fixture_'), ('mysql', '../../client.cnf', 'fixture_'),
                     ('mysql', '/run/../client.cnf', 'fixture_'), ('mysql', '/run/client.cnf', 'a;DROP DATABASE x;'), ('mysql', False, 'fixture_')):
             with self.assertRaises(ValueError):
-                Mysql(*val)  # type: ignore[arg-type]
+                Mysql(*val, 'rabbit')  # type: ignore[arg-type]
         tool = Host(MYSQL, PORTS, self.root)
         with self.assertRaises(subprocess.TimeoutExpired):
             tool.command([sys.executable, '-c', 'import time;time.sleep(30)'], timeout=0.05)
@@ -137,20 +136,40 @@ class ArtifactsAndHostTests(TempDirTestCase):
             tool.backup()
         self.assertTrue(children[0].poll() is not None and not (self.root / 'databases.sql.gz').exists())
 
+    def test_requires_both_live_quorum_subscriptions(self) -> None:
+        tool = Host(MYSQL, PORTS, self.root)
+        both = 'judge.v1 quorum 1\nauthoring.v1 quorum 1'
+        for listing in (both, both.replace('1', '0'), both[:17], both.replace('quorum', 'classic'), ''):
+            with patch.object(tool, 'command', return_value=listing):
+                self.assertEqual(tool.subscribed(), listing == both)
+
+    def test_web_requires_the_current_index_and_a_real_api_response(self) -> None:
+        tool = Host(MYSQL, PORTS, self.root)
+        index = self.root / 'index.html'
+        page = b'<html>current</html>'
+        index.write_bytes(page)
+        response = b'{"data":{"items":[]}}'
+        with patch.object(tool, 'get', side_effect=[page, response]):
+            tool.check_web(index)
+        for html, api in ((b'old', response), (page, page), (page, b'{}'), (page, b'{"data":{"items":{}}}')):
+            with patch.object(tool, 'get', side_effect=[html, api]), self.assertRaises(ValueError):
+                tool.check_web(index)
+
     def test_host_health_listeners_units_and_stop(self) -> None:
         tool = Host(MYSQL, PORTS, self.root)
         with patch.object(tool, 'unit', return_value={'ActiveState': 'failed'}), patch.object(tool, 'get') as get, self.assertRaisesRegex(RuntimeError, '已经退出'):
-            tool.health('user')
+            tool.health()
         get.assert_not_called()
         lines = '\n'.join(f'LISTEN 0 128 127.0.0.1:{p} 0.0.0.0:*' for p in (*PORTS.values(), 18080))
-        with patch.object(tool, 'command', return_value=lines.replace('127.0.0.1:8081', '[::ffff:127.0.0.1]:8081')):
+        with patch.object(tool, 'command', return_value=lines.replace('127.0.0.1:18084', '[::ffff:127.0.0.1]:18084')):
             tool.listeners()
         for addr in ('[::]', '0.0.0.0', '[::ffff:0.0.0.0]', '192.0.2.1'):
-            with patch.object(tool, 'command', return_value=f'{lines}\nLISTEN 0 128 {addr}:8080 [::]:*'), self.assertRaisesRegex(ValueError, '回环'):
+            with patch.object(tool, 'command', return_value=f'{lines}\nLISTEN 0 128 {addr}:18084 [::]:*'), self.assertRaisesRegex(ValueError, '回环'):
                 tool.listeners()
         def props(argv: list[str], timeout: float = 45) -> str:
-            svc = argv[2].removeprefix('cherry-app-').removesuffix('.service')
-            return f'User=cherry-app-{svc}\nGroup=cherry-app-{svc}\nWorkingDirectory=/var/lib/cherry-app/{svc}\nExecStart={{ path=/usr/bin/java ; argv[]=/usr/bin/java -jar /opt/cherry-app/current/jars/{svc}-service.jar ; }}'
+            self.assertEqual(argv[2], 'cherry-server.service')
+            return ('User=cherry-server\nGroup=cherry-server\nWorkingDirectory=/var/lib/cherry-server\n'
+                    'ExecStart={ path=/usr/bin/java ; argv[]=/usr/bin/java -jar /opt/cherry-server/current/cherry-server.jar ; }')
         with patch.object(tool, 'command', side_effect=props):
             tool.app_units()
         for bad in ('User=root', 'Group=root', 'WorkingDirectory=/tmp', 'ExecStart=java -jar /old/service.jar'):

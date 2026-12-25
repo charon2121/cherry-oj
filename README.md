@@ -1,11 +1,11 @@
 # cherry-oj
 
 面向学习者、教师和题库运营者的 Online Judge。Web 提供题库、作答、自测、正式提交和题目管理，
-五个 Java 服务负责认证、题目、提交与异步判题。支持 C、C++、PyPy 和 Java 的 ACM 与 CORE 题，
+模块化单体 `cherry-server` 负责认证、题目和提交，RabbitMQ 推送正式判题与出题任务。支持 C、C++、PyPy 和 Java 的 ACM 与 CORE 题，
 配置后台执行器后，私有题可以通过[自动验题](./docs/protocols/problem-authoring.md)生成测试数据和报告，经管理员审核后应用。
 各能力的验证范围与测试环境发布记录见[模块状态](./docs/status.md)。
 
-- `gateway-service` 是浏览器的唯一业务入口，其余服务职责见[系统架构](./docs/architecture.md#3-服务职责与数据所有权)。
+- 浏览器通过 Web 代理访问 `cherry-server`。模块分工和消息路径见[系统架构](./docs/architecture.md#目标架构)。
 - `judge`：判题编排、测试数据读取、答案比对；进程内的执行层负责执行编译与运行命令、返回资源用量与输出。
 - `sandbox`：原生 Linux 节点上的 C 执行器，每次在隔离环境里运行一条命令。安装方式见
   [原生节点安装说明](./deploy/sandbox-linux/install/README.md)。
@@ -22,7 +22,7 @@
 
 - [Web 开发说明](./apps/web/README.md)：怎样运行、开发和验收一个页面。
 - [Web 工具链说明](./apps/web/TOOLCHAIN.md)：`package.json` 中每个直接依赖和开发依赖的职责。
-- [Java 服务开发说明](./apps/server/README.md)：五个服务的端口、构建、启动与健康检查。
+- [Java 服务开发说明](./apps/server/README.md)：模块化单体的构建、启动与健康检查。
 - [Java 服务工具链说明](./apps/server/TOOLCHAIN.md)：Maven、Spring Boot Parent、BOM、Plugin 和 Starter 的区别。
 
 这些应用文档解释“怎样工作、工具为何存在”；全局产品边界见 [`docs/product.md`](./docs/product.md)，
@@ -30,8 +30,8 @@
 
 ## 一键启动本地开发环境
 
-在 macOS 或 Linux 准备 Python 3.10+、OpenSSL、JDK 21、Node.js 24、npm、Docker 和支持 `!reset` 的 Compose v2。
-Apple Silicon 上需要能运行 Kafka 的 linux/amd64 镜像。开发节点使用 **无沙箱隔离的 devhost**，仅限可信代码。
+在 macOS 或 Linux 准备 Python 3.10+、JDK 21、[Go](./apps/judge-engine/go.mod)、Node.js 24、npm、Docker 和支持 `!reset` 的 Compose v2。
+开发节点使用 **无沙箱隔离的 devhost**，仅限可信代码。
 
 ```bash
 python3 scripts/dev.py init
@@ -40,12 +40,14 @@ python3 scripts/dev.py stop
 python3 scripts/dev.py start
 ```
 
-`init` 构建 Java、Web 和判题镜像，准备四个业务库、Redis、Kafka、服务密钥和管理员，等到判题节点注册且题库可读后输出地址。
+新工作区的 `init` 构建单体、Web、判题镜像及配套的 Go 判题和出题程序，初始化 MySQL 8.4 的 `cherry_server` 库和管理员。
+Redis 保存会话，RabbitMQ 4.2 分别推送判题和出题任务。启动时检查节点注册、题库响应和两个队列的订阅。
+开发命令只加载 `compose.yaml` 和 `compose.monolith.yaml`。遇到未迁移的工作区配置会停止，不会改写原有数据库或卷。
 请使用输出的专属 `.localhost` 地址登录。只向本机开放 Web，默认端口取自 `ports.env`，首次初始化可用 `--port 15174` 避免冲突。
 账号为 `admin`，初始密码在 `.local/dev/admin-password`。整个 `.local/dev` 包含本机配置、密钥和应用快照，请勿分享或纳入版本控制。
 
 - `stop` 保留数据卷。`start` 使用上次构建的快照。更新代码后先 `stop` 再 `init`，已有管理员和题目会保留。
-  已有可信的本地判题镜像时可在首次 `init` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可再加 `--built`。
+  已有可信的本地判题镜像时可在首次 `init` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可再加 `--built`，单体仍从当前源码编译两个 Go 程序。
 - 新库初始没有题目。运行 `python3 scripts/dev.py examples` 会通过管理 API 创建 ACM 和 CORE 两道私有 A+B，
   带 C++ 配置、测试数据和手动限制。希望直接公开时，首次创建使用 `python3 scripts/dev.py examples --publish`。
   公开检查仍生效，重跑会跳过同名标识的题目，已有草稿需在后台公开。
@@ -59,15 +61,14 @@ python3 scripts/dev.py start
 ## 用 Docker Compose 启动开发判题节点
 
 单独使用仓库根目录的 `compose.yaml` 只启动开发用的 judge，需 Docker Engine 或 Docker Desktop 与 Compose v2。
-联调 Web 和业务接口时，另按[Java 服务开发说明](./apps/server/README.md)准备 MySQL、Redis、Kafka 和五个服务，
-再按 [Web 开发说明](./apps/web/README.md)启动前端。
+完整联调可使用上面的开发命令。单独启动时，按[Java 服务开发说明](./apps/server/README.md#单独运行模块化单体)配置数据库、会话、队列与节点，再按 [Web 开发说明](./apps/web/README.md)启动前端。
 
 judge 按[测试数据协议](./docs/protocols/testdata.md)读取测试数据：每次判题请求带一个测试数据目录的地址。
 Compose 把 `CHERRY_TEST_DATA_ROOT` 指定的宿主机目录**按同一个绝对路径**只读挂进 judge 容器，所以题目上记的
 本地路径在容器里同样有效。该变量必须设置，没有默认值：
 
 ```bash
-export CHERRY_TEST_DATA_ROOT=$HOME/cherry-oj-testdata   # 任意绝对路径（放在仓库外）；problem-service 往这里写测试数据
+export CHERRY_TEST_DATA_ROOT=$HOME/cherry-oj-testdata   # 任意绝对路径（放在仓库外）；cherry-server 往这里写测试数据
 mkdir -p "$CHERRY_TEST_DATA_ROOT"
 docker compose build
 docker compose up -d --wait
@@ -108,7 +109,7 @@ curl -sS -X POST http://127.0.0.1:5051/judge \
 期望返回 `"verdict":"AC"`，`testcaseResults` 中两个测试点全部为 AC，并带有 `testDataDigest`（这份数据的指纹）。
 
 和本地 Java 服务联调时改用 `scripts/dev-judge.sh` 启动：它先加载 `ports.env`，让 judge 按其中的
-`CHERRY_JUDGING_PORT` 向 judging-service 注册；额外参数原样交给 `docker compose`（如 `scripts/dev-judge.sh down`）。
+`CHERRY_SERVER_PORT` 向 cherry-server 注册；额外参数原样交给 `docker compose`（如 `scripts/dev-judge.sh down`）。
 
 查看状态和日志：
 

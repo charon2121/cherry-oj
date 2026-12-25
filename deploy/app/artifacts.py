@@ -15,8 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
-SERVICES = ('user', 'problem', 'submission', 'judging', 'gateway')
-DATABASES = SERVICES[:-1]
+VERSION = 2
+SERVER = 'cherry-server.jar'
+BUILDER = 'problem-build'
+UNIT = 'cherry-server.service'
+PORTS = {'server': 18084}
+WEB_LISTEN = '127.0.0.1:18080'
 RELEASE = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 SOURCE_SHA = re.compile(r'[0-9a-f]{40}')
@@ -24,8 +28,6 @@ PACKAGE_LIMIT = 512 << 20
 EXPANDED_LIMIT = 1 << 30
 MANIFEST_LIMIT = 2 << 20
 FILE_LIMIT = 16384
-OPS = 'ops/service-identity-keys.sh'
-JARS = frozenset(f'jars/{service}-service.jar' for service in SERVICES)
 
 
 def require_match(value: Any, pattern: re.Pattern[str], message: str, *, allow_none: bool = False) -> None:
@@ -108,7 +110,7 @@ def relative_path(name: str) -> PurePosixPath:
 
 def allowed_file(name: str) -> bool:
     relative_path(name)
-    return name in JARS or name == OPS or name.startswith('web/')
+    return name in (SERVER, BUILDER) or name.startswith('web/')
 
 
 def artifact_digest(files: dict[str, str]) -> str:
@@ -117,29 +119,17 @@ def artifact_digest(files: dict[str, str]) -> str:
 
 @dataclass(frozen=True)
 class Manifest:
-    release: str | None
-    source_sha: str | None
+    release: str
+    source_sha: str
     files: dict[str, str]
     artifact_sha256: str
-    legacy: bool = False
 
     @classmethod
-    def parse(cls, value: dict[str, Any], *, legacy: bool = False) -> Manifest:
-        if 'version' in value:
-            if (set(value) != {'version', 'release', 'sourceSha', 'files', 'artifactSetSha256'}
-                    or type(value['version']) is not int or value['version'] != 1):
-                raise ValueError('应用清单版本或字段无效')
-            require_match(value['sourceSha'], SOURCE_SHA, '应用清单版本或字段无效')
-            old = False
-        else:
-            allowed = {'sourceSha', 'sourceBaseSha', 'sourceTreeSha256', 'files', 'artifactSetSha256'}
-            if not legacy or not {'sourceSha', 'files'} <= set(value) <= allowed:
-                raise ValueError('新发布必须使用版本1清单')
-            require_match(value['sourceSha'], re.compile(r'[0-9a-f]{7,40}'), '旧发布的来源身份无效', allow_none=True)
-            for key, pattern in (('sourceBaseSha', SOURCE_SHA), ('sourceTreeSha256', SHA256)):
-                if key in value:
-                    require_match(value[key], pattern, '旧发布的来源字段无效: ' + key)
-            old = True
+    def parse(cls, value: dict[str, Any]) -> Manifest:
+        if (set(value) != {'version', 'release', 'sourceSha', 'files', 'artifactSetSha256'}
+                or type(value['version']) is not int or value['version'] != VERSION):
+            raise ValueError('只接受版本 2 的应用清单')
+        require_match(value['sourceSha'], SOURCE_SHA, '应用清单提交身份无效')
         files = value['files']
         if not isinstance(files, dict) or not 0 < len(files) < FILE_LIMIT:
             raise ValueError('发布文件清单为空或超限')
@@ -147,21 +137,28 @@ class Manifest:
             if not allowed_file(name):
                 raise ValueError('发布文件名或摘要无效: ' + name)
             require_match(expected, SHA256, '发布文件名或摘要无效: ' + name)
-        if not (JARS | {OPS, 'web/index.html'}) <= set(files):
-            raise ValueError('发布缺少固定 JAR、Web 入口或运维工具')
+        if not {SERVER, BUILDER, 'web/index.html'} <= set(files):
+            raise ValueError('发布缺少固定 JAR、Web 入口或出题构建器')
         actual = artifact_digest(files)
-        if 'artifactSetSha256' in value and value['artifactSetSha256'] != actual:
+        if value['artifactSetSha256'] != actual:
             raise ValueError('发布摘要集合不符')
-        release = None if old else value['release']
-        if not old:
-            require_match(release, RELEASE, '发布名与来源、摘要不符')
-            if release != f'app-{value["sourceSha"][:12]}-{actual[:12]}':
-                raise ValueError('发布名与来源、摘要不符')
-        return cls(release, value['sourceSha'], dict(files), actual, old)
+        release = value['release']
+        if release != f'app-{value["sourceSha"][:12]}-{actual[:12]}':
+            raise ValueError('发布名与来源、摘要不符')
+        return cls(release, value['sourceSha'], dict(files), actual)
 
 
-def verify_tree(root: Path, *, legacy: bool = False, trusted: bool = False) -> Manifest:
-    manifest = Manifest.parse(read_json(root / 'release.json'), legacy=legacy)
+def builder_arch(root: Path) -> str:
+    with (root / BUILDER).open('rb') as source:
+        header = source.read(64)
+    arch = {62: 'amd64', 183: 'arm64'}.get(int.from_bytes(header[18:20], 'little'))
+    if len(header) != 64 or header[:7] != b'\x7fELF\x02\x01\x01' or not arch:
+        raise ValueError('problem-build 需要 Linux amd64 或 arm64 可执行文件')
+    return arch
+
+
+def verify_tree(root: Path, *, trusted: bool = False) -> Manifest:
+    manifest = Manifest.parse(read_json(root / 'release.json'))
     expected = set(manifest.files) | {'release.json'}
     directories = {'.'} | {parent.as_posix() for name in expected for parent in PurePosixPath(name).parents}
     found: set[str] = set()
@@ -177,8 +174,8 @@ def verify_tree(root: Path, *, legacy: bool = False, trusted: bool = False) -> M
                 raise ValueError('发布存在清单外目录: ' + str(path))
             if trusted and (info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o7022):
                 raise ValueError('发布属主或权限不安全: ' + str(path))
-            if trusted and not manifest.legacy:
-                expected_mode = 0o755 if path.is_dir() or rel == OPS else 0o644
+            if trusted:
+                expected_mode = 0o755 if path.is_dir() or rel == BUILDER else 0o644
                 if stat.S_IMODE(info.st_mode) != expected_mode:
                     raise ValueError('发布权限与清单规则不符: ' + str(path))
         for name in filenames:
@@ -194,6 +191,8 @@ def verify_tree(root: Path, *, legacy: bool = False, trusted: bool = False) -> M
                 raise ValueError('发布文件摘要不符: ' + rel)
     if found != expected:
         raise ValueError('发布文件缺失')
+    builder_arch(root)
+    migration_files(root)
     return manifest
 
 
@@ -234,7 +233,7 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
                         target.write(chunk)
                     if copied != member.size:
                         raise ValueError('归档内容被截断')
-                destination.chmod(0o755 if name == OPS else 0o644)
+                destination.chmod(0o755 if name == BUILDER else 0o644)
         source.seek(0)
         after = os.fstat(source.fileno())
         key = lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -245,11 +244,10 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
     return verify_tree(output)
 
 
-def migration_files(root: Path) -> dict[str, dict[str, str]]:
-    result: dict[str, dict[str, str]] = {}
-    for service in DATABASES:
-        with zipfile.ZipFile(root / f'jars/{service}-service.jar') as archive:
-            files: dict[str, str] = {}
+def migration_files(root: Path) -> dict[str, str]:
+    files: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(root / SERVER) as archive:
             for info in archive.infolist():
                 if not info.filename.startswith('BOOT-INF/classes/db/migration/') or not info.filename.endswith('.sql'):
                     continue
@@ -257,7 +255,8 @@ def migration_files(root: Path) -> dict[str, dict[str, str]]:
                     raise ValueError('JAR 的数据库迁移重复或超限')
                 with archive.open(info) as content:
                     files[info.filename] = stream_digest(content)
-            if not files:
-                raise ValueError('JAR 缺少数据库迁移: ' + service)
-            result[service] = files
-    return result
+    except zipfile.BadZipFile as exc:
+        raise ValueError('单体 JAR 无效') from exc
+    if not files:
+        raise ValueError('单体 JAR 缺少数据库迁移')
+    return files

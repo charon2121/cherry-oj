@@ -115,6 +115,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: apps/judge-engine/go.mod
+          cache-dependency-path: apps/judge-engine/go.sum
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -144,7 +148,7 @@ jobs:
           if [ -f .local/dev/settings.json ]; then python3 scripts/dev.py stop; fi
 
   restore:
-    name: 联合恢复发布包、四个业务库与测试数据
+    name: 联合恢复发布包、单体库与测试数据
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -152,6 +156,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: apps/judge-engine/go.mod
+          cache-dependency-path: apps/judge-engine/go.sum
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -182,6 +190,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: apps/judge-engine/go.mod
+          cache-dependency-path: apps/judge-engine/go.sum
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -189,12 +201,20 @@ jobs:
           cache: maven
           cache-dependency-path: apps/server/**/pom.xml
           overwrite-settings: false
-      - name: 打包五个服务
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: 构建恢复演练的 Web 入口
+        working-directory: apps/web
+        run: npm ci && npm run build
+      - name: 打包单体
         working-directory: apps/server
         run: ./mvnw -B -ntp -DskipTests package
       - name: 构建本次提交的开发判题节点
         run: docker build --target judge -t cherry-oj-judge:recovery apps/judge-engine
-      - name: 隔离验证 Kafka 重投、节点失联、进程接管和排队提交的数据指纹
+      - name: 隔离验证 RabbitMQ 重投、节点失联、进程接管和排队提交的数据指纹
         run: |
           umask 022
           python3 scripts/e2e.py --judge-image cherry-oj-judge:recovery
@@ -220,20 +240,24 @@ jobs:
       - name: 编译、测试与打包
         # 单服务数据库与消息测试使用 runner 的 Docker，原生 Linux 判题由 Benchmark 验证。
         run: ./mvnw -B -ntp clean verify
-      - name: 核对四个服务打包的空库基线
+      - name: 核对单体应用包与数据库迁移
+        working-directory: apps/server/cherry-server
         shell: bash
         run: |
-          for service in user-service problem-service submission-service judging-service; do
-            sql=("$service"/src/main/resources/db/migration/*.sql)
-            jars=("$service"/target/*.jar)
-            if [[ ${#sql[@]} != 1 || ! -f "${sql[0]}" || ${sql[0]##*/} != V1__*.sql || ${#jars[@]} != 1 ]]; then
-              echo "::error::$service 需要一份 V1 建库脚本与一个应用包"
-              exit 1
-            fi
-            entry="BOOT-INF/classes/db/migration/${sql[0]##*/}"
-            [[ $(jar tf "${jars[0]}" | grep '^BOOT-INF/classes/db/migration/.*\.sql$') == "$entry" ]]
-            unzip -p "${jars[0]}" "$entry" | cmp - "${sql[0]}"
+          jars=(target/*.jar)
+          sql=(src/main/resources/db/migration/*.sql)
+          [[ ${#jars[@]} == 1 && ${#sql[@]} -ge 5 ]]
+          jar tf "${jars[0]}" > target/entries.txt
+          [[ $(grep -c '^BOOT-INF/classes/db/migration/.*\.sql$' target/entries.txt) == ${#sql[@]} ]]
+          for file in "${sql[@]}"; do
+            unzip -p "${jars[0]}" "BOOT-INF/classes/db/migration/${file##*/}" | cmp - "$file"
           done
+          if grep -E '^BOOT-INF/lib/(kafka-clients|spring-kafka|identity-token-support|identity-resource-support|messaging-support)-' target/entries.txt; then
+            echo "::error::单体应用包仍依赖旧服务间通信库"
+            exit 1
+          fi
+      - name: 核对应用配置
+        run: python3 scripts/check-config-artifacts.py
 
   sandbox:
     name: sandbox (C)

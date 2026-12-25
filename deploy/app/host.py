@@ -19,10 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifacts import DATABASES, SERVICES, digest, relative_path, require_match
-
-STOP_ORDER = ('gateway', 'submission', 'judging', 'problem', 'user')
-START_ORDER = ('user', 'problem', 'submission', 'judging', 'gateway')
+from artifacts import PORTS, UNIT, WEB_LISTEN, digest, relative_path, require_match
 
 
 @contextmanager
@@ -50,22 +47,31 @@ def run_logged(argv: list[str], log: Path, *, timeout: float = 45, cwd: Path | N
 class Mysql:
     container: str
     defaultsFile: str
-    databasePrefix: str
+    database: str
+    rabbitContainer: str
 
     def __post_init__(self) -> None:
-        require_match(self.container, re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}'), 'MySQL 容器名无效')
+        for name in (self.container, self.rabbitContainer):
+            require_match(name, re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}'), '容器名无效')
         if not isinstance(self.defaultsFile, str) or not self.defaultsFile.startswith('/'):
             raise ValueError('MySQL 客户端配置必须是绝对路径')
         relative_path(self.defaultsFile[1:])
-        require_match(self.databasePrefix, re.compile(r'[a-z][a-z0-9_]{0,47}'), '数据库前缀无效')
+        require_match(self.database, re.compile(r'[a-z][a-z0-9_]{0,47}'), '数据库名无效')
 
     def client(self, binary: str = 'mysql') -> list[str]:
         return ['docker', 'exec', self.container, binary, '--defaults-extra-file=' + self.defaultsFile]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class Host:
     def __init__(self, mysql: Mysql, ports: dict[str, int], directory: Path) -> None:
         self.mysql = mysql
+        if ports != PORTS:
+            raise ValueError('受管服务端口无效')
         self.ports = ports
         self.directory = directory
         self.sequence = max((int(path.name.split('-')[0]) for path in directory.glob('*-command.log')
@@ -102,33 +108,58 @@ class Host:
         return self.command(self.mysql.client() + ['-N', '-B', '-r', '-e', query], timeout=20)
 
     def history(self) -> dict[str, str]:
-        result: dict[str, str] = {}
-        for service in DATABASES:
-            query = (
-                "SET TRANSACTION READ ONLY; START TRANSACTION; SELECT JSON_OBJECT("
-                "'installed_rank',installed_rank,'version',version,'description',description,"
-                "'type',type,'script',script,'checksum',checksum,'success',success) FROM "
-                f'{self.mysql.databasePrefix}{service}.flyway_schema_history ORDER BY installed_rank; ROLLBACK;'
-            )
-            rows = [json.loads(line) for line in self.sql(query).splitlines() if line]
-            if not rows or any(type(row.get('success')) is not int or row['success'] != 1 for row in rows):
-                raise ValueError('数据库迁移历史缺失或包含失败记录: ' + service)
-            result[service] = hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-        return result
+        query = (
+            "SET TRANSACTION READ ONLY; START TRANSACTION; SELECT JSON_OBJECT("
+            "'installed_rank',installed_rank,'version',version,'description',description,"
+            "'type',type,'script',script,'checksum',checksum,'success',success) FROM "
+            f'{self.mysql.database}.flyway_schema_history ORDER BY installed_rank; ROLLBACK;'
+        )
+        rows = [json.loads(line) for line in self.sql(query).splitlines() if line]
+        if not rows or any(type(row.get('success')) is not int or row['success'] != 1 for row in rows):
+            raise ValueError('数据库迁移历史缺失或包含失败记录')
+        return {'server': hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
 
     def app_units(self) -> None:
-        for service in SERVICES:
-            text = self.command([
-                'systemctl', 'show', f'cherry-app-{service}.service',
-                '-p', 'User', '-p', 'Group', '-p', 'WorkingDirectory', '-p', 'ExecStart',
-            ])
-            props = dict(line.split('=', 1) for line in text.splitlines())
-            expected_jar = f'/opt/cherry-app/current/jars/{service}-service.jar'
-            if (props.get('User') != f'cherry-app-{service}'
-                    or props.get('Group') != f'cherry-app-{service}'
-                    or props.get('WorkingDirectory') != f'/var/lib/cherry-app/{service}'
-                    or not re.search(r'(?:^|\s)-jar\s+' + re.escape(expected_jar) + r'(?:\s|;|$)', props.get('ExecStart', ''))):
-                raise ValueError('系统服务未使用已约定的账号、数据目录或 current 入口: ' + service)
+        text = self.command(['systemctl', 'show', UNIT, '-p', 'User', '-p', 'Group',
+                             '-p', 'WorkingDirectory', '-p', 'ExecStart'])
+        props = dict(line.split('=', 1) for line in text.splitlines())
+        if (props.get('User') != 'cherry-server' or props.get('Group') != 'cherry-server'
+                or props.get('WorkingDirectory') != '/var/lib/cherry-server'
+                or not re.search(r'(?:^|\s)-jar\s+/opt/cherry-server/current/cherry-server\.jar(?:\s|;|$)',
+                                 props.get('ExecStart', ''))):
+            raise ValueError('系统服务未使用受管单体的账号、数据目录或 current 入口')
+
+    def subscribed(self) -> bool:
+        contract = Path(__file__).resolve().parents[2] / 'contracts/task-message.schema.json'
+        expected = set(json.loads(contract.read_text())['x-transport']['routingKeys'].values())
+        listing = self.command(['docker', 'exec', self.mysql.rabbitContainer, 'rabbitmqctl', '-q',
+                                'list_queues', 'name', 'type', 'consumers'], timeout=15)
+        active = {p[0] for line in listing.splitlines() if len(p := line.split()) == 3
+                  and p[1] == 'quorum' and p[2].isdigit() and int(p[2]) > 0}
+        return bool(expected) and expected <= active
+
+    def ready(self) -> None:
+        self.health()
+        self.listeners()
+        self.check_web(self.directory.parent.parent / 'current/web/index.html')
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if self.subscribed() and self.sql(
+                    f'SELECT EXISTS(SELECT 1 FROM {self.mysql.database}.judge_node '
+                    'WHERE lease_expires_at>UTC_TIMESTAMP(6))') == '1':
+                return
+            time.sleep(2)
+        raise TimeoutError('任务订阅或判题节点租约未就绪')
+
+    def check_web(self, index: Path) -> None:
+        # 代理可能把 API 也重写成首页。200 不能证明新 Web 和单体都已生效。
+        page = self.get(f'http://{WEB_LISTEN}/')
+        if not page or hashlib.sha256(page).hexdigest() != digest(index):
+            raise ValueError('代理首页与当前发布不符')
+        response = json.loads(self.get(f'http://{WEB_LISTEN}/api/problems?size=1'))
+        data = response.get('data') if isinstance(response, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get('items'), list):
+            raise ValueError('代理题库响应缺少列表')
 
     def listeners(self) -> None:
         expected = set(self.ports.values()) | {18080}
@@ -156,49 +187,41 @@ class Host:
         if self.sql('SELECT 1;') != '1':
             raise ValueError('MySQL 客户端检查失败')
         self.history()
-        for service in SERVICES:
-            self.health(service)
-        self.listeners()
+        self.ready()
         return self.node()
 
     def stop(self) -> None:
-        for service in STOP_ORDER:
-            unit = f'cherry-app-{service}.service'
-            self.command(['systemctl', 'stop', unit])
-            state = self.unit(unit)
-            if state.get('ActiveState') not in ('inactive', 'failed') or state.get('MainPID') != '0':
-                raise RuntimeError('应用服务没有停止: ' + service)
+        self.command(['systemctl', 'stop', UNIT])
+        state = self.unit(UNIT)
+        if state.get('ActiveState') not in ('inactive', 'failed') or state.get('MainPID') != '0':
+            raise RuntimeError('单体未停止')
 
     def get(self, url: str) -> bytes:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(url, timeout=3) as response:
             value = response.read((64 << 10) + 1)
             if response.status != 200 or len(value) > 64 << 10:
                 raise ValueError('本机健康检查响应失败或超限')
             return value
 
-    def health(self, service: str) -> None:
+    def health(self) -> None:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
-            state = self.unit(f'cherry-app-{service}.service')
+            state = self.unit(UNIT)
             if state.get('ActiveState') in ('failed', 'inactive'):
-                raise RuntimeError('应用服务已经退出: ' + service)
+                raise RuntimeError('应用服务已经退出: ' + UNIT)
             try:
-                if json.loads(self.get(f'http://127.0.0.1:{self.ports[service]}/actuator/health')).get('status') == 'UP':
+                if json.loads(self.get(f'http://127.0.0.1:{self.ports["server"]}/actuator/health/readiness')).get('status') == 'UP':
                     return
             except (OSError, ValueError):
                 pass
             time.sleep(0.5)
-        raise TimeoutError('应用服务健康检查超时: ' + service)
+        raise TimeoutError('应用服务健康检查超时: ' + UNIT)
 
     def start(self) -> None:
         self.app_units()
-        for service in START_ORDER:
-            self.command(['systemctl', 'start', f'cherry-app-{service}.service'])
-            self.health(service)
-            print(json.dumps({'service': service, 'status': 'UP'}), flush=True)
-        self.get('http://127.0.0.1:18080/')
-        self.listeners()
+        self.command(['systemctl', 'start', UNIT])
+        self.ready()
 
     def backup(self) -> str:
         partial = self.directory / 'databases.sql.gz.partial'
@@ -206,7 +229,7 @@ class Host:
         argv = [
             'docker', 'exec', self.mysql.container, 'timeout', '-k', '5s', '180s', 'mysqldump',
             '--defaults-extra-file=' + self.mysql.defaultsFile, '--single-transaction', '--no-tablespaces',
-            '--databases', *(self.mysql.databasePrefix + service for service in DATABASES),
+            '--databases', self.mysql.database,
         ]
         deadline = time.monotonic() + 180
         total = 0

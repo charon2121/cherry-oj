@@ -72,28 +72,28 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 | `web` | `npm ci`、`npm run check`、`npm run build`，以及开发入口、设计系统和 `@core` 浏览器回归 | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查开发入口、依赖更新后的首屏、主题、键盘、窄屏、代表页截图与无障碍。核心流程覆盖创建、并发编辑、数据与限制、公开、多语言作答、历史与账号切换 |
 | `java` | JDK 21 与根 Maven wrapper 的 `clean verify` | 所有 Java 模块能编译、测试并打包，不以跳过测试代替验证 |
 | `live` | [开发环境](../README.md#一键启动本地开发环境)与 Chromium | 两位管理员合并题面、过期 ZIP 冲突与写入归属，真实登录、创建账号、ZIP 导入、设置限制、公开、首次改密、运行样例、正式提交 7/7 AC 和刷新历史，另核对示例创建和重复执行 |
-| `restore` | [联合恢复演练](../deploy/app/README.md#隔离恢复演练)，仅手动触发 | 使用同一提交的发布包与全新数据卷，核对四个业务库、历史与当前测试数据、新旧提交的实际指纹 |
-| `recovery` | 五个 Java 服务、MySQL、Redis、Kafka 与 devhost 节点 | 强制中断 Kafka、停止节点、杀掉持有租约的判题进程，核对投递重试、故障原因及任务接管。公开题连续换数据后核对排队提交实际使用的指纹 |
+| `restore` | [联合恢复演练](../deploy/app/README.md#隔离恢复演练)，仅手动触发 | 使用同一提交的发布包与全新数据卷，核对单体业务库、历史与当前测试数据、新旧提交的实际指纹 |
+| `recovery` | 单体、MySQL、Redis、RabbitMQ 与 devhost 节点 | 强制中断 RabbitMQ、停止节点、杀掉持有租约的判题进程，核对投递重试、故障原因及任务接管。公开题连续换数据后核对排队提交实际使用的指纹 |
 | `sandbox` | 安装 libseccomp 编译依赖、`make -C apps/sandbox` | C 执行器能在目标 Linux 平台编译，保留 `-Werror` |
 
 从 `apps/web` 构建后运行 `npm run test:e2e -- --grep @core --workers=2 --timeout=60000` 可单独复测核心流程。用例名保留 `@core` 标记，断言失败或未匹配到用例会使 Web 检查失败。
 
-上线前按[空库基线](./database-design.md#9-flyway-落地方案)验证数据库。Java 任务在 MySQL 8.4 上执行集成测试，
-再逐个检查四个服务的应用包，确认其中只有本服务当前的 V1 建库脚本且内容与源码一致。
+Java 任务在 MySQL 8.4 上执行集成测试，逐份核对单体应用包中的 [Flyway 迁移](./database-design.md#模块化单体的目标库)
+与源码，并检查包中是否混入 Kafka 客户端、旧服务身份库或消息库。
 
 Go 的依赖检查并入 `go`，契约与文档检查合并为 `checks`。Go 任务仍打印 g++、Python、Java
-版本，方便核对依赖工具链的测试是否跳过。Java 中的单服务 MySQL、Redis、Kafka 测试通过
+版本，方便核对依赖工具链的测试是否跳过。Java 中的 MySQL、Redis、RabbitMQ 测试通过
 Testcontainers 使用 runner 的 Docker。常规 `java` 任务没有配置外部节点，原生判题测试由 Benchmark 单独运行。
 
 `recovery` 运行[隔离端到端验证](../apps/server/README.md#隔离端到端验证)，从当前提交构建 judge 镜像，
-只执行脚本内的可信代码。脚本退出时停止临时服务，清理项目卷、私钥和 JAR 副本。清理失败也会使任务失败。
+只执行脚本内的可信代码。脚本退出时停止临时服务，清理项目卷、临时凭据和制品副本。清理失败也会使任务失败。
 
 独立的 `.github/workflows/benchmark.yml` 按判题相关路径触发，也支持手动运行。它在一次性托管虚拟机上用正式安装器
 安装原生节点，覆盖 `benchmark/run.py` 的 judge 与 sandbox 入口，并验证 C++ ACM 自动验题可重复构建。
-它还通过生产 Java HTTP 客户端判 A+B，核对 AC、WA、CE、逐点结果和数据指纹。两个题目服务实例使用各自的
+它还通过生产 Java HTTP 客户端判 A+B，核对 AC、WA、CE、逐点结果和数据指纹。两个独立单体实例使用各自的
 MySQL 和文件目录，先导出题包再停源、跨库导入并重建，核对六组原文、指纹以及手改一个答案后的差异。
 如果 Surefire 报告缺失、没有执行用例或存在跳过，验证失败。
-触发范围包含判题机、沙箱、判题与题目服务、HTTP 支持库、服务端父 POM、原生部署、基准语料、测试数据打包脚本、
+触发范围包含判题机、沙箱、单体及判题、题目模块和 HTTP 支持库、服务端父 POM、原生部署、基准语料、测试数据打包脚本、
 判题与结果契约以及工作流本身，完整路径见[工作流](../.github/workflows/benchmark.yml)。
 它**目前不是必过检查**，稳定运行一段时间没有误报后再决定；报告作为构建产物保存 14 天。
 

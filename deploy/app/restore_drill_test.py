@@ -35,6 +35,8 @@ class RestoreDrillTest(unittest.TestCase):
     def test_dirty_database_refused_before_import_and_ephemeral_stack_cleaned(self) -> None:
         package, sha, _ = bundle(self.root)
         with patch.object(drill.Development, "compose") as compose, \
+                patch("restore_drill.snapshot"), patch("restore_drill.builder_arch", return_value="amd64"), \
+                patch("restore_drill.image_arch", return_value="amd64"), \
                 patch.object(drill.Development, "prepare_storage"), \
                 patch.object(drill.Development, "sql", return_value="1"), \
                 patch("restore_drill.subprocess.check_output", return_value=b""):
@@ -42,6 +44,16 @@ class RestoreDrillTest(unittest.TestCase):
                     drill.isolated(self.root / "target", "test-image", package, sha):
                 self.fail("非空库不应进入导入阶段")
             compose.assert_called_once_with("down", "--volumes")
+
+    def test_wrong_builder_architecture_never_initializes_storage(self) -> None:
+        package, sha, _ = bundle(self.root)
+        with patch("restore_drill.snapshot"), patch("restore_drill.image_arch", return_value="arm64"), \
+                patch("restore_drill.subprocess.check_output", return_value=b""), \
+                patch.object(drill.Development, "compose") as compose:
+            with self.assertRaisesRegex(RuntimeError, "架构"), \
+                    drill.isolated(self.root / "target", "test-image", package, sha):
+                self.fail("不应启动演练")
+            compose.assert_not_called()
 
     def test_pending_work_stops_backup_even_if_queue_changes_during_shutdown(self) -> None:
         for values in (["1"] * 30, ["0", "1"]):
@@ -89,7 +101,7 @@ class RestoreDrillTest(unittest.TestCase):
         payload = b"fixture\x00\xff"
         sql.write_bytes(gzip.compress(payload))
         assets.write_bytes(b"files")
-        point = drill.Backup({"user": "ok"}, "rows", drill.digest(sql), drill.digest(assets), ["original"])
+        point = drill.Backup({"server": "ok"}, "rows", drill.digest(sql), drill.digest(assets), ["original"])
         with patch("restore_drill.database") as database, patch("restore_drill.subprocess.run") as run, \
                 patch("restore_drill.logical_data", return_value=point.rows), \
                 patch("restore_drill.files", return_value=point.files):

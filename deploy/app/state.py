@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifacts import DATABASES, RELEASE, SERVICES, SHA256, SOURCE_SHA, Manifest, read_json, require_match, verify_tree
+from artifacts import PORTS, UNIT, VERSION, WEB_LISTEN, RELEASE, SHA256, SOURCE_SHA, Manifest, read_json, require_match, verify_tree
 from host import Mysql
 
 STATES = ('PREPARED', 'STOPPED', 'BACKED_UP', 'SWITCHED', 'HEALTHY', 'ROLLED_BACK', 'RECOVERY_REQUIRED')
@@ -73,7 +73,7 @@ class Operation:
         if set(value) != {field.name for field in fields(cls)}:
             raise ValueError('操作记录字段不完整或未知')
         result = cls(**value)
-        if type(result.version) is not int or result.version != 1 or result.action not in ('UPGRADE', 'ROLLBACK') or result.state not in STATES:
+        if type(result.version) is not int or result.version != VERSION or result.action not in ('UPGRADE', 'ROLLBACK') or result.state not in STATES:
             raise ValueError('操作记录版本、身份或状态无效')
         require_match(result.operationId, HEX32, '操作记录版本、身份或状态无效')
         for name in (result.fromRelease, result.toRelease):
@@ -84,11 +84,11 @@ class Operation:
             require_match(h, SHA256, '操作记录归档摘要无效', allow_none=True)
         for history in (result.schemaBefore, result.schemaAfter):
             if history is not None:
-                if not isinstance(history, dict) or set(history) != set(DATABASES):
+                if not isinstance(history, dict) or set(history) != set(PORTS):
                     raise ValueError('操作记录的数据库历史无效')
                 for v in history.values():
                     require_match(v, SHA256, '操作记录的数据库历史无效')
-        if not isinstance(result.mysql, dict) or set(result.mysql) != {'container', 'defaultsFile', 'databasePrefix'}:
+        if not isinstance(result.mysql, dict) or set(result.mysql) != {'container', 'defaultsFile', 'database', 'rabbitContainer'}:
             raise ValueError('操作记录的数据库配置无效')
         Mysql(**result.mysql)
         node = result.nodeBefore
@@ -101,45 +101,25 @@ class Operation:
 
 
 def previous_release(receipt: dict[str, Any]) -> str | None:
-    """读取上一发布名。只有无版本回执允许 releases/ 前缀。"""
-    name = receipt.get('previous')
-    if name is None:
-        return None
-    if not isinstance(name, str):
-        raise ValueError('部署回执发布路径无效')
-    if 'version' not in receipt:
-        name = name.removeprefix('releases/')
-    require_match(name, RELEASE, '部署回执发布路径无效')
+    name = receipt['previous']
+    require_match(name, RELEASE, '部署回执发布路径无效', allow_none=True)
     return name
 
 
 def check_receipt(value: dict[str, Any]) -> None:
-    ports = value.get('ports')
-    if (not isinstance(ports, dict) or set(ports) != set(SERVICES)
-            or any(type(p) is not int or not 0 < p <= 65535 for p in ports.values())
-            or len(set(ports.values())) != len(SERVICES) or 18080 in ports.values()
-            or value.get('webListen') != '127.0.0.1:18080'
-            or not isinstance(value.get('services'), list)
-            or sorted(value['services']) != sorted(f'cherry-app-{n}.service' for n in SERVICES)):
+    expected = {'version', 'status', 'release', 'previous', 'sourceSha', 'artifactSetSha256',
+                'ports', 'services', 'webListen', 'operationId'}
+    if (set(value) != expected or type(value['version']) is not int or value['version'] != VERSION
+            or value['status'] not in ('HEALTHY', 'SWITCHING', 'RECOVERY_REQUIRED')):
+        raise ValueError('部署回执版本或字段无效')
+    if (value['ports'] != PORTS or type(value['ports']['server']) is not int
+            or value['webListen'] != WEB_LISTEN or value['services'] != [UNIT]):
         raise ValueError('部署回执的本机服务配置无效')
-    if 'version' in value:
-        expected = {'version', 'status', 'release', 'previous', 'sourceSha', 'artifactSetSha256',
-                    'ports', 'services', 'webListen', 'operationId'}
-        if (set(value) != expected or type(value['version']) is not int or value['version'] != 1
-                or value['status'] not in ('HEALTHY', 'SWITCHING', 'RECOVERY_REQUIRED')):
-            raise ValueError('部署回执版本或字段无效')
-        require_match(value['operationId'], HEX32, '部署回执版本或字段无效')
-        require_match(value['sourceSha'], SOURCE_SHA, '部署回执提交身份无效', allow_none=True)
-    else:
-        known = {'sourceSha', 'judgeRelease', 'webListen', 'ports', 'services', 'sourceBaseSha',
-                 'sourceTreeSha256', 'release', 'previous', 'artifactSetSha256'}
-        if not set(value) <= known:
-            raise ValueError('旧部署回执含未知字段')
-    if 'release' in value:
-        require_match(value['release'], RELEASE, '部署回执发布路径无效')
+    require_match(value['operationId'], HEX32, '部署操作身份无效')
+    require_match(value['sourceSha'], SOURCE_SHA, '部署回执提交身份无效')
+    require_match(value['release'], RELEASE, '部署回执发布路径无效')
+    require_match(value['artifactSetSha256'], SHA256, '部署回执摘要无效')
     previous_release(value)
-    if 'artifactSetSha256' in value:
-        require_match(value['artifactSetSha256'], SHA256, '部署回执摘要无效')
 
 
 class Store:
@@ -164,6 +144,8 @@ class Store:
     def lock(self) -> Iterator[None]:
         self.check_path(self.home)
         self.check_path(self.home / 'releases')
+        self.current()
+        self.receipt()
         self.operations.mkdir(mode=0o700, exist_ok=True)
         self.check_path(self.operations, private=True)
         descriptor = os.open(self.operations / 'lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
@@ -199,8 +181,8 @@ class Store:
         return name
 
     def manifest(self, name: str) -> Manifest:
-        result = verify_tree(self.release_path(name), legacy=True, trusted=self.trusted)
-        if result.release is not None and result.release != name:
+        result = verify_tree(self.release_path(name), trusted=self.trusted)
+        if result.release != name:
             raise ValueError('发布清单与安装目录身份不符')
         return result
 
@@ -214,12 +196,8 @@ class Store:
         name = self.current()
         manifest = self.manifest(name)
         receipt = self.receipt()
-        source = manifest.source_sha
-        if 'version' in receipt and source is not None and not SOURCE_SHA.fullmatch(source):
-            source = None
-        if (receipt.get('status', 'HEALTHY') != 'HEALTHY' or receipt.get('release', name) != name
-                or receipt.get('artifactSetSha256', manifest.artifact_sha256) != manifest.artifact_sha256
-                or receipt.get('sourceSha') != source):
+        if (receipt['status'] != 'HEALTHY' or receipt['release'] != name
+                or receipt['artifactSetSha256'] != manifest.artifact_sha256 or receipt['sourceSha'] != manifest.source_sha):
             raise ValueError('部署回执与实际运行发布不一致')
         return name, manifest, receipt
 
@@ -258,8 +236,8 @@ class Store:
         manifest = self.manifest(target)
         source_sha = manifest.source_sha
         value = dict(
-            version=1, status=status, release=target, previous=operation.fromRelease,
-            sourceSha=source_sha if source_sha is not None and SOURCE_SHA.fullmatch(source_sha) else None,
+            version=VERSION, status=status, release=target, previous=operation.fromRelease,
+            sourceSha=source_sha,
             artifactSetSha256=manifest.artifact_sha256, ports=original['ports'], services=original['services'],
             webListen=original['webListen'], operationId=operation.operationId,
         )

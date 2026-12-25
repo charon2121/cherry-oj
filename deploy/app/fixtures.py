@@ -10,46 +10,47 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from artifacts import DATABASES, JARS, OPS, SERVICES, Manifest, artifact_digest, digest
+from artifacts import SERVER, BUILDER, VERSION, WEB_LISTEN, PORTS, UNIT, Manifest, artifact_digest, digest
 from host import Host, Mysql
 from release import package
 from state import Store, save
 
-PORTS = dict(zip(SERVICES, (8081, 8082, 8083, 18084, 8080)))
-MYSQL = Mysql('fixture-mysql', '/run/client.cnf', 'fixture_')
+MYSQL = Mysql('fixture-mysql', '/run/client.cnf', 'cherry_server', 'fixture-rabbit')
 NODE = dict(release='fixture-node', mainPid=123, activeState='active')
 
 def contents(root: Path, label: str = 'old', migration: str = 'schema') -> dict[str, Path]:
     root.mkdir()
-    result: dict[str, Path] = {}
-    for name in JARS:
-        (path := root / name).parent.mkdir(exist_ok=True)
-        with zipfile.ZipFile(path, 'w') as archive:
-            archive.writestr('BOOT-INF/classes/db/migration/V1__fixture.sql', migration)
-            archive.writestr('BOOT-INF/classes/fixture.txt', label)
-        result[name] = path
-    for name, text in (('web/index.html', label), (OPS, '#!/bin/sh\nexit 0\n')):
-        (path := root / name).parent.mkdir(exist_ok=True)
-        path.write_text(text)
-        result[name] = path
-    return result
+    with zipfile.ZipFile(root / SERVER, 'w') as archive:
+        archive.writestr('BOOT-INF/classes/db/migration/V1__fixture.sql', migration)
+        archive.writestr('BOOT-INF/classes/fixture.txt', label)
+    (root / 'web').mkdir()
+    (root / 'web/index.html').write_text(label)
+    (root / BUILDER).write_bytes(b'\x7fELF\x02\x01\x01'.ljust(18, b'\0') + b'>\0' + bytes(44))
+    return {name: root / name for name in (SERVER, BUILDER, 'web/index.html')}
 
-def legacy(root: Path, label: str = 'old', migration: str = 'schema') -> Manifest:
-    files = {name: digest(path) for name, path in contents(root, label, migration).items()}
-    doc = dict(sourceSha=None, files=files, artifactSetSha256=artifact_digest(files))
+
+def installed(root: Path, migration: str = 'schema') -> Manifest:
+    files = {name: digest(path) for name, path in contents(root, migration=migration).items()}
+    artifact = artifact_digest(files)
+    doc = dict(sourceSha='b'*40, files=files, artifactSetSha256=artifact, version=VERSION,
+               release=f'app-{"b"*12}-{artifact[:12]}')
     save(root / 'release.json', doc, 0o644)
-    return Manifest.parse(doc, legacy=True)
+    return Manifest.parse(doc)
+
 
 def installation(root: Path) -> Store:
     (home := root / 'home').mkdir()
     (home / 'releases').mkdir()
-    manifest = legacy(home / 'releases/old')
-    (home / 'current').symlink_to('releases/old')
+    manifest = installed(home / 'releases/initial')
+    (home / 'releases/initial').rename(home / 'releases' / manifest.release)
+    (home / 'current').symlink_to('releases/' + manifest.release)
     save(home / 'deployment.json', dict(
-        sourceSha=None, judgeRelease='obsolete-node', release='old', previous=None, artifactSetSha256=manifest.artifact_sha256,
-        ports=PORTS, services=[f'cherry-app-{name}.service' for name in SERVICES], webListen='127.0.0.1:18080',
+        version=VERSION, status='HEALTHY', operationId='c'*32, sourceSha=manifest.source_sha,
+        release=manifest.release, previous=None, artifactSetSha256=manifest.artifact_sha256,
+        ports=PORTS, services=[UNIT], webListen=WEB_LISTEN,
     ), 0o644)
     return Store(home, trusted=False)
+
 
 def bundle(root: Path) -> tuple[Path, str, str]:
     (output := root / 'package').mkdir()
@@ -71,6 +72,9 @@ class Scenario:
 
 def fake_host(s: Scenario) -> type[Host]:
     class Fake(Host):
+        def app_units(self) -> None:
+            s.events.append('units')
+
         def preflight(self) -> dict[str, Any]:
             s.events.append('preflight')
             return dict(NODE)
@@ -100,7 +104,7 @@ def fake_host(s: Scenario) -> type[Host]:
             s.events.append('history')
             if s.fail_history_after_start and s.starts:
                 raise RuntimeError('fixture history unavailable')
-            return {name: ('b' if s.changed else 'a') * 64 for name in DATABASES}
+            return {name: ('b' if s.changed else 'a') * 64 for name in PORTS}
         def unchanged_node(self, before: dict[str, Any]) -> None:
             if before != NODE:
                 raise ValueError('fixture node changed')

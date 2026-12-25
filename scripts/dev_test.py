@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -16,10 +17,66 @@ import dev
 
 
 class DevelopmentTest(unittest.TestCase):
+    def test_fresh_init_only_uses_the_monolith(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(dev, "HOME", Path(tmp)), \
+                patch.object(dev, "SETTINGS", Path(tmp) / "settings.json"), patch("dev.os.umask"), \
+                patch("dev.require_free_port"), patch("dev.subprocess.run"), patch("dev.Development.compose", return_value=""), \
+                patch("dev.Development.initialize") as initialize, patch("dev.Development.start") as start, \
+                patch("sys.argv", ["dev.py", "init", "--port", "15812", "--built"]):
+            self.assertEqual(dev.main(), 0)
+            initialize.assert_called_once()
+            start.assert_called_once()
+            config = json.loads(dev.SETTINGS.read_text())
+            stack = dev.workspace(config)
+            self.assertIsInstance(stack, dev.Development)
+            self.assertEqual(stack.database, "cherry_server")
+            self.assertEqual(stack.config["DEV_PORT"], "15812")
+            self.assertEqual({key for key in config if key.startswith("DB_")}, {"DB_ROOT_PASSWORD"})
+            self.assertTrue({"DEV_CLUSTER", "CHERRY_JUDGE_CONTROL_TOKEN", "JUDGE_CONTROL_PLANE_URL",
+                             "JUDGE_ADVERTISE_URL"}.isdisjoint(config))
+        with self.assertRaisesRegex(ValueError, "旧工作区"):
+            dev.workspace({"DEV_CLUSTER": "legacy"})
+
+    def test_monolith_compose_does_not_load_the_five_service_overlay(self) -> None:
+        stack = dev.workspace(dev.settings(5174, None))
+        with patch("dev.subprocess.run") as run:
+            stack.compose("config", "--services")
+        command = run.call_args.args[0]
+        overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "-f"]
+        self.assertEqual(overlays, ["compose.yaml", "compose.monolith.yaml"])
+
+    def test_partial_monolith_config_never_starts_legacy_or_recreates_passwords(self) -> None:
+        config = dev.settings(5174, None)
+        for key in ("DEV_BACKEND", *dev.MONOLITH_SECRETS):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "配置损坏"):
+                dev.workspace({k: v for k, v in config.items() if k != key})
+        with self.assertRaises(ValueError):
+            dev.workspace({**config, "MONOLITH_DB_PASSWORD": "'" * 43})
+
+    def test_monolith_requires_subscribers_for_every_contract_queue(self) -> None:
+        stack = dev.workspace(dev.settings(5174, None))
+        contract = json.loads((dev.ROOT / "contracts/task-message.schema.json").read_text())
+        queues = contract["x-transport"]["routingKeys"].values()
+        healthy = "\n".join(f"{queue}\t1" for queue in queues)
+        with patch.object(stack, "compose", side_effect=["name consumers\nother 1", healthy]), \
+                patch("dev.time.sleep") as sleep:
+            stack.wait_subscriptions()
+            sleep.assert_called_once()
+        with patch.object(stack, "compose", return_value=healthy.replace("\t1", "\t0", 1)), \
+                patch("dev.time.monotonic", side_effect=[0, 46]), self.assertRaisesRegex(RuntimeError, "缺少消费者"):
+            stack.wait_subscriptions()
+
+    def test_missing_monolith_snapshot_does_not_start_containers(self) -> None:
+        with tempfile.TemporaryDirectory() as root, patch("dev.subprocess.run") as run:
+            stack = dev.Development(dev.settings(5174, None), root=Path(root))
+            with self.assertRaisesRegex(RuntimeError, "缺少"):
+                stack.start()
+            run.assert_not_called()
+
     def test_isolates_credentials_project_and_browser_origin(self) -> None:
         first = dev.settings(15174, None)
         second = dev.settings(15174, None)
-        for key in ("DEV_ORIGIN", "COMPOSE_PROJECT_NAME", "DEV_JUDGE_IMAGE", "CHERRY_JUDGE_CONTROL_TOKEN"):
+        for key in ("DEV_ORIGIN", "COMPOSE_PROJECT_NAME", "DEV_JUDGE_IMAGE", "MONOLITH_NODE_TOKEN"):
             self.assertNotEqual(first[key], second[key])
         self.assertEqual(first["DEV_ORIGIN"], f"http://{first['COMPOSE_PROJECT_NAME']}.localhost:15174")
         with patch.dict(os.environ, {"JUDGE_TESTDATA_VOLUME": "production", "COMPOSE_PROJECT_NAME": "other"}):
@@ -63,21 +120,28 @@ class DevelopmentTest(unittest.TestCase):
     def test_clean_or_incomplete_rebuild_does_not_destroy_previous_app(self) -> None:
         with tempfile.TemporaryDirectory() as temp, patch.object(dev, "ROOT", Path(temp)), \
                 patch.object(dev, "HOME", Path(temp)):
-            for name in dev.SERVICES:
-                target = dev.ROOT / f"apps/server/{name}-service/target"
-                target.mkdir(parents=True)
-                (target / f"{name}-service-0.0.1-SNAPSHOT.jar").write_bytes(b"jar")
-            page = dev.ROOT / "apps/web/dist/index.html"
-            page.parent.mkdir(parents=True)
-            page.write_text("first")
-            dev.snapshot()
-            page.unlink()
-            with self.assertRaises(RuntimeError):
-                dev.snapshot()
-            self.assertEqual((dev.HOME / "app/web/index.html").read_text(), "first")
-            page.write_text("second")
-            dev.snapshot()
-            self.assertEqual((dev.HOME / "app/web/index.html").read_text(), "second")
+            jar = dev.ROOT / "apps/server/cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar"
+            jar.parent.mkdir(parents=True)
+            jar.write_bytes(b"jar")
+            nginx = dev.ROOT / "scripts/dev-nginx.conf"
+            nginx.parent.mkdir()
+            nginx.write_text("server")
+            stack = dev.Development(dev.settings(15174, None))
+            def compile_program(cmd, **kwargs):
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"go")
+            with patch("dev.subprocess.check_output", return_value=b'{"arch":"amd64","os":"linux"}'), \
+                    patch("dev.subprocess.run", side_effect=compile_program):
+                page = dev.ROOT / "apps/web/dist/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text("first")
+                dev.snapshot(stack)
+                page.unlink()
+                with self.assertRaises(RuntimeError):
+                    dev.snapshot(stack)
+                self.assertEqual((dev.HOME / "monolith/web/index.html").read_text(), "first")
+                page.write_text("second")
+                dev.snapshot(stack)
+                self.assertEqual((dev.HOME / "monolith/web/index.html").read_text(), "second")
 
     def test_browser_uses_python_zipfile_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

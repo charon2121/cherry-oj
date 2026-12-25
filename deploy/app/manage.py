@@ -13,12 +13,12 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from artifacts import digest, migration_files, read_json, unpack
+from artifacts import VERSION, builder_arch, digest, migration_files, read_json, unpack
 from host import Host, Mysql
 from state import Operation, Store, atomic, check_receipt, previous_release
 
 
-APP_HOME = Path('/opt/cherry-app')
+APP_HOME = Path('/opt/cherry-server')
 
 
 def check_manifest(store: Store, name: str, expected: str) -> None:
@@ -139,10 +139,14 @@ def execute(store: Store, mysql: Mysql, action: str, package: Path | None = None
         else:
             raise ValueError('不支持的应用操作')
         store.manifest(new)
+        if store.trusted:
+            arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(os.uname().machine)
+            if any(builder_arch(store.release_path(name)) != arch for name in (old, new)):
+                raise ValueError('出题构建器与当前主机架构不符')
         if action == 'ROLLBACK' and migration_files(store.release_path(old)) != migration_files(store.release_path(new)):
             raise ValueError('目标发布的数据库迁移不同，拒绝自动回滚')
         operation = Operation(
-            1, operation_id, action, 'PREPARED', old, new,
+            VERSION, operation_id, action, 'PREPARED', old, new,
             digest(store.release_path(old) / 'release.json'), digest(store.release_path(new) / 'release.json'),
             expected if action == 'UPGRADE' else None, None, None, None, host.settings(), node, None)
         atomic(directory / 'deployment.before.json', (store.home / 'deployment.json').read_bytes(), 0o600)
@@ -163,6 +167,17 @@ def recover(store: Store, mysql: Mysql, host_type: type[Host] = Host) -> Operati
         host = host_type(mysql, original['ports'], directory)
         if host.settings() != operation.mysql:
             raise ValueError('数据库参数与待恢复操作不一致')
+        # 新进程接手中断操作前，先确认主机仍属于原安装，避免停掉另一套服务。
+        host.app_units()
+        receipt = store.receipt()
+        if (store.current() not in (operation.fromRelease, operation.toRelease)
+                or (receipt != original and receipt['operationId'] != operation.operationId)):
+            raise ValueError('当前部署不属于待恢复操作')
+        manifest = store.manifest(operation.fromRelease)
+        if (original['status'] != 'HEALTHY' or original['release'] != operation.fromRelease
+                or original['sourceSha'] != manifest.source_sha
+                or original['artifactSetSha256'] != manifest.artifact_sha256):
+            raise ValueError('原始回执与切换前的发布不一致')
         try:
             restore_original_release(store, host, operation)
         except BaseException as error:
@@ -178,7 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         command = commands.add_parser(action)
         command.add_argument('--mysql-container', required=True)
         command.add_argument('--mysql-defaults-file', required=True)
-        command.add_argument('--database-prefix', required=True)
+        command.add_argument('--database', required=True)
+        command.add_argument('--rabbit-container', required=True)
         if action == 'upgrade':
             command.add_argument('--package', type=Path, required=True)
             command.add_argument('--sha256', required=True)
@@ -187,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         if sys.platform != 'linux' or os.geteuid() != 0:
             raise ValueError('应用运维只允许在已安装的 Linux 节点上由root执行')
         os.umask(0o077)
-        mysql = Mysql(args.mysql_container, args.mysql_defaults_file, args.database_prefix)
+        mysql = Mysql(args.mysql_container, args.mysql_defaults_file, args.database, args.rabbit_container)
         store = Store(APP_HOME)
         if args.action == 'recover':
             result = recover(store, mysql)

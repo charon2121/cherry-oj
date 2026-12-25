@@ -61,7 +61,7 @@ export default defineConfig({
             next();
             return;
           }
-          // Redirect before the SPA loads so cookies and writes use the gateway's trusted origin.
+          // Redirect before the SPA loads so cookies and writes use the server's trusted origin.
           response.writeHead(307, { Location: `${origin}${path}` }).end();
         });
       },
@@ -115,7 +115,7 @@ export default defineConfig({
     port: Number(ports.CHERRY_WEB_PORT),
     proxy: {
       '/api': {
-        target: `http://127.0.0.1:${ports.CHERRY_GATEWAY_PORT}`,
+        target: `http://127.0.0.1:${ports.CHERRY_SERVER_PORT}`,
         changeOrigin: true,
       },
     },

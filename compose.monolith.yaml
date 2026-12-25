@@ -1,0 +1,105 @@
+# 单体开发与切换演练共用，只需叠加根 compose.yaml。
+services:
+  mysql:
+    image: mysql:8.4
+    networks: [backend]
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?}
+    volumes: [mysql-data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qx mysqld /proc/1/comm && MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+
+  rabbit:
+    image: rabbitmq:4.2-alpine
+    hostname: cherry-queue
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    networks: [backend]
+    environment:
+      RABBITMQ_DEFAULT_USER: cherry
+      RABBITMQ_DEFAULT_PASS: ${MONOLITH_RABBIT_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+  sessions:
+    image: redis:7-alpine
+    volumes: [session-data:/data]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+  server:
+    image: eclipse-temurin:21.0.13_9-jdk-noble
+    user: "${DEV_USER:?}"
+    networks: [backend]
+    working_dir: /tmp
+    entrypoint: ["java", "-XX:ActiveProcessorCount=2", "-Xmx512m", "-jar", "/app.jar"]
+    stop_grace_period: 30s
+    volumes:
+      - ./.local/dev/monolith/server.jar:/app.jar:ro
+      - ./.local/dev/monolith/problem-build:/opt/problem-build:ro
+      - ./.local/dev/monolith/toolchains:/opt/toolchains:ro
+      - target-assets:/assets
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      CHERRY_WEB_ORIGIN: ${DEV_ORIGIN:?}
+      CHERRY_SERVER_DB_URL: jdbc:mysql://mysql/cherry_server?serverTimezone=UTC
+      CHERRY_SERVER_DB_USERNAME: cherry_server
+      CHERRY_SERVER_DB_PASSWORD: ${MONOLITH_DB_PASSWORD:?}
+      CHERRY_REDIS_HOST: sessions
+      CHERRY_SERVER_TEST_DATA_ROOT: ${MONOLITH_STORAGE:-/assets}
+      CHERRY_SERVER_NODE_ENABLED: "true"
+      CHERRY_SERVER_NODE_TOKEN: ${MONOLITH_NODE_TOKEN:?}
+      CHERRY_SERVER_TASKS_ENABLED: "true"
+      CHERRY_SERVER_RABBIT_URI: amqp://cherry:${MONOLITH_RABBIT_PASSWORD:?}@rabbit:5672
+      CHERRY_SERVER_BINLOG_HOST: mysql
+      CHERRY_SERVER_BINLOG_USER: cherry_stream
+      CHERRY_SERVER_BINLOG_PASSWORD: ${MONOLITH_STREAM_PASSWORD:?}
+      CHERRY_SERVER_BINLOG_ID: 41729
+      CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
+      CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
+      CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds
+      CHERRY_SERVER_AUTHORING_JUDGE_URL: http://127.0.0.1:5051
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+  judge:
+    image: ${DEV_JUDGE_IMAGE:?}
+    restart: "no"
+    ports: !reset []
+    extra_hosts: !reset []
+    # problem-build 只接受回环地址。两个进程共用网络，判题入口不对外发布。
+    network_mode: service:server
+    networks: !reset []
+    environment:
+      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:5051
+      CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: http://127.0.0.1:8080
+      CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN: ${MONOLITH_NODE_TOKEN:?}
+      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: http://127.0.0.1:5051
+    volumes:
+      - ./.local/dev/monolith/judge:/usr/local/bin/judge:ro
+      - target-assets:/assets:ro
+  web:
+    image: nginx:stable-alpine
+    networks: [backend]
+    ports: ["127.0.0.1:${DEV_PORT:?}:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 3s
+      retries: 10
+    volumes:
+      - ./.local/dev/monolith/web:/usr/share/nginx/html:ro
+      - ./.local/dev/monolith/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+volumes:
+  mysql-data:
+  target-assets:
+  rabbit-data:
+  session-data:

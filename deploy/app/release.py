@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from artifacts import JARS, OPS, SOURCE_SHA, Manifest, artifact_digest, digest, require_match, unpack
+from artifacts import BUILDER, SERVER, VERSION, SOURCE_SHA, Manifest, artifact_digest, digest, require_match, unpack
 from host import run_logged
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,9 +23,11 @@ BUILD_ENV_KEYS = (
 )
 
 
-def command(argv: list[str], cwd: Path, log: Path, timeout: int = 1200) -> None:
+def command(argv: list[str], cwd: Path, log: Path, timeout: int = 1200, *, arch: str | None = None) -> None:
     env = {k: os.environ[k] for k in BUILD_ENV_KEYS if k in os.environ}
     env.update(LANG='C.UTF-8', TZ='UTC')
+    if arch:
+        env.update(GOOS="linux", GOARCH=arch, CGO_ENABLED="0")
     run_logged(argv, log, timeout=timeout, cwd=cwd, env=env, error_prefix='构建命令失败')
 
 
@@ -71,7 +73,7 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
     files = {name: digest(path) for name, path in sorted(inputs.items())}
     collection = artifact_digest(files)
     release = f'app-{source_sha[:12]}-{collection[:12]}'
-    document = dict(version=1, release=release, sourceSha=source_sha, files=files, artifactSetSha256=collection)
+    document = dict(version=VERSION, release=release, sourceSha=source_sha, files=files, artifactSetSha256=collection)
     Manifest.parse(document)
     manifest = output / 'release.json'
     with manifest.open('x') as target:
@@ -82,7 +84,7 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
         for name, path in sorted({**inputs, 'release.json': manifest}.items()):
             info = tarfile.TarInfo(name)
             info.size = path.stat().st_size
-            info.mode = 0o755 if name == OPS else 0o644
+            info.mode = 0o755 if name == BUILDER else 0o644
             with path.open('rb') as content:
                 target.addfile(info, content)
     expected = digest(archive)
@@ -90,7 +92,7 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
         unpack(archive, expected, Path(temporary) / 'release')
     archive.rename(output / 'app.tar.gz')
     result: dict[str, str | int] = dict(
-        version=1, release=release, sourceSha=source_sha, sha256=expected,
+        version=VERSION, release=release, sourceSha=source_sha, sha256=expected,
         sizeBytes=(output / 'app.tar.gz').stat().st_size,
     )
     with (output / 'package.json').open('x') as target:
@@ -99,7 +101,7 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
     return result
 
 
-def build(repo: Path, ref: str, output: Path) -> dict[str, str | int]:
+def build(repo: Path, ref: str, output: Path, arch: str = 'amd64') -> dict[str, str | int]:
     output.mkdir(mode=0o700)
     work = output / 'source'
     sha = snapshot(repo, ref, work)
@@ -117,16 +119,18 @@ def build(repo: Path, ref: str, output: Path) -> dict[str, str | int]:
     for label, argv, cwd, log in steps:
         print(label, flush=True)
         command(argv, cwd, output / log)
+    print('构建 Linux problem-build', flush=True)
+    command(['go', 'build', '-trimpath', '-o', str((output / BUILDER).resolve()), './cmd/problem-build'],
+            work / 'apps/judge-engine', output / 'builder.log', arch=arch)
     if any(not (work / name).is_file() or digest(work / name) != expected for name, expected in before.items()):
         raise ValueError('构建期间源码发生变化，拒绝标记来源提交')
-    files = {name: work / 'apps/server' / Path(name).stem / 'target' / (Path(name).stem + '-0.0.1-SNAPSHOT.jar')
-             for name in JARS}
+    files = {SERVER: work / 'apps/server/cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar',
+             BUILDER: output / BUILDER}
     for path in (work / 'apps/web/dist').rglob('*'):
         if path.is_symlink():
             raise ValueError('Web 构建产物不允许符号链接')
         if path.is_file():
             files['web/' + path.relative_to(work / 'apps/web/dist').as_posix()] = path
-    files[OPS] = work / 'scripts/service-identity-keys.sh'
     return package(sha, files, output)
 
 
@@ -136,13 +140,14 @@ def main(argv: list[str] | None = None) -> int:
     builder = commands.add_parser('build')
     builder.add_argument('--ref', required=True)
     builder.add_argument('--output', type=Path, required=True)
+    builder.add_argument('--arch', choices=('amd64', 'arm64'), default='amd64')
     inspector = commands.add_parser('inspect')
     inspector.add_argument('--package', type=Path, required=True)
     inspector.add_argument('--sha256', required=True)
     args = parser.parse_args(argv)
     try:
         if args.action == 'build':
-            result = build(ROOT, args.ref, args.output)
+            result = build(ROOT, args.ref, args.output, args.arch)
         else:
             with tempfile.TemporaryDirectory(prefix='cherry-app-inspect-') as temporary:
                 manifest = unpack(args.package, args.sha256, Path(temporary) / 'release')
