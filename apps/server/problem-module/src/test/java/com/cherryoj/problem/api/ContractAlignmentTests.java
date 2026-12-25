@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** contracts/ 是跨服务字段的唯一真源：schema 里的示例必须能落进这里的 DTO，字段名不能各写各的。 */
+/** contracts/ 是跨模块字段的唯一真源：schema 里的示例必须能落进这里的 DTO，字段名不能各写各的。 */
 class ContractAlignmentTests {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();

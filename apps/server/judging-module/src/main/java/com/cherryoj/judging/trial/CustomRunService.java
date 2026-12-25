@@ -100,8 +100,8 @@ public class CustomRunService {
     }
 
     private Result execute(Request r, String trace, long deadline) {
-        ExecutionProfile profile = profiles.resolve(
-                r.problemId().toString(), r.languageId(), ExecutionProfileService.Purpose.TRIAL, trace);
+        ExecutionProfile profile =
+                profiles.resolve(r.problemId().toString(), r.languageId(), ExecutionProfileService.Purpose.TRIAL);
         var limits = profile.effectiveLimits();
         long clock =
                 limits.clockNs() != null ? limits.clockNs() : Math.multiplyExact(limits.cpuNs(), budgets.wallRatio());

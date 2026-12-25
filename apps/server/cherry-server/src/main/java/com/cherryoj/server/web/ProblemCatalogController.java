@@ -70,6 +70,6 @@ final class ProblemCatalogController {
     ApiSuccess<ProblemLanguages> ready(
             @PathVariable @Pattern(regexp = SLUG) @Size(max = 128) String slug,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(languages.ready(slug, null), requestId);
+        return ApiSuccess.of(languages.ready(slug), requestId);
     }
 }

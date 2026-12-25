@@ -24,7 +24,7 @@ public class ProblemLanguagesService {
         this.judging = judging;
     }
 
-    public PublicProblemDtos.ProblemLanguages ready(String slug, String traceparent) {
+    public PublicProblemDtos.ProblemLanguages ready(String slug) {
         var languages = problems.findAnswerLanguages(slug);
         if (languages.isEmpty()) {
             throw new ProblemApiException(FailureKind.NOT_FOUND, "PROBLEM_NOT_FOUND", "公开题目不存在。");
@@ -40,9 +40,7 @@ public class ProblemLanguagesService {
         }
         var ids = languages.stream().map(AnswerLanguage::languageId).toList();
         var response = judging.problemReadiness(
-                ProblemReadinessChecks.readinessRequest(problem.problemId(), info, ids),
-                problem.limitSetId(),
-                traceparent);
+                ProblemReadinessChecks.readinessRequest(problem.problemId(), info, ids), problem.limitSetId());
         var rows = ProblemReadinessChecks.orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.ProblemLanguageReadiness::languageId);
         var ready = new ArrayList<PublicProblemDtos.ProblemLanguage>();

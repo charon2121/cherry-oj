@@ -173,7 +173,7 @@ public class CalibrationService {
 
     public void setLimits(SetProblemLimitsRequest request, String actorId, String traceId, String limitSetId) {
         var setting = LimitSetting.from(request);
-        var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
+        var before = prepare(setting, request.testcaseCount(), limitSetId);
         var effective = before.effective();
         if (!Objects.equals(request.expectedCalibrationId(), effective == null ? null : effective.id())) {
             throw changed();
@@ -211,7 +211,7 @@ public class CalibrationService {
                     FailureKind.INVALID, "INVALID_CALIBRATION_REQUEST", "参考用户文件与前缀行数必须同时给出，且只用于支持核心代码模式的语言。");
         }
         var setting = LimitSetting.from(request);
-        var before = prepare(setting, request.testcaseCount(), traceId, limitSetId);
+        var before = prepare(setting, request.testcaseCount(), limitSetId);
         String sourceSha = Utf8.sha256(request.referenceSource());
         String id;
         CalibrationBenchmark benchmark;
@@ -346,7 +346,7 @@ public class CalibrationService {
         }
     }
 
-    private Resolution prepare(LimitSetting setting, int testcaseCount, String traceId, String limitSetId) {
+    private Resolution prepare(LimitSetting setting, int testcaseCount, String limitSetId) {
         requireAllowedLimits(
                 setting.languageId(),
                 setting.kind(),
@@ -362,7 +362,7 @@ public class CalibrationService {
         // 不同指纹没有先后顺序。只有跨指纹取代旧行时才回查题目，防止迟到的请求覆盖新数据的限制。
         if (before.ownExpired() || ("BASE".equals(setting.kind()) && before.base() != null && !before.baseCurrent())) {
             try {
-                var current = testData.current(setting.problemId(), traceId);
+                var current = testData.current(setting.problemId());
                 if (!digest.equals(current.digest()) || !Objects.equals(current.limitSetId(), limitSetId)) {
                     throw conflict("TEST_DATA_CHANGED", "测试数据已变化，请刷新运行限制。");
                 }
@@ -376,7 +376,7 @@ public class CalibrationService {
         return before;
     }
 
-    /** 远程检查和标程执行均在事务外完成。按基准、目标语言的固定顺序加锁，确认两条依据仍与操作开始时一致。 */
+    /** 数据复核和标程执行均在事务外完成。按基准、目标语言的固定顺序加锁，确认两条依据仍与操作开始时一致。 */
     private String replace(LimitSetting setting, Resolution before) {
         Resolution current = readiness.inspect(
                 setting.problemId(), setting.languageId(), setting.testDataDigest(), before.limitSetId(), true);

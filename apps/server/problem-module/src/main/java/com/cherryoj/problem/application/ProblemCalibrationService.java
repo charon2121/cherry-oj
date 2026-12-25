@@ -162,7 +162,7 @@ public class ProblemCalibrationService {
         }
     }
 
-    public JudgingDtos.LanguageLimitsList limits(String problemId, String admin, String traceparent) {
+    public JudgingDtos.LanguageLimitsList limits(String problemId, String admin) {
         PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
         if (local.info() == null)
             throw new ProblemApiException(FailureKind.NOT_FOUND, "TEST_DATA_NOT_FOUND", local.dataProblem());
@@ -173,8 +173,7 @@ public class ProblemCalibrationService {
                 local.info().digest(),
                 local.info().maxTestcaseIoBytes(),
                 local.problem().limitSetId(),
-                admin,
-                traceparent);
+                admin);
         orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.LanguageLimits::languageId);
         return response;

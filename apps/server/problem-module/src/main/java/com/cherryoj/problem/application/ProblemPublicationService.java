@@ -56,18 +56,18 @@ public class ProblemPublicationService {
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public PublishCheck publishCheck(String problemId, String admin, String traceparent) {
+    public PublishCheck publishCheck(String problemId, String admin) {
         PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
-        return publishCheck(readiness.verifyData(local), admin, traceparent);
+        return publishCheck(readiness.verifyData(local), admin);
     }
 
-    private PublishCheck publishCheck(PublicationSnapshot local, String admin, String traceparent) {
-        var batch = readinessBatch(local, admin, traceparent);
+    private PublishCheck publishCheck(PublicationSnapshot local, String admin) {
+        var batch = readinessBatch(local, admin);
         var languages = new ArrayList<PublishLanguageCheck>();
         for (int i = 0; i < local.languages().size(); i++) {
             var language = local.languages().get(i);
-            var remote = batch.isEmpty() ? null : batch.get(i).readiness();
-            var checks = languageChecks(local, language, remote);
+            var judgingStatus = batch.isEmpty() ? null : batch.get(i).readiness();
+            var checks = languageChecks(local, language, judgingStatus);
             languages.add(new PublishLanguageCheck(
                     language.languageId(), checks.stream().allMatch(PublishCheckItem::passed), checks));
         }
@@ -75,26 +75,27 @@ public class ProblemPublicationService {
     }
 
     private static List<PublishCheckItem> languageChecks(
-            PublicationSnapshot local, LanguageRow language, JudgingDtos.Readiness remote) {
+            PublicationSnapshot local, LanguageRow language, JudgingDtos.Readiness judgingStatus) {
         String problem = languageProblem(local, language);
-        if (remote == null) {
+        if (judgingStatus == null) {
             return List.of(
                     item(PublishCheckCode.LANGUAGE, false, problem == null ? "测试数据就绪后才能检查语言。" : problem),
                     item(PublishCheckCode.ONLINE_JUDGE_NODE, false, "测试数据就绪后才能检查节点。"),
                     item(PublishCheckCode.CALIBRATION, false, "测试数据就绪后才能检查运行限制。"));
         }
         var support = problem == null
-                ? remoteCheck(remote, ReadinessCode.LANGUAGE)
+                ? judgingCheck(judgingStatus, ReadinessCode.LANGUAGE)
                 : item(PublishCheckCode.LANGUAGE, false, problem);
-        var calibration = remoteCheck(remote, ReadinessCode.CALIBRATION);
+        var calibration = judgingCheck(judgingStatus, ReadinessCode.CALIBRATION);
         for (var code : List.of(ReadinessCode.LIMIT_MODEL, ReadinessCode.EXECUTION_BUDGET)) {
             if (!calibration.passed()) break;
-            var check = remoteCheck(remote, code);
+            var check = judgingCheck(judgingStatus, code);
             if (!check.passed()) calibration = check;
         }
-        String hint = calibration.passed() ? recalibrationHint(local, language, remote.executionProfile()) : null;
+        String hint =
+                calibration.passed() ? recalibrationHint(local, language, judgingStatus.executionProfile()) : null;
         if (hint != null) calibration = item(PublishCheckCode.CALIBRATION, true, calibration.message() + hint);
-        return List.of(support, remoteCheck(remote, ReadinessCode.ONLINE_JUDGE_NODE), calibration);
+        return List.of(support, judgingCheck(judgingStatus, ReadinessCode.ONLINE_JUDGE_NODE), calibration);
     }
 
     /** 按代码合并同一门语言的结果。检查项的展示顺序与来源列表的顺序相互独立。 */
@@ -122,8 +123,7 @@ public class ProblemPublicationService {
         return new PublishCheck(checks.stream().allMatch(PublishCheckItem::passed), checks, List.copyOf(languages));
     }
 
-    private List<JudgingDtos.AdminLanguageReadiness> readinessBatch(
-            PublicationSnapshot local, String admin, String traceparent) {
+    private List<JudgingDtos.AdminLanguageReadiness> readinessBatch(PublicationSnapshot local, String admin) {
         if (local.info() == null
                 || local.info().executionProblem() != null
                 || local.languages().isEmpty()) {
@@ -131,7 +131,7 @@ public class ProblemPublicationService {
         }
         var ids = local.languages().stream().map(LanguageRow::languageId).toList();
         var request = readinessRequest(local.problem().id(), local.info(), ids);
-        var response = judging.adminReadinessBatch(request, local.problem().limitSetId(), admin, traceparent);
+        var response = judging.adminReadinessBatch(request, local.problem().limitSetId(), admin);
         var rows = orderedLanguageRows(
                 ids, response == null ? null : response.languages(), JudgingDtos.AdminLanguageReadiness::languageId);
         for (var row : rows) {
@@ -162,15 +162,15 @@ public class ProblemPublicationService {
         return null;
     }
 
-    public Problem publish(String problemId, long rowVersion, String admin, String traceparent) {
+    public Problem publish(String problemId, long rowVersion, String admin) {
         PublicationSnapshot before = transactions.execute(status -> readiness.load(problemId, false));
         requireActive(before.problem());
         if (before.problem().visibility() == Visibility.PUBLIC) {
             return adminProblems.getProblem(problemId);
         }
         if (before.problem().rowVersion() != rowVersion) throw conflict();
-        // 远程检查与最终指纹校验必须使用同一份快照。检查期间不持有题目行锁。
-        PublishCheck check = publishCheck(before, admin, traceparent);
+        // 就绪检查与最终指纹校验必须使用同一份快照。检查期间不持有题目行锁。
+        PublishCheck check = publishCheck(before, admin);
         var verified = readiness.verifyData(before);
         var failure = transactions.execute(status -> {
             PublicationSnapshot locked = readiness.load(problemId, true);
@@ -208,7 +208,7 @@ public class ProblemPublicationService {
         }
         if (check.ready()) return null;
 
-        // 没有就绪语言时，总览对应配置顺序第一门。只按检查代码解释，避免原样转发远程诊断。
+        // 没有就绪语言时，总览对应配置顺序第一门。只按检查代码解释，避免原样展示判题模块的诊断。
         var failed = check.checks().stream()
                 .filter(value -> !value.passed())
                 .findFirst()
@@ -239,7 +239,7 @@ public class ProblemPublicationService {
         return adminProblems.getProblem(problemId);
     }
 
-    private static PublishCheckItem remoteCheck(JudgingDtos.Readiness readiness, ReadinessCode code) {
+    private static PublishCheckItem judgingCheck(JudgingDtos.Readiness readiness, ReadinessCode code) {
         var publicCode = switch (code) {
             case LANGUAGE -> PublishCheckCode.LANGUAGE;
             case ONLINE_JUDGE_NODE -> PublishCheckCode.ONLINE_JUDGE_NODE;

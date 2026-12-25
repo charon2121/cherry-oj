@@ -50,7 +50,7 @@ final class JudgeTasks implements TaskHandler, EventJudge.Lifecycle, JudgeInputC
     }
 
     @Override
-    public JudgeInput get(String id, String trace) {
+    public JudgeInput get(String id) {
         return submissions.getObject().getJudgeInput(id);
     }
 

@@ -598,7 +598,7 @@ class PackageRebuildIntegrationTests {
         String id = packages.importPackage(
                         new ByteArrayInputStream(json.writeValueAsBytes(envelope)), "sample-copy", key(), ACTOR)
                 .id();
-        try (var exported = packages.exportPackage(id, null, null)) {
+        try (var exported = packages.exportPackage(id, null)) {
             assertThat(json.readTree(exported.path()).at("/problem/samples")).isEqualTo(samples);
         }
     }

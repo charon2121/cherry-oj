@@ -40,8 +40,8 @@ public class ExecutionProfileService {
         this.json = json;
     }
 
-    public ExecutionProfile resolve(String problemId, String languageId, Purpose purpose, String trace) {
-        ProblemTestData data = currentTestData(problemId, trace);
+    public ExecutionProfile resolve(String problemId, String languageId, Purpose purpose) {
+        ProblemTestData data = currentTestData(problemId);
         ResolvedLanguageLimits limits = readiness.onlineLimits(
                 problemId, languageId, data.digest(), data.maxTestcaseIoBytes(), data.limitSetId());
         if (limits == null) throw new Rejected(Reason.NOT_READY);
@@ -72,9 +72,9 @@ public class ExecutionProfileService {
                 data.digest());
     }
 
-    private ProblemTestData currentTestData(String problemId, String trace) {
+    private ProblemTestData currentTestData(String problemId) {
         try {
-            return testData.current(problemId, trace);
+            return testData.current(problemId);
         } catch (ProblemTestDataException error) {
             LOGGER.atWarn()
                     .addKeyValue("event", "judging.profile.test_data_unavailable")

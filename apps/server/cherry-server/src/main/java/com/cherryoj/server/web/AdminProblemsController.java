@@ -109,7 +109,7 @@ final class AdminProblemsController {
             @PathVariable @Pattern(regexp = States.UUID_PATTERN) String id,
             @RequestAttribute(BrowserSessions.ADMIN) String admin,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(publication.publishCheck(id, admin, null), requestId);
+        return ApiSuccess.of(publication.publishCheck(id, admin), requestId);
     }
 
     @PostMapping("/{id}/publish")
@@ -118,7 +118,7 @@ final class AdminProblemsController {
             @Valid @RequestBody RowVersionRequest body,
             @RequestAttribute(BrowserSessions.ADMIN) String admin,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(publication.publish(id, body.rowVersion(), admin, null), requestId);
+        return ApiSuccess.of(publication.publish(id, body.rowVersion(), admin), requestId);
     }
 
     @PostMapping("/{id}/unpublish")

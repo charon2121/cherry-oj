@@ -50,24 +50,17 @@ record LocalJudging(
 
     @Override
     public LanguageLimitsList limits(
-            String id, List<String> languages, String digest, long io, String set, String admin, String trace) {
+            String id, List<String> languages, String digest, long io, String set, String admin) {
         return readiness.limits(id, languages, digest, io, set);
     }
 
     @Override
-    public Readiness readiness(
-            String id, String language, String digest, long io, int count, String set, String admin, String trace) {
-        return readiness.readiness(id, language, digest, count, io, set);
-    }
-
-    @Override
-    public AdminReadinessBatch adminReadinessBatch(
-            ProblemReadinessRequest request, String set, String admin, String trace) {
+    public AdminReadinessBatch adminReadinessBatch(ProblemReadinessRequest request, String set, String admin) {
         return readiness.readinessBatch(request, set);
     }
 
     @Override
-    public ProblemReadiness problemReadiness(ProblemReadinessRequest request, String set, String trace) {
+    public ProblemReadiness problemReadiness(ProblemReadinessRequest request, String set) {
         return readiness.readinessBatch(request, set).publicView();
     }
 

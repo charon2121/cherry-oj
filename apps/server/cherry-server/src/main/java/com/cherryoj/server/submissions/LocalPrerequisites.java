@@ -18,7 +18,7 @@ record LocalPrerequisites(ProblemJudgeSnapshotService problems, ExecutionProfile
     public ExecutionProfile resolveExecutionProfile(ProblemJudgeSnapshot snapshot) {
         try {
             return profiles.resolve(
-                    snapshot.problemId(), snapshot.languageId(), ExecutionProfileService.Purpose.FORMAL, null);
+                    snapshot.problemId(), snapshot.languageId(), ExecutionProfileService.Purpose.FORMAL);
         } catch (ExecutionProfileService.Rejected error) {
             throw JudgingApiException.from(error);
         }

@@ -52,11 +52,11 @@ public class FormalAttemptRunner {
         try {
             deadline.requireTime(clock.instant());
             if (task.attemptNo() > properties.maxAttempts()) throw new FormalFailure("JUDGE_ATTEMPTS_EXHAUSTED");
-            JudgeInput judgeInput = judgeInputs.get(task.submissionId(), task.traceParent());
+            JudgeInput judgeInput = judgeInputs.get(task.submissionId());
             JudgeInputValidator.validate(judgeInput, task.submissionId(), languages);
             // 重试也要按冻结指纹重新解析地址与执行预算。
             deadline.requireTime(clock.instant());
-            var data = resolveTestData(judgeInput, task.traceParent());
+            var data = resolveTestData(judgeInput);
             Duration budget = executionBudget(judgeInput, data);
             if (task.executionBudgetNs() == null) {
                 deadline = FormalDeadline.resolved(createdAt, budget);
@@ -144,9 +144,9 @@ public class FormalAttemptRunner {
         }
     }
 
-    private ProblemTestData resolveTestData(JudgeInput input, String trace) {
+    private ProblemTestData resolveTestData(JudgeInput input) {
         try {
-            var data = testData.byDigest(input.problemId(), input.testDataDigest(), trace);
+            var data = testData.byDigest(input.problemId(), input.testDataDigest());
             if (!input.testDataDigest().equals(data.digest())) throw new FormalFailure("TEST_DATA_INVALID");
             return data;
         } catch (ProblemTestDataException error) {

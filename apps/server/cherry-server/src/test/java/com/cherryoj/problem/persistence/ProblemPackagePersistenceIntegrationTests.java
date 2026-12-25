@@ -128,12 +128,12 @@ class ProblemPackagePersistenceIntegrationTests {
                 .doesNotContain("private driver", "private reference", "dormant");
         ((ObjectNode) envelope.get("problem")).put("slug", created.slug());
         Path temp;
-        try (var exported = packages.exportPackage(created.id(), null, null)) {
+        try (var exported = packages.exportPackage(created.id(), null)) {
             temp = exported.path();
             assertThat(json.readTree(temp)).isEqualTo(envelope);
         }
         assertThat(temp).doesNotExist();
-        var view = packages.materials(created.id(), null, null);
+        var view = packages.materials(created.id(), null);
         var expected = view.deepCopy();
         var cpp = (ObjectNode) expected.get("references").get(1);
         cpp.put("referenceSource", "// updated!\r\n");
@@ -215,8 +215,7 @@ class ProblemPackagePersistenceIntegrationTests {
                         eq(envelope.at("/testData/digest").asString()),
                         eq(9L),
                         eq(null),
-                        eq(actor),
-                        eq(null)))
+                        eq(actor)))
                 .thenAnswer(call -> {
                     List<String> languages = call.getArgument(1);
                     return new LanguageLimitsList(languages.stream()
@@ -234,30 +233,27 @@ class ProblemPackagePersistenceIntegrationTests {
                                     null))
                             .toList());
                 });
-        try (var file = packages.exportPackage(created.id(), actor, null)) {
+        try (var file = packages.exportPackage(created.id(), actor)) {
             var hints = json.readTree(file.path()).at("/problem/limitHints");
             assertThat(hints.size()).isOne();
             assertThat(hints.get(0).get("languageId").asString()).isEqualTo("c");
             assertThat(hints.get(0).get("cpuNs").asLong()).isEqualTo(123);
         }
-        var materials = packages.materials(created.id(), actor, null);
+        var materials = packages.materials(created.id(), actor);
         var inherited = json.readTree(json.writeValueAsBytes(materials.get("limitHints")));
         assertThat(inherited.size()).isOne();
         assertThat(inherited.get(0).get("kind").asString()).isEqualTo("BASE");
         ((ObjectNode) materials.get("references").get(1)).put("referenceSource", "private replacement");
         var saved = packages.saveMaterials(created.id(), materials, ACTOR);
-        assertThat(packages.materials(created.id(), actor, null).get("limitHints"))
-                .isEqualTo(inherited);
-        try (var file = packages.exportPackage(created.id(), actor, null)) {
+        assertThat(packages.materials(created.id(), actor).get("limitHints")).isEqualTo(inherited);
+        try (var file = packages.exportPackage(created.id(), actor)) {
             assertThat(json.readTree(file.path()).at("/problem/limitHints")).isEqualTo(inherited);
         }
         saved.putArray("limitHints");
         packages.saveMaterials(created.id(), saved, ACTOR);
-        assertThat(packages.materials(created.id(), actor, null)
-                        .get("limitHints")
-                        .isEmpty())
+        assertThat(packages.materials(created.id(), actor).get("limitHints").isEmpty())
                 .isTrue();
-        try (var file = packages.exportPackage(created.id(), actor, null)) {
+        try (var file = packages.exportPackage(created.id(), actor)) {
             assertThat(json.readTree(file.path()).at("/problem/limitHints").isEmpty())
                     .isTrue();
         }

@@ -44,7 +44,7 @@ final class ProblemLimitsController {
             @PathVariable @Pattern(regexp = States.UUID_PATTERN) String id,
             @RequestAttribute(BrowserSessions.ADMIN) String admin,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(calibration.limits(id, admin, null), requestId);
+        return ApiSuccess.of(calibration.limits(id, admin), requestId);
     }
 
     @PutMapping("/problems/{id}/limits")

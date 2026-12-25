@@ -121,7 +121,7 @@ class RealPackageTransferIntegrationTests {
     }
 
     private static byte[] export(ProblemPackageService packages, String id) throws IOException {
-        try (var file = packages.exportPackage(id, ADMIN, null)) {
+        try (var file = packages.exportPackage(id, ADMIN)) {
             return Files.readAllBytes(file.path());
         }
     }
@@ -148,7 +148,7 @@ class RealPackageTransferIntegrationTests {
                         null,
                         draft.rowVersion()),
                 ADMIN);
-        var materials = app.getBean(ProblemPackageService.class).materials(draft.id(), ADMIN, null);
+        var materials = app.getBean(ProblemPackageService.class).materials(draft.id(), ADMIN);
         ((ObjectNode) materials.at("/references/0")).put("referenceSource", read("reference.cpp"));
         plan(materials.putObject("authoring"));
         app.getBean(ProblemPackageService.class).saveMaterials(updated.id(), materials, ADMIN);

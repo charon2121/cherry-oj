@@ -16,12 +16,12 @@ final class LocalTestData implements ProblemTestDataClient {
     }
 
     @Override
-    public ProblemTestData current(String problemId, String traceParent) {
+    public ProblemTestData current(String problemId) {
         return read(problemId, null);
     }
 
     @Override
-    public ProblemTestData byDigest(String problemId, String digest, String traceParent) {
+    public ProblemTestData byDigest(String problemId, String digest) {
         if (digest == null) throw new ProblemTestDataException("TEST_DATA_NOT_FOUND");
         return read(problemId, digest);
     }

@@ -56,7 +56,7 @@ class FormalAttemptFailureTests {
                 "trace",
                 null,
                 Duration.ofSeconds(41).toNanos());
-        when(inputs.get("submission", null))
+        when(inputs.get("submission"))
                 .thenReturn(new JudgeInput(
                         "submission",
                         "2",
@@ -73,7 +73,7 @@ class FormalAttemptFailureTests {
                         null,
                         Instant.now(),
                         digest));
-        when(data.byDigest(problem, digest, null)).thenReturn(new ProblemTestData("path", digest, 1, 1L, 1L, null));
+        when(data.byDigest(problem, digest)).thenReturn(new ProblemTestData("path", digest, 1, 1L, 1L, null));
         var properties = new FormalProperties(
                 true, 1, 3, Duration.ofSeconds(10), Duration.ofSeconds(30), 10, Duration.ofSeconds(1));
         var runner = new FormalAttemptRunner(

@@ -26,7 +26,7 @@ class TrialFaultTests {
     @CsvSource({"400,false", "413,false", "503,false", "500,true", "200,true"})
     void unavailableTrialDoesNotReportAHealthyJudge(int status, boolean cool) {
         var profiles = mock(ExecutionProfileService.class);
-        when(profiles.resolve(any(), any(), any(), any()))
+        when(profiles.resolve(any(), any(), any()))
                 .thenReturn(new ExecutionProfile(
                         "019c8e42-7f70-7000-8000-000000000010",
                         "cpp",

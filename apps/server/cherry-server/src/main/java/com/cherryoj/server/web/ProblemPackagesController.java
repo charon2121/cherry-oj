@@ -50,7 +50,7 @@ final class ProblemPackagesController {
             @RequestAttribute(BrowserSessions.ADMIN) String admin,
             HttpServletResponse response)
             throws IOException {
-        try (var export = packages.exportPackage(id, admin, null)) {
+        try (var export = packages.exportPackage(id, admin)) {
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setHeader(
                     HttpHeaders.CONTENT_DISPOSITION,
@@ -68,7 +68,7 @@ final class ProblemPackagesController {
             @PathVariable @Pattern(regexp = States.UUID_PATTERN) String id,
             @RequestAttribute(BrowserSessions.ADMIN) String admin,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(packages.materials(id, admin, null), requestId);
+        return ApiSuccess.of(packages.materials(id, admin), requestId);
     }
 
     @PutMapping(value = "/{id}/package/materials", consumes = MediaType.APPLICATION_JSON_VALUE)

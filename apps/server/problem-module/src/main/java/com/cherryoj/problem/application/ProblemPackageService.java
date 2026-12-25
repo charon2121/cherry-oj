@@ -222,8 +222,8 @@ public class ProblemPackageService {
         audit.append(id, actor, "PROBLEM_PACKAGE_IMPORTED", Map.of("schemaVersion", 1));
     }
 
-    public ObjectNode materials(String id, String admin, String traceparent) {
-        var snapshot = capture(id, admin, traceparent, false);
+    public ObjectNode materials(String id, String admin) {
+        var snapshot = capture(id, admin, false);
         return assets.view(
                 snapshot.rowVersion(),
                 snapshot.materials().problem(),
@@ -286,7 +286,7 @@ public class ProblemPackageService {
         return codec.materials(snapshot.problem(), snapshot.authoring());
     }
 
-    private PackageSnapshot capture(String id, String admin, String traceparent, boolean includeTestData) {
+    private PackageSnapshot capture(String id, String admin, boolean includeTestData) {
         var snapshot = transactions.execute(tx -> {
             var row = requireLocked(id);
             var materials = assets.snapshot(row);
@@ -301,12 +301,12 @@ public class ProblemPackageService {
                 throw storageError();
             }
         });
-        if (!snapshot.catalog().isEmpty()) loadExplicitHints(id, admin, traceparent, snapshot);
+        if (!snapshot.catalog().isEmpty()) loadExplicitHints(id, admin, snapshot);
         return snapshot;
     }
 
-    public Exported exportPackage(String id, String admin, String traceparent) {
-        var snapshot = capture(id, admin, traceparent, true);
+    public Exported exportPackage(String id, String admin) {
+        var snapshot = capture(id, admin, true);
         var p = snapshot.materials().problem();
         try {
             // 私有暂存目录中的 .upload 也由既有中断恢复流程回收。先完整校验文件，再向管理员提供下载。
@@ -326,7 +326,7 @@ public class ProblemPackageService {
         }
     }
 
-    private void loadExplicitHints(String id, String admin, String traceparent, PackageSnapshot snapshot) {
+    private void loadExplicitHints(String id, String admin, PackageSnapshot snapshot) {
         var hints = snapshot.materials().problem().putArray("limitHints");
         // 原标定可能属于已经关闭的语言。判题限额端点每次最多接收 32 个语言 ID。
         var catalog = snapshot.catalog();
@@ -340,8 +340,7 @@ public class ProblemPackageService {
                         snapshot.info().digest(),
                         snapshot.info().maxTestcaseIoBytes(),
                         snapshot.limitSetId(),
-                        admin,
-                        traceparent);
+                        admin);
             } catch (ProblemApiException error) {
                 throw limitsUnavailable();
             }

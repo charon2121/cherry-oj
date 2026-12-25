@@ -499,7 +499,7 @@ class JudgingReadinessIntegrationTests {
         assertThat(previous.clockNs()).isEqualTo(5_000_000_000L);
         assertThat(previous.memoryBytes()).isEqualTo(256L << 20);
         assertThat(rows.getLast().previous()).isNull();
-        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L, null));
+        when(testData.current(problem)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L, null));
         calibrations.setLimits(manual(problem, "cpp", "BASE", fresh, null), ACTOR, null);
         var updated = service.limits(problem, languages, fresh, 0).languages();
         assertThat(updated.getFirst().previous()).isNull();
@@ -520,7 +520,7 @@ class JudgingReadinessIntegrationTests {
         String oldId = validCalibration(problem);
         assertThat(service.limits(problem, List.of("cpp", "java"), fresh, 0).languages())
                 .allMatch(row -> row.calibrationId() == null && row.method() == null);
-        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L, null));
+        when(testData.current(problem)).thenReturn(new ProblemTestData(LOCATION, fresh, 1, 2, 2L, null));
         calibrations.setLimits(manual(problem, "cpp", "BASE", fresh, null), ACTOR, null);
         assertThat(status(oldId)).isEqualTo("SUPERSEDED");
         String freshId = validCalibration(problem);
@@ -540,7 +540,7 @@ class JudgingReadinessIntegrationTests {
         calibrations.setLimits(manual(problem, "cpp", "BASE", DIGEST, null), ACTOR, null);
         String oldId = validCalibration(problem);
         var update = manual(problem, "java", "BASE", "b".repeat(64), null);
-        when(testData.current(problem, null))
+        when(testData.current(problem))
                 .thenThrow(new ProblemTestDataException("TEST_DATA_MISSING"))
                 .thenThrow(new ProblemTestDataException("TEST_DATA_UNAVAILABLE"));
         assertConflict(update, "TEST_DATA_CHANGED");
@@ -733,7 +733,7 @@ class JudgingReadinessIntegrationTests {
                 .containsExactly(ReadinessCode.CALIBRATION, ReadinessCode.EXECUTION_BUDGET);
 
         when(judge.judge(anyString(), any(), any())).thenReturn(ac(newDigest));
-        when(testData.current(problem, null)).thenReturn(new ProblemTestData(LOCATION, newDigest, 1, 2, 2L, null));
+        when(testData.current(problem)).thenReturn(new ProblemTestData(LOCATION, newDigest, 1, 2, 2L, null));
         var fresh = calibrations.calibrate(calibration(problem, newDigest, "// ref"), ACTOR, null);
         assertThat(service.readiness(problem, "cpp", newDigest, 1, 0, null).ready())
                 .isTrue();

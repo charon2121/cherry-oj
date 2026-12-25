@@ -57,7 +57,7 @@ class CustomRunServiceTests {
         var profiles = mock(ExecutionProfileService.class);
         var nodes = mock(JudgeNodeRepository.class);
         var problem = UUID.randomUUID();
-        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                 .thenReturn(new ExecutionProfile(
                         "019c8e42-7f70-7000-8000-000000000010",
                         "cpp",
@@ -125,7 +125,7 @@ class CustomRunServiceTests {
         var profiles = mock(ExecutionProfileService.class);
         var nodes = mock(JudgeNodeRepository.class);
         var problem = UUID.randomUUID();
-        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                 .thenReturn(new ExecutionProfile(
                         "019c8e42-7f70-7000-8000-000000000010",
                         "cpp",
@@ -205,7 +205,7 @@ class CustomRunServiceTests {
                 DIGEST);
         var rejected = mock(ExecutionProfileService.Rejected.class);
         when(rejected.reason()).thenReturn(Reason.TRIAL_BUDGET_EXCEEDED);
-        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                 .thenThrow(rejected)
                 .thenReturn(accepted);
         var response = mock(java.net.http.HttpResponse.class);
@@ -249,7 +249,7 @@ class CustomRunServiceTests {
             assertEquals(FailureKind.TIMEOUT, late.kind()); // 期限不足不是题目预算超过上限。
             verify(http, times(2))
                     .sendAsync(any(java.net.http.HttpRequest.class), any(java.net.http.HttpResponse.BodyHandler.class));
-            when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+            when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                     .thenReturn(new ExecutionProfile(
                             accepted.problemId(),
                             accepted.languageId(),
@@ -293,7 +293,7 @@ class CustomRunServiceTests {
         var profiles = mock(ExecutionProfileService.class);
         var nodes = mock(JudgeNodeRepository.class);
         var problem = UUID.randomUUID();
-        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                 .thenReturn(new ExecutionProfile(
                         "019c8e42-7f70-7000-8000-000000000010",
                         "cpp",
@@ -347,7 +347,7 @@ class CustomRunServiceTests {
         var problem = UUID.randomUUID();
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
-        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL), any()))
+        when(profiles.resolve(eq(problem.toString()), anyString(), eq(Purpose.TRIAL)))
                 .thenAnswer(inv -> {
                     entered.countDown();
                     release.await(5, TimeUnit.SECONDS);
@@ -383,7 +383,7 @@ class CustomRunServiceTests {
                     "CUSTOM_RUN_UNAVAILABLE",
                     assertInstanceOf(JudgingApiException.class, failure.getCause())
                             .code());
-            verify(profiles, times(2)).resolve(problem.toString(), "cpp", Purpose.TRIAL, null);
+            verify(profiles, times(2)).resolve(problem.toString(), "cpp", Purpose.TRIAL);
         } finally {
             service.close();
         }

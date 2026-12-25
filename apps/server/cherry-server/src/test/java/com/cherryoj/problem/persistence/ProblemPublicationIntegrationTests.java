@@ -216,7 +216,7 @@ class ProblemPublicationIntegrationTests {
         assertThat(judging.transactionObserved.get()).isFalse();
         assertThat(judging.readinessCalls.get()).isZero();
         assertThat(judging.calibrateCalls.get()).isZero();
-        assertThat(calibration.limits(id, ADMIN, null).languages().getFirst().method())
+        assertThat(calibration.limits(id, ADMIN).languages().getFirst().method())
                 .isEqualTo("MANUAL");
         assertThat(count(id, "PROBLEM_CALIBRATED")).isZero();
         assertThat(jdbc.queryForObject("""
@@ -244,9 +244,9 @@ class ProblemPublicationIntegrationTests {
                         null,
                         draft.rowVersion()),
                 ACTOR);
-        assertThat(publication.publishCheck(id, ADMIN, null).ready()).isFalse();
+        assertThat(publication.publishCheck(id, ADMIN).ready()).isFalse();
         judging.ready = true;
-        var published = publication.publish(id, complete.rowVersion(), ADMIN, null);
+        var published = publication.publish(id, complete.rowVersion(), ADMIN);
         assertThat(published.visibility()).isEqualTo(Visibility.PUBLIC);
         assertThat(published.allowedLanguages().getFirst().starterCode()).isEmpty();
         assertThat(published.allowedLanguages().getFirst().judgeTemplate()).isNull();
@@ -298,7 +298,7 @@ class ProblemPublicationIntegrationTests {
     void publicDataAndLimitsSwitchTogetherAndFrozenInputsSurviveUnpublishAndRecovery() throws Exception {
         var before = fixture("switch");
         var id = before.problemId();
-        var published = publication.publish(id, before.rowVersion(), ADMIN, null);
+        var published = publication.publish(id, before.rowVersion(), ADMIN);
         var original = testData.forJudging(id);
         var edit = new EditTestDataRequest(before.digest(), List.of(new EditedCase("1", null, "8 9", "17")));
         assertThatThrownBy(() -> testData.edit(id, edit, ACTOR))
@@ -348,13 +348,13 @@ class ProblemPublicationIntegrationTests {
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.kind()).isEqualTo(FailureKind.NOT_FOUND));
-        calibration.limits(id, ADMIN, null);
+        calibration.limits(id, ADMIN);
         assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
         judging.lastLimitSetId = null;
-        languageAvailability.ready(published.slug(), null);
+        languageAvailability.ready(published.slug());
         assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
         judging.lastLimitSetId = null;
-        publication.publishCheck(id, ADMIN, null);
+        publication.publishCheck(id, ADMIN);
         assertThat(judging.lastLimitSetId).isEqualTo(active.limitSetId());
         judging.lastLimitSetId = null;
         calibration.setLimits(
@@ -419,14 +419,14 @@ class ProblemPublicationIntegrationTests {
         }
         var large = uploadZip(zip(Map.of("case.in", bytes("2 3\n"), "case.out", oversized)));
         var stored = testData.upload(id, large, ACTOR, new PrivateBaseline(fixture.digest()));
-        var check = publication.publishCheck(id, ADMIN, null);
+        var check = publication.publishCheck(id, ADMIN);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
                 .anyMatch(item -> item.code() == PublishCheckCode.TEST_DATA
                         && !item.passed()
                         && item.message().contains("case.out")
                         && item.message().contains("1 MiB"));
-        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), ADMIN))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("case.out");
         assertThat(judging.readinessCalls.get()).isZero();
@@ -435,11 +435,11 @@ class ProblemPublicationIntegrationTests {
                 id,
                 new EditTestDataRequest(stored.digest(), List.of(new EditedCase("case", "case", "3 2\n", null))),
                 ACTOR);
-        assertThat(publication.publishCheck(id, ADMIN, null).ready()).isFalse();
+        assertThat(publication.publishCheck(id, ADMIN).ready()).isFalse();
         var exact = uploadZip(
                 zip(Map.of("case.in", bytes("2 3\n"), "case.out", java.util.Arrays.copyOf(oversized, 1 << 20))));
         var fixed = testData.upload(id, exact, ACTOR, new PrivateBaseline(edited.digest()));
-        publication.publish(id, fixture.rowVersion(), ADMIN, null);
+        publication.publish(id, fixture.rowVersion(), ADMIN);
         assertThatThrownBy(() -> testData.upload(id, large, ACTOR, reuse(fixed.digest())))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("case.out");
@@ -451,7 +451,7 @@ class ProblemPublicationIntegrationTests {
     void sameDigestZipRepairsDamagedFilesWithoutRewritingTheCurrentLimitSet() throws Exception {
         var original = fixture("replace-corrupt");
         String id = original.problemId();
-        publication.publish(id, original.rowVersion(), ADMIN, null);
+        publication.publish(id, original.rowVersion(), ADMIN);
         var file = uploadZip(zip(Map.of("1.in", bytes("2 4\n"), "1.out", bytes("6\n"))));
         testData.upload(id, file, ACTOR, reuse(original.digest()));
         var active = testData.forJudging(id);
@@ -485,7 +485,7 @@ class ProblemPublicationIntegrationTests {
     void invalidMetadataCannotAuthorizePublicReplacementOrLoseAPreviouslyPublishedDirectory() throws Exception {
         var original = fixture("invalid-manifest");
         String id = original.problemId();
-        var published = publication.publish(id, original.rowVersion(), ADMIN, null);
+        var published = publication.publish(id, original.rowVersion(), ADMIN);
         var file = uploadZip(zip(Map.of("1.in", bytes("2 4\n"), "1.out", bytes("6\n"))));
         Path manifest = Path.of(original.location()).resolve("testdata.json");
         var intact = Files.readString(manifest);
@@ -516,7 +516,7 @@ class ProblemPublicationIntegrationTests {
     void expiredPreparationCannotCommitOrReleaseItsSuccessorsLease() throws Exception {
         var original = fixture("prepare-expired");
         String id = original.problemId();
-        publication.publish(id, original.rowVersion(), ADMIN, null);
+        publication.publish(id, original.rowVersion(), ADMIN);
         var before = testData.forJudging(id);
         var edit = new EditTestDataRequest(before.digest(), List.of(new EditedCase("1", null, "9 9", "18")));
         var successor = UUID.randomUUID().toString();
@@ -539,7 +539,7 @@ class ProblemPublicationIntegrationTests {
     void failedOrStalePreparationLeavesTheOldDataAndLimitsTogether() throws Exception {
         var original = fixture("prepare-failed");
         String id = original.problemId();
-        var published = publication.publish(id, original.rowVersion(), ADMIN, null);
+        var published = publication.publish(id, original.rowVersion(), ADMIN);
         var before = testData.forJudging(id);
         var zip = uploadZip(zip(Map.of("2.in", bytes("12"), "2.out", bytes("34"))));
         assertThatThrownBy(() -> testData.upload(id, zip, ACTOR, null))
@@ -709,16 +709,16 @@ class ProblemPublicationIntegrationTests {
         Fixture fixture = fixture("publish");
 
         judging.ready = false;
-        var missing = publication.publishCheck(fixture.problemId(), ADMIN, null);
+        var missing = publication.publishCheck(fixture.problemId(), ADMIN);
         assertThat(missing.checks())
                 .extracting(value -> value.code().name())
                 .containsExactly("CONTENT", "SAMPLES", "LANGUAGE", "TEST_DATA", "ONLINE_JUDGE_NODE", "CALIBRATION");
         assertThat(missing.ready()).isFalse();
-        // 判题服务收到的是题目当前测试数据的指纹，用它判断标定是否过期
+        // 判题模块收到的是题目当前测试数据的指纹，用它判断标定是否过期
         assertThat(judging.readinessDigest).isEqualTo(fixture.digest());
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PRIVATE);
         assertThat(count(fixture.problemId(), "PROBLEM_PUBLISH_CHECKED")).isZero();
-        assertThatThrownBy(() -> publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.kind()).isEqualTo(FailureKind.CONFLICT);
                     assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
@@ -735,12 +735,12 @@ class ProblemPublicationIntegrationTests {
                 .isEqualTo(mapper.readTree("{\"ready\":false,\"failedCheck\":\"CALIBRATION\"}"));
 
         judging.ready = true;
-        var published = publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null);
+        var published = publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN);
         assertThat(published.visibility()).isEqualTo(Visibility.PUBLIC);
         assertThat(published.publishedAt()).isNotNull();
         // 重复发布是幂等的：不改首次公开时间
         assertThat(publication
-                        .publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null)
+                        .publish(fixture.problemId(), fixture.rowVersion(), ADMIN)
                         .publishedAt())
                 .isEqualTo(published.publishedAt());
         assertThat(count(fixture.problemId(), "PROBLEM_PUBLISHED")).isEqualTo(1);
@@ -749,7 +749,7 @@ class ProblemPublicationIntegrationTests {
         var hidden = publication.unpublish(fixture.problemId(), published.rowVersion(), ACTOR);
         assertThat(hidden.visibility()).isEqualTo(Visibility.PRIVATE);
         assertThat(hidden.publishedAt()).isEqualTo(published.publishedAt());
-        var again = publication.publish(fixture.problemId(), hidden.rowVersion(), ADMIN, null);
+        var again = publication.publish(fixture.problemId(), hidden.rowVersion(), ADMIN);
         assertThat(again.visibility()).isEqualTo(Visibility.PUBLIC);
         assertThat(again.publishedAt()).isEqualTo(published.publishedAt());
         assertThat(count(fixture.problemId(), "PROBLEM_UNPUBLISHED")).isEqualTo(1);
@@ -764,7 +764,7 @@ class ProblemPublicationIntegrationTests {
                 fixture.problemId(), List.of(emptyInput, new SampleInput(2, "", "", null), whitespaceInput));
         assertThat(admin.getProblem(fixture.problemId()).samples()).isEqualTo(draft.samples());
 
-        var check = publication.publishCheck(fixture.problemId(), ADMIN, null);
+        var check = publication.publishCheck(fixture.problemId(), ADMIN);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
                 .filteredOn(item -> !item.passed())
@@ -773,7 +773,7 @@ class ProblemPublicationIntegrationTests {
                     assertThat(item.code()).isEqualTo(PublishCheckCode.SAMPLES);
                     assertThat(item.message()).contains("样例 2").doesNotContain("1、", "、3");
                 });
-        assertThatThrownBy(() -> publication.publish(fixture.problemId(), draft.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(fixture.problemId(), draft.rowVersion(), ADMIN))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
                     assertThat(error.getMessage()).contains("公开检查未通过", "样例 2", "输入和输出均为空");
@@ -789,10 +789,9 @@ class ProblemPublicationIntegrationTests {
                         new AdminProblemDtos.AdminProblemSample(3, " \t\n", "\n ", null));
         assertThat(JsonMapper.builder().build().writeValueAsString(admin.preview(fixture.problemId())))
                 .doesNotContain("intentionallyEmpty");
-        assertThat(publication.publishCheck(fixture.problemId(), ADMIN, null).ready())
-                .isTrue();
+        assertThat(publication.publishCheck(fixture.problemId(), ADMIN).ready()).isTrue();
         assertThat(publication
-                        .publish(fixture.problemId(), corrected.rowVersion(), ADMIN, null)
+                        .publish(fixture.problemId(), corrected.rowVersion(), ADMIN)
                         .visibility())
                 .isEqualTo(Visibility.PUBLIC);
         var live = admin.getProblem(fixture.problemId());
@@ -834,14 +833,14 @@ class ProblemPublicationIntegrationTests {
                         "cpp"),
                 ACTOR);
 
-        var check = publication.publishCheck(problem.id(), ADMIN, null);
+        var check = publication.publishCheck(problem.id(), ADMIN);
 
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
                 .filteredOn(item -> item.code().name().equals("TEST_DATA"))
                 .singleElement()
                 .satisfies(item -> assertThat(item.message()).contains("没有测试数据"));
-        assertThatThrownBy(() -> publication.publish(problem.id(), problem.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(problem.id(), problem.rowVersion(), ADMIN))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("请填写题目正文、输入说明、输出说明");
         assertThat(judging.readinessCalls.get()).isZero();
@@ -852,7 +851,7 @@ class ProblemPublicationIntegrationTests {
         var fixture = fixture("data-integrity");
         var id = fixture.problemId();
         var output = Path.of(fixture.location()).resolve("1.out");
-        assertThat(publication.publishCheck(id, ADMIN, null).ready()).isTrue();
+        assertThat(publication.publishCheck(id, ADMIN).ready()).isTrue();
         judging.afterReadiness = () -> {
             try {
                 Files.writeString(output, "9\n");
@@ -860,11 +859,11 @@ class ProblemPublicationIntegrationTests {
                 throw new java.io.UncheckedIOException(error);
             }
         };
-        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(id, fixture.rowVersion(), ADMIN))
                 .isInstanceOf(ProblemApiException.class)
                 .hasMessageContaining("已损坏");
         Files.delete(output);
-        var check = publication.publishCheck(id, ADMIN, null);
+        var check = publication.publishCheck(id, ADMIN);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks()).anyMatch(item -> item.code() == PublishCheckCode.TEST_DATA && !item.passed());
         assertThat(admin.getProblem(id).visibility()).isEqualTo(Visibility.PRIVATE);
@@ -901,7 +900,7 @@ class ProblemPublicationIntegrationTests {
             }
         };
 
-        assertThatThrownBy(() -> publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.code()).isEqualTo("RESOURCE_STATE_CONFLICT");
                     assertThat(error.getMessage()).contains("测试数据已改变");
@@ -913,7 +912,7 @@ class ProblemPublicationIntegrationTests {
         start.await();
         try {
             return publication
-                    .publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null)
+                    .publish(fixture.problemId(), fixture.rowVersion(), ADMIN)
                     .visibility()
                     .name();
         } catch (ProblemApiException error) {
@@ -980,10 +979,10 @@ class ProblemPublicationIntegrationTests {
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("UNSUPPORTED_LANGUAGE"));
         assertThat(judging.calibrateCalls.get()).isEqualTo(1);
-        assertThat(publication.publishCheck(fixture.problemId(), ADMIN, null).checks())
+        assertThat(publication.publishCheck(fixture.problemId(), ADMIN).checks())
                 .noneMatch(check -> check.message().contains("C++"));
         assertThat(publication
-                        .publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null)
+                        .publish(fixture.problemId(), fixture.rowVersion(), ADMIN)
                         .visibility())
                 .isEqualTo(Visibility.PUBLIC);
     }
@@ -1039,16 +1038,16 @@ class ProblemPublicationIntegrationTests {
         assertThat(detail.allowedLanguages().getFirst())
                 .isEqualTo(new AdminProblemDtos.Language(
                         "test-31", "Language 31", "starter 31", "driver 31", "prefix 31\n"));
-        assertThatThrownBy(() -> languageAvailability.ready(saved.slug(), null))
+        assertThatThrownBy(() -> languageAvailability.ready(saved.slug()))
                 .isInstanceOfSatisfying(
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("PROBLEM_NOT_FOUND"));
 
-        publication.publish(saved.id(), saved.rowVersion(), ADMIN, null);
+        publication.publish(saved.id(), saved.rowVersion(), ADMIN);
         assertThat(judging.readinessCalls.get()).isOne();
         sqlSession.clearCache();
         selects = sessionCount("Com_select");
-        var ready = languageAvailability.ready(saved.slug(), null).items();
+        var ready = languageAvailability.ready(saved.slug()).items();
         assertThat(sessionCount("Com_select") - selects).as("公开作答语言").isOne();
         assertThat(judging.readinessCalls.get()).isEqualTo(2);
         assertThat(ready).hasSize(31);
@@ -1089,20 +1088,19 @@ class ProblemPublicationIntegrationTests {
                 ACTOR);
         judging.perLanguage.put("cpp", readiness(false, false, true));
         judging.perLanguage.put("c", readiness(true, true, false));
-        assertThat(publication.publishCheck(fixture.problemId(), ADMIN, null).ready())
-                .isFalse();
+        assertThat(publication.publishCheck(fixture.problemId(), ADMIN).ready()).isFalse();
         assertThat(judging.readinessCalls.get()).isOne();
         assertThat(judging.admin).isEqualTo(ADMIN);
         assertThat(judging.transactionObserved.get()).isFalse();
         judging.perLanguage.put("c", readiness(true, true, true));
-        var check = publication.publishCheck(fixture.problemId(), ADMIN, null);
+        var check = publication.publishCheck(fixture.problemId(), ADMIN);
         assertThat(check.ready()).isTrue();
         assertThat(check.languages())
                 .extracting(AdminProblemDtos.PublishLanguageCheck::ready)
                 .containsExactly(false, true);
-        publication.publish(fixture.problemId(), saved.rowVersion(), ADMIN, null);
+        publication.publish(fixture.problemId(), saved.rowVersion(), ADMIN);
         assertThat(judging.readinessCalls.get()).isEqualTo(3);
-        assertThat(languageAvailability.ready(saved.slug(), null).items())
+        assertThat(languageAvailability.ready(saved.slug()).items())
                 .extracting(com.cherryoj.problem.api.PublicProblemDtos.ProblemLanguage::id)
                 .containsExactly("c");
         assertThat(judging.readinessCalls.get()).isEqualTo(4);
@@ -1114,7 +1112,7 @@ class ProblemPublicationIntegrationTests {
         assertThat(override.kind()).isEqualTo("OVERRIDE");
         assertThat(judging.calibration.kind()).isEqualTo("OVERRIDE");
         judging.perLanguage.put("c", readiness(false, false, true));
-        assertThat(languageAvailability.ready(saved.slug(), null).items()).isEmpty();
+        assertThat(languageAvailability.ready(saved.slug()).items()).isEmpty();
         assertThat(admin.getProblem(fixture.problemId()).visibility()).isEqualTo(Visibility.PUBLIC);
     }
 
@@ -1147,7 +1145,7 @@ class ProblemPublicationIntegrationTests {
         checks.addFirst(new JudgingDtos.ReadinessCheck(ReadinessCode.EXECUTION_BUDGET, false, reason));
         var overBudget = new JudgingDtos.Readiness(false, checks, null);
         judging.perLanguage.put("cpp", overBudget);
-        var check = publication.publishCheck(id, ADMIN, null);
+        var check = publication.publishCheck(id, ADMIN);
         assertThat(judging.readinessRequest).isEqualTo(expected);
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
@@ -1157,24 +1155,24 @@ class ProblemPublicationIntegrationTests {
                 .hasSize(3)
                 .contains(new AdminProblemDtos.PublishCheckItem(PublishCheckCode.CALIBRATION, false, reason));
         var draft = admin.getProblem(id);
-        assertThatThrownBy(() -> publication.publish(id, draft.rowVersion(), ADMIN, null))
+        assertThatThrownBy(() -> publication.publish(id, draft.rowVersion(), ADMIN))
                 .isInstanceOfSatisfying(ProblemApiException.class, error -> {
                     assertThat(error.kind()).isEqualTo(FailureKind.CONFLICT);
                     assertThat(error.getMessage()).contains("整题执行预算");
                 });
 
         judging.perLanguage.clear();
-        var published = publication.publish(id, draft.rowVersion(), ADMIN, null);
+        var published = publication.publish(id, draft.rowVersion(), ADMIN);
         judging.readinessRequest = null;
         judging.perLanguage.put("cpp", overBudget);
-        assertThat(languageAvailability.ready(published.slug(), null).items()).isEmpty();
+        assertThat(languageAvailability.ready(published.slug()).items()).isEmpty();
         assertThat(judging.readinessRequest).isEqualTo(expected);
     }
 
     @Test
     void bothReadinessConsumersRejectMissingDuplicateAndContradictoryBudgetChecks() throws Exception {
         Fixture fixture = fixture("budget-shape");
-        var published = publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN, null);
+        var published = publication.publish(fixture.problemId(), fixture.rowVersion(), ADMIN);
         var valid = readiness(true, true, true);
         var missing = valid.checks().stream()
                 .filter(check -> check.code() != ReadinessCode.EXECUTION_BUDGET)
@@ -1189,11 +1187,11 @@ class ProblemPublicationIntegrationTests {
                 new JudgingDtos.Readiness(true, contradictory, valid.executionProfile()),
                 new JudgingDtos.Readiness(false, valid.checks(), null))) {
             judging.perLanguage.put("cpp", malformed);
-            assertThatThrownBy(() -> publication.publishCheck(fixture.problemId(), ADMIN, null))
+            assertThatThrownBy(() -> publication.publishCheck(fixture.problemId(), ADMIN))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
                             error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
-            assertThatThrownBy(() -> languageAvailability.ready(published.slug(), null))
+            assertThatThrownBy(() -> languageAvailability.ready(published.slug()))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
                             error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
@@ -1224,7 +1222,7 @@ class ProblemPublicationIntegrationTests {
                 List.of(cpp, cpp),
                 List.of(cpp, new JudgingDtos.AdminLanguageReadiness("c", null)))) {
             judging.invalidBatch = new JudgingDtos.AdminReadinessBatch(rows);
-            assertThatThrownBy(() -> publication.publish(fixture.problemId(), saved.rowVersion(), ADMIN, null))
+            assertThatThrownBy(() -> publication.publish(fixture.problemId(), saved.rowVersion(), ADMIN))
                     .isInstanceOfSatisfying(
                             ProblemApiException.class,
                             error -> assertThat(error.code()).isEqualTo("JUDGING_INVALID_RESPONSE"));
@@ -1272,8 +1270,7 @@ class ProblemPublicationIntegrationTests {
                         LocalDateTime.class,
                         fixture.problemId()))
                 .isEqualTo(templateAt);
-        assertThat(publication.publishCheck(fixture.problemId(), ADMIN, null).ready())
-                .isTrue();
+        assertThat(publication.publishCheck(fixture.problemId(), ADMIN).ready()).isTrue();
         assertThatThrownBy(() -> admin.replaceLanguages(
                         fixture.problemId(),
                         new ProblemRequests.ReplaceProblemLanguagesRequest(initial.rowVersion(), List.of(input)),
@@ -1309,7 +1306,7 @@ class ProblemPublicationIntegrationTests {
     void aCoreProblemNeedsADriverBeforeItCanBePublished() throws Exception {
         Fixture fixture = coreFixture("core-no-driver", null);
 
-        var check = publication.publishCheck(fixture.problemId(), ADMIN, null);
+        var check = publication.publishCheck(fixture.problemId(), ADMIN);
 
         assertThat(check.ready()).isFalse();
         assertThat(check.checks())
@@ -1365,7 +1362,7 @@ class ProblemPublicationIntegrationTests {
     }
 
     private AdminProblemDtos.PublishCheckItem calibrationItem(Fixture fixture) {
-        return publication.publishCheck(fixture.problemId(), ADMIN, null).checks().stream()
+        return publication.publishCheck(fixture.problemId(), ADMIN).checks().stream()
                 .filter(item -> item.code() == PublishCheckCode.CALIBRATION)
                 .findFirst()
                 .orElseThrow();
@@ -1519,13 +1516,7 @@ class ProblemPublicationIntegrationTests {
 
         @Override
         public JudgingDtos.LanguageLimitsList limits(
-                String problemId,
-                List<String> languageIds,
-                String digest,
-                long io,
-                String limitSetId,
-                String admin,
-                String traceparent) {
+                String problemId, List<String> languageIds, String digest, long io, String limitSetId, String admin) {
             lastLimitSetId = limitSetId;
             return new JudgingDtos.LanguageLimitsList(languageIds.stream()
                     .map(languageId -> new JudgingDtos.LanguageLimits(
@@ -1545,16 +1536,15 @@ class ProblemPublicationIntegrationTests {
 
         @Override
         public JudgingDtos.AdminReadinessBatch adminReadinessBatch(
-                JudgingDtos.ProblemReadinessRequest request, String limitSetId, String admin, String traceparent) {
+                JudgingDtos.ProblemReadinessRequest request, String limitSetId, String admin) {
             this.admin = admin;
-            this.traceparent = traceparent;
             if (invalidBatch != null) return invalidBatch;
             return new JudgingDtos.AdminReadinessBatch(batch(request, limitSetId));
         }
 
         @Override
         public JudgingDtos.ProblemReadiness problemReadiness(
-                JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent) {
+                JudgingDtos.ProblemReadinessRequest request, String limitSetId) {
             return new JudgingDtos.ProblemReadiness(batch(request, limitSetId).stream()
                     .map(row -> new JudgingDtos.ProblemLanguageReadiness(
                             row.languageId(),
@@ -1659,19 +1649,6 @@ class ProblemPublicationIntegrationTests {
                     now,
                     now,
                     1);
-        }
-
-        @Override
-        public JudgingDtos.Readiness readiness(
-                String problemId,
-                String languageId,
-                String testDataDigest,
-                long maxTestcaseIoBytes,
-                int testcaseCount,
-                String limitSetId,
-                String admin,
-                String trace) {
-            throw new AssertionError("公开检查应一次查询所有语言");
         }
 
         private List<JudgingDtos.AdminLanguageReadiness> batch(

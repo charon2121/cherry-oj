@@ -10,11 +10,10 @@ public interface JudgingClient {
 
     boolean testDataInUse(String problemId, String testDataDigest);
 
-    JudgingDtos.ProblemReadiness problemReadiness(
-            JudgingDtos.ProblemReadinessRequest request, String limitSetId, String traceparent);
+    JudgingDtos.ProblemReadiness problemReadiness(JudgingDtos.ProblemReadinessRequest request, String limitSetId);
 
     JudgingDtos.AdminReadinessBatch adminReadinessBatch(
-            JudgingDtos.ProblemReadinessRequest request, String limitSetId, String admin, String traceparent);
+            JudgingDtos.ProblemReadinessRequest request, String limitSetId, String admin);
 
     JudgingDtos.LanguageLimitsList limits(
             String problemId,
@@ -22,8 +21,7 @@ public interface JudgingClient {
             String testDataDigest,
             long maxTestcaseIoBytes,
             String limitSetId,
-            String admin,
-            String traceparent);
+            String admin);
 
     JudgingDtos.Calibration calibrate(
             JudgingDtos.CalibrationRequest request, String limitSetId, String admin, String traceparent);
@@ -31,17 +29,4 @@ public interface JudgingClient {
     void setLimits(JudgingDtos.SetProblemLimitsRequest request, String limitSetId, String admin, String traceparent);
 
     void revokeOverride(JudgingDtos.OverrideRemoval target, String limitSetId, String admin, String traceparent);
-
-    /**
-     * 指纹、最大单点 I/O 和测试点数来自同一份数据，分别用于核对限制、推导限制和检查整题执行预算。
-     */
-    JudgingDtos.Readiness readiness(
-            String problemId,
-            String languageId,
-            String testDataDigest,
-            long maxTestcaseIoBytes,
-            int testcaseCount,
-            String limitSetId,
-            String admin,
-            String traceparent);
 }
