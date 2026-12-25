@@ -8,10 +8,13 @@
 需要 JDK 21、Docker 和可用的 Maven 依赖源。在 `apps/server` 中执行以下命令。
 
 ```sh
-./mvnw -B -ntp clean verify
+./mvnw -B -ntp -DfailIfNoTests=true clean verify dependency:build-classpath \
+  -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath.txt
+python3 scripts/modules_test.py
 python3 scripts/check-config-artifacts.py
 ```
 
+这组命令与 CI 的 Java 任务一致，额外检查[模块运行依赖和打包内容](./TOOLCHAIN.md#测试归属与独立验证)。
 交付物为 `cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar`。
 [应用发布工具](../../deploy/app/README.md)从指定提交另外构建配套 Web 和 Linux 出题程序。
 

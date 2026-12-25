@@ -237,25 +237,13 @@ jobs:
           cache: maven
           cache-dependency-path: apps/server/**/pom.xml
           overwrite-settings: false
-      - name: 编译、测试与打包
-        # 单服务数据库与消息测试使用 runner 的 Docker，原生 Linux 判题由 Benchmark 验证。
-        run: ./mvnw -B -ntp clean verify
-      - name: 核对单体应用包与数据库迁移
-        working-directory: apps/server/cherry-server
-        shell: bash
+      - name: 逐模块运行测试、打包并导出运行类路径
+        # 数据库与消息测试使用 runner 的 Docker，原生 Linux 判题由 Benchmark 验证。
         run: |
-          jars=(target/*.jar)
-          sql=(src/main/resources/db/migration/*.sql)
-          [[ ${#jars[@]} == 1 && ${#sql[@]} -ge 5 ]]
-          jar tf "${jars[0]}" > target/entries.txt
-          [[ $(grep -c '^BOOT-INF/classes/db/migration/.*\.sql$' target/entries.txt) == ${#sql[@]} ]]
-          for file in "${sql[@]}"; do
-            unzip -p "${jars[0]}" "BOOT-INF/classes/db/migration/${file##*/}" | cmp - "$file"
-          done
-          if grep -E '^BOOT-INF/lib/(kafka-clients|spring-kafka|identity-token-support|identity-resource-support|messaging-support)-' target/entries.txt; then
-            echo "::error::单体应用包仍依赖旧服务间通信库"
-            exit 1
-          fi
+          ./mvnw -B -ntp -DfailIfNoTests=true clean verify dependency:build-classpath \
+            -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath.txt
+      - name: 核对模块依赖、单体应用包与数据库迁移
+        run: python3 scripts/modules_test.py
       - name: 核对应用配置
         run: python3 scripts/check-config-artifacts.py
 

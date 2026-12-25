@@ -11,7 +11,7 @@ Maven Wrapper 启动固定版本的 Maven
         │
 根 pom 统一 Java、Spring Boot 和模块清单
         │
-子模块 Starter 提供 Web、校验、健康检查与测试能力
+cherry-server 通过 Starter 装配 Web、校验、数据访问和健康检查
         │
 compile → test → package → verify
         │
@@ -30,26 +30,83 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
 
 `mvnw`、`mvnw.cmd` 和 `.mvn/wrapper/maven-wrapper.properties` 组成 Maven Wrapper。它让开发者运行 `./mvnw` 时自动使用项目固定的 Maven 3.9.16，避免“我的 Maven 能构建、你的不能”。
 
-优先使用 `apps/server/mvnw` 从聚合工程执行命令。日常验收应从根工程运行，确保所有应用和共享模块都进入构建。
+优先使用 `apps/server/mvnw` 从聚合工程执行命令。日常验收应从根工程运行，确保应用与各模块都进入构建。
 
 ## 根 `pom.xml` 为什么存在
 
-聚合一个应用、四个业务模块与四个支持库。根 POM 使用 Spring Boot Parent 4.1.0 管理依赖版本与构建默认值。
+聚合七个子模块，包括一个应用、四个业务模块、任务基础设施和公共库。根 POM 使用 Spring Boot Parent 4.1.0 管理依赖版本与构建默认值。
 普通库通过 Maven 依赖引入，只有应用入口需要打包成 Spring Boot 可执行 JAR。
 
 ## 模块化单体的构建边界
 
 - `cherry-server` 使用 Spring MVC、Security、Session Redis 和 Actuator 提供 Web 入口、会话与健康检查。
+  [节点入口](cherry-server/src/main/java/com/cherryoj/server/nodes/JudgeNodeModule.java)使用独立的控制令牌鉴权，按配置启用注册和心跳。
+  应用入口解析 Servlet 请求和文件上传，将[业务失败原因映射到 HTTP 状态码](cherry-server/src/main/java/com/cherryoj/server/web/api/HttpFailures.java)。
+  Web 入口注册 Servlet 完成日志过滤器，通过 OpenTelemetry 关联追踪信息。离线初始化不加载该过滤器。
+  自测和提交的[请求正文上限](cherry-server/src/main/java/com/cherryoj/server/web/ExecutionBodyLimit.java)根据契约中的源码和输入上限计算。
   Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知的顺序建库。
 - `account-module` 管理密码、登录会话、账号与离线初始化。
 - `problem-module` 负责题目、测试数据、题包、出题任务及候选。Commons Compress 用于按条校验 ZIP，限制解压规模。
-- `limits-module` 负责节点、限制、标定、就绪、自测和正式判题。独立 Go 节点注册仍需控制令牌。
+- `judging-module` 负责节点租约、容量、限制、标定、就绪、自测和正式判题。
 - `submission-module` 管理提交、幂等、冻结输入和读模型。
 - `task-support` 通过 MySQL binlog 订阅触发按编号发布，使用 RabbitMQ 的确认与订阅推送。
-- `logging-support`、`http-support` 和 `persistence-support` 分别提供日志、HTTP 和持久化基础能力。
-  业务模块使用 MyBatis 管理自己的映射，单体负责装配和跨模块事务。
+- `common` 提供共享契约、业务失败类型、JSON 解析规则、文本与字段校验、UUIDv7 和 JDK HTTP 响应限长读取。
+  [独立测试](common/src/test/java/com/cherryoj/CommonClasspathTests.java)检查契约在没有 Spring、Servlet、Tomcat、Flyway、Redis 和 RabbitMQ 的环境下可用。
+
+仅供单个模块使用的工具留在调用方。例如自测并发控制和发往判题节点的请求构造都在 `judging-module`。
+四个业务模块各自声明所需的 Spring、MyBatis、校验和测试库，独立管理自己的数据映射。
+Spring Boot Starter 和 MyBatis Starter 集中在应用入口。业务模块无需 Servlet、MVC、Tomcat 或会话鉴权库即可编译和测试。
+账号模块使用独立的 `spring-security-crypto` 处理密码。
+
+题目、提交与判题之间共用的 Java 数据类型放在 [contract.judging](common/src/main/java/com/cherryoj/contract/judging)。
+同进程传递题目快照、执行配置和冻结输入时复用这些类型。持久化记录、Go 节点的原始响应与浏览器视图仍由各自边界定义。
+新增共享字段前先核对 `contracts/`，不把业务服务、Mapper 或 Spring 配置引入 `common`。
 
 运行所需的凭据与开关见[配置说明](./CONFIGURATION.md)。验证依赖包括 JUnit、Mockito 和 Testcontainers。
+
+### 契约资源与模块测试
+
+运行时的 JSON 由 Maven 从仓库 [contracts](../../contracts/) 原样打包，统一从类路径的 `contracts/` 读取。
+每份资源只由一个模块提供，`cherry-server` 负责组装并校验最终类路径。
+
+| 提供模块 | 资源 | 使用场景 |
+| --- | --- | --- |
+| `common` | `execution-profile.schema.json`、`languages.json` | 提交与判题校验限制推导依据，判题和出题读取同一份语言目录 |
+| `problem-module` | `problem-package.schema.json` | 题包导入导出校验 |
+| `task-support` | `task-message.schema.json` | 任务路由、报文解析与校验 |
+
+父 POM 管理 `json-schema-validator` 的版本。直接调用校验库的三个模块各自声明依赖。
+`common` 的契约校验需要该库，提交与判题模块通过它获得运行依赖。
+
+从仓库根目录运行 `python3 scripts/generate_contracts.py --check` 核对生成内容。
+共享枚举和上限由 `common` 提供，账号角色与状态属于 `account-module`，题目与运行限制的 Web 写入类型属于 `problem-module`。
+迁移时同步修改生成路径和 Java 包名。生成器会列出仍带有其标记的旧 Java 文件，需核对后手动清理。
+
+### 测试归属与独立验证
+
+业务测试放在被测模块的 `src/test/java`，包名与被测代码一致。测试专用的样例数据随测试放在同模块的 `src/test/resources`。
+
+| 模块 | Java 根包 | 独立验证内容 |
+|---|---|---|
+| `account-module` | `com.cherryoj.account` | 认证、账号规则、密码和会话 |
+| `problem-module` | `com.cherryoj.problem` | 题目契约、公开检查、出题、题包与文件存储 |
+| `judging-module` | `com.cherryoj.judging` | 限制、节点路由、判题、编译诊断和自测 |
+| `submission-module` | `com.cherryoj.submission` | 提交契约、源码组装和冻结前校验 |
+
+从 `apps/server` 执行以下命令可独立验证应用入口以外的六个模块，包括 `common` 和 `task-support`。
+也可将 `-pl` 后的列表换成单个模块名。测试读取仓库中的 `contracts/` 和[题包协议示例](../../docs/protocols/problem-package.md)，
+通过本机回环地址模拟模型服务和判题节点，无需外部凭据或 Docker。
+
+```sh
+./mvnw -pl account-module,submission-module,judging-module,problem-module,task-support -am clean verify
+```
+
+依赖完整应用、实际数据库或消息队列的集成测试放在 `cherry-server`。完整的 `./mvnw clean verify` 还会检查组装后的每份资源只有一份且与仓库原文一致，并验证跨模块事务和任务恢复。
+真实 Go 节点和跨实例题包重建也由 `cherry-server` 集成测试覆盖，需单独提供运行环境。Benchmark 会检查两项测试均执行且没有跳过。
+
+[CI 同款构建](./README.md#先完成一次全量构建)要求每个子模块都有测试。Maven 为各模块分别导出运行类路径，
+[打包测试](./scripts/modules_test.py)据此检查模块间的依赖方向和 Web、数据库迁移、消息客户端的归属。
+它还会打开可执行 JAR，逐一比对本轮构建的模块包和迁移脚本，检查重复的项目类、契约资源及私有配置。
 
 ### 单体任务通知测试
 
