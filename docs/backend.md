@@ -20,15 +20,22 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 | account-module | 账号、密码、会话与账号审计 |
 | problem-module | 题目、语言、测试文件、题包、出题作业及管理员审核 |
 | submission-module | 源码、冻结输入、幂等请求、历史与题目进度 |
-| limits-module | 节点、容量、限制推导、标定、就绪、判题任务与尝试 |
+| judging-module | 节点租约、容量、限制推导、标定、就绪、判题任务与尝试 |
 | task-support | 任务 Outbox、binlog 订阅、路由确认、消费及恢复定时器 |
-| cherry-server | HTTP 路由、身份检查、配置装配、跨模块协调及事务 |
+| common | 跨模块共享的契约、失败类型、JSON、文本校验、UUIDv7 和响应限长读取，无业务表 |
+| cherry-server | 浏览器与节点 HTTP 入口、身份检查、请求日志、Flyway 迁移、配置装配、跨模块协调及事务 |
+
+模块间通过[公共库](../apps/server/TOOLCHAIN.md#模块化单体的构建边界)里的 `contract.judging` 类型传递题目快照、限制、就绪结论与[冻结输入](../contracts/judge-input.schema.json)。
+公开就绪查询只取语言、结论与检查项。判题完成时只向提交模块交付 `FormalResult` 摘要，
+逐点输入、输出和差异留在判题侧。冻结输入写入和读回时都要验证限制来源及推导依据。
 
 ## 4. API、鉴权与身份传递
 
 浏览器按 [Web API](../contracts/web-api.openapi.json)访问单体。入口从会话取得用户，对写入检查 CSRF 和契约要求的预期账号。
 账号状态和会话有效性由账号模块核对。经校验的身份随进程内调用传递，授权在业务操作处复核。
 节点[注册和心跳](../contracts/judge-node.schema.json)由独立令牌保护。Go 判题和构建器地址仅在可信网络内使用。
+浏览器与节点各用自己的鉴权链和错误响应格式。业务模块传递失败原因和业务错误码，由应用入口映射到 HTTP 状态码。
+测试数据上传在入口提取文件大小和内容流的读取方法，题目模块校验大小、题目状态与数据基线后才读取 ZIP。
 
 ## 5. 数据访问与 MySQL
 

@@ -1,6 +1,6 @@
 # 日志与执行链路规范
 
-Java 五个服务与 Go judge 共享本规范。目标是让同一条请求在不同运行时中仍可用同一个
+Java 单体 `cherry-server` 与 Go judge 共享本规范。目标是让同一条请求在不同运行时中仍可用同一个
 Trace ID 查询，同时让日志可以直接被 JSON 日志采集器读取；日志平台、指标、告警和 Trace 导出后端
 不属于当前能力。
 
@@ -32,6 +32,8 @@ DTO、异常对象或请求对象。
 - HTTP 只使用 W3C `traceparent` 和 `tracestate`；不传播 `baggage`，Trace 字段不进入 JudgeRequest、
   RunSpec 或业务响应 body。
 - 单体作为公开入口，从请求中隔离不可信的身份和追踪信息，生成公开 `X-Request-Id`。
+  Servlet 过滤器将入口生成的编号记为 `request_id`。Spring Boot 的结构化日志配置将当前追踪上下文中的
+  `traceId` 和 `spanId` 分别输出为 `trace_id` 和 `span_id`。
 - 进程内调用不需要传播 HTTP 身份。判题任务保存 trace_id 和 trace_parent；
   [任务通知](./protocols/task-messages.md)只传约定的五个字段，按任务编号关联执行过程。
 - Go judge 的 HTTP middleware 建立或继续 Trace，进程内执行层沿用请求上下文。

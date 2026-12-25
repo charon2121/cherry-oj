@@ -32,7 +32,7 @@
 | H01 | 已验证 | 公开题题面已生效、语言写入失败时提示部分成功，并保留语言草稿。重试仅发送语言写入。[保存逻辑](apps/web/src/features/problems/components/use-problem-workbench-save.ts) · [503 后重试与写入次数](apps/web/e2e/multilanguage.spec.ts#L1373) |
 | H02 | 已验证 | 选中语言下线时保留草稿并暂停作答，主动切换前检查本机保存。切语言时同题自定义输入与运行范围保留，各语言不混用运行结果。[下线与恢复](apps/web/e2e/submission-history.spec.ts#L967) · [自定义输入](apps/web/e2e/custom-run.spec.ts#L310) |
 | H03 | 已验证 | 提交结果显示编号、语言、时间，终态同步到记录列表。仅当本机保存的请求与该次提交匹配时才判断同语言代码是否已改。打开其他旧链接可查看本人源码再对比。[匹配条件](apps/web/src/features/submissions/submission-panel.tsx#L226) · [改稿与刷新](apps/web/e2e/problem-workspace.spec.ts#L1025) · [终态同步](apps/web/e2e/submission-history.spec.ts#L916) |
-| H04 | 已验证 | [前缀刷新与冲突](apps/web/e2e/admin-languages.spec.ts#L109)会保留本地改动并阻止过期保存。[服务端测试](apps/server/cherry-server/src/test/java/com/cherryoj/problemservice/persistence/ProblemPublicationIntegrationTests.java#L1345)覆盖前缀更新提示。补测两门已就绪的 CORE 语言，模拟第二门 C 收到前缀变更建议，刷新后[公开检查](apps/web/src/features/problems/components/problem-workbench-dialogs.tsx#L609)仅在 C 下提示，C++ 不受影响，公开按钮仍可用。 |
+| H04 | 已验证 | [前缀刷新与冲突](apps/web/e2e/admin-languages.spec.ts#L109)会保留本地改动并阻止过期保存。[服务端测试](apps/server/cherry-server/src/test/java/com/cherryoj/problem/persistence/ProblemPublicationIntegrationTests.java#L1345)覆盖前缀更新提示。补测两门已就绪的 CORE 语言，模拟第二门 C 收到前缀变更建议，刷新后[公开检查](apps/web/src/features/problems/components/problem-workbench-dialogs.tsx#L609)仅在 C 下提示，C++ 不受影响，公开按钮仍可用。 |
 | H05 | 已验证 | [未提交的构建计划](apps/web/e2e/published-problem.spec.ts#L468)切换工具后保留，离开有确认，显式保存材料后可重载。[AI 目标与修订输入](apps/web/src/features/problems/components/problem-authoring-dialog.tsx#L168)已纳入[离开保护](apps/web/src/features/problems/components/admin-problem-workbench.tsx#L1513)，此项按代码核对。补测先后编辑 `01.out` 和 `02.out`，切回第一份撤销，第二份仍保留改动。[文件切换](apps/web/src/features/problems/components/test-data-file-pane.test.tsx#L85)仅保留[最近 8 份编辑快照](apps/web/src/components/editors/editor-sessions.ts)，不保证更早文件可撤销。 |
 | H06 | 已验证 | 可从准备数据返回运行限制，从修复语言返回公开检查并恢复原行焦点，管理员返回列表可保留筛选。工具来源保存在工作台内存中，不保证刷新后仍保留整条路径。[工具来源](apps/web/src/features/problems/components/admin-problem-workbench.tsx#L321) · [数据与限制](apps/web/e2e/problems.spec.ts#L2119) · [检查与语言](apps/web/e2e/multilanguage.spec.ts#L384) |
 | H07 | 范围待定 | 提交历史已支持语言、判定和日期组合筛选，个人记录可搜题名。[题库](apps/web/src/features/problems/components/problem-list-page.tsx#L73)明确显示本批语言和标签，语言目录可补齐已选名称。是否应列出当前批次没有的语言，需结合跨页找题验证。[标签组合](apps/web/e2e/problems.spec.ts#L560) · [个人记录](apps/web/e2e/submission-history.spec.ts#L784) |
@@ -237,7 +237,7 @@ Cherry OJ 已经跑通从出题、准备测试数据、标定到作答和判题�
 - **实际表现** 新建私有题后打开工作台和「检查与公开」，能看到待补项，没有学生视角预览入口。现有后端有管理端预览模型。
 - **预期与改进** 公开前可用学生端布局检查题面 Markdown、样例和首屏。预览标明读取的是当前已保存内容还是暂未保存的草稿，清楚区别「预览」和「发布」。
 - **影响范围** 新题上线前、复杂 Markdown、CORE 与多语言题、发布前的人工复核。
-- **验证证据** 本轮从界面新建合成私有题，走到公开检查并检查可操作控件。[新建后的工作台](audit-evidence/2026-12-07/28-created-private-workbench.png) · [检查与公开](audit-evidence/2026-12-07/29-private-publish-check.png) · [后端预览](apps/server/problem-module/src/main/java/com/cherryoj/problemservice/application/AdminProblemService.java) · [公开流程](docs/product.md)
+- **验证证据** 本轮从界面新建合成私有题，走到公开检查并检查可操作控件。[新建后的工作台](audit-evidence/2026-12-07/28-created-private-workbench.png) · [检查与公开](audit-evidence/2026-12-07/29-private-publish-check.png) · [后端预览](apps/server/problem-module/src/main/java/com/cherryoj/problem/application/AdminProblemService.java) · [公开流程](docs/product.md)
 
 ## 待验证问题与产品机会
 
