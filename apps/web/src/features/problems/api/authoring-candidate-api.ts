@@ -26,6 +26,7 @@ export async function getAuthoringCandidate(
   count: number,
   ordinal: number,
   signal: AbortSignal,
+  expectedUserId?: string,
 ) {
   const query = new URLSearchParams({ testDataDigest: digest, ordinal: String(ordinal) });
   const checked = candidate.refine(
@@ -37,5 +38,7 @@ export async function getAuthoringCandidate(
   );
   const path =
     `/api/admin/problems/${encodeURIComponent(problemId)}/authoring/jobs/${encodeURIComponent(jobId)}/candidate?${query}` as const;
-  return (await requestJson(path, checked, { signal })).data;
+  return (
+    await requestJson(path, checked, { signal, ...(expectedUserId ? { expectedUserId } : {}) })
+  ).data;
 }

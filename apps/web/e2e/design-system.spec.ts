@@ -954,7 +954,7 @@ for (const theme of themeRegistry) {
 async function expectAdminNavigationGroups(navigation: Locator) {
   const workspace = navigation.getByRole('group', { name: '工作台', exact: true });
   const platform = navigation.getByRole('group', { name: '平台配置', exact: true });
-  for (const name of ['总览', '题目']) {
+  for (const name of ['总览', '题目', 'AI 助手']) {
     await expect(workspace.getByRole('link', { name, exact: true })).toBeVisible();
   }
   for (const name of ['语言', '账号']) {
@@ -1008,7 +1008,7 @@ test('admin navigation and tools remain available across themes, reload and mobi
     .getByRole('main')
     .evaluate((element) => getComputedStyle(element.parentElement!).backgroundColor);
   await overview.focus();
-  for (const name of ['题目', '语言', '账号']) {
+  for (const name of ['题目', 'AI 助手', '语言', '账号']) {
     await page.keyboard.press('Tab');
     const link = navigation.getByRole('link', { name, exact: true });
     await expect(link).toBeVisible();

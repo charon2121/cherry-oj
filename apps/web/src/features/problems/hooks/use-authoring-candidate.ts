@@ -10,9 +10,10 @@ export function useAuthoringCandidate(
   digest: string,
   count: number,
   enabled: boolean,
+  expectedUserId?: string,
 ) {
   // 切换时仅保留主名供继续导航。旧输入、输出不作为下一组的加载占位。
-  const key = [problemId, jobId, digest].join(':');
+  const key = [expectedUserId, problemId, jobId, digest].join(':');
   const [selection, setSelection] = useState<{ key: string; ordinal: number; names: string[] }>();
   if (selection && selection.key !== key) setSelection(undefined);
   const ordinal = selection?.ordinal ?? 1;
@@ -24,9 +25,10 @@ export function useAuthoringCandidate(
       'candidate',
       enabled ? digest : null,
       ordinal,
+      expectedUserId,
     ],
     queryFn: ({ signal }) =>
-      getAuthoringCandidate(problemId, jobId, digest, count, ordinal, signal),
+      getAuthoringCandidate(problemId, jobId, digest, count, ordinal, signal, expectedUserId),
     enabled,
     gcTime: 0,
     retry: false,

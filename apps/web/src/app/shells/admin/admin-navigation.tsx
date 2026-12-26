@@ -13,11 +13,15 @@ const destinations = adminNavigationEntries.flatMap((entry) =>
 const sections = [
   {
     label: '工作台',
-    items: destinations.filter(({ id }) => id === 'dashboard' || id === 'problems'),
+    items: destinations.filter(
+      ({ id }) => id === 'dashboard' || id === 'problems' || id === 'agent',
+    ),
   },
   {
     label: '平台配置',
-    items: destinations.filter(({ id }) => id !== 'dashboard' && id !== 'problems'),
+    items: destinations.filter(
+      ({ id }) => id !== 'dashboard' && id !== 'problems' && id !== 'agent',
+    ),
   },
 ];
 

@@ -7,10 +7,11 @@ import {
 } from './admin-navigation-model';
 
 describe('admin navigation model', () => {
-  it('keeps the agreed overview, problems, languages, accounts order as flat entries', () => {
+  it('places the assistant beside problems in the workspace', () => {
     expect(adminNavigationEntries.map((entry) => entry.label)).toEqual([
       '总览',
       '题目',
+      'AI 助手',
       '语言',
       '账号',
     ]);

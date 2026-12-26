@@ -17,6 +17,7 @@ import { Route as SiteLoginRouteImport } from './routes/_site.login'
 import { Route as SiteProblemsRouteImport } from './routes/_site.problems'
 import { Route as SiteSubmissionsRouteImport } from './routes/_site.submissions'
 import { Route as AdminIndexRouteImport } from './routes/admin.index'
+import { Route as AdminAgentRouteImport } from './routes/admin.agent'
 import { Route as AdminDashboradRouteImport } from './routes/admin.dashborad'
 import { Route as AdminLanguagesRouteImport } from './routes/admin.languages'
 import { Route as AdminProblemsRouteImport } from './routes/admin.problems'
@@ -66,6 +67,11 @@ const SiteSubmissionsRoute = SiteSubmissionsRouteImport.update({
 const AdminIndexRoute = AdminIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminAgentRoute = AdminAgentRouteImport.update({
+  id: '/agent',
+  path: '/agent',
   getParentRoute: () => AdminRoute,
 } as any)
 const AdminDashboradRoute = AdminDashboradRouteImport.update({
@@ -132,6 +138,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof SiteLoginRoute
   '/problems': typeof SiteProblemsRouteWithChildren
   '/submissions': typeof SiteSubmissionsRoute
+  '/admin/agent': typeof AdminAgentRoute
   '/admin/dashborad': typeof AdminDashboradRoute
   '/admin/languages': typeof AdminLanguagesRouteWithChildren
   '/admin/problems': typeof AdminProblemsRouteWithChildren
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/forbidden': typeof SiteForbiddenRoute
   '/login': typeof SiteLoginRoute
   '/submissions': typeof SiteSubmissionsRoute
+  '/admin/agent': typeof AdminAgentRoute
   '/admin/dashborad': typeof AdminDashboradRoute
   '/admin/users': typeof AdminUsersRoute
   '/': typeof SiteIndexRoute
@@ -169,6 +177,7 @@ export interface FileRoutesById {
   '/_site/login': typeof SiteLoginRoute
   '/_site/problems': typeof SiteProblemsRouteWithChildren
   '/_site/submissions': typeof SiteSubmissionsRoute
+  '/admin/agent': typeof AdminAgentRoute
   '/admin/dashborad': typeof AdminDashboradRoute
   '/admin/languages': typeof AdminLanguagesRouteWithChildren
   '/admin/problems': typeof AdminProblemsRouteWithChildren
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/problems'
     | '/submissions'
+    | '/admin/agent'
     | '/admin/dashborad'
     | '/admin/languages'
     | '/admin/problems'
@@ -209,6 +219,7 @@ export interface FileRouteTypes {
     | '/forbidden'
     | '/login'
     | '/submissions'
+    | '/admin/agent'
     | '/admin/dashborad'
     | '/admin/users'
     | '/'
@@ -228,6 +239,7 @@ export interface FileRouteTypes {
     | '/_site/login'
     | '/_site/problems'
     | '/_site/submissions'
+    | '/admin/agent'
     | '/admin/dashborad'
     | '/admin/languages'
     | '/admin/problems'
@@ -304,6 +316,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/admin/'
       preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/agent': {
+      id: '/admin/agent'
+      path: '/agent'
+      fullPath: '/admin/agent'
+      preLoaderRoute: typeof AdminAgentRouteImport
       parentRoute: typeof AdminRoute
     }
     '/admin/dashborad': {
@@ -449,6 +468,7 @@ const AdminProblemsRouteWithChildren = AdminProblemsRoute._addFileChildren(
 )
 
 interface AdminRouteChildren {
+  AdminAgentRoute: typeof AdminAgentRoute
   AdminDashboradRoute: typeof AdminDashboradRoute
   AdminLanguagesRoute: typeof AdminLanguagesRouteWithChildren
   AdminProblemsRoute: typeof AdminProblemsRouteWithChildren
@@ -457,6 +477,7 @@ interface AdminRouteChildren {
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
+  AdminAgentRoute: AdminAgentRoute,
   AdminDashboradRoute: AdminDashboradRoute,
   AdminLanguagesRoute: AdminLanguagesRouteWithChildren,
   AdminProblemsRoute: AdminProblemsRouteWithChildren,

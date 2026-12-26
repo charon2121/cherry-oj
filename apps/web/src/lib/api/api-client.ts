@@ -294,6 +294,26 @@ export async function requestVoid(
   return { requestId: requireRequestId(response) };
 }
 
+/** SSE 也走同一套会话、账号和失败响应检查。原生 EventSource 无法带上预期账号头。 */
+export async function requestEvents(path: ApiPath, expectedUserId: string, signal: AbortSignal) {
+  const response = await send(
+    path,
+    { expectedUserId, signal },
+    'text/event-stream, application/problem+json',
+  );
+  if (!response.ok) return throwProblem(response);
+  requireRequestId(response);
+  if (
+    response.status !== 200 ||
+    mediaType(response) !== 'text/event-stream' ||
+    response.body === null
+  ) {
+    void response.body?.cancel().catch(() => undefined);
+    throw contractError('实时消息格式无效。', response);
+  }
+  return response.body;
+}
+
 /** 在线浏览只读取有明确上限的文件，下载由浏览器直接流式处理。 */
 export async function requestBytes(path: ApiPath, maxBytes: number, signal?: AbortSignal) {
   const response = await send(

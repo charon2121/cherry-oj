@@ -71,7 +71,7 @@ export function Console() {
         id="admin-main"
         className="relative min-h-0 min-w-0 overflow-auto outline-none"
       >
-        <div className="mx-auto w-full max-w-7xl px-4 sm:px-8">
+        <div className="mx-auto w-full max-w-7xl px-4 has-[[data-agent-workspace]]:h-full sm:px-8">
           {admin ? (
             <AdminIdContext key={admin.id} value={admin.id}>
               <Outlet />

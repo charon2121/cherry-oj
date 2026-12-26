@@ -9,13 +9,18 @@
 ## 模块化单体的独立运行范围
 
 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在同一进程提供账号、题库、语言、出题、
-提交记录、同步自测、正式判题和节点管理。浏览器接口的 HTTP 方法和路径与 Web 契约的 57 项操作逐项核对。
-独立库包含 25 张业务表与一张任务 Outbox 表。新开发工作区和当前测试机已使用单体和 RabbitMQ。
+提交记录、同步自测、正式判题、节点管理和管理员 [AI 助手](./protocols/agent.md)。[Web 契约](../contracts/web-api.openapi.json)包含 76 项操作。
+单体 V6 库包含 33 张业务表与一张任务 Outbox 表。新开发工作区和当前测试机已使用单体和 RabbitMQ。
 
 [异步任务开关](../apps/server/CONFIGURATION.md#独立单体的异步任务)在独立 JAR 中默认关闭，开发命令和当前测试机显式开启。关闭时已有提交与出题记录仍可查询。
-开启后，正式提交和出题任务与各自的通知在同一事务落库，经 MySQL binlog 触发发布，由 RabbitMQ 推送。
+开启后，正式提交、出题任务和助手步骤与各自的通知在同一事务落库，经 MySQL binlog 触发发布，由 RabbitMQ 推送。
 判题通过任务编号读取冻结输入。启动和断线恢复时核对积压，重试与租约到期按任务安排，正常运行时无需轮询任务表。
 
+- [`AgentHttpTests`](../apps/server/cherry-server/src/test/java/com/cherryoj/server/AgentHttpTests.java)
+  使用隔离的 MySQL、Redis、RabbitMQ 和模拟模型端点，覆盖追发、审批、任务恢复、私有题构建及应用、运营查询、权限隔离与主动任务。
+  2026-12-26 在 macOS Chromium 通过真实单体验证登录、首次创建 Bot、流式对话、切换后返回、产物引用及记忆管理。
+  A+B 经三次审批创建私有题、生成答案并应用候选，题目工作台可读回样例与负数组共四个文件。
+  模型、构建器和执行端由受控测试替身提供，未接入真实付费模型，未发布到测试机。
 - [`AccountHttpTests`](../apps/server/cherry-server/src/test/java/com/cherryoj/server/AccountHttpTests.java)
   使用临时 MySQL、Redis 和真实 HTTP 连接验证登录、退出、改密、账号管理、会话撤销、权限与并发冲突。
 - [`ProblemHttpTests`](../apps/server/cherry-server/src/test/java/com/cherryoj/server/ProblemHttpTests.java)

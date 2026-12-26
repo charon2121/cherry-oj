@@ -1,11 +1,11 @@
-import { BookOpen, Braces, LayoutDashboard, type LucideIcon, Users } from 'lucide-react';
+import { BookOpen, Bot, Braces, LayoutDashboard, type LucideIcon, Users } from 'lucide-react';
 
 type AdminNavigationLeaf = Readonly<{
   activePaths: readonly string[];
   icon?: LucideIcon;
   id: string;
   label: string;
-  to: '/admin' | '/admin/users' | '/admin/problems' | '/admin/languages';
+  to: '/admin' | '/admin/users' | '/admin/problems' | '/admin/languages' | '/admin/agent';
 }>;
 
 type AdminNavigationGroup = Readonly<{
@@ -33,6 +33,13 @@ const adminNavigationEntries: readonly AdminNavigationEntry[] = [
     id: 'problems',
     label: '题目',
     to: '/admin/problems',
+  },
+  {
+    activePaths: ['/admin/agent'],
+    icon: Bot,
+    id: 'agent',
+    label: 'AI 助手',
+    to: '/admin/agent',
   },
   {
     // 语言是平台级配置（核心代码的前缀），不属于某一道题，所以单独成页而不是放进题目工作台。
