@@ -767,6 +767,37 @@ for (const width of [320, 1280]) {
   });
 }
 
+for (const path of ['/submissions', '/problems/history-sum?tab=submissions']) {
+  test(`narrow history filters keep verdict and language legible on ${path}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await manyAttempts(page);
+    await page.goto(path);
+    const checkValue = async (text: string) => {
+      const label = page.getByRole('button').locator(`span[title="${text}"]`);
+      await expect(label).toBeInViewport({ ratio: 1 });
+      const fits = await label.evaluate((el) => {
+        const box = el.parentElement;
+        return box && box.scrollWidth <= box.clientWidth;
+      });
+      expect(fits, text).toBe(true);
+    };
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      await checkValue('全部判定');
+      await checkValue('全部语言');
+    }
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.getByRole('button', { name: /全部判定/ }).click();
+    await page.getByRole('option', { name: /AC · 通过/ }).click();
+    await page.getByRole('button', { name: /全部语言/ }).click();
+    await page.getByRole('option', { name: 'C++', exact: true }).click();
+    await checkValue('AC · 通过');
+    await checkValue('C++');
+    await expect(page.getByRole('button', { name: '提交时间' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  });
+}
+
 test.describe('history calendar boundaries', () => {
   test.use({ timezoneId: 'America/Sao_Paulo' });
   test('a missing midnight does not shift the exclusive end into the next day', async ({

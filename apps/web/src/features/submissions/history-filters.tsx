@@ -112,7 +112,7 @@ function TitleSearch({ value, apply }: { value: string; apply: Apply }) {
     <form
       role="search"
       aria-label="按题名搜索提交"
-      className="flex min-w-0 flex-1 items-center gap-1 @max-[44rem]/filters:basis-full"
+      className="flex min-w-0 flex-1 items-center gap-1 @min-[22rem]/filters:@max-[44rem]/filters:basis-full"
       onSubmit={(event) => {
         event.preventDefault();
         if (keywordError) return;
@@ -167,38 +167,50 @@ export function HistoryFilters({
         {personal && (
           <TitleSearch key={search.historyQuery} value={search.historyQuery ?? ''} apply={apply} />
         )}
-        <SelectField
-          label="判定"
-          labelPlacement="hidden"
-          className="max-w-44 @max-[32rem]/filters:flex-1"
-          value={search.historyVerdict ?? 'ALL'}
-          items={[
-            { value: 'ALL', label: '全部判定' },
-            ...verdictSchema.options.map((value) => ({
-              value,
-              label: value + ' · ' + verdictLabels[value],
-            })),
-          ]}
-          onValueChange={(value) =>
-            apply({ historyVerdict: value === 'ALL' ? undefined : verdictSchema.parse(value) })
-          }
-        />
-        <SelectField
-          label="语言"
-          searchLabel="搜索语言"
-          searchKeys
-          labelPlacement="hidden"
-          className="max-w-36 @max-[32rem]/filters:flex-1"
-          value={search.historyLanguage ?? ''}
-          items={[
-            { value: '', label: '全部语言' },
-            ...[...languages].map(([value, label]) => ({ value, label })),
-          ]}
-          onValueChange={(value) => apply({ historyLanguage: value || undefined })}
-        />
+        <div
+          className={cn(
+            'contents @max-[22rem]/filters:grid @max-[22rem]/filters:w-full @max-[22rem]/filters:grid-cols-2 @max-[22rem]/filters:gap-1',
+            personal && '@max-[22rem]/filters:order-last',
+          )}
+        >
+          <SelectField
+            label="判定"
+            labelPlacement="hidden"
+            className="max-w-44 @max-[32rem]/filters:flex-1 @max-[22rem]/filters:max-w-none"
+            value={search.historyVerdict ?? 'ALL'}
+            items={[
+              { value: 'ALL', label: '全部判定' },
+              ...verdictSchema.options.map((value) => ({
+                value,
+                label: value + ' · ' + verdictLabels[value],
+              })),
+            ]}
+            onValueChange={(value) =>
+              apply({ historyVerdict: value === 'ALL' ? undefined : verdictSchema.parse(value) })
+            }
+          />
+          <SelectField
+            label="语言"
+            searchLabel="搜索语言"
+            searchKeys
+            labelPlacement="hidden"
+            className="max-w-36 @max-[32rem]/filters:flex-1 @max-[22rem]/filters:max-w-none"
+            value={search.historyLanguage ?? ''}
+            items={[
+              { value: '', label: '全部语言' },
+              ...[...languages].map(([value, label]) => ({ value, label })),
+            ]}
+            onValueChange={(value) => apply({ historyLanguage: value || undefined })}
+          />
+        </div>
         <DateFilter search={search} apply={apply} />
         <span
-          className="text-muted ml-auto text-xs whitespace-nowrap tabular-nums @max-[32rem]/filters:sr-only"
+          className={cn(
+            'text-muted ml-auto text-xs whitespace-nowrap tabular-nums',
+            personal
+              ? '@max-[32rem]/filters:sr-only'
+              : '@min-[22rem]/filters:@max-[32rem]/filters:sr-only',
+          )}
           role="status"
         >
           {total !== undefined && total + ' 条'}
