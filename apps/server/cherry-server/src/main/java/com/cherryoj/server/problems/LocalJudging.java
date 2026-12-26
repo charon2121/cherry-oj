@@ -40,9 +40,14 @@ record LocalJudging(
     }
 
     @Override
-    public Calibration calibrate(CalibrationRequest request, String set, String admin, String trace) {
+    public Calibration calibrate(
+            CalibrationRequest request,
+            String set,
+            String admin,
+            String trace,
+            java.util.function.BooleanSupplier stillApproved) {
         try {
-            return calibrations.calibrate(request, admin, trace, set);
+            return calibrations.calibrate(request, admin, trace, set, stillApproved);
         } catch (JudgingApiException error) {
             throw JudgingFailures.from(error.kind(), error.code());
         }

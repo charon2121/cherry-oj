@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
-from artifacts import PORTS, UNIT, WEB_LISTEN, digest, relative_path, require_match
+from artifacts import PORTS, SERVER, UNIT, WEB_LISTEN, digest, relative_path, require_match, task_queues
 
 
 @contextmanager
@@ -129,9 +129,7 @@ class Host:
                                  props.get('ExecStart', ''))):
             raise ValueError('系统服务未使用受管单体的账号、数据目录或 current 入口')
 
-    def subscribed(self) -> bool:
-        contract = Path(__file__).resolve().parents[2] / 'contracts/task-message.schema.json'
-        expected = set(json.loads(contract.read_text())['x-transport']['routingKeys'].values())
+    def subscribed(self, expected: set[str]) -> bool:
         listing = self.command(['docker', 'exec', self.mysql.rabbitContainer, 'rabbitmqctl', '-q',
                                 'list_queues', 'name', 'type', 'consumers'], timeout=15)
         active = {p[0] for line in listing.splitlines() if len(p := line.split()) == 3
@@ -141,10 +139,12 @@ class Host:
     def ready(self) -> None:
         self.health()
         self.listeners()
-        self.check_web(self.directory.parent.parent / 'current/web/index.html')
+        current = self.directory.parent.parent / 'current'
+        self.check_web(current / 'web/index.html')
+        queues = task_queues(current / SERVER)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            if self.subscribed() and self.sql(
+            if self.subscribed(queues) and self.sql(
                     f'SELECT EXISTS(SELECT 1 FROM {self.mysql.database}.judge_node '
                     'WHERE lease_expires_at>UTC_TIMESTAMP(6))') == '1':
                 return

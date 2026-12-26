@@ -180,6 +180,49 @@ public final class States {
         STALE
     }
 
+    public enum AgentAvatar {
+        BOT,
+        CODE,
+        BOOK,
+        ACTIVITY
+    }
+
+    public enum AgentRole {
+        USER,
+        ASSISTANT,
+        SYSTEM
+    }
+
+    public enum AgentRunStatus {
+        READY,
+        RUNNING,
+        WAITING,
+        COMPLETED,
+        CANCELLED,
+        FAILED
+    }
+
+    public enum AgentActionStatus {
+        PENDING,
+        READY,
+        RUNNING,
+        WAITING,
+        SUCCEEDED,
+        REJECTED,
+        FAILED,
+        CANCELLED
+    }
+
+    public enum AgentTriggerKind {
+        ONCE,
+        NODE_REGISTERED
+    }
+
+    public enum AgentEventType {
+        CHANGE,
+        DELTA
+    }
+
     public enum JobError {
         AUTHORING_RUNNER_UNAVAILABLE,
         AUTHORING_BUILD_FAILED,

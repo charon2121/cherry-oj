@@ -35,6 +35,10 @@ server:
         secure: "${CHERRY_SESSION_SECURE:false}"
 
 cherry:
+  agent:
+    model: "${CHERRY_AGENT_MODEL:}"
+    api-key: "${CHERRY_AGENT_OPENAI_API_KEY:}"
+    sandbox-enabled: "${CHERRY_AGENT_SANDBOX_ENABLED:false}"
   auth:
     session-absolute-timeout-seconds: "${CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:2592000}"
   problem:

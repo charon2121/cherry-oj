@@ -21,6 +21,7 @@
     <modules>
         <module>common</module>
         <module>account-module</module>
+        <module>agent-module</module>
         <module>problem-module</module>
         <module>judging-module</module>
         <module>submission-module</module>

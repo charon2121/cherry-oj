@@ -3,7 +3,7 @@
 ## 1. 设计目标
 
 按[系统架构](./architecture.md)保持一个 Java 应用入口，业务模块独占写入责任。
-同进程同步请求通过接口完成，耗时判题与自动出题通过持久化通知触发。业务模块之间不共享 Mapper。
+同进程同步请求通过接口完成，耗时判题、自动出题与助手执行步骤通过持久化通知触发。业务模块之间不共享 Mapper。
 
 ## 2. 总体技术栈
 
@@ -21,6 +21,7 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 | problem-module | 题目、语言、测试文件、题包、出题作业及管理员审核 |
 | submission-module | 源码、冻结输入、幂等请求、历史与题目进度 |
 | judging-module | 节点租约、容量、限制推导、标定、就绪、判题任务与尝试 |
+| agent-module | 管理员的 Bot、会话和执行步骤，模型上下文、工具授权、预算、审批、产物、记忆与触发器 |
 | task-support | 任务 Outbox、binlog 订阅、路由确认、消费及恢复定时器 |
 | common | 跨模块共享的契约、失败类型、JSON、文本校验、UUIDv7 和响应限长读取，无业务表 |
 | cherry-server | 浏览器与节点 HTTP 入口、身份检查、请求日志、Flyway 迁移、配置装配、跨模块协调及事务 |
@@ -32,6 +33,7 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 ## 4. API、鉴权与身份传递
 
 浏览器按 [Web API](../contracts/web-api.openapi.json)访问单体。入口从会话取得用户，对写入检查 CSRF 和契约要求的预期账号。
+[AI 助手](./protocols/agent.md)的读取与 SSE 也必须核对页面绑定的账号。
 账号状态和会话有效性由账号模块核对。经校验的身份随进程内调用传递，授权在业务操作处复核。
 节点[注册和心跳](../contracts/judge-node.schema.json)由独立令牌保护。Go 判题和构建器地址仅在可信网络内使用。
 浏览器与节点各用自己的鉴权链和错误响应格式。业务模块传递失败原因和业务错误码，由应用入口映射到 HTTP 状态码。

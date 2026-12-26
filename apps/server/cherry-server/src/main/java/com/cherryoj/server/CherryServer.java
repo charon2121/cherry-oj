@@ -2,6 +2,7 @@ package com.cherryoj.server;
 
 import com.cherryoj.account.AccountModule;
 import com.cherryoj.json.StrictJson;
+import com.cherryoj.server.agent.AgentAssembly;
 import com.cherryoj.server.config.PersistenceConfiguration;
 import com.cherryoj.server.problems.ProblemAssembly;
 import com.cherryoj.server.submissions.SubmissionAssembly;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Import;
 @Import({
     PersistenceConfiguration.class,
     AccountModule.class,
+    AgentAssembly.class,
     BrowserModule.class,
     SubmissionAssembly.class,
     ProblemAssembly.class

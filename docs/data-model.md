@@ -24,9 +24,13 @@
 | 提交 | V4 | `submission`、`judge_input`、`submission_request` |
 | 判题（节点和容量） | V3 | `judge_node_registry_lock`、`judge_node`、`judge_node_session`、`judge_node_dispatch` |
 | 判题（限制和执行） | V3、V4 | `language_calibration`、`judging_audit_event`、`judge_task`、`judge_attempt` |
+| AI 助手 | V6 | `agent_bot`、`agent_conversation`、`agent_message`、`agent_run`、`agent_step`、`agent_artifact`、`agent_memory`、`agent_trigger` |
 
-单体的 25 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)。
+单体的 33 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)。
 `problem_authoring_queue` 的单行记录负责出题并发控制和租约，排队任务本身保存在 `problem_authoring_job`。
+
+Bot 按管理员隔离。记忆属于单个 Bot，消息、任务、步骤、产物和触发器受会话归属约束。`agent_step.id` 只标识一次决策、工具或唤醒步骤。
+同一会话中的消息按序号读取，增量文字在回复完成前不进入消息历史。审批关联原步骤、参数和对象基线。
 
 模块间传递业务标识，由各自的持久化代码处理存储差异。
 

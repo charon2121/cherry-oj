@@ -5,11 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.MethodParameter;
 import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.bind.annotation.RequestBody;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -26,18 +29,27 @@ class ExecutionBodyLimitTests {
         assertThat(exact.getBody().readAllBytes()).containsExactly(data);
     }
 
-    @Test
-    void acceptsTwoMiBAndRejectsOneExtraByteEvenWithoutContentLength() throws IOException {
+    @ParameterizedTest
+    @ValueSource(classes = {CustomRunController.class, SubmissionsController.class, AgentController.class})
+    void acceptsControllerLimitAndRejectsOneExtraByteEvenWithoutContentLength(Class<?> controller) throws IOException {
+        var parameter = Arrays.stream(controller.getDeclaredMethods())
+                .flatMap(method -> Arrays.stream(method.getParameters()))
+                .filter(input -> input.isAnnotationPresent(RequestBody.class))
+                .map(MethodParameter::forParameter)
+                .findFirst()
+                .orElseThrow();
         var advice = new ExecutionBodyLimit();
-        int limit = 2 * 1024 * 1024;
+        boolean agent = controller == AgentController.class;
+        int limit = agent ? 256 * 1024 : 2 * 1024 * 1024;
         var exact = new MockHttpInputMessage(new byte[limit]);
-        var body = advice.beforeBodyRead(exact, null, null, null);
+        var body = advice.beforeBodyRead(exact, parameter, null, null);
         assertThat(body.getBody().readAllBytes()).hasSize(limit);
 
         var oversized = new MockHttpInputMessage(new byte[limit + 1]);
-        assertThatThrownBy(() -> advice.beforeBodyRead(oversized, null, null, null))
+        assertThatThrownBy(() -> advice.beforeBodyRead(oversized, parameter, null, null))
                 .isInstanceOfSatisfying(
-                        BrowserErrors.Rejection.class, error -> assertRejection(error, 413, "RUN_INPUT_TOO_LARGE"));
+                        BrowserErrors.Rejection.class,
+                        error -> assertRejection(error, 413, agent ? "AGENT_INPUT_TOO_LARGE" : "RUN_INPUT_TOO_LARGE"));
     }
 
     @Test

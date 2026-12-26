@@ -28,7 +28,7 @@ public final class TaskDelivery implements AutoCloseable {
 
     private final class Session {
         OutboxStream stream;
-        RabbitTasks broker;
+        volatile RabbitTasks broker;
 
         void disconnect() {
             if (!closed)
@@ -69,6 +69,11 @@ public final class TaskDelivery implements AutoCloseable {
             throw new IllegalArgumentException("Missing task handler");
         timers.setRemoveOnCancelPolicy(true);
         control.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+    }
+
+    public boolean subscribed() {
+        var session = current;
+        return !closed && session != null && session.broker != null;
     }
 
     public void start() {

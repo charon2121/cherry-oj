@@ -31,6 +31,11 @@ public final class AdminProblemDtos {
 
     public record ProblemPage(List<ProblemSummary> items, int page, int size, long totalElements, int totalPages) {}
 
+    public record InventoryEntry(
+            ProblemStatus status, Visibility visibility, Difficulty difficulty, long total, long withData) {}
+
+    public record DataInspection(String digest, int testcaseCount, long totalBytes, boolean verified) {}
+
     public record Problem(
             String id,
             String slug,

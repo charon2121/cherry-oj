@@ -24,7 +24,11 @@ public interface JudgingClient {
             String admin);
 
     JudgingDtos.Calibration calibrate(
-            JudgingDtos.CalibrationRequest request, String limitSetId, String admin, String traceparent);
+            JudgingDtos.CalibrationRequest request,
+            String limitSetId,
+            String admin,
+            String traceparent,
+            java.util.function.BooleanSupplier stillApproved);
 
     void setLimits(JudgingDtos.SetProblemLimitsRequest request, String limitSetId, String admin, String traceparent);
 

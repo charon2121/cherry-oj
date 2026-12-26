@@ -4,8 +4,8 @@ import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.States;
 import com.cherryoj.json.ClosedRequest;
 import com.cherryoj.judging.trial.CustomRunDtos;
-import com.cherryoj.judging.trial.CustomRunProperties;
 import com.cherryoj.judging.trial.CustomRunService;
+import com.cherryoj.server.submissions.TrialAdmission;
 import com.cherryoj.server.web.api.ApiSuccess;
 import com.cherryoj.submission.application.JudgeSources;
 import com.cherryoj.submission.integration.SubmissionPrerequisites;
@@ -14,32 +14,26 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
-import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 final class CustomRunController {
-    private static final RedisScript<Long> RELEASE = RedisScript.of(
-            "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", Long.class);
-    private final StringRedisTemplate redis;
+    private final TrialAdmission admission;
     private final BrowserSessions sessions;
     private final SubmissionPrerequisites prerequisites;
     private final CustomRunService runs;
     private final boolean enabled;
 
     CustomRunController(
-            StringRedisTemplate redis,
+            TrialAdmission admission,
             BrowserSessions sessions,
             SubmissionPrerequisites prerequisites,
             CustomRunService runs,
             @Value("${cherry.custom-run.enabled}") boolean enabled) {
         this.enabled = enabled;
-        this.redis = redis;
+        this.admission = admission;
         this.sessions = sessions;
         this.prerequisites = prerequisites;
         this.runs = runs;
@@ -75,12 +69,7 @@ final class CustomRunController {
         if (!Utf8.fits(input.source(), ExecutionLimits.MAX_SOURCE_BYTES)
                 || !Utf8.fits(input.inputText(), ExecutionLimits.MAX_INPUT_BYTES))
             throw new BrowserErrors.Rejection(413, "RUN_INPUT_TOO_LARGE", "代码或输入过大。");
-        String key = "cherry:server:custom-run:{" + user + "}:active";
-        String owner = UUID.randomUUID().toString();
-        long deadline = System.currentTimeMillis() + CustomRunProperties.DEADLINE.toMillis();
-        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(key, owner, Duration.ofSeconds(215))))
-            throw new BrowserErrors.Rejection(429, "RUN_BUSY", "已有一份代码正在运行。");
-        try {
+        return admission.run(user, deadline -> {
             var snapshot =
                     prerequisites.resolveProblemJudgeSnapshot(input.problemId().toString(), input.languageId());
             if (!JudgeSources.consistent(snapshot))
@@ -98,12 +87,6 @@ final class CustomRunController {
                     null);
             return ApiSuccess.of(
                     new Run(input.problemId(), input.languageId(), result), request.getHeader(BrowserRequests.HEADER));
-        } finally {
-            try {
-                redis.execute(RELEASE, List.of(key), owner);
-            } catch (org.springframework.dao.DataAccessException unavailable) {
-                org.slf4j.LoggerFactory.getLogger(getClass()).warn("custom.run.lease.release.failed");
-            }
-        }
+        });
     }
 }

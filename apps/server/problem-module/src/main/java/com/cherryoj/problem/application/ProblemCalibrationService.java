@@ -6,6 +6,7 @@ import com.cherryoj.contract.ExecutionLimits;
 import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.contract.States.CalibrationStatus;
 import com.cherryoj.contract.States.CodeMode;
+import com.cherryoj.contract.States.Visibility;
 import com.cherryoj.contract.judging.JudgingDtos;
 import com.cherryoj.error.FailureKind;
 import com.cherryoj.problem.api.AdminProblemDtos;
@@ -13,10 +14,12 @@ import com.cherryoj.problem.api.LimitRequests;
 import com.cherryoj.problem.api.LimitRequests.CalibrateProblemRequest;
 import com.cherryoj.problem.api.ProblemApiException;
 import com.cherryoj.problem.application.ProblemReadinessChecks.PublicationSnapshot;
+import com.cherryoj.problem.domain.Sha256;
 import com.cherryoj.problem.integration.judging.JudgingClient;
 import com.cherryoj.problem.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.text.Utf8;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -46,8 +49,46 @@ public class ProblemCalibrationService {
 
     public AdminProblemDtos.LanguageCalibration calibrate(
             String problemId, CalibrateProblemRequest request, String admin, String traceparent) {
+        return calibrate(problemId, request, admin, traceparent, null);
+    }
+
+    public record DraftApproval(
+            long rowVersion, String testDataDigest, String languageDigest, List<String> effectiveLimits) {}
+
+    public DraftApproval reviewDraft(String problemId, String admin) {
+        return transactions.execute(tx -> review(problemId, admin, readiness.load(problemId, false)));
+    }
+
+    private DraftApproval review(String problemId, String admin, PublicationSnapshot local) {
+        requireActive(local.problem());
+        if (local.problem().visibility() != Visibility.PRIVATE || local.info() == null)
+            throw state("标定前请准备在用私有题和测试数据。");
+        var bindings = new StringBuilder();
+        for (var language : local.languages()) {
+            var prefix = local.prefixes().get(language.languageId());
+            bindings.append(language.languageId())
+                    .append(Sha256.hex(java.util.Objects.toString(language.judgeTemplate(), "")))
+                    .append(Sha256.hex(prefix == null ? "" : prefix.solutionPrefix()));
+        }
+        var records = limits(problemId, admin).languages().stream()
+                .map(l -> l.languageId() + "=" + java.util.Objects.toString(l.calibrationId(), "NONE"))
+                .toList();
+        return new DraftApproval(
+                local.problem().rowVersion(), local.info().digest(), Sha256.hex(bindings.toString()), records);
+    }
+
+    public AdminProblemDtos.LanguageCalibration calibrate(
+            String problemId,
+            CalibrateProblemRequest request,
+            String admin,
+            String traceparent,
+            DraftApproval approval) {
         try (var lease = writes.claim(problemId)) {
-            PublicationSnapshot local = transactions.execute(status -> readiness.load(problemId, false));
+            PublicationSnapshot local = transactions.execute(status -> {
+                var loaded = readiness.load(problemId, false);
+                if (approval != null && !approval.equals(review(problemId, admin, loaded))) throw conflict();
+                return loaded;
+            });
             requireActive(local.problem());
             if (localChecks(local).stream().anyMatch(value -> !value.passed())) {
                 throw state("题面、样例、语言或测试数据尚未就绪。");
@@ -62,7 +103,19 @@ public class ProblemCalibrationService {
                     calibrationRequest(problemId, request, local),
                     local.problem().limitSetId(),
                     admin,
-                    traceparent);
+                    traceparent,
+                    () -> {
+                        if (approval == null) return true;
+                        // 跑标程不阻塞后台编辑。生效事务内再锁定题目，防止迟到的结果覆盖已变更或公开的版本。
+                        var current = readiness.load(problemId, true);
+                        return !Thread.currentThread().isInterrupted()
+                                && current.problem().equals(local.problem())
+                                && current.languages().equals(local.languages())
+                                && current.prefixes().equals(local.prefixes())
+                                && current.info() != null
+                                && approval.testDataDigest()
+                                        .equals(current.info().digest());
+                    });
             lease.verify();
             CalibrationStatus remoteStatus = calibrationStatus(result.status());
             if (!problemId.equals(result.problemId())

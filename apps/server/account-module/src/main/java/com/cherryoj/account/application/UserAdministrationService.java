@@ -69,6 +69,15 @@ public class UserAdministrationService {
     }
 
     @Transactional(readOnly = true)
+    public boolean isActiveAdministrator(String userId) {
+        var user = accounts.findById(userId);
+        return user != null
+                && user.role() == UserRole.ADMIN
+                && user.status() == UserStatus.ACTIVE
+                && !user.passwordChangeRequired();
+    }
+
+    @Transactional(readOnly = true)
     public UserPage listUsers(int page, int size) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(100, size));

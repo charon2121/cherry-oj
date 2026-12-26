@@ -14,15 +14,16 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 
 ## 模块化单体的目标库
 
-一个 MySQL 8.4 业务库保存[各模块的 25 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
+一个 MySQL 8.4 业务库保存[各模块的 33 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
 `task_outbox`。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
 
-独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用五份 Flyway 迁移。
+独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用六份 Flyway 迁移。
 [单体迁移目录](../apps/server/cherry-server/src/main/resources/db/migration)中的账号 V1 创建账号、登录会话和审计三张表，
 [题目 V2](../apps/server/cherry-server/src/main/resources/db/migration/V2__problems_and_authoring.sql) 增加题库、语言、出题和数据管理的 11 张表，
 [限制 V3](../apps/server/cherry-server/src/main/resources/db/migration/V3__node_registry_and_limits.sql) 增加节点、租约和限制相关的 6 张表。
 [提交与判题 V4](../apps/server/cherry-server/src/main/resources/db/migration/V4__submissions_and_judging.sql) 增加提交、冻结输入、幂等、判题任务和执行尝试五张表，
-[通知 V5](../apps/server/cherry-server/src/main/resources/db/migration/V5__task_outbox.sql) 增加共用的任务 Outbox。已有单体库由 Flyway 继续升级。
+[通知 V5](../apps/server/cherry-server/src/main/resources/db/migration/V5__task_outbox.sql) 增加共用的任务 Outbox。
+[AI 助手 V6](../apps/server/cherry-server/src/main/resources/db/migration/V6__agent.sql) 增加八张助手表并允许 Outbox 写入 `AGENT`。已有单体库由 Flyway 继续升级。
 
 ### 记录与事务
 
@@ -30,6 +31,8 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 | --- | --- |
 | 受理正式提交 | 以用户和幂等键确定唯一请求。写提交、冻结输入、幂等记录、判题任务及首个通知。幂等重放不再创建通知 |
 | 受理出题任务 | 校验当前题目与出题容量，写冻结任务及通知。已存在的相同任务沿用原记录 |
+| 受理助手消息 | 按会话与客户端消息编号去重。分配消息序号并持久化消息、任务和后续决策安排，提交后通知订阅者 |
+| 审批助手操作 | 核对归属、任务、Bot 版本、参数摘要与对象基线，记录决定并按结果安排执行或继续对话 |
 | 开始执行 | 按通知查指定任务，锁内复核状态、尝试号和时限，建立租约。正式判题同时写执行尝试和提交进度 |
 | 完成或终止 | 在有效租约下写业务结果、终态和通知处理时间。判题模块写任务与尝试，提交模块写用户可见结果。出题模块写产物并释放出题租约 |
 | 重试 | 核对前次尝试，结束旧尝试与通知，更新任务并为下一次尝试写新通知。出题重试需要管理员明确触发 |
@@ -55,7 +58,7 @@ binlog 可能包含源码、会话和其他业务行。订阅端属于受信任�
 
 ## 1. 范围与结论
 
-物理类型与约束以 [V1–V5 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
+物理类型与约束以 [V1–V6 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
 一套应用实例使用同一业务库、队列和文件根。测试与开发、部署环境相互隔离。
 
 ## 2. 全局物理约定

@@ -47,7 +47,7 @@ class TaskMessageTests {
     @Test
     void attemptsAreBoundedPerTaskKind() {
         for (var kind : Kind.values()) {
-            int last = kind == Kind.JUDGE ? 3 : 5;
+            int last = kind == Kind.AUTHORING ? 5 : 3;
             var value = (ObjectNode) CONTRACT.required("examples").get(0).deepCopy();
             value.put("kind", kind.name());
             for (int attempt = 0; attempt <= last + 1; attempt++) {

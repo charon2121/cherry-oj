@@ -11,7 +11,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import org.springframework.stereotype.Component;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 @Component
@@ -70,11 +72,18 @@ final class BrowserSessions implements HandlerInterceptor {
         if (actor.passwordChangeRequired())
             throw new BrowserErrors.Rejection(403, "PASSWORD_CHANGE_REQUIRED", "请先修改初始密码。");
         if (actor.role() != UserRole.ADMIN) throw new BrowserErrors.Rejection(403, "FORBIDDEN", "当前身份无权执行此操作。");
-        if (!request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")) {
+        if (handler instanceof HandlerMethod method && method.getBeanType() == AgentController.class
+                || !request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")) {
             checkOwner(request, actor);
         }
         request.setAttribute(ADMIN, actor.id());
         return true;
+    }
+
+    BooleanSupplier streamAccess(HttpServletRequest request, String owner) {
+        var session = request.getSession(false);
+        if (session == null || !(session.getAttribute(LOGIN) instanceof String id)) throw new SessionInvalidException();
+        return () -> accounts.hasAdministratorSession(id, owner);
     }
 
     String participant(HttpServletRequest request, boolean requireOwner) {

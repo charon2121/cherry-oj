@@ -6,6 +6,18 @@ import java.util.Set;
 import org.apache.ibatis.annotations.*;
 
 public interface SubmissionRecords {
+    record OutcomeCount(String status, String verdict, long total) {}
+
+    @Select("""
+        <script>
+        SELECT status, CASE WHEN status='DONE' THEN read_model->>'$.verdict' END AS verdict, COUNT(*) AS total
+        FROM submission WHERE created_at &gt;= #{since} AND status IN ('PENDING','JUDGING','DONE')
+        <if test="problem != null">AND problem_id = #{problem}</if>
+        GROUP BY status,verdict ORDER BY status,verdict
+        </script>
+        """)
+    List<OutcomeCount> outcomesSince(LocalDateTime since, String problem);
+
     record Row(
             String id, String userId, String status, String readModel, String taskId, int attemptNo, long rowVersion) {}
 

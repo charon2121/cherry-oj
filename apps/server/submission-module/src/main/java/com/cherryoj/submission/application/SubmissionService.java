@@ -42,6 +42,19 @@ public class SubmissionService {
     private final boolean accepting, messaging;
     private final SubmissionDispatch dispatch;
 
+    /** 仅返回分组计数，不装载提交明细、源码或账号。 */
+    public java.util.Map<String, Long> recentOutcomes(Instant since, String problem) {
+        var counts = new java.util.LinkedHashMap<String, Long>();
+        for (var row : store.outcomesSince(LocalDateTime.ofInstant(since, ZoneOffset.UTC), problem)) {
+            var status = States.SubmissionStatus.valueOf(row.status());
+            String key = status == States.SubmissionStatus.DONE
+                    ? JudgeVerdict.valueOf(row.verdict()).name()
+                    : status.name();
+            counts.merge(key, row.total(), Long::sum);
+        }
+        return counts;
+    }
+
     public SubmissionService(
             UuidV7 ids,
             SubmissionRecords store,

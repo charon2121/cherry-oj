@@ -1,0 +1,126 @@
+package com.cherryoj.agent;
+
+import com.cherryoj.agent.AgentDtos.*;
+import com.cherryoj.contract.States.AgentActionStatus;
+import com.cherryoj.contract.States.AgentAvatar;
+import com.cherryoj.contract.States.AgentRunStatus;
+import com.cherryoj.contract.States.AgentTriggerKind;
+import java.time.Instant;
+import java.util.List;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+
+public final class AgentRows {
+    private AgentRows() {}
+
+    public enum Kind {
+        MODEL,
+        TOOL,
+        ALARM
+    }
+
+    public record BotRow(
+            String id,
+            String ownerId,
+            String name,
+            AgentAvatar avatar,
+            String instructions,
+            String tools,
+            boolean memoryEnabled,
+            int maxSteps,
+            int tokenBudget,
+            long version,
+            Instant updatedAt) {
+        Bot view(ObjectMapper json) {
+            return new Bot(
+                    id,
+                    name,
+                    avatar,
+                    instructions,
+                    json.readValue(tools, new TypeReference<List<String>>() {}),
+                    memoryEnabled,
+                    maxSteps,
+                    tokenBudget,
+                    version,
+                    updatedAt);
+        }
+    }
+
+    public record Work(
+            String id,
+            String conversationId,
+            String parentId,
+            String rootId,
+            long botVersion,
+            String objective,
+            AgentRunStatus status,
+            int steps,
+            int inputTokens,
+            int outputTokens,
+            Instant createdAt,
+            Instant updatedAt) {
+        public boolean active() {
+            return status == AgentRunStatus.READY
+                    || status == AgentRunStatus.RUNNING
+                    || status == AgentRunStatus.WAITING;
+        }
+
+        Run view() {
+            return new Run(id, parentId, objective, status, steps, inputTokens, outputTokens, createdAt, updatedAt);
+        }
+    }
+
+    public record Step(
+            String id,
+            String conversationId,
+            String runId,
+            Kind kind,
+            String tool,
+            String arguments,
+            String baseline,
+            String digest,
+            Boolean approved,
+            Instant decidedAt,
+            AgentActionStatus status,
+            int attemptNo,
+            Instant leaseUntil,
+            String summary,
+            String result,
+            String problemId,
+            String jobId,
+            Instant createdAt,
+            Instant updatedAt) {
+        public boolean open() {
+            return status == AgentActionStatus.PENDING
+                    || status == AgentActionStatus.READY
+                    || status == AgentActionStatus.RUNNING
+                    || status == AgentActionStatus.WAITING;
+        }
+
+        public Action action() {
+            return new Action(
+                    id, runId, tool, status, summary, digest, approved, decidedAt, problemId, jobId, attemptNo,
+                    createdAt, updatedAt);
+        }
+    }
+
+    public record Note(String id, String runId, String title, String content, Instant createdAt) {
+        ArtifactDetail view() {
+            return new ArtifactDetail(new Artifact(id, runId, title, createdAt), content);
+        }
+    }
+
+    public record Alarm(
+            String id,
+            String conversationId,
+            long botVersion,
+            AgentTriggerKind kind,
+            String instruction,
+            Instant dueAt,
+            Instant lastFiredAt,
+            Instant createdAt) {
+        Trigger view() {
+            return new Trigger(id, kind, instruction, dueAt, lastFiredAt, createdAt);
+        }
+    }
+}

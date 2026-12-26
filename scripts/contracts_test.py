@@ -117,7 +117,9 @@ class ContractsTest(unittest.TestCase):
         self.assertEqual(transport["exchange"], "cherry.tasks.v1")
         self.assertEqual(transport["exchangeType"], "direct")
         self.assertEqual(transport["queueType"], "quorum")
-        self.assertEqual(transport["routingKeys"], {"JUDGE": "judge.v1", "AUTHORING": "authoring.v1"})
+        self.assertEqual(transport["routingKeys"], {
+            "JUDGE": "judge.v1", "AUTHORING": "authoring.v1", "AGENT": "agent.v1",
+        })
         for key in ("durable", "queueNameEqualsRoutingKey", "persistent", "mandatory", "publisherConfirms", "manualAck"):
             self.assertIs(transport[key], True, key)
         self.assertEqual(set(schema["properties"]["kind"]["enum"]), set(transport["routingKeys"]))

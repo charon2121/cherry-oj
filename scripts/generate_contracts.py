@@ -154,6 +154,9 @@ WEB_ENUMS = {
     "JobKind": "ProblemAuthoringJobSummary.kind", "JobStatus": "ProblemAuthoringJobSummary.status",
     "JobStage": "ProblemAuthoringJobSummary.stage", "ApplyMode": "ProblemAuthoringApplyRequest.mode",
     "ComparisonStatus": "ProblemPackageComparison.status",
+    "AgentAvatar": "AgentBot.avatar", "AgentRole": "AgentMessage.role",
+    "AgentRunStatus": "AgentRun.status", "AgentActionStatus": "AgentAction.status",
+    "AgentTriggerKind": "AgentTrigger.kind", "AgentEventType": "AgentEvent.type",
 }
 
 
@@ -191,6 +194,9 @@ def state_values() -> tuple[dict[str, list[str]], str]:
         ("LimitSource", load("execution-profile.schema.json")["definitions"], "LimitSource"),
         ("RunStatus", load("custom-run-internal.schema.json")["definitions"], "Response.status"),
         ("BuildStage", run, "RunnerProgress.stage"),
+        ("AgentAvatar", web, "AgentBotRequest.avatar"),
+        ("AgentAvatar", web, "AgentBotUpdate.avatar"),
+        ("AgentTriggerKind", web, "AgentTriggerRequest.kind"),
     ):
         if set(states[name]) != set(enum(schema, path)):
             raise ValueError(f"{name} 和 {path} 取值不同")

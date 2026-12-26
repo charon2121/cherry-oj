@@ -1624,7 +1624,11 @@ class ProblemPublicationIntegrationTests {
 
         @Override
         public JudgingDtos.Calibration calibrate(
-                JudgingDtos.CalibrationRequest request, String limitSetId, String admin, String trace) {
+                JudgingDtos.CalibrationRequest request,
+                String limitSetId,
+                String admin,
+                String trace,
+                java.util.function.BooleanSupplier stillApproved) {
             calibrateCalls.incrementAndGet();
             if (TransactionSynchronizationManager.isActualTransactionActive()) transactionObserved.set(true);
             if (calibrationFailure != null) throw calibrationFailure;

@@ -7,6 +7,7 @@ import com.cherryoj.account.domain.IdentityValidationException;
 import com.cherryoj.account.domain.LoginSession;
 import com.cherryoj.account.domain.SessionInvalidException;
 import com.cherryoj.account.domain.UserAccount;
+import com.cherryoj.account.domain.UserRole;
 import com.cherryoj.account.domain.UserStatus;
 import com.cherryoj.account.domain.UsernamePolicy;
 import com.cherryoj.account.persistence.LoginSessionMapper;
@@ -136,6 +137,14 @@ public class AuthenticationService {
         }
         sessions.touch(session.sessionId(), now);
         return new SessionValidation(UserView.from(session), instant(session.absoluteExpiresAt()));
+    }
+
+    /** 推送时只复核，不靠后台事件延长登录会话。 */
+    public boolean hasAdministratorSession(String sessionId, String owner) {
+        var session = sessions.findActiveByHash(sessionIds.digest(sessionId), now());
+        if (session == null) return false;
+        var actor = UserView.from(session);
+        return owner.equals(actor.id()) && actor.role() == UserRole.ADMIN && !actor.passwordChangeRequired();
     }
 
     @Transactional

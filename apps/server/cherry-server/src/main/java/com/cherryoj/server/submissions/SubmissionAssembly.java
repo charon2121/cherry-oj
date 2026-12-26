@@ -21,6 +21,7 @@ import org.springframework.context.annotation.Import;
 @MapperScan(basePackageClasses = SubmissionRecords.class)
 @Import({
     TaskAssembly.class,
+    TrialAdmission.class,
     SubmissionService.class,
     SubmissionResults.class,
     LocalPrerequisites.class,

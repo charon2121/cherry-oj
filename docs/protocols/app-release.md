@@ -87,7 +87,8 @@ systemd 单元和 Nginx 配置。服务仍只写自己的运行目录。
 `ports` 仅含 `server: 18084`，`services` 仅含 `cherry-server.service`，`webListen` 固定为 `127.0.0.1:18080`。
 `operationId` 为 32 位小写十六进制。单元以 cherry-server 用户和组在 /var/lib/cherry-server 运行，
 启动 current/cherry-server.jar，构建器配置指向 current/problem-build。Web 根目录指向 current/web。
-发布前和启动后核对 HTTP 就绪、回环监听、首页与当前发布的一致性、题库列表、原生节点及 [RabbitMQ 两条队列](./task-messages.md)均有订阅者。
+发布前和启动后核对 HTTP 就绪、回环监听、首页与当前发布的一致性、题库列表、原生节点及 [RabbitMQ 任务队列](./task-messages.md)均有订阅者。
+各次检查读取当时 `current` 单体包所带的任务契约，切换后同时核对新增的助手队列，回滚后按恢复版本核对。
 升级器只接管具有完整 v2 回执、受管 releases 和相对 current 链接的安装，不接管手工部署目录。
 
 ## 4. 升级与失败处理

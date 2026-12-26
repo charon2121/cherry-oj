@@ -28,7 +28,7 @@ args=(--mysql-container cherry-mysql --mysql-defaults-file /run/cherry-client.cn
 python3 deploy/app/manage.py upgrade --package /absolute/app.tar.gz --sha256 <期望摘要> "${args[@]}"
 ```
 
-预检核对单体单元、回环监听、Web、原生节点和两条 quorum 队列的订阅。停机后备份单库再切换，
+预检核对单体单元、回环监听、Web、原生节点和当前发布所需的 quorum 队列的订阅。停机后备份单库再切换，
 不重启判题节点。仅在上一个发布完整且迁移文件一致时，单独执行 `python3 deploy/app/manage.py rollback "${args[@]}"`。
 
 ## 中断恢复

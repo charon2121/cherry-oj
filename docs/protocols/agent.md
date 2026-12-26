@@ -1,0 +1,80 @@
+# 管理员 AI 助手
+
+浏览器使用管理员登录会话访问单体。以下示例需要设置站点地址 `BASE`、本机登录 Cookie 文件 `COOKIE_JAR` 和当前管理员 UUID `OWNER`。
+读取配置不会发起模型请求。
+
+```sh
+curl --fail-with-body --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
+  "$BASE/api/admin/agent/config"
+```
+
+在已有的本人会话中，将 `CHAT` 设置为会话 UUID，`CSRF` 设置为当前会话令牌。发送会在模型启用时消耗额度。
+每条新消息使用新 UUID，重试同一条消息沿用原值。
+
+```sh
+CLIENT_ID=$(uuidgen | tr 'A-F' 'a-f')
+curl --fail-with-body --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
+  -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  --data "{\"clientMessageId\":\"$CLIENT_ID\",\"text\":\"查看题库概况\"}" \
+  "$BASE/api/admin/agent/conversations/$CHAT/messages"
+curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
+  -H 'Accept: text/event-stream, application/problem+json' \
+  "$BASE/api/admin/agent/conversations/$CHAT/events?after=0"
+```
+
+## 请求与身份
+
+[Web API](../../contracts/web-api.openapi.json)的 `/api/admin/agent` 路径和 `Agent*` 模型规定字段、类型、上限、状态和响应头。
+沿用 Web API 版本，前后端同步升级。请求对象封闭，未知字段和无效枚举拒绝。新工具从配置目录发现，未注册或未授权的调用拒绝执行。
+步骤通知独立采用 [RabbitMQ v1](./task-messages.md)，仅传执行标识。
+
+- 所有请求包括读取和事件订阅必须携带单个 `X-Expected-User-Id`，写请求还要通过 CSRF 校验。响应均为 `no-store`。
+  服务器按登录账号限定对象范围，Bot、会话、产物和操作记录不可跨管理员读取或修改。
+- `GET /config` 返回可用性、模型名、沙箱开关和工具目录。通过 `/bots` 创建和修改 Bot，`/conversations` 创建与查询会话。
+  更新 Bot 需提交原版本。设置发生变化时，取消该 Bot 旧版本的未完成工作及提醒、订阅。原样保存不影响已有任务。
+- `POST /conversations/{conversationId}/messages` 只接收客户端消息 UUID、1–16000 个 Unicode 码点的非空正文和可选的同会话产物 UUID。
+  会话内同编号同内容返回原消息，内容不同返回 409。202 与 `Location` 表示已受理，客户端可以立即继续发送。
+- 详情按消息序号升序返回最近 100 条，使用 `before` 读取严格早于某序号的消息，`hasEarlier` 表示仍有更早的记录。
+  同时返回任务、操作、产物和触发器。操作和产物正文按编号单独读取。
+- 一个会话最多同时保留 24 个未完成任务。每个根任务及子任务合计最多 16 个任务，共享 Bot 配置的步数与 token 预算。
+  停止指定任务及其子任务会使旧执行回写失效，已经完成的业务操作保留。外部作业可能已开始，须按对应业务记录核对。
+- 操作详情提供具体参数、基线、摘要和状态。批准或拒绝时提交该步的 `digest` 和 `approve`。相同决定可重放，反向决定或已变化的目标不可复用旧批准。
+  只有明确批准并再次通过授权及基线检查后才能执行受限工具。
+- 记忆按 Bot 隔离，每个 Bot 最多 64 条，修改和删除需原版本。每个会话最多 16 项提醒与订阅。
+  `ONCE` 的到期时刻在未来 365 天内，`NODE_REGISTERED` 不携带到期时间，同一订阅一小时内最多触发一次。可按编号取消。
+  节点注册信号在单体内分发，未送达的注册信号不回放，已入队的工作按任务协议恢复。
+
+## 事件与恢复
+
+`GET /conversations/{conversationId}/events?after=N` 返回 UTF-8 SSE。游标为客户端**已完整读取的会话版本**，初始为 0。
+大于当前版本时返回 409，客户端重新核对身份和会话。接收完整的空行分隔事件后解析 `data` 中的 `AgentEvent`。
+
+- `CHANGE` 通知读取最新状态。请求游标落后时立即通知，允许跨过多个中间版本。重连可重新取得消息、进度和待审批动作。
+- `DELTA` 只在同会话、同版本、同一执行中任务显示临时文字。不会推进游标。中断时丢弃不完整分片，最终内容以持久消息为准。
+- 空闲时约每 15 秒发送注释心跳。服务端核对会话有效性，约五分钟后轮换连接。客户端按最后读到的版本退避重连。离开页面关闭流，不停止后台工作。
+
+## 模型和工具
+
+按[独立配置](../../apps/server/CONFIGURATION.md#ai-助手)启用后，单体使用服务端 Bearer 密钥向 `https://api.openai.com/v1/responses` 发送 HTTPS POST。
+采用 [Responses 流式事件](https://developers.openai.com/api/docs/guides/streaming-responses/)和[严格函数调用](https://developers.openai.com/api/docs/guides/function-calling/)。
+请求包含模型、指令、上下文、工具定义、输出额度、`stream=true` 和 `store=false`。连接限时 5 秒，整次响应限时 3 分钟，接收上限 4 MiB。
+增量文本仅用于展示。只在收到完整的 `response.completed`、用量和合法输出后处理调用，每次最多 8 项。断流、失败、超时和不完整结果均不得执行残缺参数。
+
+- 模型接收管理员主动输入的内容、Bot 指令、授权记忆、模型生成的产物和受限的工具摘要。不得把已有私有题正文、隐藏测试原文、用户源码、凭据或原始日志从业务数据带入模型。
+- 只读和会话内生成由已授权工具执行。写入记忆、安排触发器、创建或修改私有题、应用候选及高成本运行逐项审核。生成与应用采用两次独立授权。
+  运行与构建仍受隔离开关及[出题协议](./problem-authoring.md)约束。不能通过工具公开或删除题目、变更账号权限或控制主机。
+- 单次操作的状态和摘要留在原会话。模型输出不改变正式判题结果，也不能替代独立验题。
+
+## 错误与重试
+
+普通 JSON 成功使用 200，发送消息使用 202，停止、决定及删除成功使用 204。流建立前的错误使用 Web API 的问题响应。
+400 表示结构、标识或请求头错误，401 / 403 表示登录、授权或 CSRF 失败，404 包含无权访问的对象。身份改变须停止旧页面操作。
+409 需重读状态，422 需修正内容。请求体最多 256 KiB，超限返回 413。模型或任务服务未启用时需要执行的请求返回 503。
+发送后网络中断只可按原消息编号重试。涉及外部副作用且结果无法确认时，应先核对业务记录，不自动重复执行。
+
+## 实测记录
+
+2026-12-26，在 macOS、Chromium、隔离的 MySQL 8.4、Redis 和 RabbitMQ 4.2 中验证管理端登录、创建 Bot、流式追发、返回会话、
+产物引用及记忆管理。A+B 经逐次审批创建私有题、生成答案、应用候选，在题目工作台核对两组输入和输出文件。
+HTTP 集成测试覆盖账号隔离、审批冲突、队列中断、过期尝试、标定、自测和触发器。
+模型使用本地模拟 Responses 端点，构建器和执行器使用受控测试替身。未向外部模型发送请求，未验证原生 Linux 执行性能。

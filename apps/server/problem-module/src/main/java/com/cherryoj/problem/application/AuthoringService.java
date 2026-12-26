@@ -140,9 +140,17 @@ public class AuthoringService {
 
     public JobList list(String problemId) {
         problem(problemId, false);
-        return new JobList(
-                jobs.list(problemId).stream().map(JobSummary::from).toList(),
-                new Capabilities(settings.buildEnabled(), settings.modelEnabled()));
+        return new JobList(jobs.list(problemId).stream().map(JobSummary::from).toList(), capabilities());
+    }
+
+    public Capabilities capabilities() {
+        return new Capabilities(settings.buildEnabled(), settings.modelEnabled());
+    }
+
+    public Map<JobStatus, Long> pendingCounts() {
+        var counts = new java.util.EnumMap<JobStatus, Long>(JobStatus.class);
+        for (var row : jobs.pendingCounts()) counts.put(row.status(), row.total());
+        return counts;
     }
 
     public JobDetail get(String problemId, String id) {
@@ -157,6 +165,20 @@ public class AuthoringService {
     }
 
     public JobDetail create(String problemId, JsonNode body, String actor) {
+        return create(problemId, body, actor, null);
+    }
+
+    /** 提前校验并绑定构建参数、语言驱动、前缀与数据版本。这里只返回摘要，不入队。 */
+    public String reviewBuild(String problemId, JsonNode body) {
+        return transactions.execute(tx -> {
+            var draft = problem(problemId, true);
+            requireDraft(draft, integer(body, "rowVersion", 0, Long.MAX_VALUE));
+            requireEnabled(JobKind.BUILD);
+            return inputs.build(body, inputs.snapshot(draft)).requestDigest();
+        });
+    }
+
+    public JobDetail create(String problemId, JsonNode body, String actor, String reviewedBuild) {
         String kindText = requiredText(body, "kind", 8);
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
         return transactions.execute(tx -> {
@@ -170,6 +192,8 @@ public class AuthoringService {
                 case PROPOSAL -> inputs.proposal(body, snapshot, id -> previousProposal(problemId, id));
             };
             String requestDigest = request.requestDigest();
+            if (reviewedBuild != null && (kind != JobKind.BUILD || !reviewedBuild.equals(requestDigest)))
+                throw inputChanged();
             String existing = jobs.existing(problemId, requestDigest);
             if (existing != null) return get(problemId, existing);
             requireEnabled(kind);

@@ -3,6 +3,7 @@ package com.cherryoj.problem.persistence;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.ProblemStatus;
 import com.cherryoj.contract.States.Visibility;
+import com.cherryoj.problem.api.AdminProblemDtos.InventoryEntry;
 import com.cherryoj.problem.persistence.AdminProblemRows.JudgeTarget;
 import com.cherryoj.problem.persistence.AdminProblemRows.LanguagePrefixRow;
 import com.cherryoj.problem.persistence.AdminProblemRows.LanguageRow;
@@ -16,9 +17,15 @@ import java.util.Map;
 import org.apache.ibatis.annotations.MapKey;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface AdminProblemMapper {
+    @Select("""
+        SELECT status,visibility,difficulty,COUNT(*) AS total,COUNT(test_data_location) AS with_data
+        FROM problem GROUP BY status,visibility,difficulty ORDER BY status,visibility,difficulty
+        """)
+    List<InventoryEntry> inventory();
 
     long countProblems(
             @Param("q") String q, @Param("status") ProblemStatus status, @Param("visibility") Visibility visibility);

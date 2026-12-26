@@ -10,9 +10,9 @@
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V5 迁移 |
+| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V6 迁移 |
 | `CHERRY_SERVER_TEST_DATA_ROOT` | 测试数据根目录，默认 `./data/cherry-server/testdata`。同一实例每次启动使用同一目录，接入判题节点时将该目录只读挂载给节点 |
-| `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。可单独关闭自测，不影响正式判题和历史查询 |
+| `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。关闭后同时禁用常规自测和助手自测工具，不影响标定、正式判题和历史查询 |
 | `CHERRY_SERVER_NODE_ENABLED`、`CHERRY_SERVER_NODE_TOKEN` | 默认关闭。设为 `true` 时须提供独立的非空控制令牌，用于节点注册和心跳。节点需能访问单体监听地址 |
 | `CHERRY_REDIS_HOST`、`CHERRY_REDIS_PORT`、`CHERRY_REDIS_PASSWORD` | Web 会话和登录限流。地址默认 `127.0.0.1:6379`，会话使用 `cherry:server:sessions` 前缀。离线初始化无需 Redis |
 | `SERVER_PORT`、`CHERRY_WEB_ORIGIN` | 监听端口默认由操作系统分配。允许携带凭据的浏览器来源默认 `http://cherry.localhost:5173`，只允许一个精确来源 |
@@ -34,6 +34,20 @@
 检查 `tasks.subscribed` 确认订阅建立。数据库或队列断开时已受理的事件由业务库保留，重连后重新核对。HTTP 就绪探针只检查数据库和 Redis。
 
 浏览器仍按 Web 契约发送 `CHERRY_SESSION`。同一主机的不同端口可共用 Cookie，联调时请用独立浏览器配置或不同主机名。
+
+### AI 助手
+
+[管理端助手](../../docs/protocols/agent.md)与自动出题的模型提案分别配置。默认保留 Bot 管理与历史读取，关闭模型请求。
+在服务进程环境中设置以下变量后重启服务。密钥由部署环境注入，不写入仓库、前端或 Bot 工作指令。
+
+| 配置 | 用途 |
+|---|---|
+| `CHERRY_SERVER_TASKS_ENABLED` | 需为 `true` 并按上表配好 binlog 与 RabbitMQ。任务服务会订阅 `agent.v1`，即使模型尚未开启 |
+| `CHERRY_AGENT_MODEL`、`CHERRY_AGENT_OPENAI_API_KEY` | 均留空时关闭。启用时必须一起设置，选择支持 Responses 流式输出与严格函数调用的模型。只填一项将拒绝启动 |
+| `CHERRY_AGENT_SANDBOX_ENABLED` | 默认 `false`。仅在所有可达执行路径都经过原生 Linux sandbox 时开启。包括自测、标定和 problem-build 调用的节点。构建还须按上表配置出题器。禁止在本地直接执行模式开启 |
+
+模型端点固定为 `https://api.openai.com/v1/responses`。服务端设置 `store=false`，只发送[已授权上下文](../../docs/protocols/agent.md#模型和工具)。管理员主动输入的内容会送往模型，请勿粘贴密钥、隐藏用例或用户源码。
+部署代理应及时转发 SSE 事件，保留 `X-Expected-User-Id` 头并允许超过 15 秒的读空闲时间。
 
 ## 本地开发
 

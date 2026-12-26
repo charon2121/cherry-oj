@@ -2,13 +2,14 @@ package com.cherryoj.server.submissions;
 
 import static com.cherryoj.messaging.TaskMessage.Kind.AUTHORING;
 
+import com.cherryoj.agent.AgentRuntime;
 import com.cherryoj.messaging.*;
 import com.cherryoj.problem.application.AuthoringAttempts;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import org.springframework.beans.factory.ObjectProvider;
 
-record AuthoringTasks(TaskOutbox outbox, ObjectProvider<AuthoringAttempts> jobs)
+record AuthoringTasks(TaskOutbox outbox, ObjectProvider<AuthoringAttempts> jobs, ObjectProvider<AgentRuntime> agents)
         implements TaskHandler, AuthoringAttempts.Events {
     @Override
     public TaskMessage.Kind kind() {
@@ -28,6 +29,7 @@ record AuthoringTasks(TaskOutbox outbox, ObjectProvider<AuthoringAttempts> jobs)
     @Override
     public void settled(String job, int attempt) {
         outbox.settle(AUTHORING, job, attempt);
+        agents.ifAvailable(agent -> agent.jobFinished(job));
     }
 
     @Override

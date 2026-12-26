@@ -27,10 +27,11 @@ python3 scripts/check-config-artifacts.py
 需要标定或公开时，按[隔离配置](./CONFIGURATION.md#模块化单体入口)开启节点注册并连接独立的 Go 判题节点。
 自测同步调用节点，不写入正式提交。管理端可以查看节点状态。
 
-正式提交、自动构建和模型任务使用 [RabbitMQ 任务通知](../../docs/protocols/task-messages.md)。
+正式提交、自动构建、模型提案和 [AI 助手](../../docs/protocols/agent.md)的执行步骤使用 [RabbitMQ 任务通知](../../docs/protocols/task-messages.md)。
 默认关闭投递，仍可查看已有记录。配置独立的 MySQL 复制连接和 RabbitMQ 后再开启
 `CHERRY_SERVER_TASKS_ENABLED`。构建和模型能力还分别需要配置执行器和模型凭据。
 同一业务库只能配套同一组队列和测试数据目录，不能与其他环境混用。
+助手模型默认关闭，按[独立配置](./CONFIGURATION.md#ai-助手)启用。已有单体库首次升级会执行 V6 迁移。
 
 在 `apps/server` 下执行以下命令。测试自动使用临时 MySQL、Redis、RabbitMQ 和本地判题、构建替身。
 

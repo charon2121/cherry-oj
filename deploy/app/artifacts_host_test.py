@@ -6,10 +6,12 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import tarfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import artifacts
@@ -136,12 +138,33 @@ class ArtifactsAndHostTests(TempDirTestCase):
             tool.backup()
         self.assertTrue(children[0].poll() is not None and not (self.root / 'databases.sql.gz').exists())
 
-    def test_requires_both_live_quorum_subscriptions(self) -> None:
+    def test_upgrade_and_rollback_use_the_contract_in_the_active_jar(self) -> None:
+        jar = self.root / artifacts.SERVER
+        routes = {'JUDGE': 'judge.v1', 'AUTHORING': 'authoring.v1'}
+        for include_agent in (False, True, False):
+            current = routes | ({'AGENT': 'agent.v1'} if include_agent else {})
+            schema = {'x-contract-version': 1, 'x-transport': {'routingKeys': current},
+                      'properties': {'kind': {'enum': list(current)}}}
+            nested = io.BytesIO()
+            with zipfile.ZipFile(nested, 'w') as library:
+                library.writestr('contracts/task-message.schema.json', json.dumps(schema))
+            with zipfile.ZipFile(jar, 'w') as archive:
+                archive.writestr('BOOT-INF/lib/task-support-1.0.jar', nested.getvalue())
+            self.assertEqual(artifacts.task_queues(jar), set(current.values()))
+        with zipfile.ZipFile(jar, 'w') as archive:
+            archive.writestr('BOOT-INF/lib/other-1.0.jar', nested.getvalue())
+        with self.assertRaises(ValueError):
+            artifacts.task_queues(jar)
+
+    def test_requires_all_live_quorum_subscriptions(self) -> None:
         tool = Host(MYSQL, PORTS, self.root)
-        both = 'judge.v1 quorum 1\nauthoring.v1 quorum 1'
-        for listing in (both, both.replace('1', '0'), both[:17], both.replace('quorum', 'classic'), ''):
+        queues = ['judge.v1 quorum 1', 'authoring.v1 quorum 1', 'agent.v1 quorum 4']
+        complete = '\n'.join(queues)
+        missing = ['\n'.join(q for q in queues if q != absent) for absent in queues]
+        for listing in (complete, *missing, complete.replace('quorum 4', 'quorum 0'),
+                        complete.replace('quorum', 'classic'), ''):
             with patch.object(tool, 'command', return_value=listing):
-                self.assertEqual(tool.subscribed(), listing == both)
+                self.assertEqual(tool.subscribed({q.split()[0] for q in queues}), listing == complete)
 
     def test_web_requires_the_current_index_and_a_real_api_response(self) -> None:
         tool = Host(MYSQL, PORTS, self.root)

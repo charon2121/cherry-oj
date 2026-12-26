@@ -1,0 +1,270 @@
+package com.cherryoj.agent.persistence;
+
+import com.cherryoj.agent.AgentDtos.*;
+import com.cherryoj.agent.AgentRows.*;
+import com.cherryoj.contract.States.AgentActionStatus;
+import com.cherryoj.contract.States.AgentRunStatus;
+import com.cherryoj.contract.States.AgentTriggerKind;
+import java.time.Instant;
+import java.util.List;
+import org.apache.ibatis.annotations.*;
+
+@Mapper
+public interface AgentMapper {
+    String BOT = """
+        SELECT id,owner_id,name,avatar,instructions,tools,memory_enabled,max_steps,token_budget,version,updated_at
+        FROM agent_bot
+        """;
+
+    @Select(BOT + " WHERE owner_id=#{owner} ORDER BY updated_at DESC,id DESC")
+    List<BotRow> bots(String owner);
+
+    @Select(BOT + " WHERE id=#{id} AND owner_id=#{owner} FOR UPDATE")
+    BotRow lockBot(String owner, String id);
+
+    @Select(BOT + " WHERE id=#{id}")
+    BotRow bot(String id);
+
+    @Insert("""
+        INSERT INTO agent_bot(id,owner_id,name,avatar,instructions,tools,memory_enabled,max_steps,token_budget,updated_at)
+        VALUES(#{id},#{owner},#{b.name},#{b.avatar},#{b.instructions},#{tools},#{b.memoryEnabled},#{b.maxSteps},#{b.tokenBudget},#{now})
+        """)
+    void addBot(String id, String owner, BotRequest b, String tools, Instant now);
+
+    @Update("""
+        UPDATE agent_bot SET name=#{b.name},avatar=#{b.avatar},instructions=#{b.instructions},tools=#{tools},
+            memory_enabled=#{b.memoryEnabled},max_steps=#{b.maxSteps},token_budget=#{b.tokenBudget},version=version+1,updated_at=#{now}
+        WHERE id=#{id} AND owner_id=#{owner} AND version=#{b.version}
+        """)
+    int editBot(String id, String owner, BotUpdate b, String tools, Instant now);
+
+    @Select("SELECT id,text,version,updated_at FROM agent_memory WHERE bot_id=#{bot} ORDER BY updated_at DESC,id DESC")
+    List<Memory> memories(String bot);
+
+    @Select("SELECT id,text,version,updated_at FROM agent_memory WHERE bot_id=#{bot} AND id=#{id}")
+    Memory memory(String bot, String id);
+
+    @Insert("INSERT INTO agent_memory(id,bot_id,text,updated_at) VALUES(#{id},#{bot},#{text},#{now})")
+    void addMemory(String id, String bot, String text, Instant now);
+
+    @Update("""
+        UPDATE agent_memory SET text=#{change.text},version=version+1,updated_at=#{now}
+        WHERE bot_id=#{bot} AND id=#{id} AND version=#{change.version}
+        """)
+    int editMemory(String bot, String id, MemoryUpdate change, Instant now);
+
+    @Delete("DELETE FROM agent_memory WHERE bot_id=#{bot} AND id=#{id} AND version=#{version}")
+    int deleteMemory(String bot, String id, long version);
+
+    String CHAT = """
+        SELECT c.id,c.bot_id,c.title,c.revision,c.updated_at,
+          EXISTS(SELECT 1 FROM agent_run r WHERE r.conversation_id=c.id AND r.status IN ('READY','RUNNING','WAITING')) AS active,
+          EXISTS(SELECT 1 FROM agent_step s WHERE s.conversation_id=c.id AND s.kind='TOOL' AND s.status='PENDING') AS needs_approval
+        FROM agent_conversation c JOIN agent_bot b ON b.id=c.bot_id
+        """;
+
+    @Select(CHAT + " WHERE b.owner_id=#{owner} ORDER BY c.updated_at DESC,c.id DESC")
+    List<Conversation> conversations(String owner);
+
+    @Select(CHAT + " WHERE b.owner_id=#{owner} AND c.id=#{id}")
+    Conversation chat(String owner, String id);
+
+    @Select(CHAT + " WHERE c.id=#{id} FOR UPDATE")
+    Conversation lock(String id);
+
+    @Insert("INSERT INTO agent_conversation(id,bot_id,title,updated_at) VALUES(#{id},#{bot},'新对话',#{now})")
+    void addConversation(String id, String bot, Instant now);
+
+    @Update("UPDATE agent_conversation SET revision=revision+1,updated_at=#{now} WHERE id=#{id}")
+    void touch(String id, Instant now);
+
+    @Update("UPDATE agent_conversation SET title=#{title} WHERE id=#{id}")
+    void title(String id, String title);
+
+    @Select("SELECT revision FROM agent_conversation WHERE id=#{id}")
+    long revision(String id);
+
+    String MESSAGES = """
+        SELECT id,sequence,role,text,client_message_id,artifact_id,run_id,created_at
+        FROM agent_message WHERE conversation_id=#{chat}
+        """;
+
+    @Select(MESSAGES + " AND sequence < #{before} ORDER BY sequence DESC LIMIT #{limit}")
+    List<Message> recent(String chat, long before, int limit);
+
+    @Select("""
+      SELECT LEFT(text,160) FROM agent_message
+      WHERE conversation_id=#{chat} AND sequence<#{before} AND role='USER'
+      ORDER BY sequence DESC LIMIT 12
+      """)
+    List<String> excerpts(String chat, long before);
+
+    @Select(
+            "SELECT EXISTS(SELECT 1 FROM agent_message WHERE conversation_id=#{chat} AND sequence>#{seen} AND role='USER')")
+    boolean hasNewInput(String chat, long seen);
+
+    @Select(MESSAGES + " AND client_message_id=#{client}")
+    Message resend(String chat, String client);
+
+    @Select("SELECT COALESCE(MAX(sequence),0) FROM agent_message WHERE conversation_id=#{chat}")
+    long lastSequence(String chat);
+
+    @Insert("""
+        INSERT INTO agent_message(id,conversation_id,sequence,role,text,client_message_id,artifact_id,run_id,created_at)
+        VALUES(#{m.id},#{chat},#{m.sequence},#{m.role},#{m.text},#{m.clientMessageId},#{m.artifactId},#{m.runId},#{m.createdAt})
+        """)
+    void addMessage(String chat, Message m);
+
+    @Select("""
+        SELECT a.id,a.run_id,a.title,a.content,a.created_at FROM agent_artifact a
+        JOIN agent_run r ON r.id=a.run_id WHERE r.conversation_id=#{chat} AND a.id=#{id}
+        """)
+    Note artifact(String chat, String id);
+
+    String ARTIFACTS = """
+        SELECT a.id,a.run_id,a.title,a.created_at FROM agent_artifact a
+        JOIN agent_run r ON r.id=a.run_id WHERE r.conversation_id=#{chat} ORDER BY a.created_at DESC,a.id DESC
+        """;
+
+    @Select(ARTIFACTS)
+    List<Artifact> artifacts(String chat);
+
+    @Select(ARTIFACTS + " LIMIT 12")
+    List<Artifact> recentArtifacts(String chat);
+
+    @Insert(
+            "INSERT INTO agent_artifact(id,run_id,title,content,created_at) VALUES(#{id},#{run},#{title},#{content},#{now})")
+    void addArtifact(String id, String run, String title, String content, Instant now);
+
+    String TRIGGERS = """
+        SELECT id,conversation_id,bot_version,kind,instruction,due_at,last_fired_at,created_at FROM agent_trigger
+        """;
+
+    @Select(TRIGGERS
+            + " WHERE conversation_id=#{chat} AND (kind<>'ONCE' OR last_fired_at IS NULL) ORDER BY created_at,id")
+    List<Alarm> triggers(String chat);
+
+    @Select(TRIGGERS + " WHERE id=#{id} AND conversation_id=#{chat}")
+    Alarm trigger(String chat, String id);
+
+    @Select(TRIGGERS
+            + " WHERE kind=#{kind} AND (last_fired_at IS NULL OR last_fired_at<#{before}) ORDER BY conversation_id,id")
+    List<Alarm> subscriptions(AgentTriggerKind kind, Instant before);
+
+    @Insert("""
+        INSERT INTO agent_trigger(id,conversation_id,bot_version,kind,instruction,due_at,created_at)
+        VALUES(#{id},#{chat},#{version},#{t.kind},#{t.instruction},#{t.dueAt},#{now})
+        """)
+    void addTrigger(String id, String chat, long version, TriggerRequest t, Instant now);
+
+    @Update("UPDATE agent_trigger SET last_fired_at=#{now} WHERE id=#{id}")
+    void fired(String id, Instant now);
+
+    @Delete("DELETE FROM agent_trigger WHERE conversation_id=#{chat} AND id=#{id}")
+    int deleteTrigger(String chat, String id);
+
+    String RUNS = """
+        SELECT id,conversation_id,parent_id,root_id,bot_version,objective,status,steps,input_tokens,output_tokens,created_at,updated_at
+        FROM agent_run WHERE conversation_id=#{chat}
+        """;
+
+    @Select(RUNS + " AND id=#{id}")
+    Work run(String chat, String id);
+
+    @Select(RUNS + " ORDER BY created_at DESC,id DESC")
+    List<Work> runs(String chat);
+
+    @Select(RUNS + " ORDER BY created_at DESC,id DESC LIMIT 24")
+    List<Work> recentRuns(String chat);
+
+    @Select(RUNS + " AND status IN ('READY','RUNNING','WAITING') ORDER BY created_at,id")
+    List<Work> active(String chat);
+
+    @Select("SELECT COUNT(*) FROM agent_run WHERE root_id=#{root}")
+    int familySize(String root);
+
+    @Insert("""
+        INSERT INTO agent_run(id,conversation_id,parent_id,root_id,bot_version,objective,status,created_at,updated_at)
+        VALUES(#{id},#{chat},#{parent},#{root},#{version},#{objective},'READY',#{now},#{now})
+        """)
+    void addRun(String id, String chat, String parent, String root, long version, String objective, Instant now);
+
+    @Update("UPDATE agent_run SET status=#{status},updated_at=#{now} WHERE id=#{id}")
+    void state(String id, AgentRunStatus status, Instant now);
+
+    @Update("""
+        UPDATE agent_run SET steps=steps+#{steps},input_tokens=input_tokens+#{input},output_tokens=output_tokens+#{output},updated_at=#{now}
+        WHERE id=#{id}
+        """)
+    void usage(String id, int steps, int input, int output, Instant now);
+
+    String STEPS = """
+        SELECT id,conversation_id,run_id,kind,tool,arguments,baseline,digest,approved,decided_at,status,attempt_no,
+            lease_until,summary,result,problem_id,job_id,created_at,updated_at FROM agent_step
+        """;
+
+    @Select("SELECT conversation_id FROM agent_step WHERE id=#{id}")
+    String location(String id);
+
+    @Select(STEPS + " WHERE conversation_id=#{chat} AND id=#{id}")
+    Step step(String chat, String id);
+
+    @Select(STEPS + " WHERE run_id=#{run} AND status IN ('PENDING','READY','RUNNING','WAITING')")
+    List<Step> outstanding(String run);
+
+    @Select(STEPS + " WHERE run_id=#{run} AND kind='TOOL' ORDER BY created_at DESC,id DESC LIMIT 16")
+    List<Step> history(String run);
+
+    String ACTIONS = """
+        SELECT id,run_id,tool,status,summary,digest,approved,decided_at,problem_id,job_id,attempt_no,created_at,updated_at
+        FROM agent_step WHERE conversation_id=#{chat} AND kind='TOOL' ORDER BY created_at DESC,id DESC
+        """;
+
+    @Select(ACTIONS)
+    List<Action> actions(String chat);
+
+    @Select(ACTIONS + " LIMIT 24")
+    List<Action> recentActions(String chat);
+
+    @Select("SELECT id FROM agent_step WHERE job_id=#{job} AND status='WAITING' ORDER BY id")
+    List<String> awaiting(String job);
+
+    @Insert("""
+        INSERT INTO agent_step(id,conversation_id,run_id,kind,tool,arguments,baseline,digest,status,summary,problem_id,created_at,updated_at)
+        VALUES(#{id},#{chat},#{run},#{kind},#{tool},#{args},#{baseline},#{digest},#{status},#{summary},#{problem},#{now},#{now})
+        """)
+    void addStep(
+            String id,
+            String chat,
+            String run,
+            Kind kind,
+            String tool,
+            String args,
+            String baseline,
+            String digest,
+            AgentActionStatus status,
+            String summary,
+            String problem,
+            Instant now);
+
+    @Update(
+            "UPDATE agent_step SET approved=#{approval},decided_at=#{now},status=#{status},updated_at=#{now} WHERE id=#{id} AND status='PENDING'")
+    int decide(String id, boolean approval, AgentActionStatus status, Instant now);
+
+    @Update(
+            "UPDATE agent_step SET status='RUNNING',lease_until=#{lease},updated_at=#{now} WHERE id=#{id} AND status='READY' AND attempt_no=#{attempt}")
+    int claim(String id, int attempt, Instant lease, Instant now);
+
+    @Update(
+            "UPDATE agent_step SET status='READY',lease_until=NULL,attempt_no=attempt_no+1,updated_at=#{now} WHERE id=#{id}")
+    void retry(String id, Instant now);
+
+    @Update("UPDATE agent_step SET problem_id=#{problem} WHERE id=#{id}")
+    void linkProblem(String id, String problem);
+
+    @Update("""
+        UPDATE agent_step SET status=#{status},result=#{result},summary=#{summary},job_id=COALESCE(#{job},job_id),
+            lease_until=NULL,updated_at=#{now} WHERE id=#{id}
+        """)
+    void finish(String id, AgentActionStatus status, String result, String summary, String job, Instant now);
+}

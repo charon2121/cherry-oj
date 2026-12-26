@@ -66,6 +66,9 @@ abstract class BrowserHttpTest {
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         registry.add("spring.data.redis.password", () -> "");
+        // 本机即使启用了助手，集成测试也只能使用显式注入的模型替身。
+        registry.add("cherry.agent.model", () -> "");
+        registry.add("cherry.agent.api-key", () -> "");
     }
 
     @BeforeAll

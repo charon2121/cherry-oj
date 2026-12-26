@@ -22,7 +22,7 @@ final class TaskDatabase {
         jdbc = new JdbcTemplate(source);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         Flyway.configure().dataSource(source).load().migrate();
-        assertEquals(26, count("""
+        assertEquals(34, count("""
                 SELECT COUNT(*) FROM information_schema.tables
                  WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'
                 """));

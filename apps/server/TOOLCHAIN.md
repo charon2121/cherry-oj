@@ -34,7 +34,7 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
 
 ## 根 `pom.xml` 为什么存在
 
-聚合七个子模块，包括一个应用、四个业务模块、任务基础设施和公共库。根 POM 使用 Spring Boot Parent 4.1.0 管理依赖版本与构建默认值。
+聚合八个子模块，包括一个应用、五个业务模块、任务基础设施和公共库。根 POM 使用 Spring Boot Parent 4.1.0 管理依赖版本与构建默认值。
 普通库通过 Maven 依赖引入，只有应用入口需要打包成 Spring Boot 可执行 JAR。
 
 ## 模块化单体的构建边界
@@ -44,17 +44,18 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
   应用入口解析 Servlet 请求和文件上传，将[业务失败原因映射到 HTTP 状态码](cherry-server/src/main/java/com/cherryoj/server/web/api/HttpFailures.java)。
   Web 入口注册 Servlet 完成日志过滤器，通过 OpenTelemetry 关联追踪信息。离线初始化不加载该过滤器。
   自测和提交的[请求正文上限](cherry-server/src/main/java/com/cherryoj/server/web/ExecutionBodyLimit.java)根据契约中的源码和输入上限计算。
-  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知的顺序建库。
+  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知、V6 AI 助手的顺序建库。
 - `account-module` 管理密码、登录会话、账号与离线初始化。
 - `problem-module` 负责题目、测试数据、题包、出题任务及候选。Commons Compress 用于按条校验 ZIP，限制解压规模。
 - `judging-module` 负责节点租约、容量、限制、标定、就绪、自测和正式判题。
 - `submission-module` 管理提交、幂等、冻结输入和读模型。
+- `agent-module` 管理 Bot、对话、任务、产物、记忆和触发器，使用 JDK HTTP 客户端接收模型事件，按 JSON Schema 校验工具参数。
 - `task-support` 通过 MySQL binlog 订阅触发按编号发布，使用 RabbitMQ 的确认与订阅推送。
 - `common` 提供共享契约、业务失败类型、JSON 解析规则、文本与字段校验、UUIDv7 和 JDK HTTP 响应限长读取。
   [独立测试](common/src/test/java/com/cherryoj/CommonClasspathTests.java)检查契约在没有 Spring、Servlet、Tomcat、Flyway、Redis 和 RabbitMQ 的环境下可用。
 
 仅供单个模块使用的工具留在调用方。例如自测并发控制和发往判题节点的请求构造都在 `judging-module`。
-四个业务模块各自声明所需的 Spring、MyBatis、校验和测试库，独立管理自己的数据映射。
+五个业务模块各自声明所需的 Spring、MyBatis、校验和测试库，独立管理自己的数据映射。
 Spring Boot Starter 和 MyBatis Starter 集中在应用入口。业务模块无需 Servlet、MVC、Tomcat 或会话鉴权库即可编译和测试。
 账号模块使用独立的 `spring-security-crypto` 处理密码。
 
@@ -75,7 +76,7 @@ Spring Boot Starter 和 MyBatis Starter 集中在应用入口。业务模块无�
 | `problem-module` | `problem-package.schema.json` | 题包导入导出校验 |
 | `task-support` | `task-message.schema.json` | 任务路由、报文解析与校验 |
 
-父 POM 管理 `json-schema-validator` 的版本。直接调用校验库的三个模块各自声明依赖。
+父 POM 管理 `json-schema-validator` 的版本。直接调用校验库的四个模块各自声明依赖。
 `common` 的契约校验需要该库，提交与判题模块通过它获得运行依赖。
 
 从仓库根目录运行 `python3 scripts/generate_contracts.py --check` 核对生成内容。

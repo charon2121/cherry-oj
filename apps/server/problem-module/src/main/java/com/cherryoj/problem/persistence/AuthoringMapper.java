@@ -14,6 +14,14 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface AuthoringMapper {
+    record PendingCount(JobStatus status, long total) {}
+
+    @Select("""
+        SELECT status, COUNT(*) AS total FROM problem_authoring_job
+        WHERE status IN ('QUEUED','RUNNING') GROUP BY status
+        """)
+    List<PendingCount> pendingCounts();
+
     String SUMMARY = """
             BIN_TO_UUID(id) AS id, kind, status, stage, row_version, attempt, created_at, updated_at, applied_at,
             JSON_UNQUOTE(JSON_EXTRACT(input_json, '$.mode')) AS job_mode

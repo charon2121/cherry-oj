@@ -10,7 +10,7 @@
     "exchangeType": "direct",
     "durable": true,
     "queueType": "quorum",
-    "routingKeys": { "JUDGE": "judge.v1", "AUTHORING": "authoring.v1" },
+    "routingKeys": { "JUDGE": "judge.v1", "AUTHORING": "authoring.v1", "AGENT": "agent.v1" },
     "queueNameEqualsRoutingKey": true,
     "persistent": true,
     "mandatory": true,
@@ -23,13 +23,13 @@
   "properties": {
     "version": { "type": "integer", "const": 1 },
     "eventId": { "$ref": "#/definitions/uuid" },
-    "kind": { "type": "string", "enum": ["JUDGE", "AUTHORING"] },
+    "kind": { "type": "string", "enum": ["JUDGE", "AUTHORING", "AGENT"] },
     "taskId": { "$ref": "#/definitions/uuid" },
     "attemptNo": { "type": "integer", "minimum": 1 }
   },
-  "if": { "properties": { "kind": { "const": "JUDGE" } } },
-  "then": { "properties": { "attemptNo": { "maximum": 3 } } },
-  "else": { "properties": { "attemptNo": { "maximum": 5 } } },
+  "if": { "properties": { "kind": { "const": "AUTHORING" } } },
+  "then": { "properties": { "attemptNo": { "maximum": 5 } } },
+  "else": { "properties": { "attemptNo": { "maximum": 3 } } },
   "definitions": {
     "uuid": {
       "type": "string",
@@ -52,6 +52,13 @@
       "kind": "AUTHORING",
       "taskId": "019c026a-db19-797c-a752-13d55b9d1c05",
       "attemptNo": 2
+    },
+    {
+      "version": 1,
+      "eventId": "019c026a-db1d-799b-8703-eb4112ad8070",
+      "kind": "AGENT",
+      "taskId": "019c026a-db19-797c-a752-13d55b9d1c07",
+      "attemptNo": 3
     }
   ]
 }

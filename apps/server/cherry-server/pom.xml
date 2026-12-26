@@ -12,6 +12,11 @@
     <dependencies>
         <dependency>
             <groupId>com.cherryoj</groupId>
+            <artifactId>agent-module</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.cherryoj</groupId>
             <artifactId>task-support</artifactId>
             <version>${project.version}</version>
         </dependency>

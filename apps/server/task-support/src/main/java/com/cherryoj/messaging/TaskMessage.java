@@ -20,7 +20,8 @@ import tools.jackson.databind.node.ObjectNode;
 public record TaskMessage(int version, UUID eventId, Kind kind, UUID taskId, int attemptNo) {
     public enum Kind {
         JUDGE,
-        AUTHORING
+        AUTHORING,
+        AGENT
     }
 
     static final JsonMapper JSON =

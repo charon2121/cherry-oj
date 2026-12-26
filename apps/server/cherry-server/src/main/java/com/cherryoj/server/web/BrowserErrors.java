@@ -5,6 +5,7 @@ import com.cherryoj.account.domain.IdentityConflictException;
 import com.cherryoj.account.domain.IdentityNotFoundException;
 import com.cherryoj.account.domain.IdentityValidationException;
 import com.cherryoj.account.domain.SessionInvalidException;
+import com.cherryoj.agent.AgentException;
 import com.cherryoj.judging.api.JudgingApiException;
 import com.cherryoj.problem.api.ProblemApiException;
 import com.cherryoj.server.web.api.FieldViolation;
@@ -55,6 +56,8 @@ final class BrowserErrors {
     ProblemDetail error(Exception error, HttpServletRequest request) {
         return switch (error) {
             case Rejection rejected -> problem(request, rejected.status, rejected.code, rejected.getMessage());
+            case AgentException rejected ->
+                problem(request, HttpFailures.status(rejected.kind()).value(), rejected.code(), rejected.getMessage());
             case SubmissionException rejected ->
                 problem(request, HttpFailures.status(rejected.kind()).value(), rejected.code(), rejected.getMessage());
             case JudgingApiException rejected ->

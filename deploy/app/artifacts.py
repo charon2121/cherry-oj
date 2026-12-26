@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -242,6 +243,32 @@ def unpack(package: Path, expected: str, output: Path) -> Manifest:
     for directory, _, _ in os.walk(output):
         Path(directory).chmod(0o755)
     return verify_tree(output)
+
+
+def task_queues(server: Path) -> set[str]:
+    """按当前 JAR 内的消息契约检查队列，升级前和回滚后可能运行不同版本。"""
+    try:
+        with zipfile.ZipFile(server) as archive:
+            modules = [info for info in archive.infolist()
+                       if re.fullmatch(r'BOOT-INF/lib/task-support-[^/]+\.jar', info.filename)]
+            if len(modules) != 1 or modules[0].file_size > 8 * 1024 * 1024:
+                raise ValueError('单体 JAR 的任务模块缺失、重复或过大')
+            library = io.BytesIO(archive.read(modules[0]))
+        with zipfile.ZipFile(library) as module:
+            schemas = [info for info in module.infolist() if info.filename == 'contracts/task-message.schema.json']
+            if len(schemas) != 1 or schemas[0].file_size > MANIFEST_LIMIT:
+                raise ValueError('任务模块的消息契约缺失、重复或过大')
+            schema = json.loads(module.read(schemas[0]))
+        routes = schema['x-transport']['routingKeys']
+        kinds = schema['properties']['kind']['enum']
+        if (schema['x-contract-version'] != 1 or not isinstance(routes, dict) or not routes
+                or not isinstance(kinds, list) or set(routes) != set(kinds)
+                or not all(isinstance(q, str) and re.fullmatch(r'[a-z][a-z0-9_.-]{0,254}', q) for q in routes.values())
+                or len(set(routes.values())) != len(routes)):
+            raise ValueError('消息契约的队列路由无效')
+        return set(routes.values())
+    except (zipfile.BadZipFile, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError('无法读取单体 JAR 中的任务路由') from exc
 
 
 def migration_files(root: Path) -> dict[str, str]:

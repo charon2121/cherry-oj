@@ -41,7 +41,7 @@ Web 的完整 API 类型仍由 `apps/web` 下的 `npm run generate:api` 生成�
 
 | # | 协议 | 两端 | 传输与形态 | 真源 |
 |---|---|---|---|---|
-| 1 | Web API | 浏览器 ↔ cherry-server | REST；成功用 `ApiSuccess` 信封，失败用 RFC 9457 | [`web-api.openapi.json`](../../contracts/web-api.openapi.json) |
+| 1 | Web API | 浏览器 ↔ cherry-server | REST 和 SSE，JSON 成功用 `ApiSuccess` 信封，失败用 RFC 9457 | [`web-api.openapi.json`](../../contracts/web-api.openapi.json) |
 | 2 | 冻结判题输入 | 提交模块 → 判题模块 | 按提交编号读取不可变记录 | [JudgeInput](../../contracts/judge-input.schema.json) |
 | 3 | 题目快照 | 提交模块 ← 题目模块 | 进程内模型 | [`problem-judge-snapshot.schema.json`](../../contracts/problem-judge-snapshot.schema.json) |
 | 4 | 执行配置 | 提交模块 ← 判题模块 | 进程内模型 | [`execution-profile.schema.json`](../../contracts/execution-profile.schema.json) |
@@ -49,7 +49,7 @@ Web 的完整 API 类型仍由 `apps/web` 下的 `npm run generate:api` 生成�
 | 6 | 测试数据读取 | 判题模块 ← 题目模块 | 进程内模型；按当前或指定指纹返回地址、指纹、用量及限制组 | [`problem-test-data.schema.json`](../../contracts/problem-test-data.schema.json) |
 | 7 | 判题请求 | cherry-server → judge（Go） | `POST /judge`，同步返回；HTTP 状态不表示判题结论 | 字段：[`judge.schema.json`](../../contracts/judge.schema.json)；调用语义：[`judge-api.md`](./judge-api.md) |
 | 8 | 节点控制 | judge → cherry-server（注册、心跳） | HTTP，共享控制令牌 | [`judge-node.schema.json`](../../contracts/judge-node.schema.json) |
-| 9 | 模块化单体任务通知 v1（按配置开启） | 任务发布方 → RabbitMQ → 判题或出题消费者 | 持久化直连交换机、独立 quorum 队列、订阅推送 | [字段与路由](../../contracts/task-message.schema.json) · [确认与恢复](./task-messages.md) |
+| 9 | 模块化单体任务通知 v1（按配置开启） | 任务发布方 → RabbitMQ → 判题、出题或助手消费者 | 持久化直连交换机、独立 quorum 队列、订阅推送 | [字段与路由](../../contracts/task-message.schema.json) · [确认与恢复](./task-messages.md) |
 | 10 | 测试数据协议 | 题目模块写、judge 读 | 目录 + `testdata.json`，本地路径或 HTTP(S) | [`testdata.md`](./testdata.md) |
 | 11 | 执行器协议 | judge 进程 → sandbox 执行器 | `exec` + box 目录 + NUL 分隔的请求 + 一行 JSON 事实 | [`sandbox-executor.md`](./sandbox-executor.md) |
 | 12 | 身份与登录会话 | 浏览器 ↔ cherry-server | Session Cookie、CSRF 与预期账号 | [Web API](../../contracts/web-api.openapi.json) |
@@ -61,6 +61,7 @@ Web 的完整 API 类型仍由 `apps/web` 下的 `npm run generate:api` 生成�
 | 18 | 应用发布与升级 | 构建器、运维工具 ↔ systemd 与 Nginx | 应用归档、release.json、deployment.json、升级回滚与中断恢复 | [`app-release.md`](./app-release.md) |
 | 19 | 自动出题 | 管理端 ↔ cherry-server ↔ problem-build | 管理任务经 HTTP 提交与查询，执行器读取冻结输入并写报告和 ZIP | [`problem-authoring.md`](./problem-authoring.md) |
 | 20 | 题目导出格式 v1 | Cherry OJ 导出方 ↔ 导入方或校验工具 | 单题 UTF-8 JSON，包括出题材料与当前测试数据 | [字段契约](../../contracts/problem-package.schema.json) · [文件与复现规则](./problem-package.md) |
+| 21 | AI 助手 | 管理端 ↔ cherry-server ↔ OpenAI Responses | HTTP、SSE、工具调用与确认 | [Web API](../../contracts/web-api.openapi.json) · [对话与安全边界](./agent.md) |
 
 `contracts/` 中的**数据模型与词表**也用于跨模块校验：
 [`submission.json`](../../contracts/submission.json)（用户可见的提交读模型）、

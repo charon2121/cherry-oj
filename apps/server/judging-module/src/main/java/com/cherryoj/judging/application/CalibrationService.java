@@ -200,6 +200,15 @@ public class CalibrationService {
     }
 
     public Calibration calibrate(CalibrationRequest request, String actorId, String traceId, String limitSetId) {
+        return calibrate(request, actorId, traceId, limitSetId, () -> true);
+    }
+
+    public Calibration calibrate(
+            CalibrationRequest request,
+            String actorId,
+            String traceId,
+            String limitSetId,
+            java.util.function.BooleanSupplier stillApproved) {
         if (!Utf8.fits(request.referenceSource(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || (request.referenceSolutionSource() != null
                         && !Utf8.fits(request.referenceSolutionSource(), ExecutionLimits.MAX_SOLUTION_BYTES))) {
@@ -228,8 +237,10 @@ public class CalibrationService {
             return mapCalibration(repository.findCalibration(id));
         }
         try {
-            return transactions.execute(
-                    status -> finishValidCalibration(id, setting, before, summary, actorId, traceId));
+            return transactions.execute(status -> {
+                if (!stillApproved.getAsBoolean()) throw changed();
+                return finishValidCalibration(id, setting, before, summary, actorId, traceId);
+            });
         } catch (DuplicateKeyException | PessimisticLockingFailureException conflict) {
             finishFailedCalibration(id, summary, "CALIBRATION_STATE_CONFLICT", actorId, traceId);
             throw changed();

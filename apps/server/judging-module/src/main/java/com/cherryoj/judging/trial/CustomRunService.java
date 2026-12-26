@@ -59,7 +59,11 @@ public class CustomRunService {
     }
 
     public Result run(Request request, String trace) {
-        CompletableFuture<Result> future = runAsync(request, trace);
+        return run(request, trace, null);
+    }
+
+    public Result run(Request request, String trace, ExecutionProfile approved) {
+        CompletableFuture<Result> future = runAsync(request, trace, approved);
         try {
             return future.get();
         } catch (InterruptedException e) {
@@ -73,6 +77,10 @@ public class CustomRunService {
     }
 
     CompletableFuture<Result> runAsync(Request request, String trace) {
+        return runAsync(request, trace, null);
+    }
+
+    private CompletableFuture<Result> runAsync(Request request, String trace, ExecutionProfile approved) {
         if (!Utf8.fits(request.source(), ExecutionLimits.MAX_DRIVER_BYTES)
                 || (request.solutionSource() != null
                         && !Utf8.fits(request.solutionSource(), ExecutionLimits.MAX_SOLUTION_BYTES))
@@ -85,7 +93,7 @@ public class CustomRunService {
         long waitMs = remaining(deadline);
         return tasks.submit(
                 waitMs,
-                () -> execute(request, trace, deadline),
+                () -> execute(request, trace, deadline, approved),
                 () -> error(FailureKind.BUSY, "RUN_BUSY", "运行服务繁忙，请稍后重试。"),
                 CustomRunErrors::timeout,
                 this::failureForTask);
@@ -99,9 +107,11 @@ public class CustomRunService {
         return known != null ? known : unavailable();
     }
 
-    private Result execute(Request r, String trace, long deadline) {
+    private Result execute(Request r, String trace, long deadline, ExecutionProfile approved) {
         ExecutionProfile profile =
                 profiles.resolve(r.problemId().toString(), r.languageId(), ExecutionProfileService.Purpose.TRIAL);
+        if (approved != null && !approved.equals(profile))
+            throw error(FailureKind.CONFLICT, "TRIAL_CHANGED", "运行条件已变化，请重新确认。");
         var limits = profile.effectiveLimits();
         long clock =
                 limits.clockNs() != null ? limits.clockNs() : Math.multiplyExact(limits.cpuNs(), budgets.wallRatio());

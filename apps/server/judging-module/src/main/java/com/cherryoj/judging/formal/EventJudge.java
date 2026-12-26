@@ -19,6 +19,18 @@ public final class EventJudge extends AttemptStore {
     private final FormalProperties settings;
     private final Lifecycle lifecycle;
 
+    /** 仅在管理员主动查询时聚合任务，不触发认领或恢复。 */
+    public java.util.Map<String, Long> pendingCounts() {
+        var counts = new java.util.TreeMap<String, Long>();
+        jdbc.query("""
+            SELECT status,COUNT(*) FROM judge_task
+            WHERE status IN ('READY','RETRY_WAITING','RUNNING') GROUP BY status
+            """, row -> {
+            counts.put(row.getString(1), row.getLong(2));
+        });
+        return counts;
+    }
+
     public EventJudge(
             JdbcTemplate jdbc,
             PlatformTransactionManager manager,

@@ -1,0 +1,214 @@
+package com.cherryoj.server.web;
+
+import com.cherryoj.agent.AgentDtos.*;
+import com.cherryoj.agent.AgentService;
+import com.cherryoj.server.agent.AgentStream;
+import com.cherryoj.server.web.api.ApiSuccess;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.constraints.Min;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+@RestController
+@RequestMapping("/api/admin/agent")
+final class AgentController {
+    private static final String CHAT = "/conversations/{conversationId}";
+    private static final String MEMORY = "/bots/{botId}/memories";
+    private final AgentService service;
+    private final AgentStream stream;
+    private final BrowserSessions sessions;
+
+    AgentController(AgentService service, AgentStream stream, BrowserSessions sessions) {
+        this.service = service;
+        this.stream = stream;
+        this.sessions = sessions;
+    }
+
+    record Items<T>(List<T> items) {}
+
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    void disconnected() {
+        // 切换会话会中止 fetch。已断开的输出流不能再写一份 JSON 错误。
+    }
+
+    @GetMapping("/config")
+    ApiSuccess<Config> config(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId) {
+        return ApiSuccess.of(service.config(), requestId);
+    }
+
+    @GetMapping("/bots")
+    ApiSuccess<Items<Bot>> bots(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId) {
+        return ApiSuccess.of(new Items<>(service.bots(owner)), requestId);
+    }
+
+    @PostMapping("/bots")
+    ApiSuccess<Bot> createBot(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody BotRequest body) {
+        return ApiSuccess.of(service.createBot(owner, body), requestId);
+    }
+
+    @PutMapping("/bots/{botId}")
+    ApiSuccess<Bot> updateBot(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody BotUpdate body,
+            @PathVariable String botId) {
+        return ApiSuccess.of(service.updateBot(owner, botId, body), requestId);
+    }
+
+    @GetMapping(MEMORY)
+    ApiSuccess<Items<Memory>> memories(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String botId) {
+        return ApiSuccess.of(new Items<>(service.memories(owner, botId)), requestId);
+    }
+
+    @PostMapping(MEMORY)
+    ApiSuccess<Memory> remember(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody MemoryRequest body,
+            @PathVariable String botId) {
+        return ApiSuccess.of(service.remember(owner, botId, body), requestId);
+    }
+
+    @PutMapping(MEMORY + "/{memoryId}")
+    ApiSuccess<Memory> editMemory(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody MemoryUpdate body,
+            @PathVariable String botId,
+            @PathVariable String memoryId) {
+        return ApiSuccess.of(service.editMemory(owner, botId, memoryId, body), requestId);
+    }
+
+    @DeleteMapping(MEMORY + "/{memoryId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteMemory(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @PathVariable String botId,
+            @PathVariable String memoryId,
+            @RequestParam @Min(0) long version) {
+        service.deleteMemory(owner, botId, memoryId, version);
+    }
+
+    @GetMapping("/conversations")
+    ApiSuccess<Items<Conversation>> conversations(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId) {
+        return ApiSuccess.of(new Items<>(service.conversations(owner)), requestId);
+    }
+
+    @PostMapping("/conversations")
+    ApiSuccess<Conversation> createConversation(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody ConversationRequest body) {
+        return ApiSuccess.of(service.createConversation(owner, body), requestId);
+    }
+
+    @GetMapping(CHAT)
+    ApiSuccess<Detail> detail(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String conversationId,
+            @RequestParam(required = false) Long before) {
+        return ApiSuccess.of(service.detail(owner, conversationId, before), requestId);
+    }
+
+    @PostMapping(CHAT + "/messages")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    ApiSuccess<Message> send(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody MessageRequest body,
+            @PathVariable String conversationId,
+            HttpServletResponse response) {
+        var message = service.send(owner, conversationId, body);
+        response.setHeader("Location", "/api/admin/agent/conversations/" + conversationId);
+        return ApiSuccess.of(message, requestId);
+    }
+
+    @PostMapping(CHAT + "/runs/{runId}/stop")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void stop(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @PathVariable String conversationId,
+            @PathVariable String runId) {
+        service.stop(owner, conversationId, runId);
+    }
+
+    @GetMapping(CHAT + "/actions/{actionId}")
+    ApiSuccess<ActionDetail> action(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String conversationId,
+            @PathVariable String actionId) {
+        return ApiSuccess.of(service.action(owner, conversationId, actionId), requestId);
+    }
+
+    @PostMapping(CHAT + "/actions/{actionId}/decision")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void decide(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestBody Decision body,
+            @PathVariable String conversationId,
+            @PathVariable String actionId) {
+        service.decide(owner, conversationId, actionId, body);
+    }
+
+    @GetMapping(CHAT + "/artifacts/{artifactId}")
+    ApiSuccess<ArtifactDetail> artifact(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String conversationId,
+            @PathVariable String artifactId) {
+        return ApiSuccess.of(service.artifact(owner, conversationId, artifactId), requestId);
+    }
+
+    @PostMapping(CHAT + "/triggers")
+    ApiSuccess<Trigger> addTrigger(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody TriggerRequest body,
+            @PathVariable String conversationId) {
+        return ApiSuccess.of(service.addTrigger(owner, conversationId, body), requestId);
+    }
+
+    @DeleteMapping(CHAT + "/triggers/{triggerId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteTrigger(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @PathVariable String conversationId,
+            @PathVariable String triggerId) {
+        service.deleteTrigger(owner, conversationId, triggerId);
+    }
+
+    @GetMapping(value = CHAT + "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    SseEmitter events(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @PathVariable String conversationId,
+            @RequestParam(defaultValue = "0") long after,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        response.setHeader("X-Accel-Buffering", "no");
+        return stream.open(
+                owner,
+                conversationId,
+                after,
+                () -> service.conversation(owner, conversationId).revision(),
+                sessions.streamAccess(request, owner));
+    }
+}

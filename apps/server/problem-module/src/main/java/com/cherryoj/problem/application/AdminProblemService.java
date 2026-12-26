@@ -92,6 +92,20 @@ public class AdminProblemService {
         return new ProblemPage(items, page, size, total, total == 0 ? 0 : (int) ((total + size - 1) / size));
     }
 
+    public List<com.cherryoj.problem.api.AdminProblemDtos.InventoryEntry> inventory() {
+        return mapper.inventory();
+    }
+
+    public com.cherryoj.problem.api.AdminProblemDtos.DataInspection inspectTestData(String problemId) {
+        var snapshot = readiness.verifyData(readiness.load(problemId, false));
+        var info = snapshot.info();
+        return new com.cherryoj.problem.api.AdminProblemDtos.DataInspection(
+                info == null ? null : info.digest(),
+                info == null ? 0 : info.testcaseCount(),
+                info == null ? 0 : info.totalBytes(),
+                info != null);
+    }
+
     @Transactional(readOnly = true)
     public Problem getProblem(String problemId) {
         return problem(readiness.load(problemId, false));
@@ -140,6 +154,19 @@ public class AdminProblemService {
     @Transactional
     public Problem update(String problemId, UpdateProblemRequest request, String actorUserId) {
         ProblemRow current = lockEditable(problemId, request.rowVersion());
+        return updateContent(problemId, current, request, actorUserId);
+    }
+
+    /** 仅用于受限写入方。在同一行锁下同时检查可见性和版本。 */
+    @Transactional
+    public Problem updateDraft(String problemId, UpdateProblemRequest request, String actorUserId) {
+        ProblemRow current = lockEditable(problemId, request.rowVersion());
+        if (current.visibility() != Visibility.PRIVATE) throw state("只允许修改私有草稿。");
+        return updateContent(problemId, current, request, actorUserId);
+    }
+
+    private Problem updateContent(
+            String problemId, ProblemRow current, UpdateProblemRequest request, String actorUserId) {
         List<String> tags = normalizeTags(request.tags());
         validateSamples(request.samples(), current.visibility() == Visibility.PUBLIC);
         validateJudgeTemplate(current.codeMode(), request.judgeTemplate());
