@@ -74,6 +74,28 @@ async function selectAll(page: Page) {
   await page.getByRole('menuitemradio', { name: /^全部样例/ }).click();
 }
 
+test('CORE sample results are visible in focus mode and survive returning to the statement', async ({
+  page,
+}) => {
+  let runs = 0;
+  await page.route('**/api/custom-runs', async (route) => {
+    runs++;
+    await success(route, result);
+  });
+  await setup(page, { ...problem('int add(int a, int b) { return a + b; }'), codeMode: 'CORE' });
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  const run = page.getByRole('button', { name: '运行', exact: true });
+  const response = page.waitForResponse('**/api/custom-runs');
+  await run.click();
+  expect((await response).ok()).toBe(true);
+  const summary = page.getByText('样例全部通过', { exact: true });
+  await expect(summary).toBeInViewport();
+  await expect(run).toBeEnabled();
+  await page.getByRole('button', { name: '显示题面' }).click();
+  await expect(summary).toBeInViewport();
+  expect(runs).toBe(1);
+});
+
 test('runs every sample against its expected output; edits during execution never resubmit', async ({
   page,
 }) => {
