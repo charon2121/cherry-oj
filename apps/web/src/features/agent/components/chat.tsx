@@ -1,10 +1,9 @@
 import { Button, cn, Form, Spinner, TextArea, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Files, ListChecks, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Files, ListChecks, Plug, Square, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
-import { StatusAlert } from '@/components/status-alert';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AgentBot, AgentConfig, AgentDetail } from '@/generated/api';
@@ -17,7 +16,13 @@ import { ChatActivity, type Inspector } from './inspector';
 import { Review } from './review';
 import { Timeline } from './timeline';
 
-type Props = { id: string; bot: AgentBot; config: AgentConfig; composers: Composers };
+type Props = {
+  id: string;
+  bot: AgentBot;
+  config: AgentConfig;
+  composers: Composers;
+  onConfigure: () => void;
+};
 
 export function Chat(props: Props) {
   const feed = useChat(props.id);
@@ -54,6 +59,7 @@ function ChatView({
   bot,
   config,
   composers,
+  onConfigure,
   state,
   feed,
 }: Props & { state: AgentDetail; feed: ReturnType<typeof useChat> }) {
@@ -241,9 +247,13 @@ function ChatView({
         )}
         {stop.isError && <ErrorNotice message={apiErrorMessage(stop.error, '无法停止任务。')} />}
         {!config.enabled && (
-          <StatusAlert variant="info" title="模型服务未启用">
-            请在服务端配置模型和密钥，并启用消息队列。现有记录仍可查看。
-          </StatusAlert>
+          <Typography type="body-sm" color="muted" role="status">
+            {!config.tasksEnabled
+              ? '任务服务未启用，暂时无法发送消息。'
+              : config.hasApiKey
+                ? '无法读取已保存的 API Key，请在模型连接中重新填写。'
+                : '设置模型连接后即可发送消息。'}
+          </Typography>
         )}
         <Form
           className="bg-surface text-surface-foreground shadow-surface border-separator has-[:focus-visible]:ring-focus grid min-w-0 gap-2 rounded-2xl border p-2 transition-colors has-[:focus-visible]:ring-2 motion-reduce:transition-none"
@@ -287,7 +297,7 @@ function ChatView({
                 if (!event.repeat) submit();
               }
             }}
-            placeholder={config.enabled ? '发送消息…' : '模型服务未启用'}
+            placeholder={config.enabled ? '发送消息…' : ''}
             className="max-h-[24dvh] min-h-0 resize-none bg-transparent shadow-none focus:ring-0"
           />
           {over && (
@@ -299,16 +309,37 @@ function ChatView({
             <Button
               type="button"
               size="sm"
+              variant={config.enabled ? 'ghost' : 'secondary'}
+              aria-label={config.model ? `模型连接，当前为 ${config.model}` : '设置模型连接'}
+              onPress={onConfigure}
+              className="min-w-0"
+            >
+              <Plug aria-hidden />
+              <span
+                className={cn(
+                  'max-w-24 truncate sm:max-w-40',
+                  (active.length > 0 || state.artifacts.length > 0) && 'max-sm:sr-only',
+                )}
+              >
+                {config.model ?? '设置模型'}
+              </span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               variant={offscreen.length ? 'secondary' : 'ghost'}
               aria-label={offscreen.length ? `对话详情，${offscreen.length} 项待审批` : '对话详情'}
               onPress={activity}
             >
               <ListChecks aria-hidden />
-              {offscreen.length
-                ? `${offscreen.length} 待审批`
-                : active.length
-                  ? `${active.length} 项任务`
-                  : '详情'}
+              {offscreen.length || active.length ? (
+                <span>
+                  {offscreen.length || active.length}
+                  <span className="max-sm:sr-only">{offscreen.length ? ' 待审批' : ' 项任务'}</span>
+                </span>
+              ) : (
+                '详情'
+              )}
             </Button>
             {state.artifacts.length > 0 && (
               <Tooltip delay={400}>
@@ -325,28 +356,29 @@ function ChatView({
                 <Tooltip.Content>附加产物</Tooltip.Content>
               </Tooltip>
             )}
-            <span className="flex-1" />
-            {active.length > 0 && (
+            <div className="ml-auto flex items-center gap-1">
+              {active.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => (active.length === 1 ? stop.mutate(active[0]!.id) : activity())}
+                  isPending={stop.isPending}
+                  aria-label={active.length === 1 ? '停止任务' : '选择要停止的任务'}
+                >
+                  <Square aria-hidden />
+                  <span className="max-sm:sr-only">停止</span>
+                </Button>
+              )}
               <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onPress={() => (active.length === 1 ? stop.mutate(active[0]!.id) : activity())}
-                isPending={stop.isPending}
-                aria-label={active.length === 1 ? '停止任务' : '选择要停止的任务'}
+                type="submit"
+                aria-label="发送消息"
+                isIconOnly
+                isDisabled={!config.enabled || !draft.text.trim() || over}
               >
-                <Square aria-hidden />
-                停止
+                <ArrowUp aria-hidden />
               </Button>
-            )}
-            <Button
-              type="submit"
-              aria-label="发送消息"
-              isIconOnly
-              isDisabled={!config.enabled || !draft.text.trim() || over}
-            >
-              <ArrowUp aria-hidden />
-            </Button>
+            </div>
           </div>
         </Form>
       </div>

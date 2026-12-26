@@ -5,7 +5,6 @@ import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.AgentRows.*;
 import static com.cherryoj.agent.AgentStore.*;
 
-import com.cherryoj.agent.model.AgentModel;
 import com.cherryoj.agent.persistence.AgentMapper;
 import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.AgentActionStatus;
@@ -17,22 +16,18 @@ import org.springframework.transaction.annotation.Transactional;
 public class AgentService {
     private final AgentMapper db;
     private final AgentStore store;
-    private final AgentModel model;
+    private final AgentConnections connections;
     private final Tools tools;
 
-    public AgentService(AgentStore store, AgentModel model, Tools tools) {
+    public AgentService(AgentStore store, AgentConnections connections, Tools tools) {
         this.store = store;
         this.db = store.db;
-        this.model = model;
+        this.connections = connections;
         this.tools = tools;
     }
 
-    public Config config() {
-        return new Config(available(), model.name(), store.events.sandboxEnabled(), tools.catalog());
-    }
-
-    boolean available() {
-        return store.events.enabled() && model.name() != null;
+    private void requireConnection(ConnectionRow row) {
+        if (!store.events.enabled() || !connections.available(row)) throw unavailable();
     }
 
     public List<Bot> bots(String owner) {
@@ -77,10 +72,7 @@ public class AgentService {
         // 新指令、预算或权限不能追授给旧的计划和订阅。
         for (var c : db.conversations(owner)) {
             if (!c.botId().equals(bot)) continue;
-            store.lock(owner, c.id());
-            for (var work : db.active(c.id())) if (work.parentId() == null) store.cancel(work, "Bot 设置已更改，原任务已停止。");
-            for (var t : db.triggers(c.id())) store.removeTrigger(c.id(), t.id());
-            store.changed(owner, c.id());
+            store.cancelAll(owner, c.id(), "Bot 设置已更改，原任务已停止。");
         }
         return db.bot(bot).view(store.json);
     }
@@ -149,6 +141,7 @@ public class AgentService {
 
     @Transactional
     public Message send(String owner, String chat, MessageRequest request) {
+        var connection = db.shareConnection(owner);
         var b = store.lock(owner, chat);
         String value = text(request.text(), 16000);
         String client = uuid(request.clientMessageId());
@@ -157,7 +150,7 @@ public class AgentService {
             if (old.text().equals(value) && Objects.equals(old.artifactId(), request.artifactId())) return old;
             throw conflict("此编号已用于另一条消息。");
         }
-        if (!available()) throw unavailable();
+        requireConnection(connection);
         if (request.artifactId() != null) require(db.artifact(chat, uuid(request.artifactId())));
         // 尚未取出上下文的消息共享一次模型请求，已经开始的调用不丢弃新消息。
         var waiting = db.active(chat).stream()
@@ -206,7 +199,7 @@ public class AgentService {
         if (step.status() != AgentActionStatus.PENDING || !work.active() || bot.version() != work.botVersion())
             throw conflict("该操作已处理或已失效。");
         if (decision.approve()) {
-            if (!available()) throw unavailable();
+            requireConnection(db.connection(owner));
             var current = bot.view(store.json);
             var tool = tools.authorize(current, step.tool());
             var input = tools.parse(tool, new Tools.Scope(owner, current, work), step.arguments());
@@ -230,8 +223,9 @@ public class AgentService {
 
     @Transactional
     public Trigger addTrigger(String owner, String chat, TriggerRequest request) {
+        var connection = db.shareConnection(owner);
         var b = store.lock(owner, chat);
-        if (!available()) throw unavailable();
+        requireConnection(connection);
         var trigger = store.trigger(chat, b.version(), request);
         store.changed(owner, chat);
         return trigger;

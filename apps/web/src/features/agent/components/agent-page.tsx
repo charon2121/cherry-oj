@@ -1,4 +1,4 @@
-import { Button, Chip, Drawer, Spinner, Tooltip, Typography } from '@heroui/react';
+import { Button, Chip, Drawer, Spinner, Toast, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   History,
   MessageSquare,
+  Plug,
   Plus,
   Settings2,
   SquarePen,
@@ -23,6 +24,7 @@ import { useComposers } from '../hooks/use-chat';
 import { BotEditor } from './bot-editor';
 import { BotMark } from './bot-mark';
 import { Chat } from './chat';
+import { ModelConnection } from './model-connection';
 
 type Selection = (chat: string | undefined, replace?: boolean) => void;
 type Panel = { type: 'library' } | { type: 'edit'; bot: AgentBot } | { type: 'create' };
@@ -140,6 +142,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
   const chats = useQuery(agentQueries.chats(owner));
   const composers = useComposers();
   const [panel, setPanel] = useState<Panel>();
+  const [editingConnection, setEditingConnection] = useState(false);
   const [chosen, setChosen] = useState<string>();
   const start = useMutation({
     mutationFn: (botId: string) => agentApi.start(owner, { botId }),
@@ -205,11 +208,12 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
     }));
     close();
     if (panel?.type === 'create') begin(value);
-    else {
-      void client.invalidateQueries({ queryKey: agentQueries.chats(owner).queryKey });
-      if (currentId)
-        void client.invalidateQueries({ queryKey: agentQueries.detail(owner, currentId).queryKey });
-    }
+    else refreshWork();
+  }
+  function refreshWork() {
+    void client.invalidateQueries({ queryKey: agentQueries.chats(owner).queryKey });
+    if (currentId)
+      void client.invalidateQueries({ queryKey: agentQueries.detail(owner, currentId).queryKey });
   }
   const create = () => setPanel({ type: 'create' });
   const edit = (bot: AgentBot) => setPanel({ type: 'edit', bot });
@@ -218,7 +222,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
     void chats.refetch();
     void bots.refetch();
   };
-  const disabled = !config.data.enabled;
+  const configure = () => setEditingConnection(true);
 
   return (
     <section
@@ -226,6 +230,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
       aria-label="AI 助手"
       className="flex h-full min-h-0 min-w-0 flex-col"
     >
+      <Toast.Provider placement="top" />
       <header className="border-separator flex min-w-0 shrink-0 items-center justify-between gap-2 border-b py-3 sm:py-4">
         {bot ? (
           <div className="flex min-w-0 items-center gap-1">
@@ -257,29 +262,37 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
             AI 助手
           </Typography>
         )}
-        {bot && (
-          <div className="flex items-center gap-1">
-            <Tooltip delay={400}>
-              <Button isIconOnly variant="ghost" aria-label="历史对话" onPress={openLibrary}>
-                <History aria-hidden />
-              </Button>
-              <Tooltip.Content>历史对话</Tooltip.Content>
-            </Tooltip>
-            <Button
-              variant="secondary"
-              aria-label="新对话"
-              isPending={start.isPending}
-              onPress={() => begin(bot)}
-            >
-              {start.isPending ? (
-                <Spinner size="sm" color="current" aria-hidden />
-              ) : (
-                <SquarePen aria-hidden />
-              )}
-              <span className="max-sm:sr-only">新对话</span>
+        <div className="flex min-w-0 items-center gap-1">
+          {!chat && (
+            <Button aria-label="模型连接" variant="ghost" onPress={configure} className="min-w-0">
+              <Plug aria-hidden />
+              <span className="max-w-40 truncate">{config.data.model ?? '设置模型'}</span>
             </Button>
-          </div>
-        )}
+          )}
+          {bot && (
+            <>
+              <Tooltip delay={400}>
+                <Button isIconOnly variant="ghost" aria-label="历史对话" onPress={openLibrary}>
+                  <History aria-hidden />
+                </Button>
+                <Tooltip.Content>历史对话</Tooltip.Content>
+              </Tooltip>
+              <Button
+                variant="secondary"
+                aria-label="新对话"
+                isPending={start.isPending}
+                onPress={() => begin(bot)}
+              >
+                {start.isPending ? (
+                  <Spinner size="sm" color="current" aria-hidden />
+                ) : (
+                  <SquarePen aria-hidden />
+                )}
+                <span className="max-sm:sr-only">新对话</span>
+              </Button>
+            </>
+          )}
+        </div>
       </header>
       <ErrorNotice
         message={start.isError ? apiErrorMessage(start.error, '无法创建对话。') : undefined}
@@ -328,14 +341,16 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
             <Plus aria-hidden />
             创建 Bot
           </Button>
-          {disabled && (
-            <Typography type="body-sm" color="muted">
-              模型服务暂未启用，可先设置 Bot。
-            </Typography>
-          )}
         </div>
       ) : chat ? (
-        <Chat key={chat.id} id={chat.id} bot={bot} config={config.data} composers={composers} />
+        <Chat
+          key={chat.id}
+          id={chat.id}
+          bot={bot}
+          config={config.data}
+          composers={composers}
+          onConfigure={configure}
+        />
       ) : (
         <RequestState
           variant={chatId ? 'error' : 'empty'}
@@ -366,8 +381,17 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
         <BotEditor
           {...(panel.type === 'edit' ? { initial: panel.bot } : {})}
           config={config.data}
+          onConfigure={configure}
           onSaved={saved}
           onClose={close}
+        />
+      )}
+      {editingConnection && (
+        <ModelConnection
+          config={config.data}
+          hasBots={all.length > 0}
+          onAddressChange={refreshWork}
+          onClose={() => setEditingConnection(false)}
         />
       )}
     </section>

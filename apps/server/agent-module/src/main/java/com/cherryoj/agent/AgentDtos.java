@@ -16,7 +16,30 @@ public final class AgentDtos {
 
     public record Tool(String name, String label, String group, String description, boolean approval) {}
 
-    public record Config(boolean enabled, String model, boolean sandboxEnabled, List<Tool> tools) {}
+    public record Config(
+            boolean enabled,
+            boolean tasksEnabled,
+            String baseUrl,
+            String model,
+            boolean hasApiKey,
+            long version,
+            boolean sandboxEnabled,
+            List<Tool> tools) {}
+
+    public record ConfigUpdate(
+            String baseUrl,
+            String model,
+
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY, required = true)
+            String apiKey,
+
+            @JsonProperty(required = true) long version)
+            implements ClosedRequest {
+        @Override
+        public String toString() {
+            return "ConfigUpdate[version=" + version + "]";
+        }
+    }
 
     public record Bot(
             String id,

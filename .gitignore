@@ -12,6 +12,8 @@ password
 /data/cherry-server/testdata/
 /apps/server/data/cherry-server/testdata/
 /apps/server/cherry-server/data/cherry-server/testdata/
+# AI 助手的本机主密钥与其临时文件。
+**/data/cherry-server/private/
 
 # 保持旧工作区的密钥、测试数据与迁移备份不入库。
 **/data/identity-keys/

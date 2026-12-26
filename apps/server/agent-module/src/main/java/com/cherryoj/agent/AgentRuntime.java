@@ -30,22 +30,29 @@ public final class AgentRuntime {
     private final AgentMapper db;
     private final TransactionTemplate tx;
     private final AgentModel model;
+    private final AgentConnections connections;
     private final AgentContext context;
     private final Tools tools;
     private final AgentEvents events;
 
-    public AgentRuntime(AgentStore store, Tools tools, AgentModel model, PlatformTransactionManager transactions) {
+    public AgentRuntime(
+            AgentStore store,
+            Tools tools,
+            AgentModel model,
+            AgentConnections connections,
+            PlatformTransactionManager transactions) {
         this.store = store;
         this.db = store.db;
         this.events = store.events;
         this.tools = tools;
         this.model = model;
+        this.connections = connections;
         this.context = new AgentContext(store, tools);
         this.tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
     }
 
-    private record Claim(Scope scope, Step step, long sequence, long revision) {}
+    private record Claim(Scope scope, Step step, long sequence, long revision, ConnectionRow connection) {}
 
     private <T> T locked(String id, int attempt, Function<Claim, T> body) {
         return tx.execute(t -> {
@@ -60,12 +67,15 @@ public final class AgentRuntime {
                 events.settle(id, attempt);
                 return null;
             }
-            if (step.kind() == Kind.ALARM) return body.apply(new Claim(null, step, 0, 0));
+            if (step.kind() == Kind.ALARM) return body.apply(new Claim(null, step, 0, 0, null));
             var work = db.run(chat, step.runId());
+            // 与会话锁内的领取绑定。旧执行即使迟到也不能把已构造的上下文发到新地址。
+            var connection = db.connection(bot.ownerId());
             if (!work.active()
                     || bot.version() != work.botVersion()
                     || !events.administrator(bot.ownerId())
-                    || model.name() == null) {
+                    || connection == null
+                    || !connection.configured()) {
                 store.cancel(work, "授权或模型配置已变化，任务已停止。");
                 events.settle(id, attempt);
                 store.changed(bot.ownerId(), chat);
@@ -75,7 +85,8 @@ public final class AgentRuntime {
                     new Scope(bot.ownerId(), bot.view(store.json), work),
                     step,
                     db.lastSequence(chat),
-                    db.revision(chat)));
+                    db.revision(chat),
+                    connection));
         });
     }
 
@@ -133,7 +144,7 @@ public final class AgentRuntime {
                 var prompt = context.build(claim.scope(), claim.sequence());
                 var response = external(
                         claim,
-                        () -> model.respond(prompt, text -> {
+                        () -> model.respond(connections.open(claim.connection()), prompt, text -> {
                             if (!text.isEmpty() && text.length() <= 65536)
                                 events.publish(
                                         claim.scope().owner(),
@@ -382,7 +393,7 @@ public final class AgentRuntime {
     public void signal(AgentTriggerKind kind, String description, Duration interval) {
         if (kind == AgentTriggerKind.ONCE || !interval.isPositive())
             throw new IllegalArgumentException("Invalid subscription");
-        if (!events.enabled() || model.name() == null) return;
+        if (!events.enabled()) return;
         var before = store.now().minus(interval);
         for (var row : db.subscriptions(kind, before)) {
             tx.executeWithoutResult(t -> {
@@ -399,7 +410,9 @@ public final class AgentRuntime {
         String chat = row.conversationId();
         var b = store.lock(null, chat);
         db.fired(row.id(), store.now());
-        if (b.version() != row.botVersion() || model.name() == null || !events.administrator(b.ownerId())) {
+        if (b.version() != row.botVersion()
+                || !connections.available(db.connection(b.ownerId()))
+                || !events.administrator(b.ownerId())) {
             store.message(chat, null, AgentRole.SYSTEM, "模型或授权已变化，未执行主动任务。", null, null);
         } else if (db.active(chat).size() >= 24) {
             store.message(chat, null, AgentRole.SYSTEM, "任务数量已达上限，未执行主动任务。", null, null);

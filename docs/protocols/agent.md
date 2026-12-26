@@ -30,7 +30,7 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
 
 - 所有请求包括读取和事件订阅必须携带单个 `X-Expected-User-Id`，写请求还要通过 CSRF 校验。响应均为 `no-store`。
   服务器按登录账号限定对象范围，Bot、会话、产物和操作记录不可跨管理员读取或修改。
-- `GET /config` 返回可用性、模型名、沙箱开关和工具目录。通过 `/bots` 创建和修改 Bot，`/conversations` 创建与查询会话。
+- `GET /config` 返回本人的模型连接状态、任务与沙箱开关和工具目录。通过 `/bots` 创建和修改 Bot，`/conversations` 创建与查询会话。
   更新 Bot 需提交原版本。设置发生变化时，取消该 Bot 旧版本的未完成工作及提醒、订阅。原样保存不影响已有任务。
 - `POST /conversations/{conversationId}/messages` 只接收客户端消息 UUID、1–16000 个 Unicode 码点的非空正文和可选的同会话产物 UUID。
   会话内同编号同内容返回原消息，内容不同返回 409。202 与 `Location` 表示已受理，客户端可以立即继续发送。
@@ -44,6 +44,21 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
   `ONCE` 的到期时刻在未来 365 天内，`NODE_REGISTERED` 不携带到期时间，同一订阅一小时内最多触发一次。可按编号取消。
   节点注册信号在单体内分发，未送达的注册信号不回放，已入队的工作按任务协议恢复。
 
+## 个人模型连接
+
+每位管理员有一份连接，供本人的所有 Bot 使用。读取和保存都不会向远端发请求。旧启动参数不导入数据库，升级后需在管理端配置。
+
+- `GET /config` 首次返回版本 0、空地址和空模型名。服务端仅用 `hasApiKey` 表示是否保存了密钥。
+  `tasksEnabled` 表示已启用任务服务，`enabled` 还要求密钥可解密。两者均不保证远端凭据有效或网络畅通。
+- `PUT /config` 按 [AgentConfigUpdate](../../contracts/web-api.openapi.json) 提交四个字段。使用支持 Responses 流式工具调用的服务，
+  例如 `baseUrl` 为 `https://api.openai.com/v1`、`model` 为 `gpt-4.1-mini`。首次填写和换地址须提交新 `apiKey`。
+  保持原地址时可用空字符串沿用可解密的密钥。服务端返回 200 和更新后的配置，不回传密钥、密文或部分字符。
+- `DELETE /config?version=…` 成功返回 204。清除地址、模型名和密文，保留版本计数。保存或清除后版本递增，旧版本返回 409。
+  地址或字段非法、需要密钥时留空返回 422，密钥文件无法写入返回 503。失败不改变之前的配置或任务。
+- 首次接入、规范化地址变化或清除连接时，停止本人所有 Bot 未完成的工作，撤销待审批操作、提醒和订阅。
+  已经发出的请求无法撤回，迟到的响应不能写回。对话、产物、记忆和已完成的业务操作保留。
+  主动继续旧对话时，授权的历史上下文会随新请求发往新地址。同地址修改模型或密钥时保留在途工作，下一次模型调用使用新值。
+
 ## 事件与恢复
 
 `GET /conversations/{conversationId}/events?after=N` 返回 UTF-8 SSE。游标为客户端**已完整读取的会话版本**，初始为 0。
@@ -55,7 +70,9 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
 
 ## 模型和工具
 
-按[独立配置](../../apps/server/CONFIGURATION.md#ai-助手)启用后，单体使用服务端 Bearer 密钥向 `https://api.openai.com/v1/responses` 发送 HTTPS POST。
+单体从[个人连接](../../apps/server/CONFIGURATION.md#ai-助手)读取密钥，以 Bearer 方式向 `{baseUrl}/responses` 发送 HTTPS POST。
+Base URL 只允许公网 HTTPS 地址，可含端口和服务路径，不含凭据、查询串或片段。路径段限 ASCII 字母、数字和 `._~-`，不允许空段和点段。
+服务端统一域名大小写，去掉默认端口、尾部斜杠和一次末尾的 `/responses`。连接时检查所有解析结果，拒绝非公网地址，不跟随重定向。
 采用 [Responses 流式事件](https://developers.openai.com/api/docs/guides/streaming-responses/)和[严格函数调用](https://developers.openai.com/api/docs/guides/function-calling/)。
 请求包含模型、指令、上下文、工具定义、输出额度、`stream=true` 和 `store=false`。连接限时 5 秒，整次响应限时 3 分钟，接收上限 4 MiB。
 增量文本仅用于展示。只在收到完整的 `response.completed`、用量和合法输出后处理调用，每次最多 8 项。断流、失败、超时和不完整结果均不得执行残缺参数。
@@ -78,3 +95,7 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
 产物引用及记忆管理。A+B 经逐次审批创建私有题、生成答案、应用候选，在题目工作台核对两组输入和输出文件。
 HTTP 集成测试覆盖账号隔离、审批冲突、队列中断、过期尝试、标定、自测和触发器。
 模型使用本地模拟 Responses 端点，构建器和执行器使用受控测试替身。未向外部模型发送请求，未验证原生 Linux 执行性能。
+
+同日使用 Chromium、真实单体及隔离的 MySQL、Redis、RabbitMQ 验证在新建 Bot 时保存个人连接、发消息、刷新、沿用密钥更新模型、
+再次发消息和清除连接。回环 Responses 替身收到两次请求，分别使用更新前后的模型名。清除后仍可查看原对话。
+集成测试另验证并发写入、密文损坏恢复、换地址停止多 Bot 任务与撤销触发器。

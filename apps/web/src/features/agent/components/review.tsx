@@ -372,6 +372,13 @@ function InspectAction({ state, config, target, close }: Props) {
         )}
       </Modal.Body>
       <Modal.Footer className="flex-wrap gap-2">
+        {pending && !config.enabled && (
+          <Typography type="body-sm" role="status" className="w-full">
+            {config.tasksEnabled
+              ? '模型连接不可用，暂时无法批准。'
+              : '任务服务未启用，暂时无法批准。'}
+          </Typography>
+        )}
         {decide.isError && (
           <div className="w-full">
             <ErrorNotice message={apiErrorMessage(decide.error, '操作未生效，请重新核对。')} />
@@ -395,7 +402,12 @@ function InspectAction({ state, config, target, close }: Props) {
               size="sm"
               isPending={decide.isPending && decide.variables.approve}
               isDisabled={
-                stale || decide.isPending || detail.isError || !args || (applying && !preview.pair)
+                !config.enabled ||
+                stale ||
+                decide.isPending ||
+                detail.isError ||
+                !args ||
+                (applying && !preview.pair)
               }
               onPress={() => decide.mutate({ approve: true, digest: action.digest! })}
             >

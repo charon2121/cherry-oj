@@ -1,5 +1,6 @@
 package com.cherryoj.server.web;
 
+import com.cherryoj.agent.AgentConnections;
 import com.cherryoj.agent.AgentDtos.*;
 import com.cherryoj.agent.AgentService;
 import com.cherryoj.server.agent.AgentStream;
@@ -20,11 +21,13 @@ final class AgentController {
     private static final String CHAT = "/conversations/{conversationId}";
     private static final String MEMORY = "/bots/{botId}/memories";
     private final AgentService service;
+    private final AgentConnections connections;
     private final AgentStream stream;
     private final BrowserSessions sessions;
 
-    AgentController(AgentService service, AgentStream stream, BrowserSessions sessions) {
+    AgentController(AgentService service, AgentConnections connections, AgentStream stream, BrowserSessions sessions) {
         this.service = service;
+        this.connections = connections;
         this.stream = stream;
         this.sessions = sessions;
     }
@@ -40,7 +43,21 @@ final class AgentController {
     ApiSuccess<Config> config(
             @RequestAttribute(BrowserSessions.ADMIN) String owner,
             @RequestHeader(BrowserRequests.HEADER) String requestId) {
-        return ApiSuccess.of(service.config(), requestId);
+        return ApiSuccess.of(connections.config(owner), requestId);
+    }
+
+    @PutMapping("/config")
+    ApiSuccess<Config> updateConfig(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody ConfigUpdate body) {
+        return ApiSuccess.of(connections.save(owner, body), requestId);
+    }
+
+    @DeleteMapping("/config")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteConfig(@RequestAttribute(BrowserSessions.ADMIN) String owner, @RequestParam @Min(0) long version) {
+        connections.delete(owner, version);
     }
 
     @GetMapping("/bots")

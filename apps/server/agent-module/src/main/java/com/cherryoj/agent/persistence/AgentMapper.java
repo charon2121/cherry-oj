@@ -11,6 +11,38 @@ import org.apache.ibatis.annotations.*;
 
 @Mapper
 public interface AgentMapper {
+    String CONNECTION = """
+        SELECT owner_id,base_url,model,encrypted_key,version FROM agent_connection WHERE owner_id=#{owner}
+        """;
+
+    @Select(CONNECTION)
+    ConnectionRow connection(String owner);
+
+    @Select(CONNECTION + " FOR SHARE")
+    ConnectionRow shareConnection(String owner);
+
+    @Insert("""
+        INSERT INTO agent_connection(owner_id,updated_at) VALUES(#{owner},#{now})
+        ON DUPLICATE KEY UPDATE owner_id=owner_id
+        """)
+    void lockConnection(String owner, Instant now);
+
+    @Update("""
+        UPDATE agent_connection SET base_url=#{baseUrl},model=#{model},encrypted_key=#{encryptedKey},
+            version=version+1,updated_at=#{now}
+        WHERE owner_id=#{owner} AND version=#{version}
+        """)
+    int updateConnection(String owner, String baseUrl, String model, byte[] encryptedKey, long version, Instant now);
+
+    @Select("""
+        SELECT c.id FROM agent_conversation c JOIN agent_bot b ON b.id=c.bot_id
+        WHERE b.owner_id=#{owner} AND (
+            EXISTS (SELECT 1 FROM agent_run r WHERE r.conversation_id=c.id AND r.status IN ('READY','RUNNING','WAITING'))
+            OR EXISTS (SELECT 1 FROM agent_trigger t WHERE t.conversation_id=c.id AND (t.kind<>'ONCE' OR t.last_fired_at IS NULL))
+        ) ORDER BY b.id,c.id
+        """)
+    List<String> activeChats(String owner);
+
     String BOT = """
         SELECT id,owner_id,name,avatar,instructions,tools,memory_enabled,max_steps,token_budget,version,updated_at
         FROM agent_bot

@@ -1,10 +1,19 @@
 package com.cherryoj.agent.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.List;
 import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
 
 public interface AgentModel {
+    record Connection(
+            String baseUrl, String model, @JsonIgnore String apiKey) {
+        @Override
+        public String toString() {
+            return "Connection[redacted]";
+        }
+    }
+
     record Line(String role, String content) {}
 
     record Function(String name, String description, JsonNode parameters) {}
@@ -15,7 +24,5 @@ public interface AgentModel {
 
     record Reply(String text, List<Call> calls, int inputTokens, int outputTokens) {}
 
-    String name();
-
-    Reply respond(Prompt prompt, Consumer<String> delta) throws InterruptedException;
+    Reply respond(Connection connection, Prompt prompt, Consumer<String> delta) throws InterruptedException;
 }

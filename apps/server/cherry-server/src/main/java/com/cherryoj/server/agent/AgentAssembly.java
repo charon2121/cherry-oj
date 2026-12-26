@@ -5,6 +5,7 @@ import com.cherryoj.agent.model.ResponsesModel;
 import com.cherryoj.agent.persistence.AgentMapper;
 import com.cherryoj.contract.States.AgentTriggerKind;
 import com.cherryoj.server.nodes.NodeRegistered;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
@@ -21,6 +22,7 @@ import tools.jackson.databind.ObjectMapper;
 @MapperScan(basePackageClasses = AgentMapper.class, annotationClass = Mapper.class)
 @Import({
     AgentStore.class,
+    AgentConnections.class,
     AgentService.class,
     AgentRuntime.class,
     ConversationTools.class,
@@ -35,11 +37,13 @@ import tools.jackson.databind.ObjectMapper;
 })
 public class AgentAssembly {
     @Bean
-    ResponsesModel responsesModel(
-            ObjectMapper json,
-            @Value("${cherry.agent.model:}") String name,
-            @Value("${cherry.agent.api-key:}") String key) {
-        return new ResponsesModel(json, name, key);
+    ResponsesModel responsesModel(ObjectMapper json) {
+        return new ResponsesModel(json);
+    }
+
+    @Bean
+    AgentKeyVault agentKeyVault(@Value("${cherry.agent.key-file}") String path) {
+        return new AgentKeyVault(Path.of(path));
     }
 
     @Bean

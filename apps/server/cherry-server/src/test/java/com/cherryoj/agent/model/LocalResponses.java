@@ -16,6 +16,8 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     public record Answer(String text, List<Call> calls, CountDownLatch gate) {}
 
     public final Queue<JsonNode> requests = new ConcurrentLinkedQueue<>();
+    public final Queue<String> addresses = new ConcurrentLinkedQueue<>();
+    public final Queue<String> authorizations = new ConcurrentLinkedQueue<>();
     private final Queue<Answer> answers = new ConcurrentLinkedQueue<>();
     private final HttpServer server;
     private final ResponsesModel model;
@@ -26,6 +28,7 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
         server.createContext("/v1/responses", exchange -> {
             try (exchange) {
                 var request = json.readTree(exchange.getRequestBody().readAllBytes());
+                authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
                 requests.add(request);
                 var answer = answers.poll();
                 if (answer == null
@@ -77,8 +80,6 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
         server.start();
         model = new ResponsesModel(
                 json,
-                "local-responses",
-                "test-only",
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses"),
                 Duration.ofSeconds(24));
     }
@@ -101,16 +102,14 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     public void reset() {
         answers.clear();
         requests.clear();
+        addresses.clear();
+        authorizations.clear();
     }
 
     @Override
-    public String name() {
-        return model.name();
-    }
-
-    @Override
-    public Reply respond(Prompt prompt, Consumer<String> delta) throws InterruptedException {
-        return model.respond(prompt, delta);
+    public Reply respond(Connection connection, Prompt prompt, Consumer<String> delta) throws InterruptedException {
+        addresses.add(connection.baseUrl());
+        return model.respond(connection, prompt, delta);
     }
 
     @Override

@@ -8,6 +8,7 @@ import type {
   AgentAction,
   AgentBot,
   AgentConfig,
+  AgentConfigUpdateWritable,
   AgentDecision,
   AgentDetail,
   AgentMemory,
@@ -36,6 +37,10 @@ const bot: AgentBot = {
 };
 const config: AgentConfig = {
   enabled: true,
+  tasksEnabled: true,
+  hasApiKey: true,
+  baseUrl: 'https://api.openai.com/v1',
+  version: 1,
   model: 'test-model',
   sandboxEnabled: false,
   tools: [
@@ -54,6 +59,13 @@ const config: AgentConfig = {
       approval: true,
     },
   ],
+};
+const unconfigured = {
+  enabled: false,
+  hasApiKey: false,
+  model: null,
+  baseUrl: null,
+  version: 0,
 };
 function openConversation(botId: string, title = 'A + B 的出题计划'): AgentDetail {
   return {
@@ -158,13 +170,16 @@ function problem(route: Route, status: number) {
 
 async function mockAdmin(
   page: Page,
-  options: { chats?: AgentDetail[]; bots?: AgentBot[]; enabled?: boolean } = {},
+  options: { chats?: AgentDetail[]; bots?: AgentBot[]; connection?: Partial<AgentConfig> } = {},
 ) {
   const bots = options.bots ?? [bot];
   const chats = options.chats ?? [openConversation(bot.id)];
   const captured = {
     bots,
     chats,
+    connection: { ...config, ...options.connection },
+    updates: [] as AgentConfigUpdateWritable[],
+    cleared: [] as number[],
     sent: [] as AgentMessageRequest[],
     decisions: [] as AgentDecision[],
     memories: [] as AgentMemory[],
@@ -213,7 +228,29 @@ async function mockAdmin(
     const read = method === 'GET';
     expect(req.headers()['x-expected-user-id']).toBe(owner);
     if (!read) expect(req.headers()['x-csrf-token']).toBe(csrf);
-    if (path === '/config') return respond(route, { ...config, enabled: options.enabled ?? true });
+    const noContent = () => route.fulfill({ status: 204, headers });
+    if (path === '/config') {
+      const current = captured.connection;
+      if (read) return respond(route, current);
+      if (method === 'DELETE') {
+        expect(url.searchParams.get('version')).toBe(String(current.version));
+        captured.cleared.push(current.version);
+        Object.assign(current, unconfigured, { version: current.version + 1 });
+        return noContent();
+      }
+      expect(method).toBe('PUT');
+      const update = req.postDataJSON() as AgentConfigUpdateWritable;
+      captured.updates.push(update);
+      if (update.version !== current.version) return problem(route, 409);
+      Object.assign(current, {
+        enabled: current.tasksEnabled,
+        baseUrl: update.baseUrl,
+        hasApiKey: true,
+        model: update.model,
+        version: current.version + 1,
+      });
+      return respond(route, current);
+    }
     if (path === '/bots' && read) return respond(route, { items: bots });
     if (path === '/bots' || /^\/bots\/[a-f0-9-]+$/.test(path)) {
       const item = {
@@ -234,7 +271,6 @@ async function mockAdmin(
       chats.unshift(d);
       return respond(route, d.conversation);
     }
-    const noContent = () => route.fulfill({ status: 204, headers });
     if (path.includes('/memories')) {
       if (read) return respond(route, { items: captured.memories });
       const note = captured.memories.find((m) => path.endsWith(m.id));
@@ -526,7 +562,7 @@ test('切换 Bot 不串草稿，长期记忆可编辑删除，节点订阅可以
 test('未接入模型时明确显示状态，历史可查，不发送请求', async ({ page }) => {
   const detail = openConversation(bot.id);
   ongoing(detail);
-  const state = await mockAdmin(page, { enabled: false, chats: [detail] });
+  const state = await mockAdmin(page, { connection: unconfigured, chats: [detail] });
   await page.goto('/admin/agent');
   await expect(page.getByRole('textbox', { name: '消息' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '发送消息' })).toBeDisabled();
@@ -648,4 +684,206 @@ test('后台读取出错时保留编辑内容，恢复后可从结果直接打�
   await page.getByRole('button', { name: '重新同步' }).click();
   await expect(page.getByText('对话暂未同步')).toHaveCount(0);
   await expect(text).toHaveValue('未发送的补充说明');
+});
+
+test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填', async ({ page }, info) => {
+  const state = await mockAdmin(page, { bots: [], chats: [], connection: unconfigured });
+  await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
+  await page.goto('/admin/agent');
+  await expect(page.getByRole('button', { name: '模型连接' })).toBeVisible();
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  const name = editor.getByRole('textbox', { name: '名称' });
+  await name.fill('出题助理');
+  const open = editor.getByRole('button', { name: /模型连接/ });
+  await open.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await expect(dialog.getByRole('textbox', { name: /接口地址/ })).toHaveValue(
+    'https://api.openai.com/v1',
+  );
+  await expect(dialog.getByRole('textbox', { name: '模型名' })).toHaveValue('gpt-4.1-mini');
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  const input = dialog.getByLabel('API Key', { exact: true });
+  await expect(input).toBeFocused();
+  await expect(dialog.getByText('请填写 API Key。')).toBeVisible();
+  const key = randomUUID();
+  await input.fill(key);
+  await expect(dialog.getByText('请填写 API Key。')).toHaveCount(0);
+  await expect(input).toHaveAttribute('type', 'password');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('connection-light.png') });
+  await input.press('Enter');
+  await expect(editor).toBeVisible();
+  await expect(name).toHaveValue('出题助理');
+  await expect(open).toBeFocused();
+  await expect(open).toContainText('gpt-4.1-mini');
+  expect(state.updates).toEqual([
+    { version: 0, baseUrl: 'https://api.openai.com/v1', apiKey: key, model: 'gpt-4.1-mini' },
+  ]);
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  const text = page.getByRole('textbox', { name: '消息' });
+  await expect(text).toBeEnabled();
+  await text.fill('尚未发送');
+  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  await connection.click();
+  await expect(input).toHaveValue('');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('connection-saved.png') });
+  await dialog.getByRole('textbox', { name: '模型名' }).fill('other-model');
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  await expect(connection).toContainText('other-model');
+  expect(state.updates[1]).toEqual({
+    version: 1,
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: '',
+    model: 'other-model',
+  });
+  await expect(text).toHaveValue('尚未发送');
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href])),
+  ).not.toContain(key);
+  expect(state.sent).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即停用并保留消息草稿', async ({
+  page,
+}, info) => {
+  const state = await mockAdmin(page);
+  await page.setViewportSize({ width: 320, height: 620 });
+  await page.goto('/admin/agent');
+  const text = page.getByRole('textbox', { name: '消息' });
+  await text.fill('待发草稿');
+  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  await connection.click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  const address = dialog.getByRole('textbox', { name: /接口地址/ });
+  const secret = dialog.getByLabel('API Key', { exact: true });
+  const save = dialog.getByRole('button', { name: '保存连接' });
+  await expect(save).toBeDisabled();
+  await address.fill('http://api.example.test/v1');
+  await save.click();
+  await expect(dialog.getByText(/请填写公网 HTTPS 地址/)).toBeVisible();
+  const baseUrl = 'https://api.example.test/v1';
+  await address.fill(baseUrl);
+  await save.click();
+  await expect(secret).toBeFocused();
+  const key = randomUUID();
+  await secret.fill(key);
+  await expect(dialog.getByText('请填写 API Key。')).toHaveCount(0);
+  await noOverflow(page);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('connection-dark.png') });
+  await save.click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText(baseUrl);
+  await expect(confirm).toContainText('取消待审批操作、提醒和订阅');
+  await page.screenshot({
+    animations: 'disabled',
+    path: info.outputPath('connection-confirm.png'),
+  });
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(secret).toHaveValue(key);
+  expect(state.updates).toEqual([]);
+  await save.click();
+  await confirm.getByRole('button', { name: '确认更换' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.updates).toEqual([{ baseUrl, apiKey: key, model: config.model, version: 1 }]);
+  await connection.click();
+  await expect(address).toHaveValue(baseUrl);
+  await expect(secret).toHaveValue('');
+  await dialog.getByRole('button', { name: '清除连接' }).click();
+  await confirm.getByRole('button', { name: '继续编辑' }).click();
+  expect(state.cleared).toEqual([]);
+  await dialog.getByRole('button', { name: '清除连接' }).click();
+  await confirm.getByRole('button', { name: '确认清除' }).click();
+  await expect(text).toBeDisabled();
+  await expect(text).toHaveValue('待发草稿');
+  await page.getByRole('button', { name: '设置模型连接' }).click();
+  await expect(secret).toHaveValue('');
+  expect(state.cleared).toEqual([2]);
+  expect(state.sent).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test('模型连接版本冲突先保留输入，放弃后加载新版本，取消不会写入', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  await connection.click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  const model = dialog.getByRole('textbox', { name: '模型名' });
+  await model.fill('old-draft');
+  const key = dialog.getByLabel('API Key', { exact: true });
+  await key.fill(randomUUID());
+  Object.assign(state.connection, { version: 2, model: 'saved-elsewhere' });
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  await expect(dialog.getByText(/模型连接已变化/)).toBeVisible();
+  await expect(model).toHaveValue('old-draft');
+  await dialog.getByRole('button', { name: '放弃并重载' }).click();
+  await expect(model).toHaveValue('saved-elsewhere');
+  await expect(key).toHaveValue('');
+  await model.fill('draft');
+  await page.keyboard.press('Escape');
+  await page.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click();
+  await expect(connection).toBeFocused();
+  await expect(connection).toContainText('saved-elsewhere');
+  expect(state.updates.length).toBe(1);
+  expect(state.sent).toEqual([]);
+});
+
+test('任务停用或已存密钥无法读取时提示不同原因，未启用任务仍可更新连接', async ({ page }) => {
+  const state = await mockAdmin(page, { connection: { enabled: false } });
+  await page.goto('/admin/agent');
+  await expect(page.getByText(/无法读取已保存的 API Key/)).toBeVisible();
+  state.connection.tasksEnabled = false;
+  await page.reload();
+  await expect(page.getByText(/任务服务未启用/)).toBeVisible();
+  await page.getByRole('button', { name: /模型连接，当前为/ }).click();
+  const key = randomUUID();
+  await page.getByLabel('API Key', { exact: true }).fill(key);
+  await page.getByRole('button', { name: '保存连接' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: '消息' })).toBeDisabled();
+  expect(state.updates[0]?.apiKey).toBe(key);
+  expect(state.sent).toEqual([]);
+});
+
+test('任务停用仍能查看或拒绝待审批操作，不允许批准执行', async ({ page }) => {
+  const detail = openConversation(bot.id);
+  proposal(detail);
+  const state = await mockAdmin(page, {
+    connection: { enabled: false, tasksEnabled: false },
+    chats: [detail],
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '核对并审批' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: '批准执行' })).toBeDisabled();
+  await expect(dialog.getByText(/任务服务未启用，暂时无法批准/)).toBeVisible();
+  await dialog.getByRole('button', { name: '拒绝' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.decisions.map((decision) => decision.approve)).toEqual([false]);
+});
+
+test('接口地址以 /responses 结尾时可沿用密钥，输入无效模型或密钥时不提交', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /模型连接，当前为/ }).click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  const address = dialog.getByRole('textbox', { name: /接口地址/ });
+  const key = dialog.getByLabel('API Key', { exact: true });
+  const model = dialog.getByRole('textbox', { name: '模型名' });
+  const save = dialog.getByRole('button', { name: '保存连接' });
+  await address.fill('https://API.OPENAI.com:443/v1/responses/');
+  await model.fill('with spaces');
+  await save.click();
+  await expect(model).toBeFocused();
+  await model.fill('valid');
+  await key.fill('invalid value');
+  await save.click();
+  await expect(key).toBeFocused();
+  expect(state.updates).toEqual([]);
+  await key.fill('');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.updates[0]?.apiKey).toBe('');
 });

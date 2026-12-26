@@ -1,6 +1,6 @@
 # 后端配置
 
-通用配置由 `cherry-server/src/main/resources/application.yaml` 提供。凭据从进程环境注入，
+通用配置由 `cherry-server/src/main/resources/application.yaml` 提供。基础设施凭据从进程环境注入，
 本机私有配置不进版本库和发布包。构建后可用 `python3 scripts/check-config-artifacts.py` 检查。
 
 ## 模块化单体入口
@@ -10,7 +10,7 @@
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V6 迁移 |
+| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V7 迁移 |
 | `CHERRY_SERVER_TEST_DATA_ROOT` | 测试数据根目录，默认 `./data/cherry-server/testdata`。同一实例每次启动使用同一目录，接入判题节点时将该目录只读挂载给节点 |
 | `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。关闭后同时禁用常规自测和助手自测工具，不影响标定、正式判题和历史查询 |
 | `CHERRY_SERVER_NODE_ENABLED`、`CHERRY_SERVER_NODE_TOKEN` | 默认关闭。设为 `true` 时须提供独立的非空控制令牌，用于节点注册和心跳。节点需能访问单体监听地址 |
@@ -38,15 +38,21 @@
 ### AI 助手
 
 [管理端助手](../../docs/protocols/agent.md)与自动出题的模型提案分别配置。默认保留 Bot 管理与历史读取，关闭模型请求。
-在服务进程环境中设置以下变量后重启服务。密钥由部署环境注入，不写入仓库、前端或 Bot 工作指令。
+每位管理员在后台「AI 助手 → 设置模型」或 Bot 设置中保存本人的连接。旧环境的模型名和密钥不会自动导入。
+填写公网 HTTPS Base URL，例如 `https://api.openai.com/v1`，输入 API Key，确认模型名后保存。可修改预填的 `gpt-4.1-mini`。
+服务需支持 OpenAI Responses、流式输出和严格函数调用。保存不发起模型请求。后续调用直接读取数据库，无需重启。
 
 | 配置 | 用途 |
 |---|---|
 | `CHERRY_SERVER_TASKS_ENABLED` | 需为 `true` 并按上表配好 binlog 与 RabbitMQ。任务服务会订阅 `agent.v1`，即使模型尚未开启 |
-| `CHERRY_AGENT_MODEL`、`CHERRY_AGENT_OPENAI_API_KEY` | 均留空时关闭。启用时必须一起设置，选择支持 Responses 流式输出与严格函数调用的模型。只填一项将拒绝启动 |
+| `CHERRY_AGENT_KEY_FILE` | 仅指定用于加密的主密钥文件路径。默认 `./data/cherry-server/private/agent.key`，首次保存时自动创建。一键开发使用单体专用卷 `agent-keys` 下的 `/var/lib/cherry-agent/agent.key` |
 | `CHERRY_AGENT_SANDBOX_ENABLED` | 默认 `false`。仅在所有可达执行路径都经过原生 Linux sandbox 时开启。包括自测、标定和 problem-build 调用的节点。构建还须按上表配置出题器。禁止在本地直接执行模式开启 |
 
-模型端点固定为 `https://api.openai.com/v1/responses`。服务端设置 `store=false`，只发送[已授权上下文](../../docs/protocols/agent.md#模型和工具)。管理员主动输入的内容会送往模型，请勿粘贴密钥、隐藏用例或用户源码。
+**备份和恢复**。主密钥是 32 字节原始二进制文件，需位于支持 POSIX 权限的私有目录，文件权限 `0600` 或 `0400`。
+不能使用符号链接，直接父目录不能允许组或其他用户写入。多实例必须使用同一份主密钥。应在独立的安全位置备份，不放进数据库、判题数据目录、镜像或应用发布包。
+恢复业务库时同时恢复对应文件。若文件丢失，已有密钥无法解密，须恢复备份或由每位管理员重新填写。不要删除已初始化工作区的 `agent-keys` 卷。
+
+服务端设置 `store=false`，只发送[已授权上下文](../../docs/protocols/agent.md#模型和工具)。管理员主动输入的内容会送往模型，请勿在聊天中粘贴密钥、隐藏用例或用户源码。
 部署代理应及时转发 SSE 事件，保留 `X-Expected-User-Id` 头并允许超过 15 秒的读空闲时间。
 
 ## 本地开发

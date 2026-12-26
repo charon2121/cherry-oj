@@ -36,8 +36,7 @@ server:
 
 cherry:
   agent:
-    model: "${CHERRY_AGENT_MODEL:}"
-    api-key: "${CHERRY_AGENT_OPENAI_API_KEY:}"
+    key-file: "${CHERRY_AGENT_KEY_FILE:./data/cherry-server/private/agent.key}"
     sandbox-enabled: "${CHERRY_AGENT_SANDBOX_ENABLED:false}"
   auth:
     session-absolute-timeout-seconds: "${CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:2592000}"
@@ -127,6 +126,10 @@ management:
           include: readinessState,db,redis
 
 logging:
+  level:
+    # 模型连接携带个人密钥，调试时也不记录请求头或报文。
+    org.apache.hc.client5.http.headers: "OFF"
+    org.apache.hc.client5.http.wire: "OFF"
   file:
     # 可用 CHERRY_LOG_PATH 覆盖；当前文件在午夜滚动为带 UTC 日期的归档文件。
     name: "${CHERRY_LOG_PATH:./logs}/${spring.application.name}.log"

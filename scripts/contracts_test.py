@@ -163,6 +163,22 @@ class ContractsTest(unittest.TestCase):
         for path in ("/api/auth/csrf", "/api/auth/session"):
             self.assertEqual(paths[path]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"], "no-store")
 
+    def test_agent_connection_never_returns_credentials(self) -> None:
+        doc = load("web-api.openapi.json")
+        paths = doc["paths"]["/api/admin/agent/config"]
+        schemas = doc["components"]["schemas"]
+        self.assertEqual(set(paths), {"get", "put", "delete"})
+        self.assertTrue(schemas["AgentConfigUpdate"]["properties"]["apiKey"]["writeOnly"])
+        self.assert_keys(schemas["AgentConfig"]["required"],
+                         present=("baseUrl", "model", "version", "hasApiKey", "enabled", "tasksEnabled"))
+        self.assert_keys(schemas["AgentConfig"]["properties"], absent=("apiKey", "encryptedKey", "ownerId"))
+        for method, status in (("get", "200"), ("put", "200"), ("delete", "204")):
+            response = paths[method]["responses"][status]
+            self.assertEqual(response["headers"]["Cache-Control"]["schema"]["const"], "no-store")
+            if method != "delete":
+                self.assertEqual(response["content"]["application/json"]["schema"]["$ref"],
+                                 "#/components/schemas/AgentConfigSuccess")
+
     def test_all_admin_writes_bind_the_expected_actor(self) -> None:
         doc = load("web-api.openapi.json")
         header = doc["components"]["parameters"]["ExpectedAdminId"]

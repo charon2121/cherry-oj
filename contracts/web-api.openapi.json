@@ -4115,7 +4115,7 @@
     "/api/admin/agent/config": {
       "get": {
         "operationId": "getAgentConfig",
-        "summary": "查询模型、沙箱与授权工具目录。",
+        "summary": "查询本人的模型连接、任务服务、沙箱与工具目录。密钥不回传。",
         "security": [
           {
             "cookieAuth": []
@@ -4128,7 +4128,7 @@
         ],
         "responses": {
           "200": {
-            "description": "查询模型、沙箱与授权工具目录。",
+            "description": "查询本人的模型连接、任务服务、沙箱与工具目录。密钥不回传。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -4144,6 +4144,122 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateAgentConfig",
+        "summary": "按版本保存本人所有 Bot 共用的模型连接。更换地址会停止旧任务、审批、提醒和订阅。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按版本保存本人所有 Bot 共用的模型连接。更换地址会停止旧任务、审批、提醒和订阅。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConfigUpdate"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAgentConfig",
+        "summary": "按版本清除本人的模型连接并停止旧任务、审批、提醒和订阅。保留历史记录。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "按版本清除本人的模型连接并停止旧任务、审批、提醒和订阅。保留历史记录。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             }
@@ -9015,21 +9131,47 @@
         "additionalProperties": false,
         "required": [
           "enabled",
+          "tasksEnabled",
+          "baseUrl",
           "model",
+          "hasApiKey",
+          "version",
           "sandboxEnabled",
           "tools"
         ],
         "properties": {
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "任务服务已开启且本人的密钥可以解密。不代表远端验证通过。"
+          },
+          "tasksEnabled": {
+            "type": "boolean",
+            "description": "服务端已启用异步任务。"
+          },
+          "baseUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "maxLength": 1024
           },
           "model": {
             "type": [
               "string",
               "null"
             ],
-            "minLength": 0,
+            "minLength": 1,
             "maxLength": 128
+          },
+          "hasApiKey": {
+            "type": "boolean",
+            "description": "已保存加密密钥。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "首次为 0。保存及清除连接后递增。"
           },
           "sandboxEnabled": {
             "type": "boolean"
@@ -9039,6 +9181,44 @@
             "items": {
               "$ref": "#/components/schemas/AgentTool"
             }
+          }
+        }
+      },
+      "AgentConfigUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "baseUrl",
+          "model",
+          "apiKey",
+          "version"
+        ],
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$",
+            "description": "服务支持的 Responses 模型标识。"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "maxLength": 4096,
+            "pattern": "^[!-~]*$",
+            "description": "仅在已有密钥且规范化地址不变时允许空字符串，表示保留原密钥。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "首次为 0。保存及清除连接后递增。"
           }
         }
       },

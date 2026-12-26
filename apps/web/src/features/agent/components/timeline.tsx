@@ -272,7 +272,12 @@ export function Timeline({
               <span role="alert" className="text-danger-soft-foreground wrap-anywhere">
                 {failure}
               </span>
-              <Button size="sm" variant="secondary" onPress={() => history.retry(request)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={!config.enabled}
+                onPress={() => history.retry(request)}
+              >
                 重试发送
               </Button>
               <Button

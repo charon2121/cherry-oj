@@ -19,6 +19,12 @@ public final class AgentRows {
         ALARM
     }
 
+    public record ConnectionRow(String ownerId, String baseUrl, String model, byte[] encryptedKey, long version) {
+        boolean configured() {
+            return encryptedKey != null;
+        }
+    }
+
     public record BotRow(
             String id,
             String ownerId,

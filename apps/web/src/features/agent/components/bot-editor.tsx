@@ -18,7 +18,7 @@ import {
   Typography,
 } from '@heroui/react';
 import { useMutation } from '@tanstack/react-query';
-import { ShieldCheck } from 'lucide-react';
+import { ChevronRight, Plug, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 
 import { ErrorNotice } from '@/features/auth/components/error-notice';
@@ -124,11 +124,12 @@ function ToolPermissions({
 type EditorProps = {
   initial?: AgentBot;
   config: AgentConfig;
+  onConfigure: () => void;
   onClose: () => void;
   onSaved: (bot: AgentBot) => void;
 };
 
-export function BotEditor({ initial, config, onClose, onSaved }: EditorProps) {
+export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: EditorProps) {
   const owner = useAdminId();
   const [value, setValue] = useState<AgentBotRequest>(() => ({
     name: initial?.name ?? '',
@@ -226,6 +227,21 @@ export function BotEditor({ initial, config, onClose, onSaved }: EditorProps) {
                   </ToggleButtonGroup>
                 </div>
               </div>
+              <Button
+                type="button"
+                variant="tertiary"
+                className="min-w-0 justify-start"
+                fullWidth
+                onPress={onConfigure}
+                isDisabled={save.isPending}
+              >
+                <Plug aria-hidden />
+                模型连接
+                <span className="text-muted ml-auto min-w-0 truncate font-normal">
+                  {config.model ?? '未配置'}
+                </span>
+                <ChevronRight aria-hidden />
+              </Button>
               <TextField
                 name="instructions"
                 value={value.instructions}
@@ -259,7 +275,12 @@ export function BotEditor({ initial, config, onClose, onSaved }: EditorProps) {
                 </Switch.Content>
               </Switch>
               <div className="grid gap-2">
-                <Typography type="h6">工具授权</Typography>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Typography type="h6">工具授权</Typography>
+                  <Typography type="body-sm" color="muted">
+                    隔离执行{config.sandboxEnabled ? '已启用' : '未启用'}
+                  </Typography>
+                </div>
                 <ToolPermissions
                   tools={selected}
                   selected={value.tools}
@@ -296,10 +317,6 @@ export function BotEditor({ initial, config, onClose, onSaved }: EditorProps) {
                   <FieldError>请输入 1,024 至 500,000。</FieldError>
                 </NumberField>
               </div>
-              <Typography type="body-sm" color="muted">
-                模型 · {config.model ?? '未配置'} / 隔离执行 ·{' '}
-                {config.sandboxEnabled ? '已启用' : '未启用'}
-              </Typography>
               {initial && !unchanged && (
                 <Alert status="warning">
                   <Alert.Indicator />

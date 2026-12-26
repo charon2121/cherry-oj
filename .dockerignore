@@ -2,6 +2,7 @@
 **/application-local.yaml
 **/application-local.yml
 **/.local
+**/data/cherry-server/private
 **/.idea
 **/target
 .git

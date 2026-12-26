@@ -173,16 +173,31 @@ public final class AgentStore {
         } while (added);
         for (var work : active) {
             if (!cancelled.contains(work.id())) continue;
-            db.state(work.id(), AgentRunStatus.CANCELLED, now());
-            for (var step : db.outstanding(work.id())) {
-                db.finish(step.id(), AgentActionStatus.CANCELLED, null, reason, null, now());
-                events.settle(step.id(), step.attemptNo());
-                interrupt(step.id());
-            }
+            cancelWork(work, reason);
         }
         message(chat, target.id(), AgentRole.SYSTEM, reason, null, null);
         if (target.parentId() != null) advance(chat, target.parentId());
         else schedule(chat);
+    }
+
+    // 批量停止时不能调度下一项，即使任务服务暂时关闭也要能撤回连接。
+    void cancelAll(String owner, String chat, String reason) {
+        lock(owner, chat);
+        for (var work : db.active(chat)) {
+            cancelWork(work, reason);
+            if (work.parentId() == null) message(chat, work.id(), AgentRole.SYSTEM, reason, null, null);
+        }
+        for (var trigger : db.triggers(chat)) removeTrigger(chat, trigger.id());
+        changed(owner, chat);
+    }
+
+    private void cancelWork(Work work, String reason) {
+        db.state(work.id(), AgentRunStatus.CANCELLED, now());
+        for (var step : db.outstanding(work.id())) {
+            db.finish(step.id(), AgentActionStatus.CANCELLED, null, reason, null, now());
+            events.settle(step.id(), step.attemptNo());
+            interrupt(step.id());
+        }
     }
 
     Memory remember(String bot, String value) {

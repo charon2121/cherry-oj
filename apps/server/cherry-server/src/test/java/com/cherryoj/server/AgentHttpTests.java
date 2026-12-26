@@ -3,6 +3,9 @@ package com.cherryoj.server;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.cherryoj.agent.AgentConnections;
+import com.cherryoj.agent.AgentDtos.ConfigUpdate;
+import com.cherryoj.agent.AgentException;
 import com.cherryoj.agent.model.AgentModel.Call;
 import com.cherryoj.agent.model.LocalResponses;
 import com.cherryoj.server.nodes.NodeRegistered;
@@ -36,6 +39,9 @@ class AgentHttpTests extends TaskBrowserHttpTest {
     }
 
     private static final String BASE = "/api/admin/agent";
+    private static final String CONFIG = BASE + "/config";
+    private static final String ENDPOINT = "https://model.example.com/v1";
+    private static final String KEY = "fixture-" + UUID.randomUUID();
     private static final String BOTS = BASE + "/bots";
     private static final String CHATS = BASE + "/conversations";
     private static final Duration WAIT = Duration.ofSeconds(15);
@@ -50,6 +56,12 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         model.reset();
         admin = administrator();
         admin.expected = admin.id;
+        long version = data(CONFIG).required("version").asLong();
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "local-responses", KEY, version), 200);
+    }
+
+    private Map<String, Object> connection(String url, String name, String key, long version) {
+        return Map.of("baseUrl", url, "model", name, "apiKey", key, "version", version);
     }
 
     private Map<String, Object> config(String... tools) {
@@ -110,6 +122,176 @@ class AgentHttpTests extends TaskBrowserHttpTest {
                 path + "/actions/" + action.get("id").asString() + "/decision",
                 Map.of("digest", action.get("digest").asString(), "approve", approve),
                 expected);
+    }
+
+    @Test
+    void connectionIsWriteOnlyAndSharedAcrossMyBotsWithoutRestart() throws Exception {
+        var current = data(CONFIG);
+        assertThat(current.required("tasksEnabled").asBoolean()).isTrue();
+        assertThat(current.required("hasApiKey").asBoolean()).isTrue();
+        assertThat(current.required("enabled").asBoolean()).isTrue();
+        assertThat(current.toString()).doesNotContain(KEY, "apiKey", "encryptedKey");
+        var version = current.required("version").asLong();
+        var first = chat(bot());
+        var second = chat(bot());
+        var query = "SELECT encrypted_key FROM agent_connection WHERE owner_id=?";
+        byte[] before = jdbc.queryForObject(query, byte[].class, admin.id);
+        assertThat(before).isNotNull();
+        assertThat(new String(before, java.nio.charset.StandardCharsets.ISO_8859_1))
+                .doesNotContain(KEY);
+        var changed = admin.request("PUT", CONFIG, connection(ENDPOINT + "/responses/", "next", "", version), 200)
+                .required("data");
+        assertThat(changed.required("baseUrl").asString()).isEqualTo(ENDPOINT);
+        assertThat(changed.toString()).doesNotContain(KEY, "apiKey");
+        assertThat(changed.required("version").asLong()).isEqualTo(version + 1);
+        assertThat(jdbc.queryForObject(query, byte[].class, admin.id)).isEqualTo(before);
+        model.answer("第一条");
+        send(first, "第一位助手");
+        done(first);
+        String newKey = "replacement-" + UUID.randomUUID();
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "rotated", newKey, version + 1), 200);
+        model.answer("第二条");
+        send(second, "第二位助手");
+        done(second);
+        assertThat(model.addresses).containsExactly(ENDPOINT, ENDPOINT);
+        assertThat(model.authorizations).containsExactly("Bearer " + KEY, "Bearer " + newKey);
+        assertThat(model.requests)
+                .extracting(r -> r.required("model").asString())
+                .containsExactly("next", "rotated");
+        assertThat(model.requests.toString()).doesNotContain(KEY, newKey);
+        assertThat(data(second).toString()).doesNotContain(KEY, newKey);
+    }
+
+    @Test
+    void rejectsInvalidStaleAndUnboundKeysAndDoesNotResurrectDeletedSettings() throws Exception {
+        var previous = data(CONFIG);
+        long version = previous.required("version").asLong();
+        var body = connection(ENDPOINT, "fixture", KEY, version);
+        admin.expected = UUID.randomUUID().toString();
+        admin.request("PUT", CONFIG, body, 409);
+        admin.expected = admin.id;
+        admin.request("PUT", CONFIG, Map.of("model", "model", "apiKey", KEY, "baseUrl", ENDPOINT), 400);
+        admin.request("PUT", CONFIG, connection("https://127.0.0.1/v1", "model", KEY, version), 422);
+        admin.request("PUT", CONFIG, connection(ENDPOINT + "/different", "model", "", version), 422);
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "model", KEY + "\r\n", version), 422);
+        admin.request("PUT", CONFIG, connection(ENDPOINT, " ", KEY, version), 422);
+        admin.request("DELETE", CONFIG + "?version=" + (version - 1), null, 409);
+        assertThat(data(CONFIG)).isEqualTo(previous);
+        var path = chat(bot());
+        admin.request("DELETE", CONFIG + "?version=" + version, null, 204);
+        var cleared = data(CONFIG);
+        assertThat(cleared.required("enabled").asBoolean()).isFalse();
+        assertThat(cleared.required("hasApiKey").asBoolean()).isFalse();
+        assertThat(cleared.required("model").isNull()).isTrue();
+        assertThat(cleared.required("baseUrl").isNull()).isTrue();
+        assertThat(cleared.required("version").asLong()).isEqualTo(version + 1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT encrypted_key FROM agent_connection WHERE owner_id=?", byte[].class, admin.id))
+                .isNull();
+        admin.request("PUT", CONFIG, body, 409);
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "fixture", "", version + 1), 422);
+        admin.post(path + "/messages", Map.of("text", "不会发出", "clientMessageId", UUID.randomUUID()), 503);
+        assertThat(model.requests).isEmpty();
+        admin.token = null;
+        admin.request("PUT", CONFIG, body, 403);
+        admin.request("DELETE", CONFIG + "?version=" + (version + 1), null, 403);
+    }
+
+    @Test
+    void unreadableKeyCannotBeReusedAndOwnerCanReplaceIt() throws Exception {
+        var path = chat(bot());
+        jdbc.update("UPDATE agent_connection SET encrypted_key=RANDOM_BYTES(50) WHERE owner_id=?", admin.id);
+        var broken = data(CONFIG);
+        assertThat(broken.required("hasApiKey").asBoolean()).isTrue();
+        assertThat(broken.required("enabled").asBoolean()).isFalse();
+        admin.post(path + "/messages", Map.of("text", "不会发出", "clientMessageId", UUID.randomUUID()), 503);
+        long version = broken.required("version").asLong();
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "fixture", "", version), 422);
+        admin.request("PUT", CONFIG, connection(ENDPOINT, "fixture", KEY, version), 200);
+        assertThat(data(CONFIG).required("enabled").asBoolean()).isTrue();
+        assertThat(model.requests).isEmpty();
+    }
+
+    @Test
+    void concurrentEditsOfOneVersionHaveOneWinner(@Autowired AgentConnections connections) throws Exception {
+        long version = data(CONFIG).required("version").asLong();
+        var gate = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = List.of("first", "second").stream()
+                    .map(name -> pool.submit(() -> {
+                        gate.await();
+                        try {
+                            connections.save(admin.id, new ConfigUpdate(ENDPOINT, name, "", version));
+                            return name;
+                        } catch (AgentException failed) {
+                            assertThat(failed.code()).isEqualTo("AGENT_CHANGED");
+                            return "conflict";
+                        }
+                    }))
+                    .toList();
+            gate.countDown();
+            String one = attempts.getFirst().get(5, TimeUnit.SECONDS);
+            String two = attempts.getLast().get(5, TimeUnit.SECONDS);
+            var latest = data(CONFIG);
+            assertThat(List.of(one, two))
+                    .containsExactlyInAnyOrder(
+                            "conflict", latest.required("model").asString());
+            assertThat(latest.required("version").asLong()).isEqualTo(version + 1);
+        }
+    }
+
+    @Test
+    void onlyEndpointChangeOrRemovalStopsExistingWorkAcrossAllMyBots() throws Exception {
+        var first = chat(bot("memory_save"));
+        var second = chat(bot());
+        var subscription = JSON.createObjectNode()
+                .put("kind", "NODE_REGISTERED")
+                .put("instruction", "查看节点")
+                .putNull("dueAt");
+        admin.post(first + "/triggers", subscription, 200);
+        admin.post(
+                second + "/triggers",
+                Map.of(
+                        "kind",
+                        "ONCE",
+                        "instruction",
+                        "提醒",
+                        "dueAt",
+                        Instant.now().plusSeconds(7200).toString()),
+                200);
+        model.answer("", call("memory_save", Map.of("text", "旧计划")));
+        send(first, "等我批准");
+        var approval = pending(first);
+        var gate = model.pause("处理中");
+        try {
+            send(second, "继续处理");
+            await().atMost(WAIT).until(() -> model.requests.size() == 2);
+            long version = data(CONFIG).required("version").asLong();
+            admin.request("PUT", CONFIG, connection(ENDPOINT, "other", KEY, version), 200);
+            assertThat(data(first).path("triggers")).hasSize(1);
+            assertThat(data(first).at("/actions/0/status").asString()).isEqualTo("PENDING");
+            assertThat(data(second).at("/runs/0/status").asString()).isEqualTo("RUNNING");
+            String next = "https://new.example.com/openai/v1";
+            admin.request("PUT", CONFIG, connection(next, "other", KEY, version + 1), 200);
+            for (var path : List.of(first, second)) {
+                var state = done(path);
+                assertThat(state.path("triggers")).isEmpty();
+                assertThat(state.at("/runs/0/status").asString()).isEqualTo("CANCELLED");
+                assertThat(state.at("/messages/0/role").asString()).isEqualTo("USER");
+            }
+            decide(first, approval, true, 409);
+            assertThat(model.addresses).containsExactly(ENDPOINT, ENDPOINT);
+            admin.post(first + "/triggers", subscription, 200);
+            model.answer("收到");
+            send(first, "新消息");
+            var finished = done(first);
+            assertThat(model.addresses).containsExactly(ENDPOINT, ENDPOINT, next);
+            admin.request("DELETE", CONFIG + "?version=" + (version + 2), null, 204);
+            assertThat(data(first).path("triggers")).isEmpty();
+            assertThat(data(first).path("messages")).isEqualTo(finished.path("messages"));
+        } finally {
+            gate.countDown();
+        }
     }
 
     @Test
@@ -656,9 +838,24 @@ class AgentHttpTests extends TaskBrowserHttpTest {
             other.expected = other.id;
             if (role.equals("USER")) {
                 other.get(BASE + "/config", 403);
+                other.request("PUT", CONFIG, connection(ENDPOINT, "fixture", KEY, 0), 403);
                 other.post(path + "/messages", Map.of("clientMessageId", UUID.randomUUID(), "text", "提问"), 403);
                 continue;
             }
+            var own = other.get(CONFIG, 200).required("data");
+            assertThat(own.required("baseUrl").isNull()).isTrue();
+            assertThat(own.required("version").asLong()).isZero();
+            assertThat(own.required("hasApiKey").asBoolean()).isFalse();
+            other.request(
+                    "PUT",
+                    CONFIG,
+                    connection(
+                            "https://other.example.com/v1",
+                            "isolated",
+                            UUID.randomUUID().toString(),
+                            0),
+                    200);
+            assertThat(data(CONFIG).required("baseUrl").asString()).isEqualTo(ENDPOINT);
             assertThat(other.get(BOTS, 200).at("/data/items")).isEmpty();
             assertThat(other.get(CHATS, 200).at("/data/items")).isEmpty();
             other.get(path, 404);

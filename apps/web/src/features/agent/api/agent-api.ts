@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type {
   AgentBotRequest,
   AgentBotUpdate,
+  AgentConfigUpdateWritable,
   AgentConversationRequest,
   AgentDecision,
   AgentDetail,
@@ -100,7 +101,10 @@ function detailQuery(owner: string, id: string) {
   });
 }
 export const agentQueries = {
-  config: (owner: string) => read(owner, `${base}/config`, configSchema),
+  config: (owner: string) => ({
+    ...read(owner, `${base}/config`, configSchema),
+    refetchOnWindowFocus: 'always' as const,
+  }),
   bots: (owner: string) => read(owner, `${base}/bots`, z.object({ items: z.array(botSchema) })),
   chats: (owner: string) =>
     read(owner, `${base}/conversations`, z.object({ items: z.array(conversationSchema) })),
@@ -113,6 +117,10 @@ export const agentQueries = {
     read(owner, `${chatPath(chat)}/artifacts/${id}`, artifactSchema),
 };
 export const agentApi = {
+  saveConfig: (owner: string, request: AgentConfigUpdateWritable) =>
+    write(owner, 'PUT', `${base}/config`, request, configSchema),
+  clearConfig: (owner: string, version: number) =>
+    change(owner, 'DELETE', `${base}/config?version=${version}`),
   createBot: (owner: string, request: AgentBotRequest) =>
     write(owner, 'POST', `${base}/bots`, request, botSchema),
   editBot: (owner: string, id: string, request: AgentBotUpdate) =>

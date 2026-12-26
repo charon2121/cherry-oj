@@ -28,20 +28,34 @@ const text = z.string();
 const toolName = text.regex(/^[a-z][a-z0-9_]{0,63}$/);
 const digest = text.regex(/^[a-f0-9]{64}$/);
 
-export const configSchema = z.object({
-  enabled: z.boolean(),
-  model: text.nullable(),
-  sandboxEnabled: z.boolean(),
-  tools: z.array(
-    z.object({
-      name: toolName,
-      label: text,
-      group: text,
-      description: text,
-      approval: z.boolean(),
-    }),
-  ),
-}) satisfies z.ZodType<AgentConfig>;
+export const configSchema = z
+  .object({
+    enabled: z.boolean(),
+    tasksEnabled: z.boolean(),
+    baseUrl: z
+      .url({ protocol: /^https$/ })
+      .max(1024)
+      .nullable(),
+    model: text.regex(/^[!-~]{1,128}$/).nullable(),
+    hasApiKey: z.boolean(),
+    version: count,
+    sandboxEnabled: z.boolean(),
+    tools: z.array(
+      z.object({
+        name: toolName,
+        label: text,
+        group: text,
+        description: text,
+        approval: z.boolean(),
+      }),
+    ),
+  })
+  .refine(
+    (config) =>
+      config.hasApiKey === (config.baseUrl !== null) &&
+      config.hasApiKey === (config.model !== null) &&
+      (!config.enabled || (config.tasksEnabled && config.hasApiKey)),
+  ) satisfies z.ZodType<AgentConfig>;
 export const botSchema = z.object({
   id,
   name: text,
