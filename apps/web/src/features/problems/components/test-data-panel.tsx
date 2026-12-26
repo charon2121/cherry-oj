@@ -283,6 +283,8 @@ export function TestDataPanel({
   const refreshedPublicData = !!save.variables?.review && problem.visibility === 'PUBLIC';
   const conflict =
     dirty &&
+    // 保存完成前，详情可能已经带着新指纹先于其他查询返回。只有本次回执匹配才能排除冲突。
+    !(save.isPending && saved && saved.digest === baseline?.baseDigest) &&
     (draft.baseDigest !== baseline?.baseDigest ||
       (!refreshedPublicData &&
         save.error instanceof ApiError &&
@@ -1193,6 +1195,7 @@ export function TestDataPanel({
                       )}
                     >
                       {feedback ??
+                        (save.isPending ? '正在保存测试数据…' : undefined) ??
                         (dirty ? saveBlock : undefined) ??
                         status ??
                         (!dirty && !busy ? dataLimits.reason : undefined) ??

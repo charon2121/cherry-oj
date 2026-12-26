@@ -2186,6 +2186,57 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
   });
 }
 
+test('the first save keeps its progress while the new digest arrives before other queries', async ({
+  page,
+}) => {
+  const state = privateEditingSession();
+  await mockBackend(page, state);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/authoring/jobs', async (route) => {
+    if (state.problem.testData) await pending;
+    await route.fallback();
+  });
+  await page.route('**/api/admin/problems/*/test-data', async (route) => {
+    const request = route.request().postDataJSON() as EditTestDataRequest;
+    expect(request.baseDigest).toBeNull();
+    state.problem = privateProblem(
+      request.testcases.map(({ name }) => name),
+      digest,
+    );
+    await success(route, state.problem.testData);
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+  const data = page.getByRole('region', { name: '测试数据', exact: true });
+  await data.getByRole('button', { name: '手写测试点' }).click();
+  await page
+    .getByRole('dialog', { name: '新增测试点' })
+    .getByRole('button', { name: '确定' })
+    .click();
+  for (const name of ['01', '02', '03']) {
+    if (name !== '01') await data.getByRole('button', { name: '新增下一组 ' + name }).click();
+    await data.getByRole('textbox', { name: name + '.in', exact: true }).fill('1 2');
+    await data.getByRole('textbox', { name: name + '.out', exact: true }).fill('3');
+  }
+  await data.getByRole('button', { name: '返回文件列表' }).click();
+  const save = data.getByRole('button', { name: '保存修改' });
+  // 首次保存后只有新指纹进入工作台，才会读取该题的限制。
+  const limits = page.waitForRequest('**/api/admin/problems/*/limits');
+  await save.click();
+  await limits;
+  try {
+    await expect(save).toBeDisabled();
+    await expect(data.getByText('正在保存测试数据…')).toBeVisible();
+    await expect(data.getByText(/服务器上的测试数据已更新|放弃草稿并刷新/)).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(data.getByText(/已保存 3 组测试数据/)).toBeVisible();
+  await expect(save).toHaveCount(0);
+});
+
 test('publication distinguishes saved data from pending edits and returns to the draft', async ({
   page,
 }) => {
