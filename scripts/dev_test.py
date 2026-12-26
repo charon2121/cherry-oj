@@ -25,7 +25,7 @@ class DevelopmentTest(unittest.TestCase):
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)
-        for key in (*dev.AGENT_ENV, *dev.AUTHORING_ENV):
+        for key in dev.AUTHORING_ENV:
             os.environ.pop(key, None)
 
     def test_workspace_check_excludes_node_fault_injection(self) -> None:
@@ -67,24 +67,25 @@ class DevelopmentTest(unittest.TestCase):
         overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "-f"]
         self.assertEqual(overlays, ["compose.yaml", "compose.monolith.yaml"])
 
-    def test_model_credentials_only_reach_server_start_and_are_never_saved(self) -> None:
-        credentials = dict(zip(dev.AGENT_ENV, ("mock-model", "local-only-test-value"), strict=True))
-        credentials.update(zip(dev.AUTHORING_ENV, ("proposal-model", "isolated-proposal-key"), strict=True))
+    def test_only_authoring_credentials_reach_server_start_and_are_never_saved(self) -> None:
+        credentials = dict(zip(dev.AUTHORING_ENV, ("proposal-model", "isolated-proposal-key")))
+        inherited = {"CHERRY_AGENT_SANDBOX_ENABLED": "true", "CHERRY_AGENT_KEY_FILE": "/external/key",
+                     "CHERRY_AGENT_OPENAI_API_KEY": "unused-secret"}
         with tempfile.TemporaryDirectory() as directory, patch("dev.HOME", Path(directory)), \
                 patch("dev.SETTINGS", Path(directory) / "settings.json"), patch("dev.os.umask"), \
-                patch.dict(os.environ, credentials | {"CHERRY_AGENT_SANDBOX_ENABLED": "true"}), \
+                patch.dict(os.environ, credentials | inherited), \
                 patch("dev.require_local_docker"), patch("dev.require_free_port"), patch("dev.subprocess.run") as run, \
                 patch("dev.Development.initialize", autospec=True) as initialize, \
                 patch("dev.Development.start"), patch("sys.argv", ["dev.py", "init", "--built"]):
             run.return_value.stdout = ""
             self.assertEqual(dev.main(), 0)
             stack = initialize.call_args.args[0]
-            self.assertTrue(set(credentials).isdisjoint(os.environ))
-            self.assertTrue(set(credentials).isdisjoint(json.loads(dev.SETTINGS.read_text())))
+            self.assertTrue(set(credentials | inherited).isdisjoint(os.environ))
+            self.assertTrue(set(credentials | inherited).isdisjoint(json.loads(dev.SETTINGS.read_text())))
             for args in (("ps",), ("up", "mysql"), ("up", "server"), ("up", "judge", "web")):
                 stack.compose(*args)
                 env = run.call_args.kwargs["env"]
-                self.assertNotIn("CHERRY_AGENT_SANDBOX_ENABLED", env)
+                self.assertTrue(set(inherited).isdisjoint(env))
                 available = {key: env[key] for key in credentials if key in env}
                 self.assertEqual(available, credentials if "server" in args or "judge" in args else {})
 

@@ -119,11 +119,17 @@ class RuntimeConfigTest(unittest.TestCase):
         source = {"CHERRY_SERVER_NODE_TOKEN": "local-test", "CHERRY_SERVER_TEST_DATA_ROOT": "/srv/test",
                   "CHERRY_SERVER_AUTHORING_BINARY": "/opt/build", "CHERRY_SERVER_DB_PASSWORD": "private",
                   "JUDGE_CONTROL_PLANE_URL": "http://old", "JUDGE_REVEAL_EXPECTED": "true",
+                  "CHERRY_AGENT_KEY_FILE": "/private/key", "CHERRY_AGENT_OPENAI_API_KEY": "old-key",
                   "CHERRY_AGENT_SANDBOX_ENABLED": "true", "JUDGE_BIND_ADDRESS": "0.0.0.0"}
         server, judge, web = (environment(key, config, source) for key in ("server", "judge", "web"))
         self.assertEqual(server["SERVER_PORT"], "9088")
         self.assertEqual(server["CHERRY_CUSTOM_RUN_ENABLED"], "false")
         self.assertEqual(server["CHERRY_AGENT_SANDBOX_ENABLED"], "false")
+        self.assertEqual(server["CHERRY_AGENT_KEY_FILE"], "/private/key")
+        for env in (server, judge, web):
+            self.assertNotIn("old-key", env.values())
+        for env in (judge, web):
+            self.assertNotIn("/private/key", env.values())
         for key in ("JUDGE_CONTROL_PLANE_URL", "JUDGE_REVEAL_EXPECTED", "JUDGE_BIND_ADDRESS"):
             self.assertNotIn(key, judge)
         self.assertEqual(server["CHERRY_SERVER_AUTHORING_JUDGE_URL"], "http://127.0.0.1:4055")
@@ -167,6 +173,12 @@ class RuntimeConfigTest(unittest.TestCase):
         self.assertEqual(server["CHERRY_JUDGE_TIMEOUT"], "4m")
         self.assertIsNone(server.get("CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE"))
         self.assertEqual(server["CHERRY_AGENT_SANDBOX_ENABLED"], "false")
+        self.assertEqual(server["CHERRY_AGENT_KEY_FILE"], "/var/lib/cherry-agent/agent.key")
+        self.assertEqual({key for key in server if key.startswith("CHERRY_AGENT_")},
+                         {"CHERRY_AGENT_KEY_FILE", "CHERRY_AGENT_SANDBOX_ENABLED"})
+        mounts = [(name, volume["type"], volume["target"]) for name, service in services.items()
+                  for volume in service.get("volumes", []) if volume.get("source") == "agent-keys"]
+        self.assertEqual(mounts, [("server", "volume", "/var/lib/cherry-agent")])
         self.assertEqual(server["CHERRY_SERVER_AUTHORING_JUDGE_URL"], "http://127.0.0.1:5058")
         self.assertEqual(server["CHERRY_SERVER_NODE_TOKEN"], judge["CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN"])
         self.assertEqual(judge["CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL"], server["CHERRY_SERVER_AUTHORING_JUDGE_URL"])

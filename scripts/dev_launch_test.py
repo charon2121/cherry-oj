@@ -33,6 +33,7 @@ class DockerLaunchTest(unittest.TestCase):
         target = self.root / "context"
         before = sources(self.root)
         for name in (".env", "password", ".local/dev/admin-password", "apps/web/.env.local",
+                     "apps/server/data/cherry-server/private/agent.key",
                      "apps/server/cherry-server/src/main/resources/application-local.yaml",
                      "apps/server/cherry-server/target/app.jar", "apps/web/node_modules/lib/index.ts"):
             file = self.root / name
@@ -89,6 +90,14 @@ class DockerLaunchTest(unittest.TestCase):
                     self.stack.require_storage()
             volumes.return_value = f"{project}_mysql-data\n{project}_target-assets"
             self.stack.require_storage()
+            with patch.object(self.stack, "compose") as compose:
+                self.stack.prepare_storage()
+                grant = next(args for args, _ in compose.call_args_list if args[0] == "run")
+                self.assertIn("chmod 700 /var/lib/cherry-agent", " ".join(grant))
+            with self.assertRaisesRegex(RuntimeError, "agent-keys"):
+                self.stack.require_storage()
+            volumes.return_value += f"\n{project}_agent-keys"
+            self.stack.require_storage()
 
     def test_port_change_retries_only_with_the_same_workspace_binding(self) -> None:
         stack = self.stack
@@ -141,16 +150,16 @@ class DockerLaunchTest(unittest.TestCase):
         stack.bootstrap = MagicMock()
         stack.start = MagicMock()
         stack.ready = MagicMock()
-        stack.agent = {"CHERRY_AGENT_OPENAI_API_KEY": "private"}
+        stack.authoring = dict(zip(dev.AUTHORING_ENV, ("fixture-model", "private")))
         with patch("dev.subprocess.check_output", return_value=b"image"), patch("dev.subprocess.run") as build, \
                 patch("dev.judge_image", return_value=(b"manifest", "arm64")), patch("dev.require_free_port"), \
                 patch("dev.compile_apps", side_effect=self.stage) as compile_apps:
             dev.up(stack)
             self.assertEqual(compile_apps.call_args.args[2], "arm64")
-            self.assertTrue(stack.agent.keys().isdisjoint(compile_apps.call_args.args[3]))
-            self.assertTrue(stack.agent.keys().isdisjoint(build.call_args.kwargs["env"]))
+            self.assertTrue(stack.authoring.keys().isdisjoint(compile_apps.call_args.args[3]))
+            self.assertTrue(stack.authoring.keys().isdisjoint(build.call_args.kwargs["env"]))
             self.assertTrue(os.access(self.current / "judge", os.X_OK))
-            stack.agent = {}
+            stack.authoring = {}
             stack.compose.return_value = RUNNING
             dev.up(stack)
             stack.ready.assert_called_once()

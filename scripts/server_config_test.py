@@ -34,7 +34,8 @@ class ServerConfigTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, key) as error:
                         validate_server({key: value})
                     self.assertNotIn("sensitive-value", str(error.exception))
-        for key in ("CHERRY_SERVER_DB_PASSWORD", "CHERRY_SERVER_NODE_TOKEN", "CHERRY_AGENT_OPENAI_API_KEY",
+        for key in ("CHERRY_SERVER_DB_PASSWORD", "CHERRY_SERVER_NODE_TOKEN", "CHERRY_AGENT_KEY_FILE",
+                    "CHERRY_SERVER_AUTHORING_OPENAI_API_KEY",
                     "CHERRY_SERVER_TEST_DATA_ROOT", "CHERRY_AGENT_SANDBOX_ENABLED", "SERVER_ADDRESS",
                     "CHERRY_UNKNOWN"):
             with self.subTest(key=key):

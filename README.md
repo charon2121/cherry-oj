@@ -80,9 +80,10 @@ python3 scripts/runtime_config.py show
 
 ### 可选功能与其他启动方式
 
-后台的 [AI 助手](./docs/protocols/agent.md)默认关闭模型调用。要启用对话，按[服务端配置](./apps/server/CONFIGURATION.md#ai-助手)在终端为 `up`、`init` 或 `start` 同时提供 `CHERRY_AGENT_MODEL` 和 `CHERRY_AGENT_OPENAI_API_KEY`，重启或更新时重新提供。
+在后台 **AI 助手 → 设置模型** 中填写支持 OpenAI Responses 的公网 HTTPS 地址和 API Key，确认模型名后保存。本人所有 Bot 共用，保存后无需重启。
+旧版升级后需在这里重新设置。连接保存在数据库中，主密钥保存在独立的 `agent-keys` 卷，备份与恢复见[服务端配置](./apps/server/CONFIGURATION.md#ai-助手)。
 自动出题的模型提案独立使用 `CHERRY_SERVER_AUTHORING_OPENAI_MODEL` 和 `CHERRY_SERVER_AUTHORING_OPENAI_API_KEY`。
-开发脚本只将提供的模型参数注入单体容器，不写入工作区设置。开发判题节点没有原生 Linux 沙箱，助手执行程序的开关固定关闭。
+开发脚本只将自动出题的模型参数注入单体容器，不写入工作区设置。开发判题节点没有原生 Linux 沙箱，助手执行程序的开关固定关闭。
 
 - 使用本机工具链时，准备 Python 3.10+、JDK 21、[Go](./apps/judge-engine/go.mod)、Node.js 24、npm 和 Docker。
   `python3 scripts/dev.py init` 在本机构建，更新前先执行 `python3 scripts/dev.py stop`。`python3 scripts/dev.py start` 只启动原有快照，源码更新后建议改用 `up`。

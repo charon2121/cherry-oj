@@ -29,7 +29,6 @@ HOME = ROOT / ".local/dev"
 SETTINGS = HOME / "settings.json"
 MONOLITH_SECRETS = ("MONOLITH_NODE_TOKEN", "MONOLITH_DB_PASSWORD", "MONOLITH_STREAM_PASSWORD",
                     "MONOLITH_RABBIT_PASSWORD")
-AGENT_ENV = ("CHERRY_AGENT_MODEL", "CHERRY_AGENT_OPENAI_API_KEY")
 AUTHORING_ENV = ("CHERRY_SERVER_AUTHORING_OPENAI_MODEL", "CHERRY_SERVER_AUTHORING_OPENAI_API_KEY")
 SNAPSHOT_FILES = ("judge", "problem-build", "server.jar", "nginx.conf", "web/index.html",
                   "toolchains/cpp/manifest.json")
@@ -103,7 +102,7 @@ class Development:
                 or config["DEV_ORIGIN"] != f"http://{name}.localhost:{config['DEV_PORT']}"):
             raise ValueError("工作区名称、节点或本机地址不一致，请核对 .local/dev/settings.json")
         self.config = config
-        self.agent: dict[str, str] = {}
+        self.authoring: dict[str, str] = {}
         self.overrides: dict[str, str] = {}
         self.root = root or ROOT
         self.home = root / ".local/dev" if root else HOME
@@ -137,7 +136,7 @@ class Development:
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
                "-f", "compose.yaml", "-f", self.overlay, *args]
         # judge 与 server 共用网络，启动 judge 时 Compose 也会重新核对 server 的环境。
-        env = self.env | self.agent if args[0] == "up" and {"server", "judge"} & set(args) else self.env
+        env = self.env | self.authoring if args[0] == "up" and {"server", "judge"} & set(args) else self.env
         return subprocess.run(cmd, cwd=self.root, env=env, check=True, text=True, input=data,
                               stdout=subprocess.PIPE if capture else None, timeout=300).stdout or ""
 
@@ -193,7 +192,10 @@ class Development:
     def prepare_storage(self) -> None:
         self.compose("up", "-d", "--wait", "mysql", "rabbit", "sessions")
         self.compose("run", "--rm", "--no-deps", "-T", "--user", "0", "--entrypoint", "sh",
-                     "server", "-ec", 'chown "$1" /assets && chmod 755 /assets', "permissions", self.config["DEV_USER"])
+                     "server", "-ec", 'chown "$1" /assets /var/lib/cherry-agent && chmod 755 /assets'
+                     ' && chmod 700 /var/lib/cherry-agent', "permissions", self.config["DEV_USER"])
+        # 旧工作区升级时首次建立独立卷。此后缺卷必须先恢复，不能用空卷覆盖原密钥。
+        (self.home / "agent-keys-initialized").touch()
         self.sql(f"""CREATE DATABASE IF NOT EXISTS cherry_server;
             CREATE USER IF NOT EXISTS 'cherry_server'@'%' IDENTIFIED BY '{self.config["MONOLITH_DB_PASSWORD"]}';
             GRANT ALL ON cherry_server.* TO 'cherry_server'@'%';
@@ -202,13 +204,17 @@ class Development:
 
     def require_storage(self) -> None:
         # 空库与旧题目文件混用会让清理任务误判文件已无引用。已初始化的环境不能自动补空卷。
-        if not ((self.home / "admin-password").exists() or (self.home / "monolith/.source").exists()):
+        key_volume = (self.home / "agent-keys-initialized").exists()
+        if not (key_volume or (self.home / "admin-password").exists() or (self.home / "monolith/.source").exists()):
             return
         project = self.config["COMPOSE_PROJECT_NAME"]
         volumes = subprocess.check_output(
             ["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={project}"],
             env=self.docker_env, text=True, timeout=20)
-        missing = {f"{project}_{name}" for name in ("mysql-data", "target-assets")} - set(volumes.split())
+        required = {"mysql-data", "target-assets"}
+        if key_volume:
+            required.add("agent-keys")
+        missing = {f"{project}_{name}" for name in required} - set(volumes.split())
         if missing:
             raise RuntimeError("原环境缺少数据卷 " + "、".join(sorted(missing)) + "，请核对 Docker 上下文或恢复原卷")
 
@@ -326,7 +332,7 @@ def up(stack: Development) -> None:
         print("正在检查数据库、数据目录和管理员…", flush=True)
         stack.prepare_storage()
         stack.bootstrap()
-    elif unchanged and not stack.agent and {"web", "judge", "server", "mysql", "rabbit", "sessions"} <= running:
+    elif unchanged and not stack.authoring and {"web", "judge", "server", "mysql", "rabbit", "sessions"} <= running:
         print("当前版本已在运行，正在核对服务状态…", flush=True)
         stack.ready()
         return
@@ -464,13 +470,14 @@ def main() -> int:
     args = parser.parse_args()
     # 从本次命令的继承环境取出，避免模型密钥进入 Maven、npm、Go 构建或浏览器测试进程。
     launching = args.command in ("up", "init", "start")
-    agent = {}
-    for model, secret in (AGENT_ENV, AUTHORING_ENV):
-        pair = {key: os.environ.pop(key, "").strip() for key in (model, secret)}
-        if launching and any(pair.values()):
-            if not all(pair.values()):
-                parser.error(f"请同时配置 {model} 与 {secret}，或将二者都留空")
-            agent.update(pair)
+    for key in tuple(os.environ):
+        if key.startswith("CHERRY_AGENT_"):
+            os.environ.pop(key)
+    authoring = {key: os.environ.pop(key, "").strip() for key in AUTHORING_ENV}
+    if not launching or not any(authoring.values()):
+        authoring = {}
+    elif not all(authoring.values()):
+        parser.error(f"请同时配置 {AUTHORING_ENV[0]} 与 {AUTHORING_ENV[1]}，或将二者都留空")
     if args.config and not launching:
         parser.error("--config 只适用于 up、init 或 start")
     # 停止与排障仍按工作区身份操作。即使编辑中的 JSON 有误也能停止原来的服务。
@@ -522,7 +529,7 @@ def main() -> int:
         if runtime:
             stack.configure(runtime)
             stack.require_storage()
-            stack.agent = agent
+            stack.authoring = authoring
             if desired and desired != config["DEV_PORT"]:
                 if args.command != "up":
                     parser.error("请用 up 应用新的 Web 端口")

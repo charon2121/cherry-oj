@@ -40,7 +40,9 @@ def environment(service: str, config: RuntimeConfig, source: dict[str, str]) -> 
         return env | config.compose()
     if service != "server":
         raise ValueError("未知开发服务")
-    env = source | ports
+    # 连接保存在数据库，旧终端中的模型配置和凭据不再传给 Java 进程。
+    env = {key: value for key, value in source.items() if not key.startswith("CHERRY_AGENT_")
+           or key in ("CHERRY_AGENT_KEY_FILE", "CHERRY_AGENT_SANDBOX_ENABLED")} | ports
     if config.selected:
         env = {key: value for key, value in env.items() if key not in SERVER_KEYS}
         env.update(ports | config.spring())
