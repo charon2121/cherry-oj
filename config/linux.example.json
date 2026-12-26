@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "server": {
+    "CHERRY_CUSTOM_RUN_MAX_CONCURRENCY": 2,
+    "CHERRY_JUDGE_NODE_LEASE_DURATION": "35s"
+  },
+  "judge": {
+    "parallelism": 2,
+    "queueSize": 4,
+    "heartbeatInterval": "10s"
+  },
+  "nodes": {
+    "judge-a": {},
+    "judge-b": {
+      "parallelism": 4,
+      "controlUrl": "http://127.0.0.1:18085",
+      "advertiseUrl": "http://127.0.0.1:15052"
+    }
+  }
+}

@@ -29,7 +29,8 @@ npm run dev
 
 浏览器打开 `http://cherry.localhost:5174`（`*.localhost` 由浏览器直接解析到本机）。使用默认开发来源配置时，从 `localhost` 或 `127.0.0.1` 打开前端页面也会自动跳转到同端口的 `cherry.localhost`，并保留页面路径和查询参数。登录等有状态请求使用单体 Web 入口信任的来源。浏览器按主机名隔离 Cookie，使用独立主机名可以避免 `localhost` 上其他项目的 Cookie 累积过大，导致服务器返回 431。端口和下面的代理目标都读自仓库根目录的 `ports.env`。Vite 会在文件保存后刷新页面。
 
-前端访问 `/api` 时，开发服务器会把请求转发到 `ports.env` 里的单体端口（`CHERRY_SERVER_PORT`，默认 9080）。只查看静态页面不需要启动后端；需要真实接口时，再启动 cherry-server。
+前端访问 `/api` 时，开发服务器将请求转发到单体端口（`CHERRY_SERVER_PORT`，默认 9080）。只查看静态页面不需要启动后端，需要真实接口时再启动 cherry-server。
+使用[统一环境配置](../../docs/protocols/runtime-config.md)时，从仓库根目录运行 `scripts/dev-web.sh`，脚本会为 Vite 注入与后端一致的端口。直接执行 `npm run dev` 仍使用环境变量或 `ports.env`。
 
 运行 `npm run dev` 期间，`apps/web/package-lock.json` 变化会触发 Vite 自动重启并重新预打包依赖。如果重装依赖后浏览器仍报告 `504 Outdated Optimize Dep`，可在依赖安装完成后停止当前开发服务，运行 `npm run dev -- --force` 重建缓存。
 

@@ -7,7 +7,7 @@
 | 节点ID / 发布名 | 由 `render.py --node-id` / `--release` 指定；发布装到 `releases/<发布名>/` |
 | judge账号 | cherry-judge，UID/GID61010；控制面token仅root与此组可读；也是执行器受信配置里的服务身份 |
 | box账号 | 按并发数创建：cherry-payload-N 从 61100 起，cherry-init-N 从 61400 起（box N 取基数加 N），各留 256 个编号；均nologin、无home |
-| 并发 / 队列 | `render.py --parallelism N`（1～256，默认 1）/ 4；并发数同时决定执行器的 `box_count`、judge 的 `parallelism` 和创建的账号数 |
+| 并发 / 队列 / 心跳 | 原生默认 1 / 4 / 10s。并发范围 1～256，队列范围 1～1024。并发数同时决定执行器的 `box_count`、judge 的 `parallelism` 和创建的账号数 |
 | 家目录 | **`/opt/cherry-oj`**：本项目在节点上的全部持久文件都在这里，卸载清理只看这一处。例外只有 systemd 单元（`/etc/systemd/system`）与 cgroup（按 cgroup v2 的位置） |
 | 目录布局 | `etc/` 配置（root 所有）、`releases/<版本>/` 与 `current` 链接、`judge/{boxes,blobs,testdata,logs}`（服务用户所有，工作区）、`operations/` 运维脚本、`installation.json` 回执 |
 | 单元 | cherry-sandbox.slice、cherry-sandbox-judge.service（执行层在 judge 进程内，2026-09-30 起） |
@@ -26,7 +26,7 @@
 
 ## 控制面地址
 
-`--control-url` 是 judge 注册与心跳要访问的 cherry-server，`--advertise-url` 是控制面回访 judge 的地址。
+`controlUrl` 是 judge 注册与心跳要访问的 cherry-server，`advertiseUrl` 是控制面回访 judge 的地址。
 节点只在回环上监听；控制面不在同一台机器上时，用 SSH 隧道把两个回环端口接起来，例如：
 
 ```sh
@@ -35,27 +35,49 @@ ssh -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCo
   -R 127.0.0.1:18084:127.0.0.1:8084 "$SANDBOX_TEST_SSH"
 ```
 
-此时远端用 `--control-url http://127.0.0.1:18084 --advertise-url http://127.0.0.1:15051`。隧道断开后注册与心跳失败，
+此时远端使用下方示例中的两个地址。隧道断开后注册与心跳失败，
 节点不会被当成在线。地址与认证来自项目内被忽略的连接记录，本目录不保存服务器地址、密码或私钥。
 
 ## 生成审核材料与构建
 
-在仓库根执行。`install/render.py`不改系统，只写新的输出目录；占位token不能用于安装。
-
-```sh
-python3 deploy/sandbox-linux/install/render.py \
-  --output REVIEW_DIR --release RELEASE_NAME --node-id NODE_ID \
-  --control-url http://127.0.0.1:18084 --advertise-url http://127.0.0.1:15051 \
-  $(python3 deploy/sandbox-linux/rootfs/toolchains.py digests --release RELEASE_DIR | sed 's/^/--toolchain=/') \
-  --parallelism 2
-```
-
-先构建发布，再生成审核材料（审核计划要绑定每门语言的 manifest 摘要）：
+在仓库根先构建发布。每门工具链的 manifest 摘要都要进入审核计划。
 
 ```sh
 sh deploy/sandbox-linux/build-release.sh /absolute/path/to/RELEASE_DIR
 python3 deploy/sandbox-linux/rootfs/toolchains.py build --release RELEASE_DIR --packages PACKAGES_DIR --work WORK_DIR
 ```
+
+在环境 JSON 中按节点 ID 声明原生节点。下例中 `alpha` 用自己的并发数 3，继承 `judge` 的队列大小 7 和心跳间隔 6 秒。
+三个参数的优先级依次为节点显式值、环境的 `judge` 显式值、原生默认值。两个地址默认使用下例中的回环端点。多台节点要各自填写不同的 `advertiseUrl`，与回访隧道端口对应。
+控制令牌单独在安装时提供，禁止写入环境 JSON。
+
+```json
+{
+  "version": 1,
+  "server": {},
+  "judge": { "parallelism": 2, "queueSize": 7, "heartbeatInterval": "6s" },
+  "nodes": {
+    "alpha": {
+      "controlUrl": "http://127.0.0.1:18084",
+      "advertiseUrl": "http://127.0.0.1:15051",
+      "parallelism": 3
+    }
+  }
+}
+```
+
+在源码仓库预览所有节点的生效参数，再为每台机器单独生成一个新的审核目录。核对 `plan.json` 中的账号、并发和工具链，检查 `judge.json` 中的地址、队列、心跳和占位令牌。
+安装、升级和回滚从审核材料读取节点配置，不需要把环境 JSON 或仓库的 `scripts/` 目录放到节点上。
+
+```sh
+python3 scripts/runtime_config.py show --config ENVIRONMENT.json
+python3 deploy/sandbox-linux/install/render.py \
+  --output REVIEW_DIR --release RELEASE_NAME --config ENVIRONMENT.json --node-id alpha \
+  $(python3 deploy/sandbox-linux/rootfs/toolchains.py digests --release RELEASE_DIR | sed 's/^/--toolchain=/')
+```
+
+原命令行模式仍可用。将 `--config ENVIRONMENT.json` 换成 `--control-url http://127.0.0.1:18084 --advertise-url http://127.0.0.1:15051 --parallelism 3`。
+此模式可省略 `--parallelism`，队列与心跳沿用原生默认值。两种模式不可混用。修改环境 JSON 后须重新生成材料并走安装或升级流程，已安装的节点更改并发需要重装。
 
 release-source需要bin/judge、libexec/sandbox（执行器）与 toolchains/<语言>/（rootfs/、manifest.json、packages.lock.json），toolchains/ 下的语言必须正是审核计划列出的那几门。构建脚本构建二进制（执行器需要gcc与libseccomp-dev）；安装器把执行器单独设为setuid-root，其余文件一律清除setuid位；rootfs按../rootfs/README.md从锁定包解包，源包许可证保留。先验证原始包摘要与manifest一致，不在安装时重新生成摘要接受偏差。
 

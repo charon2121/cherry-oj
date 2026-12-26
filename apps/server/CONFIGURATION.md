@@ -51,9 +51,10 @@
 
 ## 本地开发
 
-手动启动时 `scripts/dev-server.sh` 按根目录 `ports.env` 设置单体端口和浏览器来源。
-`scripts/dev-judge.sh` 读取相同的服务端口。判题程序和单体的控制令牌必须匹配，
-测试目录须以同一绝对路径只读提供给判题程序。开发镜像只可用于可信代码。
+一键启动和分开运行的入口共用[环境配置](../../docs/protocols/runtime-config.md)。在 `.local/runtime.json` 的 `server` 下按原变量名设置自测、会话、上传限制等，未填写的业务参数沿用 Spring 默认值。
+分开开发时，`scripts/dev-server.sh`、`scripts/dev-web.sh` 与 `scripts/dev-judge.sh` 共用宿主端口，缺省取自 `ports.env`。
+在同一终端设置一次 `CHERRY_SERVER_NODE_TOKEN` 和 `CHERRY_SERVER_TEST_DATA_ROOT` 即可，Go 启动脚本会转换为对应的控制令牌与只读挂载。
+测试目录须为绝对路径。开发镜像只可用于可信代码。
 
 - `CHERRY_SUBMISSION_ACCEPTING=false` 暂停受理新提交，已受理请求仍可重放和查询。
 - `CHERRY_GATEWAY_TRUSTED_PROXIES` 和 `CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE` 由单体 Web 入口读取，默认不信任上游代理，登录 IP 限流默认每分钟 120 次。

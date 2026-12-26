@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +17,81 @@ import node
 from render import render
 
 TOOLCHAINS = {'cpp': 'a' * 64, 'c': 'b' * 64}
+
+
+class ConfigRenderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.output = self.root / 'review'
+        self.config = self.root / 'environment.json'
+        self.control = 'http://127.0.0.1:18084'
+        self.advertise = 'http://127.0.0.1:15051'
+        self.config.write_text(json.dumps({
+            'version': 1, 'server': {},
+            'judge': {'parallelism': 2, 'heartbeatInterval': '6s', 'queueSize': 7},
+            'nodes': {'alpha': {'controlUrl': self.control, 'advertiseUrl': self.advertise, 'parallelism': 3}},
+        }))
+
+    def run_render(self, *args: str, node_id: str = 'alpha') -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, '-EsB', str(Path(__file__).resolve().with_name('render.py')),
+                               '--output', str(self.output), '--release', 'v1', '--node-id', node_id,
+                               '--toolchain', 'cpp=' + TOOLCHAINS['cpp'], *args],
+                              cwd=self.root, capture_output=True, text=True, timeout=10)
+
+    def test_config_renders_only_review_files_with_native_isolation_and_no_credentials(self) -> None:
+        result = self.run_render('--config', str(self.config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({p.name for p in self.output.iterdir()}, set(node.REVIEW_FILES))
+        plan = node.read_plan(self.output)
+        self.assertEqual(plan['accounts'], layout.accounts(3))
+        self.assertEqual(plan['toolchains'], {'cpp': TOOLCHAINS['cpp']})
+        self.assertIn('box_count=3', (self.output / 'executor.conf').read_text().splitlines())
+        judge_path = self.output / 'judge.json'
+        self.assertEqual(judge_path.stat().st_mode & 0o777, 0o600)
+        judge = json.loads(judge_path.read_text())
+        execution = judge['execution']
+        self.assertEqual((execution['backend'], execution['parallelism'], execution['queueSize']), ('linux', 3, 7))
+        self.assertEqual(judge['judge']['httpAddr'], '127.0.0.1:15051')
+        self.assertEqual(judge['judge']['node'], {
+            'enabled': True, 'id': 'alpha', 'controlPlaneURL': self.control, 'advertiseURL': self.advertise,
+            'deploymentManifest': str(layout.ETC / 'deployment.json'), 'heartbeatInterval': '6s',
+            'controlToken': 'REPLACE_FROM_PRIVATE_TOKEN_FILE',
+        })
+
+    def test_mixed_sources_unknown_node_and_incomplete_flags_leave_no_review(self) -> None:
+        config = ('--config', str(self.config))
+        for args in ((*config, '--parallelism', '1'), (*config, '--control-url', self.control),
+                     (*config, '--advertise-url', self.advertise), ('--control-url', self.control), ()):
+            with self.subTest(args=args):
+                result = self.run_render(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('--config', result.stderr)
+                self.assertFalse(self.output.exists())
+        result = self.run_render(*config, node_id='missing')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_node_cannot_weaken_isolation_or_supply_a_token(self) -> None:
+        config = json.loads(self.config.read_text())
+        alpha = config['nodes']['alpha']
+        for field, value in (('backend', 'devhost'), ('controlUrl', 'http://example.org'),
+                             ('controlToken', 'test-only-sensitive-value')):
+            with self.subTest(field=field):
+                config['nodes']['alpha'] = {**alpha, field: value}
+                self.config.write_text(json.dumps(config))
+                result = self.run_render('--config', str(self.config))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn('test-only-sensitive-value', result.stderr + result.stdout)
+                self.assertFalse(self.output.exists())
+
+    def test_explicit_urls_keep_original_native_defaults(self) -> None:
+        result = self.run_render('--control-url', self.control, '--advertise-url', self.advertise)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        judge = json.loads((self.output / 'judge.json').read_text())
+        self.assertEqual((judge['execution']['parallelism'], judge['execution']['queueSize']), (1, 4))
+        self.assertNotIn('heartbeatInterval', judge['judge']['node'])
 
 
 class ReadinessAndDeploymentTests(unittest.TestCase):

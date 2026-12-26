@@ -57,6 +57,27 @@ services:
       CHERRY_SERVER_NODE_ENABLED: "true"
       CHERRY_SERVER_NODE_TOKEN: ${MONOLITH_NODE_TOKEN:?}
       CHERRY_SERVER_TASKS_ENABLED: "true"
+      # 环境配置中未设置的键不传入容器，沿用 Spring 的默认值。
+      CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:
+      CHERRY_CUSTOM_RUN_ENABLED:
+      CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:
+      CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET:
+      CHERRY_JUDGE_NODE_LEASE_DURATION:
+      CHERRY_JUDGE_TIMEOUT:
+      CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE:
+      CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:
+      CHERRY_TEST_DATA_MAX_REQUEST_SIZE:
+      CHERRY_TEST_DATA_MAX_EXPANDED_SIZE:
+      CHERRY_TEST_DATA_MAX_ENTRY_SIZE:
+      CHERRY_TEST_DATA_MAX_FILES:
+      CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO:
+      CHERRY_PROBLEM_PACKAGE_MAX_SIZE:
+      CHERRY_AGENT_MODEL: "${CHERRY_AGENT_MODEL:-}"
+      CHERRY_AGENT_OPENAI_API_KEY: "${CHERRY_AGENT_OPENAI_API_KEY:-}"
+      CHERRY_SERVER_AUTHORING_OPENAI_MODEL:
+      CHERRY_SERVER_AUTHORING_OPENAI_API_KEY:
+      # 开发节点不提供原生 Linux sandbox，禁止把模型生成的程序送入开发执行器。
+      CHERRY_AGENT_SANDBOX_ENABLED: "false"
       CHERRY_SERVER_RABBIT_URI: amqp://cherry:${MONOLITH_RABBIT_PASSWORD:?}@rabbit:5672
       CHERRY_SERVER_BINLOG_HOST: mysql
       CHERRY_SERVER_BINLOG_USER: cherry_stream
@@ -65,7 +86,7 @@ services:
       CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
       CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
       CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds
-      CHERRY_SERVER_AUTHORING_JUDGE_URL: http://127.0.0.1:5051
+      CHERRY_SERVER_AUTHORING_JUDGE_URL: &judge-url http://127.0.0.1:${JUDGE_PORT:-5051}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
       interval: 3s
@@ -80,10 +101,12 @@ services:
     network_mode: service:server
     networks: !reset []
     environment:
-      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:5051
+      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:${JUDGE_PORT:-5051}
       CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: http://127.0.0.1:8080
       CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN: ${MONOLITH_NODE_TOKEN:?}
-      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: http://127.0.0.1:5051
+      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: *judge-url
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:${JUDGE_PORT:-5051}/version"]
     volumes:
       - ./.local/dev/monolith/judge:/usr/local/bin/judge:ro
       - target-assets:/assets:ro

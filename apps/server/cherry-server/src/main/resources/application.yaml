@@ -14,7 +14,7 @@ spring:
       timeout: 2s
   servlet:
     multipart:
-      max-file-size: "${CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:100MB}"
+      max-file-size: "${cherry.problem.test-data.max-archive-size}"
       max-request-size: "${CHERRY_TEST_DATA_MAX_REQUEST_SIZE:101MB}"
   web:
     resources:
@@ -118,14 +118,6 @@ management:
   logging:
     export:
       enabled: false
-  endpoints:
-    servlet:
-    multipart:
-      max-file-size: "${CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:100MB}"
-      max-request-size: "${CHERRY_TEST_DATA_MAX_REQUEST_SIZE:101MB}"
-  web:
-      exposure:
-        include: health,info
   endpoint:
     health:
       probes:

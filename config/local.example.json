@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "server": {
+    "CHERRY_CUSTOM_RUN_ENABLED": true,
+    "CHERRY_CUSTOM_RUN_MAX_CONCURRENCY": 2,
+    "CHERRY_JUDGE_NODE_LEASE_DURATION": "35s"
+  },
+  "judge": {
+    "parallelism": 2,
+    "queueSize": 8,
+    "heartbeatInterval": "3s",
+    "languages": ["cpp", "c", "java"]
+  },
+  "nodes": {}
+}

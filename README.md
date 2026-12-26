@@ -30,28 +30,67 @@
 
 ## 一键启动本地开发环境
 
-在 macOS 或 Linux 准备 Python 3.10+、JDK 21、[Go](./apps/judge-engine/go.mod)、Node.js 24、npm、Docker 和支持 `!reset` 的 Compose v2。
-开发节点使用 **无沙箱隔离的 devhost**，仅限可信代码。
+**macOS 在 Finder 中双击 [start.command](./start.command)**。脚本会按需启动 Docker Desktop，待服务就绪后打开浏览器。
+双击 [stop.command](./stop.command) 停止本工作区的服务，保留账号、题目、测试文件和提交记录。
+
+本机需有 Python 3.9+（只用标准库）和 Docker Desktop，或 Linux 上的 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。
+请使用本机 Unix 套接字。Java 21、Go 和 Node.js 24 均由 Docker 提供。首次构建需要联网下载镜像和依赖。
+开发判题节点使用 **无沙箱隔离的 devhost**，仅限可信代码。
 
 ```bash
-python3 scripts/dev.py init
-python3 scripts/dev.py status
-python3 scripts/dev.py stop
-python3 scripts/dev.py start
+./start.command
 ```
 
-新工作区的 `init` 构建单体、Web、判题镜像及配套的 Go 判题和出题程序，初始化 MySQL 8.4 的 `cherry_server` 库和管理员。
-Redis 保存会话，RabbitMQ 4.2 分别推送判题和出题任务。启动时检查节点注册、题库响应和两个队列的订阅。
-开发命令只加载 `compose.yaml` 和 `compose.monolith.yaml`。遇到未迁移的工作区配置会停止，不会改写原有数据库或卷。
-请使用输出的专属 `.localhost` 地址登录。只向本机开放 Web，默认端口取自 `ports.env`，首次初始化可用 `--port 15174` 避免冲突。
-账号为 `admin`，初始密码在 `.local/dev/admin-password`。整个 `.local/dev` 包含本机配置、密钥和应用快照，请勿分享或纳入版本控制。
+在终端也可用 `python3 scripts/dev.py up` 启动，不自动打开浏览器。首次可加 `--port 15174` 选择端口。
 
-- `stop` 保留数据卷。`start` 使用上次构建的快照。更新代码后先 `stop` 再 `init`，已有管理员和题目会保留。
-  已有可信的本地判题镜像时可在首次 `init` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可再加 `--built`，单体仍从当前源码编译两个 Go 程序。
+- **登录**　打开命令输出的专属 `.localhost` 地址。只在本机开放 Web，默认端口从 `ports.env` 读取（5174）。
+  初始管理员为 `admin`，初始密码保存在 `.local/dev/admin-password`。请勿分享或提交 `.local/dev`。
+- **再次启动**　沿用原有配置、地址与数据卷。源码未变时复用构建结果，已运行时检查就绪状态。
+  原有单体工作区首次使用、构建文件不全或源码变化时先用 Docker 重新构建。构建成功后才短暂停止并更新应用，启动时自动执行数据库迁移。
+  构建失败可修复后重试同一命令。若提示缺少原有配置或数据卷，请检查 Docker 上下文和备份。
+- **检查和停止**　使用以下命令。停止后再次运行 `./start.command` 即可。
+
+```bash
+python3 scripts/dev.py status
+./stop.command
+```
+
+开发命令组合 `compose.yaml` 和 `compose.monolith.yaml`，启动 Web（Nginx）、Java 单体、Go 判题节点、MySQL 8.4、Redis 和 RabbitMQ 4.2。
+首次自动建库并创建管理员。启动时检查判题节点注册、题库响应和各任务队列的订阅。直接运行根目录 `docker compose up` 只会启动下文的判题节点。
+
+### 调整运行配置
+
+默认启动无需准备文件。需要改参数时，复制一次[本地示例](./config/local.example.json)，以后只编辑 `.local/runtime.json`。
+
+```bash
+mkdir -p .local
+cp -n config/local.example.json .local/runtime.json
+python3 scripts/runtime_config.py check
+python3 scripts/runtime_config.py show
+./start.command
+```
+
+将 `server.CHERRY_CUSTOM_RUN_ENABLED` 设为 `false` 可关闭自测，将 `judge.parallelism` 设为 `4` 可让 Go 节点同时执行 4 个任务。
+保存后重新启动，仅运行参数变化时会复用构建结果和数据卷。要换 Web 端口，在 `server` 里填写 `CHERRY_WEB_PORT`，成功后工作区会记住新地址。
+一键模式忽略根目录 `.env`，用 `./start.command --config 环境文件.json` 可单次选用其他配置。以命令输出的地址为准。
+
+分开开发时使用 `scripts/dev-server.sh`、`scripts/dev-judge.sh` 和 `scripts/dev-web.sh`，三者读取同一份文件。
+原生 Linux 判题机从[多节点示例](./config/linux.example.json)开始，按节点生成安装审核材料。
+详见[环境配置规则与完整字段](./docs/protocols/runtime-config.md)。**口令、节点控制令牌和模型密钥都不写进环境 JSON。**
+
+### 可选功能与其他启动方式
+
+后台的 [AI 助手](./docs/protocols/agent.md)默认关闭模型调用。要启用对话，按[服务端配置](./apps/server/CONFIGURATION.md#ai-助手)在终端为 `up`、`init` 或 `start` 同时提供 `CHERRY_AGENT_MODEL` 和 `CHERRY_AGENT_OPENAI_API_KEY`，重启或更新时重新提供。
+自动出题的模型提案独立使用 `CHERRY_SERVER_AUTHORING_OPENAI_MODEL` 和 `CHERRY_SERVER_AUTHORING_OPENAI_API_KEY`。
+开发脚本只将提供的模型参数注入单体容器，不写入工作区设置。开发判题节点没有原生 Linux 沙箱，助手执行程序的开关固定关闭。
+
+- 使用本机工具链时，准备 Python 3.10+、JDK 21、[Go](./apps/judge-engine/go.mod)、Node.js 24、npm 和 Docker。
+  `python3 scripts/dev.py init` 在本机构建，更新前先执行 `python3 scripts/dev.py stop`。`python3 scripts/dev.py start` 只启动原有快照，源码更新后建议改用 `up`。
+  已有可信的本地判题镜像时可在首次 `init` 或 `up` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可在 `init` 加 `--built`，单体仍从当前源码编译两个 Go 程序。
 - 新库初始没有题目。运行 `python3 scripts/dev.py examples` 会通过管理 API 创建 ACM 和 CORE 两道私有 A+B，
   带 C++ 配置、测试数据和手动限制。希望直接公开时，首次创建使用 `python3 scripts/dev.py examples --publish`。
   公开检查仍生效，重跑会跳过同名标识的题目，已有草稿需在后台公开。
-- 从 `apps/web` 运行一次 `npx playwright install --only-shell chromium`，再回到根目录执行
+- 浏览器验收另需本机 Node.js 24 和 npm。从 `apps/web` 运行 `npm ci` 和 `npx playwright install --only-shell chromium`，再回到根目录执行
   `python3 scripts/dev.py check`。每次都会在这个工作区新建普通账号和公开题，并保留一次正式提交。
   `check` 和 `examples` 使用本机密码文件，若手动改过管理员密码，需同步更新该文件。
 - 仅在全新的一次性工作区，可预装 Chromium 后运行 `python3 scripts/dev.py init --two-admins`。
@@ -108,8 +147,8 @@ curl -sS -X POST http://127.0.0.1:5051/judge \
 
 期望返回 `"verdict":"AC"`，`testcaseResults` 中两个测试点全部为 AC，并带有 `testDataDigest`（这份数据的指纹）。
 
-和本地 Java 服务联调时改用 `scripts/dev-judge.sh` 启动：它先加载 `ports.env`，让 judge 按其中的
-`CHERRY_SERVER_PORT` 向 cherry-server 注册；额外参数原样交给 `docker compose`（如 `scripts/dev-judge.sh down`）。
+和本地 Java 服务联调时改用 `scripts/dev-judge.sh`，按环境配置中的 `CHERRY_SERVER_PORT` 向 cherry-server 注册，端口默认取自 `ports.env`。
+额外参数原样交给 `docker compose`（如 `scripts/dev-judge.sh down`）。
 
 查看状态和日志：
 
@@ -126,7 +165,7 @@ docker compose down
 
 ## 开发判题节点参数
 
-Compose 支持通过环境变量或项目根目录的 `.env` 文件覆盖：
+直接运行根 Compose 时可用环境变量或项目根目录的 `.env`。使用环境 JSON 的开发脚本请参考[配置映射](./docs/protocols/runtime-config.md)。
 
 | 变量 | 默认值 | 用途 |
 |---|---:|---|
@@ -137,6 +176,7 @@ Compose 支持通过环境变量或项目根目录的 `.env` 文件覆盖：
 | `JUDGE_MEMORY_LIMIT` | `2560m` | judge 容器总内存上限 |
 | `JUDGE_PIDS_LIMIT` | `640` | judge 容器进程数上限 |
 | `SANDBOX_PARALLELISM` | `2` | 执行层同时执行的命令数 |
+| `SANDBOX_QUEUE_SIZE` | `8` | Go 节点执行队列容量 |
 | `SANDBOX_MAX_BLOB_BYTES` | `67108864` | 执行层 store 单个 blob 上限 |
 | `SANDBOX_STORE_SIZE` | `256m` | blob store tmpfs 大小 |
 | `SANDBOX_WORKSPACE_SIZE` | `1g` | 编译和运行工作区 tmpfs 大小 |

@@ -21,11 +21,18 @@ import zipfile
 from pathlib import Path
 from uuid import UUID
 
+from dev_build import compile_apps, sources
+from runtime_config import LOCAL_NODE, RuntimeConfig, load_config
+
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / ".local/dev"
 SETTINGS = HOME / "settings.json"
 MONOLITH_SECRETS = ("MONOLITH_NODE_TOKEN", "MONOLITH_DB_PASSWORD", "MONOLITH_STREAM_PASSWORD",
                     "MONOLITH_RABBIT_PASSWORD")
+AGENT_ENV = ("CHERRY_AGENT_MODEL", "CHERRY_AGENT_OPENAI_API_KEY")
+AUTHORING_ENV = ("CHERRY_SERVER_AUTHORING_OPENAI_MODEL", "CHERRY_SERVER_AUTHORING_OPENAI_API_KEY")
+SNAPSHOT_FILES = ("judge", "problem-build", "server.jar", "nginx.conf", "web/index.html",
+                  "toolchains/cpp/manifest.json")
 
 
 def settings(port: int, image: str | None) -> dict[str, str]:
@@ -37,7 +44,7 @@ def settings(port: int, image: str | None) -> dict[str, str]:
         "DEV_USER": f"{os.getuid()}:{os.getgid()}", "DB_ROOT_PASSWORD": secrets.token_urlsafe(32),
         "DEV_JUDGE_IMAGE": image or f"cherry-oj-judge:{name}",
         "CHERRY_TEST_DATA_ROOT": "/assets",
-        "JUDGE_NODE_ID": name, "JUDGE_HEARTBEAT_INTERVAL": "3s", "JUDGE_NODE_LANGUAGES": "cpp,c,java",
+        "JUDGE_NODE_ID": name, **LOCAL_NODE,
     }
     return {**common, "DEV_BACKEND": "monolith", **{name: secrets.token_urlsafe(32) for name in MONOLITH_SECRETS}}
 
@@ -55,10 +62,12 @@ def build(image: str, prebuilt: bool) -> None:
 
 def require_free_port(port: int) -> None:
     with socket.socket() as listener:
+        # 刚停止的 Web 代理可能仍有 TIME_WAIT 连接。只挡住真正占用端口的监听者。
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind(("127.0.0.1", port))
         except OSError as error:
-            raise RuntimeError(f"无法监听本机端口 {port}，请先释放端口或在首次 init 时指定 --port") from error
+            raise RuntimeError(f"无法监听本机端口 {port}（{error}），请先释放端口或在首次启动时指定 --port") from error
 
 
 def write_cases(path: Path) -> None:
@@ -94,21 +103,42 @@ class Development:
                 or config["DEV_ORIGIN"] != f"http://{name}.localhost:{config['DEV_PORT']}"):
             raise ValueError("工作区名称、节点或本机地址不一致，请核对 .local/dev/settings.json")
         self.config = config
+        self.agent: dict[str, str] = {}
+        self.overrides: dict[str, str] = {}
         self.root = root or ROOT
         self.home = root / ".local/dev" if root else HOME
         # 不读取根目录部署 .env，不继承宿主机其他项目的卷名、端口或凭据。
-        self.env = {k: v for k, v in os.environ.items()
-                    if k in ("PATH", "HOME", "TMPDIR", "LANG") or k.startswith("DOCKER_")}
+        self.docker_env = {k: v for k, v in os.environ.items()
+                           if k in ("PATH", "HOME", "TMPDIR", "LANG") or k.startswith("DOCKER_")}
         # 已切换过来的工作区可能仍保存原有凭据。只向容器传入当前使用的参数。
         keys = ("COMPOSE_PROJECT_NAME", "DEV_PORT", "DEV_ORIGIN", "DEV_USER", "DEV_JUDGE_IMAGE",
                 "CHERRY_TEST_DATA_ROOT", "JUDGE_NODE_ID", "JUDGE_HEARTBEAT_INTERVAL", "JUDGE_NODE_LANGUAGES",
                 "DB_ROOT_PASSWORD", *MONOLITH_SECRETS)
-        self.env.update({k: config[k] for k in keys})
+        self.env = self.docker_env | {k: config[k] for k in keys}
+
+    def configure(self, runtime: RuntimeConfig) -> None:
+        # 只在工作区校验通过后合并运行参数。配置文件无权指定项目、身份、卷和凭据。
+        self.overrides = runtime.spring() | runtime.compose()
+        self.env.update(self.overrides)
+
+    def change_port(self, port: str) -> None:
+        # 上次切换可能在 Web 已监听、最终就绪检查尚未成功时中断。只复用本项目自己的绑定。
+        if (not self.compose("ps", "--status", "running", "-q", "web", capture=True).strip()
+                or self.compose("port", "web", "80", capture=True).strip() != f"127.0.0.1:{port}"):
+            require_free_port(int(port))
+        origin = f"http://{self.config['COMPOSE_PROJECT_NAME']}.localhost:{port}"
+        self.config.update(DEV_PORT=port, DEV_ORIGIN=origin)
+        self.env.update(DEV_PORT=port, DEV_ORIGIN=origin)
+
+    def runtime_stamp(self) -> str:
+        return json.dumps(self.overrides | {"DEV_PORT": self.config["DEV_PORT"]}, sort_keys=True)
 
     def compose(self, *args: str, data: str | None = None, capture: bool = False) -> str:
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
                "-f", "compose.yaml", "-f", self.overlay, *args]
-        return subprocess.run(cmd, cwd=self.root, env=self.env, check=True, text=True, input=data,
+        # judge 与 server 共用网络，启动 judge 时 Compose 也会重新核对 server 的环境。
+        env = self.env | self.agent if args[0] == "up" and {"server", "judge"} & set(args) else self.env
+        return subprocess.run(cmd, cwd=self.root, env=env, check=True, text=True, input=data,
                               stdout=subprocess.PIPE if capture else None, timeout=300).stdout or ""
 
     def sql(self, statement: str) -> str:
@@ -170,14 +200,28 @@ class Development:
             CREATE USER IF NOT EXISTS 'cherry_stream'@'%' IDENTIFIED BY '{self.config["MONOLITH_STREAM_PASSWORD"]}';
             GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cherry_stream'@'%';""")
 
+    def require_storage(self) -> None:
+        # 空库与旧题目文件混用会让清理任务误判文件已无引用。已初始化的环境不能自动补空卷。
+        if not ((self.home / "admin-password").exists() or (self.home / "monolith/.source").exists()):
+            return
+        project = self.config["COMPOSE_PROJECT_NAME"]
+        volumes = subprocess.check_output(
+            ["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={project}"],
+            env=self.docker_env, text=True, timeout=20)
+        missing = {f"{project}_{name}" for name in ("mysql-data", "target-assets")} - set(volumes.split())
+        if missing:
+            raise RuntimeError("原环境缺少数据卷 " + "、".join(sorted(missing)) + "，请核对 Docker 上下文或恢复原卷")
+
     def start(self) -> None:
-        for item in ("judge", "problem-build", "server.jar", "nginx.conf", "web/index.html",
-                     "toolchains/cpp/manifest.json"):
-            if not (self.home / "monolith" / item).is_file():
-                raise RuntimeError(f"缺少 {item}，请先执行 init")
+        verify_snapshot(self.home / "monolith")
+        stamp = self.home / "monolith/.runtime"
+        stamp.unlink(missing_ok=True)
         self.compose("up", "-d", "--wait", "mysql", "rabbit", "sessions")
         self.compose("up", "-d", "--no-build", "--wait", "server")
         self.compose("up", "-d", "--no-build", "--wait", "judge", "web")
+        self.ready()
+
+    def ready(self) -> None:
         self.wait_ready()
         self.wait_subscriptions()
         print("单体开发环境已就绪", self.config["DEV_ORIGIN"], flush=True)
@@ -200,6 +244,100 @@ class Development:
             time.sleep(1)
 
 
+def judge_image(stack: Development) -> tuple[bytes, str]:
+    image = stack.config["DEV_JUDGE_IMAGE"]
+    manifest = subprocess.check_output(["docker", "image", "inspect", "--format",
+                                        '{"id":"{{.Id}}","arch":"{{.Architecture}}","os":"{{.Os}}"}', image],
+                                       env=stack.docker_env, timeout=20)
+    platform = json.loads(manifest)
+    arch = platform["arch"]
+    if arch not in ("arm64", "amd64") or platform["os"] != "linux":
+        raise RuntimeError("判题镜像需使用 Linux arm64 或 amd64")
+    return manifest, arch
+
+
+def verify_snapshot(stage: Path) -> None:
+    for item in SNAPSHOT_FILES:
+        if not (stage / item).is_file():
+            raise RuntimeError(f"缺少 {item}，请重新运行 ./start.command")
+
+
+def install_snapshot(stage: Path, current: Path) -> None:
+    previous = stage.parent / "previous"
+    if current.exists():
+        current.rename(previous)
+    try:
+        stage.rename(current)
+    except OSError:
+        if previous.exists():
+            previous.rename(current)
+        raise
+
+
+def docker_snapshot(stack: Development, running: set[str]) -> str | None:
+    """复用匹配的快照，或在完整构建后切换。返回需在启动成功后登记的源码摘要。"""
+    current = stack.home / "monolith"
+    stamp = current / ".source"
+    image = stack.config["DEV_JUDGE_IMAGE"]
+    managed = image == "cherry-oj-judge:" + stack.config["COMPOSE_PROJECT_NAME"]
+    installed = subprocess.check_output(["docker", "image", "ls", "-q", "--no-trunc", image],
+                                        env=stack.docker_env, timeout=20).strip()
+    if not managed and not installed:
+        raise RuntimeError(f"找不到此工作区指定的判题镜像 {image}，请先恢复该镜像")
+    if (installed and stamp.is_file() and all((current / name).is_file() for name in SNAPSHOT_FILES)
+            and stamp.read_text() == sources(stack.root)
+            and (current / "toolchains/cpp/manifest.json").read_bytes() == judge_image(stack)[0]):
+        return None
+
+    print("正在用 Docker 构建当前代码，首次需要下载依赖…", flush=True)
+    with tempfile.TemporaryDirectory(dir=stack.home) as temp:
+        context, stage = Path(temp) / "src", Path(temp) / "next"
+        digest = sources(stack.root, context)
+        if managed:
+            subprocess.run(["docker", "build", "--target", "judge", "-t", image, "apps/judge-engine"],
+                           cwd=context, env=stack.docker_env, check=True, timeout=1800)
+        manifest, arch = judge_image(stack)
+        compile_apps(context, stage, arch, stack.docker_env)
+        toolchain = stage / "toolchains/cpp"
+        toolchain.mkdir(parents=True)
+        (toolchain / "manifest.json").write_bytes(manifest)
+        verify_snapshot(stage)
+        # judge 和 Nginx 在容器内使用与宿主不同的非 root 用户。
+        for binary in ("judge", "problem-build"):
+            (stage / binary).chmod(0o755)
+        (stage / "web").chmod(0o755)
+        for path in (stage / "web").rglob("*"):
+            path.chmod(0o755 if path.is_dir() else 0o644)
+        if running & {"web", "judge", "server"}:
+            print("构建成功，正在更新应用，保留数据库和文件卷…", flush=True)
+            stack.compose("stop", "web", "judge", "server")
+        install_snapshot(stage, current)
+        return digest
+
+
+def up(stack: Development) -> None:
+    running = set(stack.compose("ps", "--status", "running", "--services", capture=True).split())
+    if "web" not in running:
+        require_free_port(int(stack.config["DEV_PORT"]))
+    digest = docker_snapshot(stack, running)
+    stamp = stack.home / "monolith/.runtime"
+    unchanged = stamp.is_file() and stamp.read_text() == stack.runtime_stamp()
+    if digest is not None:
+        print("正在检查数据库、数据目录和管理员…", flush=True)
+        stack.prepare_storage()
+        stack.bootstrap()
+    elif unchanged and not stack.agent and {"web", "judge", "server", "mysql", "rabbit", "sessions"} <= running:
+        print("当前版本已在运行，正在核对服务状态…", flush=True)
+        stack.ready()
+        return
+    else:
+        print("复用本机已构建的版本，正在启动服务…", flush=True)
+    stack.start()
+    stamp.write_text(stack.runtime_stamp())
+    if digest is not None:
+        (stack.home / "monolith/.source").write_text(digest)
+
+
 def snapshot(stack: Development, release: Path | None = None) -> None:
     """在同一目录暂存完整制品，编译或配置失败时保留原快照。"""
     jar = release / "cherry-server.jar" if release else ROOT / "apps/server/cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar"
@@ -207,14 +345,7 @@ def snapshot(stack: Development, release: Path | None = None) -> None:
     if not jar.is_file() or not (dist / "index.html").is_file():
         raise RuntimeError("缺少单体或 Web 制品，请去掉 --built 重新初始化")
     nginx = (ROOT / "scripts/dev-nginx.conf").read_text()
-    image = stack.config["DEV_JUDGE_IMAGE"]
-    manifest = subprocess.check_output(["docker", "image", "inspect", "--format",
-                                        '{"id":"{{.Id}}","arch":"{{.Architecture}}","os":"{{.Os}}"}', image],
-                                       env=stack.env, timeout=20)
-    platform = json.loads(manifest)
-    arch = platform["arch"]
-    if arch not in ("arm64", "amd64") or platform["os"] != "linux":
-        raise RuntimeError("判题镜像需使用 Linux arm64 或 amd64")
+    manifest, arch = judge_image(stack)
     with tempfile.TemporaryDirectory(dir=stack.home) as temp:
         stage = Path(temp) / "next"
         toolchain = stage / "toolchains/cpp"
@@ -232,16 +363,7 @@ def snapshot(stack: Development, release: Path | None = None) -> None:
                            cwd=ROOT / "apps/judge-engine", check=True, timeout=180,
                            env={**stack.env, "GOOS": "linux", "GOARCH": arch, "CGO_ENABLED": "0"})
             (stage / binary).chmod(0o755)
-        current = stack.home / "monolith"
-        previous = Path(temp) / "previous"
-        if current.exists():
-            current.rename(previous)
-        try:
-            stage.rename(current)
-        except OSError:
-            if previous.exists():
-                previous.rename(current)
-            raise
+        install_snapshot(stage, stack.home / "monolith")
 
 
 def workspace(config: dict[str, str]) -> Development:
@@ -292,31 +414,99 @@ def check_two_admins(stack: Development) -> None:
     print("双管理员题面合并和 ZIP 冲突审计通过，临时账号已停用")
 
 
+def require_local_docker() -> None:
+    if not shutil.which("docker"):
+        raise RuntimeError("未找到 Docker，请安装 Docker Desktop 或 Docker Engine 与 Compose")
+    # 回环端口和绑定目录只在本机成立。不能把本地源码、配置发给误选的远程 Docker。
+    context = os.environ.get("DOCKER_CONTEXT")
+    cmd = ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]
+    if context:
+        cmd.append(context)
+    endpoint = subprocess.check_output(cmd, text=True, timeout=15).strip()
+    if not endpoint.startswith("unix:///"):
+        raise RuntimeError("请选择本机 Docker 的 Unix 套接字，再运行开发环境命令")
+
+
+def ensure_docker(desktop: bool) -> None:
+    def online() -> bool:
+        info = subprocess.run(["docker", "info", "--format", "{{.OSType}}"], timeout=15,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        if info.returncode == 0 and info.stdout.strip() != "linux":
+            raise RuntimeError("请切换到 Docker 的 Linux 容器")
+        return info.returncode == 0
+
+    if not online():
+        if not desktop:
+            raise RuntimeError("无法连接本机 Docker，请启动 Docker 后重试")
+        print("正在启动 Docker Desktop…", flush=True)
+        subprocess.run(["open", "-gj", "-a", "Docker"], check=True)
+        deadline = time.monotonic() + 120
+        while not online():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Docker Desktop 未就绪，请打开它检查提示后重试")
+            time.sleep(2)
+    subprocess.run(["docker", "compose", "version"], check=True, timeout=20)
+
+
 def main() -> int:
+    if sys.version_info < (3, 9):
+        raise RuntimeError("一键启动需要 Python 3.9 或更新版本")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["init", "start", "stop", "status", "examples", "check"])
+    parser.add_argument("command", choices=["up", "init", "start", "stop", "status", "examples", "check"],
+                        help="up 用 Docker 构建并启动，init 用本机工具链初始化，start 只启动原快照")
     parser.add_argument("--publish", action="store_true", help="公开本次新建的示例，保留已有题的可见性")
+    parser.add_argument("--open", action="store_true", help="macOS 上自动启动 Docker Desktop，就绪后打开浏览器")
     parser.add_argument("--port", type=int, help="首次初始化时指定 Web 端口，默认取 ports.env")
+    parser.add_argument("--config", type=Path, help="本地环境 JSON，默认读取 .local/runtime.json")
     parser.add_argument("--judge-image", help="使用已有的可信本地判题镜像")
     parser.add_argument("--built", action="store_true", help="使用已经构建的 JAR、Web 和判题镜像")
     parser.add_argument("--two-admins", action="store_true", help="仅限全新 init，使用临时管理员运行浏览器回归")
     args = parser.parse_args()
+    # 从本次命令的继承环境取出，避免模型密钥进入 Maven、npm、Go 构建或浏览器测试进程。
+    launching = args.command in ("up", "init", "start")
+    agent = {}
+    for model, secret in (AGENT_ENV, AUTHORING_ENV):
+        pair = {key: os.environ.pop(key, "").strip() for key in (model, secret)}
+        if launching and any(pair.values()):
+            if not all(pair.values()):
+                parser.error(f"请同时配置 {model} 与 {secret}，或将二者都留空")
+            agent.update(pair)
+    if args.config and not launching:
+        parser.error("--config 只适用于 up、init 或 start")
+    # 停止与排障仍按工作区身份操作。即使编辑中的 JSON 有误也能停止原来的服务。
+    runtime = load_config(args.config) if launching else None
+    ports = runtime.local_ports() if runtime else {}
+    desired = runtime.server.get("CHERRY_WEB_PORT") if runtime else None
+    if desired and args.port is not None and str(args.port) != desired:
+        parser.error("--port 与环境配置中的 CHERRY_WEB_PORT 冲突")
     if args.command != "examples" and args.publish:
         parser.error("--publish 只适用于 examples")
-    if args.command != "init" and (args.built or args.judge_image or args.port is not None or args.two_admins):
-        parser.error("--port、--judge-image、--built、--two-admins 只适用于 init")
+    if args.command != "init" and (args.built or args.two_admins):
+        parser.error("--built、--two-admins 只适用于 init")
+    if args.command not in ("init", "up") and (args.judge_image or args.port is not None):
+        parser.error("--port、--judge-image 只适用于 init 或 up")
+    if args.open and (args.command != "up" or sys.platform != "darwin"):
+        parser.error("--open 只适用于 macOS 上的 up")
     os.umask(0o077)
     HOME.mkdir(parents=True, exist_ok=True)
     with (HOME / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("另一个开发环境操作正在进行，请等它完成后再试")
         if args.two_admins and any(item.name != "lock" for item in HOME.iterdir()):
             parser.error("--two-admins 仅允许在没有开发环境的全新工作区初始化时使用")
+        if launching or args.command == "stop":
+            require_local_docker()
+        if args.command == "up":
+            ensure_docker(args.open)
+        change_port = False
         if not SETTINGS.exists():
-            if args.command != "init":
-                parser.error("此工作区尚未初始化，请先运行 python3 scripts/dev.py init")
-            port = next(line.split("=")[1] for line in (ROOT / "ports.env").read_text().splitlines()
-                        if line.startswith("CHERRY_WEB_PORT="))
-            config = settings(int(port) if args.port is None else args.port, args.judge_image)
+            if args.command not in ("init", "up"):
+                parser.error("此工作区尚未初始化，请先运行 ./start.command")
+            if any(item.name != "lock" for item in HOME.iterdir()):
+                parser.error("已有本地文件但缺少 settings.json，请先恢复原配置，避免切换到空数据库")
+            config = settings(int(ports["CHERRY_WEB_PORT"]) if args.port is None else args.port, args.judge_image)
             require_free_port(int(config["DEV_PORT"]))
             SETTINGS.write_text(json.dumps(config))
         else:
@@ -325,8 +515,31 @@ def main() -> int:
                 parser.error("请沿用初始化时的端口，或使用新的工作区")
             if args.judge_image and args.judge_image != config["DEV_JUDGE_IMAGE"]:
                 parser.error("请沿用初始化时的判题镜像，或使用新的工作区")
-        stack = workspace(config)
-        if args.command == "init":
+        try:
+            stack = workspace(config)
+        except KeyError as error:
+            parser.error(f"工作区配置不完整，缺少 {error}，请核对 .local/dev/settings.json")
+        if runtime:
+            stack.configure(runtime)
+            stack.require_storage()
+            stack.agent = agent
+            if desired and desired != config["DEV_PORT"]:
+                if args.command != "up":
+                    parser.error("请用 up 应用新的 Web 端口")
+                stack.change_port(desired)
+                change_port = True
+        if args.command == "up":
+            up(stack)
+            if change_port:
+                with tempfile.TemporaryDirectory(dir=HOME) as temp:
+                    updated = Path(temp) / "settings.json"
+                    updated.write_text(json.dumps(config))
+                    updated.replace(SETTINGS)
+            if (HOME / "admin-password").is_file():
+                print("管理员 admin 的初始密码在", HOME / "admin-password", flush=True)
+            if args.open and subprocess.run(["open", config["DEV_ORIGIN"]], check=False).returncode:
+                print("未能自动打开浏览器，请访问上面的本机地址")
+        elif args.command == "init":
             if stack.compose("ps", "--status", "running", "-q", "server", "web", capture=True).strip():
                 parser.error("请先执行 stop，再执行 init 更新应用")
             image = config["DEV_JUDGE_IMAGE"]
@@ -345,6 +558,7 @@ def main() -> int:
             stack.start()
         elif args.command == "stop":
             stack.compose("down")
+            print("已停止本地开发环境，数据卷已保留")
         elif args.command == "status":
             stack.compose("ps")
             print(config["DEV_ORIGIN"])
@@ -362,5 +576,5 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f"开发环境操作失败，{error}")

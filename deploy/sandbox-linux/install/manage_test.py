@@ -17,7 +17,7 @@ from unittest.mock import patch
 import layout
 import manage
 import node
-from render import render
+from render import render, render_from_config
 
 ACCOUNTS, TOKEN = layout.accounts(2), 'control-token-0123456789'
 
@@ -152,6 +152,27 @@ class UpgradeTests(NodeTestCase):
         self.commands.clear()
         manage.upgrade(*self.release('v4'))
         self.assertTrue(self.receipt()['status'] == 'stopped' and not any(c[:2] == ('systemctl', 'start') for c in self.commands))
+
+    def test_upgrade_and_rollback_only_need_review_materials_and_installed_token(self) -> None:
+        previous = (self.etc / 'judge.json').read_bytes()
+        review, source = self.release('v2')
+        config = self.root / 'runtime.json'
+        config.write_text(json.dumps({
+            'version': 1, 'server': {}, 'judge': {'parallelism': 2, 'queueSize': 7, 'heartbeatInterval': '6s'},
+            'nodes': {'node-1': {'controlUrl': 'http://127.0.0.1:18084', 'advertiseUrl': 'http://127.0.0.1:15051'}},
+        }))
+        rendered = self.root / 'from-config'
+        render_from_config(config, rendered, 'v2', 'node-1', node.read_plan(review)['toolchains'])
+        config.unlink()
+        manage.upgrade(rendered, source)
+        judge = json.loads((self.etc / 'judge.json').read_text())
+        self.assertEqual(judge['execution']['queueSize'], 7)
+        self.assertEqual(judge['judge']['node']['heartbeatInterval'], '6s')
+        self.assertEqual(judge['judge']['node']['controlToken'], TOKEN)
+        node.require_owned_installation()
+        manage.rollback()
+        self.assertEqual((self.etc / 'judge.json').read_bytes(), previous)
+        node.require_owned_installation()
 
     def test_failed_start_recovery_and_refused_reinstall_changes(self) -> None:
         self.fail_start.add('v2')

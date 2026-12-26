@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cherry-oj/contracts/runtime-config.schema.json",
+  "title": "Cherry OJ 环境配置 v1",
+  "description": "非敏感配置。nodes 为空用于本地开发，非空用于原生 Linux。共享值映射、跨字段校验和凭据边界见 docs/protocols/runtime-config.md。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"const": 1},
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "CHERRY_WEB_PORT": {"$ref": "#/$defs/localPort"},
+        "CHERRY_SERVER_PORT": {"$ref": "#/$defs/localPort"},
+        "CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS": {"type": "integer", "minimum": 86400, "maximum": 7776000},
+        "CHERRY_CUSTOM_RUN_ENABLED": {"type": "boolean"},
+        "CHERRY_CUSTOM_RUN_MAX_CONCURRENCY": {"type": "integer", "minimum": 1, "maximum": 64},
+        "CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET": {"$ref": "#/$defs/duration", "x-maxSeconds": 180},
+        "CHERRY_JUDGE_NODE_LEASE_DURATION": {"$ref": "#/$defs/duration", "x-maxSeconds": 300},
+        "CHERRY_JUDGE_TIMEOUT": {"$ref": "#/$defs/duration", "x-maxSeconds": 600},
+        "CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE": {"type": "integer", "minimum": 10, "maximum": 2147483647},
+        "CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 104857600},
+        "CHERRY_TEST_DATA_MAX_REQUEST_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 105906176},
+        "CHERRY_TEST_DATA_MAX_EXPANDED_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 1073741824},
+        "CHERRY_TEST_DATA_MAX_ENTRY_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 67108864},
+        "CHERRY_TEST_DATA_MAX_FILES": {"type": "integer", "minimum": 2, "maximum": 2000},
+        "CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO": {"type": "integer", "minimum": 2, "maximum": 100},
+        "CHERRY_PROBLEM_PACKAGE_MAX_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 134217728}
+      }
+    },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parallelism": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/parallelism"},
+        "queueSize": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/queueSize"},
+        "heartbeatInterval": {"$ref": "#/$defs/heartbeat"},
+        "port": {"$ref": "#/$defs/localPort"},
+        "languages": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["cpp", "c", "java"]}, "description": "开发镜像中已安装的目录语言。原生节点只从发布清单识别语言。"},
+        "cpus": {"type": "number", "minimum": 0.01, "maximum": 256, "multipleOf": 0.01},
+        "memoryBytes": {"type": "integer", "minimum": 6291456, "maximum": 9223372036854775807},
+        "pidsLimit": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "logLevel": {"enum": ["DEBUG", "INFO", "WARN", "ERROR"]}
+      }
+    },
+    "nodes": {
+      "type": "object",
+      "propertyNames": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/nodeId"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "controlUrl": {"$ref": "#/$defs/loopback", "default": "http://127.0.0.1:18084"},
+          "advertiseUrl": {"$ref": "#/$defs/loopback", "default": "http://127.0.0.1:15051"},
+          "parallelism": {"$ref": "#/properties/judge/properties/parallelism"},
+          "queueSize": {"$ref": "#/properties/judge/properties/queueSize"},
+          "heartbeatInterval": {"$ref": "#/$defs/heartbeat"}
+        }
+      }
+    }
+  },
+  "if": {"required": ["nodes"], "properties": {"nodes": {"minProperties": 1}}},
+  "then": {"properties": {
+    "server": {"propertyNames": {"not": {"enum": ["CHERRY_WEB_PORT", "CHERRY_SERVER_PORT"]}}},
+    "judge": {"propertyNames": {"enum": ["parallelism", "queueSize", "heartbeatInterval"]}}
+  }},
+  "$defs": {
+    "localPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "duration": {"type": "string", "pattern": "^[1-9][0-9]*[smh]$"},
+    "size": {"type": "string", "pattern": "^[1-9][0-9]*(B|KB|MB|GB)$"},
+    "heartbeat": {"$ref": "#/$defs/duration", "x-maxSeconds": 60},
+    "loopback": {"type": "string", "pattern": "^https?://127[.]0[.]0[.]1:[1-9][0-9]{0,4}$"}
+  }
+}

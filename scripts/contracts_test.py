@@ -18,7 +18,7 @@ EXPECTED_CONTRACTS = frozenset({
     "problem-test-data.schema.json", "problem-authoring.schema.json", "problem-package.schema.json",
     "execution-profile.schema.json", "judge-input.schema.json",
     "languages.json", "verdict.json", "web-api.openapi.json",
-    "task-message.schema.json",
+    "task-message.schema.json", "runtime-config.schema.json",
 })
 REMOVED_VERSION_FIELDS = frozenset({"problemVersionId", "problemVersionNo", "testDataVersionId", "testDataContentSha256"})
 W3C_TRACE = {"propagation": "w3c-trace-context", "headers": ["traceparent", "tracestate"], "baggage": False}

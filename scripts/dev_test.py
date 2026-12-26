@@ -17,6 +17,17 @@ import dev
 
 
 class DevelopmentTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # 用户自己的 .local/runtime.json 和模型配置不参与开发脚本测试。
+        runtime = patch("dev.load_config", return_value=dev.RuntimeConfig({}, {}, {}, selected=False))
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for key in (*dev.AGENT_ENV, *dev.AUTHORING_ENV):
+            os.environ.pop(key, None)
+
     def test_workspace_check_excludes_node_fault_injection(self) -> None:
         origin = dev.settings(15174, None)["DEV_ORIGIN"]
         with patch("dev.subprocess.run") as browser:
@@ -28,7 +39,8 @@ class DevelopmentTest(unittest.TestCase):
     def test_fresh_init_only_uses_the_monolith(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(dev, "HOME", Path(tmp)), \
                 patch.object(dev, "SETTINGS", Path(tmp) / "settings.json"), patch("dev.os.umask"), \
-                patch("dev.require_free_port"), patch("dev.subprocess.run"), patch("dev.Development.compose", return_value=""), \
+                patch("dev.require_local_docker"), patch("dev.require_free_port"), patch("dev.subprocess.run"), \
+                patch("dev.Development.compose", return_value=""), \
                 patch("dev.Development.initialize") as initialize, patch("dev.Development.start") as start, \
                 patch("sys.argv", ["dev.py", "init", "--port", "15812", "--built"]):
             self.assertEqual(dev.main(), 0)
@@ -54,6 +66,27 @@ class DevelopmentTest(unittest.TestCase):
         command = run.call_args.args[0]
         overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "-f"]
         self.assertEqual(overlays, ["compose.yaml", "compose.monolith.yaml"])
+
+    def test_model_credentials_only_reach_server_start_and_are_never_saved(self) -> None:
+        credentials = dict(zip(dev.AGENT_ENV, ("mock-model", "local-only-test-value"), strict=True))
+        credentials.update(zip(dev.AUTHORING_ENV, ("proposal-model", "isolated-proposal-key"), strict=True))
+        with tempfile.TemporaryDirectory() as directory, patch("dev.HOME", Path(directory)), \
+                patch("dev.SETTINGS", Path(directory) / "settings.json"), patch("dev.os.umask"), \
+                patch.dict(os.environ, credentials | {"CHERRY_AGENT_SANDBOX_ENABLED": "true"}), \
+                patch("dev.require_local_docker"), patch("dev.require_free_port"), patch("dev.subprocess.run") as run, \
+                patch("dev.Development.initialize", autospec=True) as initialize, \
+                patch("dev.Development.start"), patch("sys.argv", ["dev.py", "init", "--built"]):
+            run.return_value.stdout = ""
+            self.assertEqual(dev.main(), 0)
+            stack = initialize.call_args.args[0]
+            self.assertTrue(set(credentials).isdisjoint(os.environ))
+            self.assertTrue(set(credentials).isdisjoint(json.loads(dev.SETTINGS.read_text())))
+            for args in (("ps",), ("up", "mysql"), ("up", "server"), ("up", "judge", "web")):
+                stack.compose(*args)
+                env = run.call_args.kwargs["env"]
+                self.assertNotIn("CHERRY_AGENT_SANDBOX_ENABLED", env)
+                available = {key: env[key] for key in credentials if key in env}
+                self.assertEqual(available, credentials if "server" in args or "judge" in args else {})
 
     def test_partial_monolith_config_never_starts_legacy_or_recreates_passwords(self) -> None:
         config = dev.settings(5174, None)

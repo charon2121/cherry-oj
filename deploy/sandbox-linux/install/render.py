@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Render reviewable configuration without touching system paths or services."""
+"""生成原生判题节点的审核材料，不修改系统文件或服务。"""
+
+from __future__ import annotations
+
 import argparse
-from pathlib import Path
 import re
 import shutil
+import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from layout import (accounts, BLOBS_ROOT, BOXES_ROOT, ETC, EXECUTOR, INIT_UID, JUDGE_DATA,
                     JUDGE_GROUP, JUDGE_UID, PAYLOAD_UID, STATE, UNITS, write_json)
 
 
-def origin(value):
+def origin(value: str) -> str:
     parsed = urlsplit(value)
     if (parsed.scheme not in ('http', 'https') or not parsed.hostname or
             parsed.username or parsed.password or parsed.path not in ('', '/') or
@@ -25,7 +29,9 @@ def origin(value):
 LANGUAGE = re.compile(r'[a-z][a-z0-9-]{0,31}')
 
 
-def render(output, release, node_id, control_url, advertise_url, toolchains, parallelism=1):
+def render(output: Path, release: str, node_id: str, control_url: str, advertise_url: str,
+           toolchains: dict[str, str], parallelism: int = 1, *, queue_size: int = 4,
+           heartbeat_interval: str | None = None) -> None:
     """toolchains：语言编号 → 该语言 rootfs 清单（manifest.json）的 SHA256，每门语言一棵独立的 rootfs。"""
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}', release):
         raise ValueError('invalid release')
@@ -67,9 +73,11 @@ def render(output, release, node_id, control_url, advertise_url, toolchains, par
                   advertiseURL=advertise_url, deploymentManifest=str(ETC/'deployment.json'),
                   controlToken='REPLACE_FROM_PRIVATE_TOKEN_FILE')),
         execution=dict(backend='linux', executorPath=str(EXECUTOR), boxesRoot=str(BOXES_ROOT),
-                       probeToolchain=languages[0], parallelism=parallelism, queueSize=4,
+                       probeToolchain=languages[0], parallelism=parallelism, queueSize=queue_size,
                        store=dict(root=str(BLOBS_ROOT), maxBlobBytes=64 << 20, maxTotalBytes=256 << 20,
                                   maxEntries=128, retention='1h')))
+    if heartbeat_interval is not None:
+        judge['judge']['node']['heartbeatInterval'] = heartbeat_interval
     write_json(output/'judge-start.json', start)
     write_json(output/'judge.json', judge, 0o600)
     write_json(output/'plan.json', dict(version=1, release=release, nodeID=node_id, parallelism=parallelism,
@@ -90,26 +98,56 @@ def render(output, release, node_id, control_url, advertise_url, toolchains, par
         files={key:dict(path=str(path),sha256='') for key,path in files.items()}))
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+def render_from_config(config: Path, output: Path, release: str, node_id: str, toolchains: dict[str, str]) -> None:
+    # 仅在仓库内生成审核材料时读取环境配置，节点上独立运行的安装、回滚工具不依赖 scripts/。
+    scripts = Path(__file__).resolve().parents[3] / 'scripts'
+    if not (scripts / 'runtime_config.py').is_file():
+        raise ValueError('使用 --config 时请在源码仓库中生成审核材料')
+    sys.path.insert(0, str(scripts))
+    try:
+        from runtime_config import load_config
+    finally:
+        sys.path.pop(0)
+
+    node = load_config(config).node(node_id)
+    render(output, release, node_id, node['controlUrl'], node['advertiseUrl'], toolchains,
+           parallelism=node['parallelism'], queue_size=node['queueSize'], heartbeat_interval=node['heartbeatInterval'])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--release', required=True)
     parser.add_argument('--node-id', required=True)
-    parser.add_argument('--control-url', required=True)
-    parser.add_argument('--advertise-url', required=True)
+    parser.add_argument('--config', type=Path, help='从环境 JSON 的 nodes 中选择 --node-id 指定的节点')
+    parser.add_argument('--control-url')
+    parser.add_argument('--advertise-url')
     parser.add_argument('--toolchain', action='append', required=True, metavar='LANGUAGE=SHA256',
                         help='每门语言一项：语言编号与它的 rootfs 清单（toolchains/<语言>/manifest.json）SHA256；可重复')
-    parser.add_argument('--parallelism', type=int, default=1, help='同时执行的数量，1 到 256')
-    args=parser.parse_args()
-    toolchains={}
+    parser.add_argument('--parallelism', type=int, help='同时执行的数量，1 到 256，命令行模式默认 1')
+    args = parser.parse_args()
+    if args.config is not None:
+        if any(value is not None for value in (args.control_url, args.advertise_url, args.parallelism)):
+            parser.error('--config 不能与 --control-url、--advertise-url 或 --parallelism 同时使用')
+    elif not args.control_url or not args.advertise_url:
+        parser.error('请指定 --config，或同时指定 --control-url 和 --advertise-url')
+    toolchains = {}
     for item in args.toolchain:
         language, separator, manifest_hash = item.partition('=')
         if not separator or language in toolchains:
             parser.error('--toolchain must be LANGUAGE=SHA256, each language once')
-        toolchains[language]=manifest_hash
-    render(args.output,args.release,args.node_id,args.control_url,args.advertise_url,toolchains,args.parallelism)
-    print('Rendered reviewable plan; no accounts, system files or services changed.')
+        toolchains[language] = manifest_hash
+    try:
+        if args.config is not None:
+            render_from_config(args.config, args.output, args.release, args.node_id, toolchains)
+        else:
+            render(args.output, args.release, args.node_id, args.control_url, args.advertise_url, toolchains,
+                   parallelism=1 if args.parallelism is None else args.parallelism)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    print(f'已生成节点 {args.node_id} 的审核材料，未修改账号、系统文件或服务。')
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
