@@ -2129,8 +2129,35 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
       await expect(tool.getByText(/候选包含同名测试点/)).toBeVisible();
       await expect(tool.getByRole('button', { name: '追加测试点' })).toBeDisabled();
     }
-    await tool.getByRole('button', { name: action }).click();
+    const trigger = tool.getByRole('button', { name: action });
     const confirm = page.getByRole('dialog', { name: action });
+    for (const close of ['Escape', '取消', '关闭']) {
+      await trigger.click();
+      // 退出时标题改变会让按名称定位的弹窗提前“消失”，直接观察原节点直到卸载。
+      const changes = await confirm.evaluateHandle((dialog) => {
+        const original = dialog.textContent;
+        const texts: string[] = [];
+        const observer = new MutationObserver(() => {
+          if (dialog.isConnected && dialog.textContent !== original)
+            texts.push(dialog.textContent ?? '');
+        });
+        observer.observe(dialog, { childList: true, subtree: true, characterData: true });
+        return { dialog, texts, observer };
+      });
+      if (close === 'Escape') await page.keyboard.press('Escape');
+      else await confirm.getByRole('button', { name: close, exact: true }).click();
+      await page.waitForFunction(({ dialog }) => !dialog.isConnected, changes);
+      expect(
+        await changes.evaluate(({ texts, observer }) => {
+          observer.disconnect();
+          return texts;
+        }),
+      ).toEqual([]);
+      await changes.dispose();
+      await expect(trigger).toBeFocused();
+      expect(applications).toEqual([]);
+    }
+    await trigger.click();
     await expect(confirm).toContainText(
       append
         ? '保留现有 1 组，在末尾追加 1 组，共 2 组'

@@ -986,6 +986,14 @@ export function ConfirmationDialog({
   loading?: boolean;
 }) {
   const [error, setError] = useState<string>();
+  // 父组件关闭时会立即清空操作对象。退出动画沿用最后一次打开时的文案，不保留操作回调。
+  const [copy, setCopy] = useState({ title, description, confirmLabel });
+  if (
+    open &&
+    (title !== copy.title || description !== copy.description || confirmLabel !== copy.confirmLabel)
+  ) {
+    setCopy({ title, description, confirmLabel });
+  }
   return (
     <Modal.Backdrop
       isOpen={open}
@@ -998,9 +1006,9 @@ export function ConfirmationDialog({
       <Modal.Container size="sm">
         <Modal.Dialog className="gap-4 overflow-y-auto max-sm:p-4">
           <Modal.Header className="pr-7">
-            <Modal.Heading>{title}</Modal.Heading>
+            <Modal.Heading>{copy.title}</Modal.Heading>
             <Typography type="body-sm" color="muted">
-              {description}
+              {copy.description}
             </Typography>
           </Modal.Header>
           {children && <Modal.Body>{children}</Modal.Body>}
@@ -1015,7 +1023,7 @@ export function ConfirmationDialog({
             </Button>
             <Button
               variant="danger"
-              isDisabled={confirmDisabled}
+              isDisabled={!open || confirmDisabled}
               isPending={loading}
               onPress={() => {
                 void (async () => {
@@ -1031,7 +1039,7 @@ export function ConfirmationDialog({
               size="lg"
             >
               {loading && <Spinner size="sm" color="current" />}
-              {confirmLabel}
+              {copy.confirmLabel}
             </Button>
           </Modal.Footer>
           <Modal.CloseTrigger aria-label="关闭" />

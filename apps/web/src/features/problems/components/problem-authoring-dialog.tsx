@@ -1378,7 +1378,7 @@ export function ProblemAuthoringDialog({
             materials.query.refetch();
           } else if (confirmed === 'apply' && sameReview && reviewed) {
             await apply.mutateAsync(reviewed);
-          } else if (proposal && canAdopt) {
+          } else if (confirmed === 'adopt' && proposal && canAdopt) {
             onAdopt(proposal);
             setPlan(proposal.input);
             setView('build');
