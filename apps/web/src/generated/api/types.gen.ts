@@ -1015,29 +1015,37 @@ export type AgentConfigUpdate = {
 
 export type AgentBotRequest = {
     name: string;
-    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY';
+    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY' | 'FOX' | 'PANDA' | 'WHALE' | 'CAT' | 'RABBIT' | 'PENGUIN' | 'FROG' | 'DOG' | 'BEAR' | 'KOALA' | 'TIGER' | 'CHICK';
     instructions: string;
     tools: Array<string>;
     memoryEnabled: boolean;
     maxSteps: number;
     tokenBudget: number;
+    /**
+     * 本人上传的头像文件。为空时显示内置头像。
+     */
+    avatarFileId: string | null;
 };
 
 export type AgentBotUpdate = {
     name: string;
-    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY';
+    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY' | 'FOX' | 'PANDA' | 'WHALE' | 'CAT' | 'RABBIT' | 'PENGUIN' | 'FROG' | 'DOG' | 'BEAR' | 'KOALA' | 'TIGER' | 'CHICK';
     instructions: string;
     tools: Array<string>;
     memoryEnabled: boolean;
     maxSteps: number;
     tokenBudget: number;
     version: number;
+    /**
+     * 本人上传的头像文件。为空时显示内置头像。
+     */
+    avatarFileId: string | null;
 };
 
 export type AgentBot = {
     id: string;
     name: string;
-    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY';
+    avatar: 'BOT' | 'CODE' | 'BOOK' | 'ACTIVITY' | 'FOX' | 'PANDA' | 'WHALE' | 'CAT' | 'RABBIT' | 'PENGUIN' | 'FROG' | 'DOG' | 'BEAR' | 'KOALA' | 'TIGER' | 'CHICK';
     instructions: string;
     tools: Array<string>;
     memoryEnabled: boolean;
@@ -1045,20 +1053,29 @@ export type AgentBot = {
     tokenBudget: number;
     version: number;
     updatedAt: string;
-};
-
-export type AgentConversationRequest = {
-    botId: string;
+    /**
+     * 本人上传的头像文件。为空时显示内置头像。
+     */
+    avatarFileId: string | null;
+    conversationId: string;
 };
 
 export type AgentConversation = {
     id: string;
     botId: string;
-    title: string;
     revision: number;
     updatedAt: string;
     active: boolean;
     needsApproval: boolean;
+    /**
+     * 最近一条完整消息的摘要。没有消息时为空。
+     */
+    lastMessage: string | null;
+    lastMessageAt: string | null;
+    /**
+     * 已读序号之后的非本人消息数。
+     */
+    unreadCount: number;
 };
 
 export type AgentMessageRequest = {
@@ -1172,11 +1189,9 @@ export type AgentDetail = {
 };
 
 export type AgentEvent = {
-    type: 'CHANGE' | 'DELTA';
+    type: 'CHANGE';
     conversationId: string;
     revision: number;
-    runId: string | null;
-    text: string | null;
 };
 
 export type AgentBotList = {
@@ -1221,11 +1236,6 @@ export type AgentConversationListSuccess = {
     meta: ApiMeta;
 };
 
-export type AgentConversationSuccess = {
-    data: AgentConversation;
-    meta: ApiMeta;
-};
-
 export type AgentDetailSuccess = {
     data: AgentDetail;
     meta: ApiMeta;
@@ -1248,6 +1258,19 @@ export type AgentArtifactDetailSuccess = {
 
 export type AgentTriggerSuccess = {
     data: AgentTrigger;
+    meta: ApiMeta;
+};
+
+export type AgentReadRequest = {
+    sequence: number;
+};
+
+export type AvatarUpload = {
+    id: string;
+};
+
+export type AvatarUploadSuccess = {
+    data: AvatarUpload;
     meta: ApiMeta;
 };
 
@@ -4173,7 +4196,15 @@ export type CreateAgentBotErrors = {
     /**
      * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
     409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -4184,7 +4215,7 @@ export type CreateAgentBotError = CreateAgentBotErrors[keyof CreateAgentBotError
 
 export type CreateAgentBotResponses = {
     /**
-     * 创建个人 Bot。
+     * 创建个人 Bot 和唯一的长期聊天。
      */
     200: AgentBotSuccess;
 };
@@ -4215,7 +4246,15 @@ export type UpdateAgentBotErrors = {
     /**
      * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
     409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
     /**
      * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
      */
@@ -4226,7 +4265,7 @@ export type UpdateAgentBotError = UpdateAgentBotErrors[keyof UpdateAgentBotError
 
 export type UpdateAgentBotResponses = {
     /**
-     * 按版本替换 Bot 配置，旧任务不得继承新授权。
+     * 按版本更新 Bot。只改昵称或头像时保留任务与订阅。
      */
     200: AgentBotSuccess;
 };
@@ -4436,52 +4475,12 @@ export type ListAgentConversationsError = ListAgentConversationsErrors[keyof Lis
 
 export type ListAgentConversationsResponses = {
     /**
-     * 按最近活动倒序列出本人的对话。
+     * 列出本人各 Bot 的聊天、最后一条消息摘要及未读数。
      */
     200: AgentConversationListSuccess;
 };
 
 export type ListAgentConversationsResponse = ListAgentConversationsResponses[keyof ListAgentConversationsResponses];
-
-export type CreateAgentConversationData = {
-    body: AgentConversationRequest;
-    headers: {
-        /**
-         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
-         */
-        'X-Expected-User-Id': string;
-        'X-CSRF-Token': string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/admin/agent/conversations';
-};
-
-export type CreateAgentConversationErrors = {
-    /**
-     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
-     */
-    400: ApiProblem;
-    /**
-     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
-     */
-    409: ApiProblem;
-    /**
-     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
-     */
-    default: ApiProblem;
-};
-
-export type CreateAgentConversationError = CreateAgentConversationErrors[keyof CreateAgentConversationErrors];
-
-export type CreateAgentConversationResponses = {
-    /**
-     * 开始独立对话。
-     */
-    200: AgentConversationSuccess;
-};
-
-export type CreateAgentConversationResponse = CreateAgentConversationResponses[keyof CreateAgentConversationResponses];
 
 export type GetAgentConversationData = {
     body?: never;
@@ -4823,6 +4822,56 @@ export type DeleteAgentTriggerResponses = {
 
 export type DeleteAgentTriggerResponse = DeleteAgentTriggerResponses[keyof DeleteAgentTriggerResponses];
 
+export type MarkAgentConversationReadData = {
+    body: AgentReadRequest;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        conversationId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/conversations/{conversationId}/read';
+};
+
+export type MarkAgentConversationReadErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type MarkAgentConversationReadError = MarkAgentConversationReadErrors[keyof MarkAgentConversationReadErrors];
+
+export type MarkAgentConversationReadResponses = {
+    /**
+     * 标记本人看到的消息序号，重复请求不回退进度。
+     */
+    204: void;
+};
+
+export type MarkAgentConversationReadResponse = MarkAgentConversationReadResponses[keyof MarkAgentConversationReadResponses];
+
 export type StreamAgentEventsData = {
     body?: never;
     headers: {
@@ -4831,13 +4880,9 @@ export type StreamAgentEventsData = {
          */
         'X-Expected-User-Id': string;
     };
-    path: {
-        conversationId: string;
-    };
-    query?: {
-        after?: number;
-    };
-    url: '/api/admin/agent/conversations/{conversationId}/events';
+    path?: never;
+    query?: never;
+    url: '/api/admin/agent/events';
 };
 
 export type StreamAgentEventsErrors = {
@@ -4859,9 +4904,109 @@ export type StreamAgentEventsError = StreamAgentEventsErrors[keyof StreamAgentEv
 
 export type StreamAgentEventsResponses = {
     /**
-     * SSE data 为 AgentEvent JSON，CHANGE 按会话 revision 通知重读，DELTA 为临时回复。
+     * SSE data 为 AgentEvent JSON。仅按会话 revision 通知已提交变化，无模型分片或聊天正文。
      */
     200: string;
 };
 
 export type StreamAgentEventsResponse = StreamAgentEventsResponses[keyof StreamAgentEventsResponses];
+
+export type UploadAdminAvatarData = {
+    /**
+     * 裁剪后的 512×512 PNG，最多 2 MiB。
+     */
+    body: Blob | File;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/admin/files/avatars';
+};
+
+export type UploadAdminAvatarErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    413: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    415: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type UploadAdminAvatarError = UploadAdminAvatarErrors[keyof UploadAdminAvatarErrors];
+
+export type UploadAdminAvatarResponses = {
+    /**
+     * 上传本人 Bot 头像。未绑定文件在 24 小时后回收。
+     */
+    200: AvatarUploadSuccess;
+};
+
+export type UploadAdminAvatarResponse = UploadAdminAvatarResponses[keyof UploadAdminAvatarResponses];
+
+export type GetAdminFileData = {
+    body?: never;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path: {
+        fileId: string;
+    };
+    query?: never;
+    url: '/api/admin/files/{fileId}';
+};
+
+export type GetAdminFileErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type GetAdminFileError = GetAdminFileErrors[keyof GetAdminFileErrors];
+
+export type GetAdminFileResponses = {
+    /**
+     * 读取本人头像文件。文件不存在或不属于本人时均返回 404。
+     */
+    200: Blob | File;
+};
+
+export type GetAdminFileResponse = GetAdminFileResponses[keyof GetAdminFileResponses];

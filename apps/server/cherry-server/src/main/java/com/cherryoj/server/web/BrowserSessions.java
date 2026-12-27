@@ -72,7 +72,9 @@ final class BrowserSessions implements HandlerInterceptor {
         if (actor.passwordChangeRequired())
             throw new BrowserErrors.Rejection(403, "PASSWORD_CHANGE_REQUIRED", "请先修改初始密码。");
         if (actor.role() != UserRole.ADMIN) throw new BrowserErrors.Rejection(403, "FORBIDDEN", "当前身份无权执行此操作。");
-        if (handler instanceof HandlerMethod method && method.getBeanType() == AgentController.class
+        if (handler instanceof HandlerMethod method
+                        && (method.getBeanType() == AgentController.class
+                                || method.getBeanType() == AdminFilesController.class)
                 || !request.getMethod().equals("GET") && !request.getMethod().equals("HEAD")) {
             checkOwner(request, actor);
         }

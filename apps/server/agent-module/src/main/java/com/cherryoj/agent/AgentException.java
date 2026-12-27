@@ -2,7 +2,7 @@ package com.cherryoj.agent;
 
 import com.cherryoj.error.FailureKind;
 
-public final class AgentException extends RuntimeException {
+public class AgentException extends RuntimeException {
     private final FailureKind kind;
     private final String code;
 

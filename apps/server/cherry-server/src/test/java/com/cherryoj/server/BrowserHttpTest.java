@@ -68,6 +68,7 @@ abstract class BrowserHttpTest {
         registry.add("spring.data.redis.password", () -> "");
         registry.add(
                 "cherry.agent.key-file", () -> storage.resolve("keys/agent.key").toString());
+        registry.add("cherry.files.root", () -> storage.resolve("files").toString());
     }
 
     @BeforeAll

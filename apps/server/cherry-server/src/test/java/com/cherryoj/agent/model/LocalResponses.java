@@ -7,13 +7,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 只监听回环，逐轮给定最终结果。浏览器和消费者仍走生产的 HTTP 流解析及队列。 */
 public final class LocalResponses implements AgentModel, AutoCloseable {
-    public record Answer(String text, List<Call> calls, CountDownLatch gate) {}
+    public record Answer(String text, List<Call> calls, CountDownLatch gate, boolean disconnect) {}
 
     public final Queue<JsonNode> requests = new ConcurrentLinkedQueue<>();
     public final Queue<String> addresses = new ConcurrentLinkedQueue<>();
@@ -51,6 +50,12 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
                             "message",
                             "content",
                             List.of(Map.of("type", "output_text", "text", answer.text()))));
+                }
+                if (answer.disconnect()) {
+                    write(stream, """
+                            {"type":"response.function_call_arguments.done","arguments":"{}"}
+                            """.strip());
+                    return;
                 }
                 if (answer.gate() != null) {
                     try {
@@ -90,13 +95,17 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     }
 
     public void answer(String text, Call... calls) {
-        answers.add(new Answer(text, List.of(calls), null));
+        answers.add(new Answer(text, List.of(calls), null, false));
     }
 
     public CountDownLatch pause(String text, Call... calls) {
         var gate = new CountDownLatch(1);
-        answers.add(new Answer(text, List.of(calls), gate));
+        answers.add(new Answer(text, List.of(calls), gate, false));
         return gate;
+    }
+
+    public void disconnect() {
+        answers.add(new Answer("断流前的片段", List.of(), null, true));
     }
 
     public void reset() {
@@ -107,9 +116,9 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     }
 
     @Override
-    public Reply respond(Connection connection, Prompt prompt, Consumer<String> delta) throws InterruptedException {
+    public Reply respond(Connection connection, Prompt prompt) throws InterruptedException {
         addresses.add(connection.baseUrl());
-        return model.respond(connection, prompt, delta);
+        return model.respond(connection, prompt);
     }
 
     @Override

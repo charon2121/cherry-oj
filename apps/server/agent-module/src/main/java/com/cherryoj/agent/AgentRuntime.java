@@ -7,9 +7,9 @@ import static com.cherryoj.agent.AgentStore.*;
 import static com.cherryoj.agent.Tools.*;
 
 import com.cherryoj.agent.model.AgentModel;
+import com.cherryoj.agent.model.ModelFailure;
 import com.cherryoj.agent.persistence.AgentMapper;
 import com.cherryoj.contract.States.AgentActionStatus;
-import com.cherryoj.contract.States.AgentEventType;
 import com.cherryoj.contract.States.AgentRole;
 import com.cherryoj.contract.States.AgentRunStatus;
 import com.cherryoj.contract.States.AgentTriggerKind;
@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** 只认识执行步骤、工具、权限和预算。用户消息的含义由模型结合上下文判断。 */
 public final class AgentRuntime {
+    private static final int MAX_MODEL_ATTEMPTS = 3;
     private final AgentStore store;
     private final AgentMapper db;
     private final TransactionTemplate tx;
@@ -52,7 +53,7 @@ public final class AgentRuntime {
         tx.setIsolationLevel(TransactionTemplate.ISOLATION_READ_COMMITTED);
     }
 
-    private record Claim(Scope scope, Step step, long sequence, long revision, ConnectionRow connection) {}
+    private record Claim(Scope scope, Step step, long sequence, ConnectionRow connection) {}
 
     private <T> T locked(String id, int attempt, Function<Claim, T> body) {
         return tx.execute(t -> {
@@ -67,12 +68,12 @@ public final class AgentRuntime {
                 events.settle(id, attempt);
                 return null;
             }
-            if (step.kind() == Kind.ALARM) return body.apply(new Claim(null, step, 0, 0, null));
+            if (step.kind() == Kind.ALARM) return body.apply(new Claim(null, step, 0, null));
             var work = db.run(chat, step.runId());
             // 与会话锁内的领取绑定。旧执行即使迟到也不能把已构造的上下文发到新地址。
             var connection = db.connection(bot.ownerId());
             if (!work.active()
-                    || bot.version() != work.botVersion()
+                    || bot.policyVersion() != work.botVersion()
                     || !events.administrator(bot.ownerId())
                     || connection == null
                     || !connection.configured()) {
@@ -82,11 +83,7 @@ public final class AgentRuntime {
                 return null;
             }
             return body.apply(new Claim(
-                    new Scope(bot.ownerId(), bot.view(store.json), work),
-                    step,
-                    db.lastSequence(chat),
-                    db.revision(chat),
-                    connection));
+                    new Scope(bot.ownerId(), bot.view(store.json), work), step, db.lastSequence(chat), connection));
         });
     }
 
@@ -97,13 +94,8 @@ public final class AgentRuntime {
             if (step.status() != AgentActionStatus.RUNNING) return null;
             if (step.leaseUntil().isAfter(store.now())) return step.leaseUntil();
             store.interrupt(id);
-            events.settle(id, attempt);
-            if (attempt < 3 && step.kind() == Kind.MODEL) {
-                db.retry(id, store.now());
-                events.enqueue(id, attempt + 1, store.now());
-            } else {
-                fail(c, "执行租约已到期，请核对原操作结果。");
-            }
+            if (attempt < MAX_MODEL_ATTEMPTS && step.kind() == Kind.MODEL) retry(c, store.now());
+            else fail(c, "执行租约已到期，请核对原操作结果。");
             store.changed(c.scope().owner(), step.conversationId());
             return null;
         });
@@ -119,6 +111,17 @@ public final class AgentRuntime {
             }
             var work = c.scope().run();
             if (step.kind() == Kind.MODEL) {
+                // 退避期间的补充消息已有新的任务承接，首轮还没有产生工具效果。
+                if (attempt > 1
+                        && work.parentId() == null
+                        && work.steps() == attempt - 1
+                        && db.hasQueuedInput(step.conversationId())) {
+                    db.finish(id, AgentActionStatus.CANCELLED, null, "已合并到后续消息", null, store.now());
+                    events.settle(id, attempt);
+                    store.end(work, AgentRunStatus.CANCELLED);
+                    store.changed(c.scope().owner(), step.conversationId());
+                    return null;
+                }
                 var root = db.run(step.conversationId(), work.rootId());
                 if (root.steps() >= c.scope().bot().maxSteps()
                         || remaining(root, c.scope().bot()) <= 0) {
@@ -141,20 +144,8 @@ public final class AgentRuntime {
         claimed.run();
         try {
             if (claim.step().kind() == Kind.MODEL) {
-                var prompt = context.build(claim.scope(), claim.sequence());
-                var response = external(
-                        claim,
-                        () -> model.respond(connections.open(claim.connection()), prompt, text -> {
-                            if (!text.isEmpty() && text.length() <= 65536)
-                                events.publish(
-                                        claim.scope().owner(),
-                                        new Event(
-                                                AgentEventType.DELTA,
-                                                claim.step().conversationId(),
-                                                claim.revision() + 1,
-                                                claim.step().runId(),
-                                                text));
-                        }));
+                var prompt = context.build(claim.scope(), claim.sequence(), attempt);
+                var response = external(claim, () -> model.respond(connections.open(claim.connection()), prompt));
                 if (response != null) {
                     var plans = response.calls().stream()
                             .map(call -> review(claim.scope(), call))
@@ -164,6 +155,27 @@ public final class AgentRuntime {
             } else {
                 executeTool(claim);
             }
+        } catch (ModelFailure failure) {
+            commit(claim, c -> {
+                var work = c.scope().run();
+                if (failure.inputTokens() != 0 || failure.outputTokens() != 0)
+                    debit(work, 0, failure.inputTokens(), failure.outputTokens());
+                var root = db.run(work.conversationId(), work.rootId());
+                boolean canRetry = c.step().kind() == Kind.MODEL
+                        && failure.retryable()
+                        && attempt < MAX_MODEL_ATTEMPTS
+                        && root.steps() < c.scope().bot().maxSteps()
+                        && remaining(root, c.scope().bot()) > 0;
+                LoggerFactory.getLogger(AgentRuntime.class)
+                        .warn(
+                                "agent.model.failure step={} attempt={} reason={} retry={}",
+                                id,
+                                attempt,
+                                failure.code(),
+                                canRetry);
+                if (canRetry) retry(c, store.now().plusSeconds(attempt == 1 ? 1 : 3));
+                else fail(c, failure.getMessage());
+            });
         } catch (RuntimeException error) {
             var reason = safeFailure(error);
             if (!(error instanceof AgentException))
@@ -174,6 +186,14 @@ public final class AgentRuntime {
                                 error.getClass().getSimpleName());
             commit(claim, c -> fail(c, reason));
         }
+    }
+
+    /** 交接同一模型步骤的尝试，旧投递在同一事务结清，不重投已执行的工具。 */
+    private void retry(Claim c, Instant due) {
+        var step = c.step();
+        events.settle(step.id(), step.attemptNo());
+        db.retry(step.id(), store.now());
+        events.enqueue(step.id(), step.attemptNo() + 1, due);
     }
 
     private static int remaining(Work root, Bot b) {
@@ -242,12 +262,15 @@ public final class AgentRuntime {
         db.finish(step.id(), AgentActionStatus.SUCCEEDED, null, "模型已响应", null, store.now());
         events.settle(step.id(), step.attemptNo());
         // 首次决策尚未产生工具效果时收到新的输入，由下一次决策一并处理，避免发出过时的操作申请。
-        if (run.parentId() == null && run.steps() == 1 && c.sequence() > seen && db.hasNewInput(chat, seen)) {
+        if (run.parentId() == null
+                && run.steps() == step.attemptNo()
+                && c.sequence() > seen
+                && db.hasNewInput(chat, seen)) {
             store.end(run, AgentRunStatus.CANCELLED);
             return;
         }
-        if (!reply.text().isBlank()) store.message(chat, run.id(), AgentRole.ASSISTANT, reply.text(), null, null);
         if (reply.calls().isEmpty()) {
+            store.message(chat, run.id(), AgentRole.ASSISTANT, reply.text(), null, null);
             store.end(run, AgentRunStatus.COMPLETED);
             return;
         }
@@ -314,7 +337,13 @@ public final class AgentRuntime {
 
     private String digest(String id, Scope scope, AgentModel.Call call, String baseline) {
         String input = store.json.writeValueAsString(Arrays.asList(
-                id, scope.owner(), scope.run().id(), scope.bot().version(), call.name(), call.arguments(), baseline));
+                id,
+                scope.owner(),
+                scope.run().id(),
+                scope.run().botVersion(),
+                call.name(),
+                call.arguments(),
+                baseline));
         try {
             return HexFormat.of()
                     .formatHex(MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8)));
@@ -410,14 +439,14 @@ public final class AgentRuntime {
         String chat = row.conversationId();
         var b = store.lock(null, chat);
         db.fired(row.id(), store.now());
-        if (b.version() != row.botVersion()
+        if (b.policyVersion() != row.botVersion()
                 || !connections.available(db.connection(b.ownerId()))
                 || !events.administrator(b.ownerId())) {
             store.message(chat, null, AgentRole.SYSTEM, "模型或授权已变化，未执行主动任务。", null, null);
         } else if (db.active(chat).size() >= 24) {
             store.message(chat, null, AgentRole.SYSTEM, "任务数量已达上限，未执行主动任务。", null, null);
         } else {
-            String run = store.newRun(chat, b.version(), row.instruction(), null);
+            String run = store.newRun(chat, b.policyVersion(), row.instruction(), null);
             store.message(chat, run, AgentRole.SYSTEM, signal + " · " + row.instruction(), null, null);
             store.schedule(chat);
         }

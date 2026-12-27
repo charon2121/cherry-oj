@@ -2,7 +2,6 @@ package com.cherryoj.agent.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.List;
-import java.util.function.Consumer;
 import tools.jackson.databind.JsonNode;
 
 public interface AgentModel {
@@ -24,5 +23,5 @@ public interface AgentModel {
 
     record Reply(String text, List<Call> calls, int inputTokens, int outputTokens) {}
 
-    Reply respond(Connection connection, Prompt prompt, Consumer<String> delta) throws InterruptedException;
+    Reply respond(Connection connection, Prompt prompt) throws InterruptedException;
 }

@@ -1,0 +1,71 @@
+@media (prefers-reduced-motion: no-preference) {
+  .agent-portrait[data-working] .agent-portrait-character {
+    transform-origin: 50% 70%;
+    animation: agent-peek 3.2s ease-in-out infinite;
+  }
+
+  .agent-portrait[data-working] .agent-portrait-eyes {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: agent-gaze 3.2s ease-in-out infinite;
+  }
+
+  .agent-portrait-dots circle {
+    animation: agent-thinking 1.2s ease-in-out infinite;
+  }
+
+  .agent-portrait-dots circle:nth-child(2) {
+    animation-delay: 140ms;
+  }
+
+  .agent-portrait-dots circle:nth-child(3) {
+    animation-delay: 280ms;
+  }
+}
+
+@keyframes agent-peek {
+  0%,
+  12%,
+  67%,
+  100% {
+    transform: none;
+  }
+
+  25%,
+  37% {
+    transform: translateX(1px) rotate(5deg) scale(1.055);
+  }
+
+  50% {
+    transform: translateY(4px) rotate(-2deg) scale(1.025, 0.97);
+  }
+}
+
+@keyframes agent-gaze {
+  12%,
+  38% {
+    transform: translate(2.5px, 1px);
+  }
+
+  44%,
+  56%,
+  86% {
+    transform: translate(-2.5px, 1px);
+  }
+
+  50% {
+    transform: translate(-2.5px, 1px) scaleY(0.08);
+  }
+}
+
+@keyframes agent-thinking {
+  0%,
+  50%,
+  100% {
+    transform: translateY(0);
+  }
+
+  25% {
+    transform: translateY(-2.6px);
+  }
+}

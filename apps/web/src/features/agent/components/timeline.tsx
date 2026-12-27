@@ -1,15 +1,9 @@
-import { Button, cn, Spinner, Typography } from '@heroui/react';
+import './timeline.css';
+
+import { Button, buttonVariants, cn, Spinner, Typography } from '@heroui/react';
 import { Link } from '@tanstack/react-router';
-import {
-  ArrowUpRight,
-  CircleCheck,
-  FileText,
-  Paperclip,
-  ShieldCheck,
-  TriangleAlert,
-  Wrench,
-} from 'lucide-react';
-import { memo } from 'react';
+import { ArrowUpRight, FileText, Paperclip, ShieldCheck } from 'lucide-react';
+import { Fragment, memo } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -25,20 +19,9 @@ import type {
   AgentMessage,
 } from '@/generated/api';
 
-import type { useMessages } from '../hooks/use-chat';
+import type { PendingMessage, useMessages } from '../hooks/use-chat';
 import { BotMark } from './bot-mark';
-import type { Inspector } from './inspector';
-
-export const actionLabels: Record<AgentAction['status'], string> = {
-  PENDING: '待审批',
-  READY: '等待执行',
-  RUNNING: '执行中',
-  WAITING: '等待结果',
-  SUCCEEDED: '已完成',
-  REJECTED: '已拒绝',
-  CANCELLED: '已取消',
-  FAILED: '未完成',
-};
+import type { ReviewTarget } from './review';
 
 export const Reply = memo(function Reply({ text }: { text: string }) {
   return (
@@ -60,35 +43,64 @@ export const Reply = memo(function Reply({ text }: { text: string }) {
   );
 });
 
+type Sending = PendingMessage['request'] & {
+  role: 'USER';
+  id: string;
+  createdAt: string;
+  pending: PendingMessage;
+  sequence?: never;
+};
+
 type Item =
-  | { kind: 'message'; item: AgentMessage }
-  | { kind: 'action'; item: AgentAction }
+  | { kind: 'message'; item: AgentMessage | Sending }
+  | { kind: 'approval'; item: AgentAction }
+  | { kind: 'problem'; item: AgentAction; problemId: string }
   | { kind: 'artifact'; item: AgentArtifact };
 
-function timeline(messages: AgentMessage[], state: AgentDetail) {
+function timeline({ messages, unsent }: ReturnType<typeof useMessages>, state: AgentDetail) {
   const from = messages[0]?.createdAt;
   const inRange = (row: { createdAt: string }) =>
     !from || Date.parse(row.createdAt) >= Date.parse(from);
   const result: Item[] = [
     ...messages.map((item) => ({ kind: 'message' as const, item })),
-    ...state.actions
-      .filter(
-        (item) =>
-          inRange(item) && !(item.tool === 'artifact_create' && item.status === 'SUCCEEDED'),
-      )
-      .map((item) => ({ kind: 'action' as const, item })),
     ...state.artifacts.filter(inRange).map((item) => ({ kind: 'artifact' as const, item })),
   ];
-  return result.sort((a, b) =>
+  // 完整调用记录留在任务详情。这里只插入需要本人处理或可直接打开的内容。
+  for (const item of state.actions) {
+    if (item.status === 'PENDING' && inRange(item)) {
+      result.push({ kind: 'approval', item });
+    } else if (
+      item.tool === 'problem_create' &&
+      item.status === 'SUCCEEDED' &&
+      item.problemId &&
+      inRange(item)
+    ) {
+      result.push({ kind: 'problem', item, problemId: item.problemId });
+    }
+  }
+  result.sort((a, b) =>
     a.kind === 'message' && b.kind === 'message'
-      ? a.item.sequence - b.item.sequence
+      ? (a.item.sequence ?? 0) - (b.item.sequence ?? 0)
       : Date.parse(a.item.createdAt) - Date.parse(b.item.createdAt),
   );
+  for (const pending of unsent) {
+    result.push({
+      kind: 'message',
+      item: {
+        ...pending.request,
+        id: pending.request.clientMessageId,
+        role: 'USER',
+        createdAt: pending.createdAt,
+        pending,
+      },
+    });
+  }
+  return result;
 }
 
-type Inspect = (value: Inspector) => void;
+type Inspect = (value: ReviewTarget) => void;
 
-export function ActionRow({
+export function ApprovalRow({
   action,
   config,
   inspect,
@@ -97,74 +109,21 @@ export function ActionRow({
   config: AgentConfig;
   inspect: Inspect;
 }) {
-  const waiting = action.status === 'PENDING';
-  const busy = action.status === 'RUNNING' || action.status === 'WAITING';
   const label = config.tools.find((t) => t.name === action.tool)?.label ?? action.tool;
-  if (waiting) {
-    return (
-      <div
-        data-pending-operation={action.id}
-        className="bg-surface text-surface-foreground shadow-surface border-separator flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
-      >
-        <ShieldCheck aria-hidden className="text-warning-soft-foreground size-4 shrink-0" />
-        <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{label}</span>
-        <Button
-          size="sm"
-          variant="secondary"
-          onPress={() => inspect({ type: 'action', id: action.id })}
-        >
-          核对并审批
-        </Button>
-      </div>
-    );
-  }
-  const Icon =
-    action.status === 'SUCCEEDED'
-      ? CircleCheck
-      : action.status === 'FAILED'
-        ? TriangleAlert
-        : Wrench;
-  const record = (
-    <Button
-      variant="ghost"
-      className="min-w-0 flex-1 justify-start"
-      onPress={() => inspect({ type: 'action', id: action.id })}
-      aria-label={`${label} · ${actionLabels[action.status]}`}
-    >
-      {busy ? (
-        <Spinner size="sm" aria-hidden />
-      ) : (
-        <Icon
-          aria-hidden
-          className={cn(
-            action.status === 'FAILED' && 'text-danger-soft-foreground',
-            action.status === 'SUCCEEDED' && 'text-success-soft-foreground',
-          )}
-        />
-      )}
-      <span className="truncate text-left">{action.summary}</span>
-      {action.status !== 'SUCCEEDED' && (
-        <span className="text-muted ml-auto text-xs font-normal">
-          {actionLabels[action.status]}
-        </span>
-      )}
-    </Button>
-  );
-  if (action.status !== 'SUCCEEDED' || action.tool !== 'problem_create' || !action.problemId)
-    return record;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      {record}
-      <Link
-        to="/admin/problems/$problemId"
-        params={{ problemId: action.problemId }}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-foreground focus-visible:outline-focus inline-flex items-center gap-1 py-2 text-sm underline underline-offset-4"
+    <div
+      data-pending-operation={action.id}
+      className="bg-surface text-surface-foreground shadow-surface border-separator flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
+    >
+      <ShieldCheck aria-hidden className="text-warning-soft-foreground size-4 shrink-0" />
+      <span className="min-w-0 flex-1 text-sm font-medium wrap-anywhere">{label}</span>
+      <Button
+        size="sm"
+        variant="secondary"
+        onPress={() => inspect({ type: 'action', id: action.id })}
       >
-        打开题目
-        <ArrowUpRight aria-hidden className="size-4" />
-      </Link>
+        核对并审批
+      </Button>
     </div>
   );
 }
@@ -181,6 +140,157 @@ export function ArtifactRow({ item, inspect }: { item: AgentArtifact; inspect: I
     </Button>
   );
 }
+
+function timeBreak(created: Date, previous?: string) {
+  if (!previous) return true;
+  const before = new Date(previous);
+  return (
+    created.toDateString() !== before.toDateString() ||
+    created.getTime() - before.getTime() >= 5 * 60_000
+  );
+}
+
+function MessageTime({ created }: { created: Date }) {
+  const today = new Date();
+  const sameDay = created.toDateString() === today.toDateString();
+  return (
+    <time
+      dateTime={created.toISOString()}
+      className="text-muted justify-self-center py-1 text-xs tabular-nums"
+    >
+      {created.toLocaleString('zh-CN', {
+        ...(created.getFullYear() !== today.getFullYear() && { year: 'numeric' }),
+        ...(!sameDay && { month: 'long', day: 'numeric' }),
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })}
+    </time>
+  );
+}
+
+const sentBubble =
+  'bg-accent-soft text-accent-soft-foreground max-w-full min-w-0 rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-sm leading-6 wrap-anywhere whitespace-pre-wrap pointer-coarse:text-base';
+
+function Attachment({ item, inspect }: { item: AgentArtifact; inspect: Inspect }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="min-w-0"
+      onPress={() => inspect({ type: 'artifact', id: item.id })}
+    >
+      <Paperclip aria-hidden />
+      <span className="truncate">{item.title}</span>
+    </Button>
+  );
+}
+
+function Message({
+  message,
+  bot,
+  attachment,
+  inspect,
+  continued,
+  history,
+  config,
+}: {
+  message: AgentMessage | Sending;
+  bot: AgentBot;
+  attachment: AgentArtifact | undefined;
+  inspect: Inspect;
+  continued: boolean;
+  history: ReturnType<typeof useMessages>;
+  config: AgentConfig;
+}) {
+  const fresh =
+    (message.sequence === undefined || message.sequence > history.initial.sequence) &&
+    !(message.clientMessageId && history.initial.pending.has(message.clientMessageId));
+  if (message.role === 'USER') {
+    const pending = 'pending' in message ? message.pending : undefined;
+    return (
+      <article
+        aria-label="我"
+        data-message-sequence={message.sequence}
+        className={cn(
+          'grid max-w-[90%] min-w-0 justify-items-end gap-1 justify-self-end sm:max-w-[80%]',
+          continued && '-mt-1',
+        )}
+      >
+        <div className={cn(sentBubble, 'relative grid', fresh && 'agent-message-send')}>
+          {pending && !pending.failure && (
+            <span className="agent-send-progress absolute top-1/2 -left-6 -translate-y-1/2">
+              <Spinner aria-label="正在发送" size="sm" />
+            </span>
+          )}
+          {attachment && <Attachment item={attachment} inspect={inspect} />}
+          {message.text}
+        </div>
+        {pending?.failure && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+            <span role="alert" className="text-danger-soft-foreground wrap-anywhere">
+              {pending.failure}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={!config.enabled}
+              onPress={() => history.retry(pending.request)}
+            >
+              重试发送
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => history.discard(pending.request.clientMessageId)}
+            >
+              移除
+            </Button>
+          </div>
+        )}
+      </article>
+    );
+  }
+  if (message.role === 'SYSTEM')
+    return (
+      <Typography
+        data-message-sequence={message.sequence}
+        type="body-sm"
+        className="text-muted justify-self-center text-center wrap-anywhere"
+        role="status"
+      >
+        {message.text}
+      </Typography>
+    );
+  return (
+    <article
+      aria-label={bot.name}
+      data-message-sequence={message.sequence}
+      className={cn(
+        'group/reply flex max-w-full min-w-0 items-start gap-1 justify-self-start sm:max-w-[90%] sm:gap-2',
+        continued && '-mt-1 sm:ml-10',
+      )}
+    >
+      {!continued && (
+        <span className="max-sm:hidden">
+          <BotMark small avatar={bot.avatar} avatarFileId={bot.avatarFileId} />
+        </span>
+      )}
+      <div
+        className={cn(
+          'bg-surface text-surface-foreground shadow-surface min-w-0 rounded-2xl rounded-tl-sm px-3.5 py-2.5',
+          fresh && 'agent-message-receive',
+        )}
+      >
+        <Reply text={message.text} />
+      </div>
+      <span className="text-muted mt-1 shrink-0 transition-opacity duration-100 group-focus-within/reply:opacity-100! group-hover/reply:opacity-100! motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)_and_(forced-colors:none)]:opacity-0">
+        <CopyButton compact label="复制回复" value={message.text} />
+      </span>
+    </article>
+  );
+}
+
 export function Timeline({
   history,
   state,
@@ -194,105 +304,56 @@ export function Timeline({
   config: AgentConfig;
   inspect: Inspect;
 }) {
-  const lastReply = new Map(
-    history.messages
-      .filter((message) => message.role === 'ASSISTANT')
-      .map((message) => [message.runId, message.id]),
-  );
+  const rows = timeline(history, state);
   return (
     <>
-      {timeline(history.messages, state).map((row) => {
-        if (row.kind === 'action')
+      {rows.map((row, index) => {
+        if (row.kind === 'approval')
           return (
-            <ActionRow key={row.item.id} action={row.item} config={config} inspect={inspect} />
+            <ApprovalRow key={row.item.id} action={row.item} config={config} inspect={inspect} />
+          );
+        if (row.kind === 'problem')
+          return (
+            <Link
+              key={row.item.id}
+              to="/admin/problems/$problemId"
+              params={{ problemId: row.problemId }}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({ variant: 'outline', className: 'justify-self-start' })}
+            >
+              打开题目
+              <ArrowUpRight aria-hidden />
+            </Link>
           );
         if (row.kind === 'artifact')
           return <ArtifactRow key={row.item.id} item={row.item} inspect={inspect} />;
-        const message = row.item;
-        const attachment = state.artifacts.find((a) => a.id === message.artifactId);
-        if (message.role === 'USER')
-          return (
-            <article
-              key={message.id}
-              aria-label="我"
-              className="bg-accent-soft text-accent-soft-foreground grid max-w-[90%] min-w-0 justify-self-end rounded-2xl px-4 py-3 text-sm leading-6 wrap-anywhere whitespace-pre-wrap sm:max-w-[80%]"
-            >
-              {attachment && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => inspect({ type: 'artifact', id: attachment.id })}
-                >
-                  <Paperclip aria-hidden />
-                  <span className="truncate">{attachment.title}</span>
-                </Button>
-              )}
-              {message.text}
-            </article>
-          );
-        if (message.role === 'SYSTEM')
-          return (
-            <Typography
-              key={message.id}
-              type="body-sm"
-              className="text-muted wrap-anywhere"
-              role="status"
-            >
-              {message.text}
-            </Typography>
-          );
+        const previous = rows[index - 1];
+        const created = new Date(row.item.createdAt);
+        const showTime = timeBreak(created, previous?.item.createdAt);
         return (
-          <article
-            key={message.id}
-            aria-label={bot.name}
-            className="flex min-w-0 items-start gap-3"
+          <Fragment
+            key={
+              row.item.role === 'USER' && row.item.clientMessageId
+                ? 'out-' + row.item.clientMessageId
+                : row.item.id
+            }
           >
-            <span className="max-sm:hidden">
-              <BotMark avatar={bot.avatar} />
-            </span>
-            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1 pt-1.5">
-              <Reply text={message.text} />
-              {lastReply.get(message.runId) === message.id && (
-                <CopyButton compact label="复制回复" value={message.text} />
-              )}
-            </div>
-          </article>
+            {showTime && <MessageTime created={created} />}
+            <Message
+              message={row.item}
+              history={history}
+              config={config}
+              bot={bot}
+              attachment={state.artifacts.find((item) => item.id === row.item.artifactId)}
+              inspect={inspect}
+              continued={
+                !showTime && previous?.kind === 'message' && previous.item.role === row.item.role
+              }
+            />
+          </Fragment>
         );
       })}
-      {history.unsent.map(({ request, failure }) => (
-        <div
-          key={request.clientMessageId}
-          className="grid max-w-[90%] min-w-0 justify-items-end gap-1 justify-self-end"
-        >
-          <div className="bg-accent-soft text-accent-soft-foreground max-w-full rounded-2xl px-4 py-3 text-sm leading-6 wrap-anywhere whitespace-pre-wrap">
-            {request.text}
-          </div>
-          {failure ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-              <span role="alert" className="text-danger-soft-foreground wrap-anywhere">
-                {failure}
-              </span>
-              <Button
-                size="sm"
-                variant="secondary"
-                isDisabled={!config.enabled}
-                onPress={() => history.retry(request)}
-              >
-                重试发送
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => history.discard(request.clientMessageId)}
-              >
-                移除
-              </Button>
-            </div>
-          ) : (
-            <Spinner aria-label="正在发送" size="sm" />
-          )}
-        </div>
-      ))}
     </>
   );
 }

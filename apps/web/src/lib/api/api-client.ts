@@ -173,6 +173,9 @@ async function send(
     if (options.body !== undefined) throw contractError('JSON 请求包含两份正文。');
     body = options.rawJson;
     headers.set('Content-Type', 'application/json');
+  } else if (options.body instanceof Blob) {
+    body = options.body;
+    headers.set('Content-Type', body.type || 'application/octet-stream');
   } else if (options.body instanceof FormData) {
     // 浏览器负责生成 multipart 边界，不能设置 JSON 的 Content-Type。
     body = options.body;
@@ -315,11 +318,17 @@ export async function requestEvents(path: ApiPath, expectedUserId: string, signa
 }
 
 /** 在线浏览只读取有明确上限的文件，下载由浏览器直接流式处理。 */
-export async function requestBytes(path: ApiPath, maxBytes: number, signal?: AbortSignal) {
+export async function requestBytes(
+  path: ApiPath,
+  maxBytes: number,
+  signal?: AbortSignal,
+  file?: { expectedUserId: string; mediaType: 'image/png' },
+) {
+  const expected = file?.mediaType ?? 'application/octet-stream';
   const response = await send(
     path,
-    signal === undefined ? {} : { signal },
-    'application/octet-stream, application/problem+json',
+    { ...(signal ? { signal } : {}), ...(file ? { expectedUserId: file.expectedUserId } : {}) },
+    `${expected}, application/problem+json`,
   );
   if (!response.ok) return throwProblem(response);
   requireRequestId(response);
@@ -327,12 +336,13 @@ export async function requestBytes(path: ApiPath, maxBytes: number, signal?: Abo
   const size = length !== null && /^\d+$/.test(length) ? Number(length) : Number.NaN;
   if (
     response.status !== 200 ||
-    mediaType(response) !== 'application/octet-stream' ||
+    mediaType(response) !== expected ||
+    (file && size < 1) ||
     !Number.isSafeInteger(size) ||
     size > maxBytes
   ) {
     void response.body?.cancel().catch(() => undefined);
-    throw contractError('文件响应无效或超出在线编辑大小上限。', response);
+    throw contractError('文件响应无效或超出大小上限。', response);
   }
 
   const bytes = new Uint8Array(size);

@@ -63,8 +63,8 @@ public final class AgentStore {
     }
 
     BotRow lock(String owner, String chat) {
-        var conversation = require(db.lock(uuid(chat)));
-        var bot = require(db.bot(conversation.botId()));
+        var botId = require(db.lock(uuid(chat)));
+        var bot = require(db.bot(botId));
         if (owner != null && !owner.equals(bot.ownerId())) throw missing();
         return bot;
     }
@@ -80,7 +80,7 @@ public final class AgentStore {
 
     void changed(String owner, String chat) {
         db.touch(chat, now());
-        var event = new Event(AgentEventType.CHANGE, chat, db.revision(chat), null, null);
+        var event = new Event(AgentEventType.CHANGE, chat, db.revision(chat));
         afterCommit(() -> events.publish(owner, event));
     }
 
@@ -100,7 +100,6 @@ public final class AgentStore {
 
     Message message(String chat, String run, AgentRole role, String value, String client, String artifact) {
         long sequence = db.lastSequence(chat) + 1;
-        if (sequence == 1) db.title(chat, clip(value.strip().replaceAll("\\s+", " "), 64));
         var message = new Message(id(), sequence, role, clip(value, 65536), client, artifact, run, now());
         db.addMessage(chat, message);
         return message;

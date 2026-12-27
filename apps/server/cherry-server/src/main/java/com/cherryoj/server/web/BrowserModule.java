@@ -82,6 +82,7 @@ public class BrowserModule {
                                 "/api/auth/password/change",
                                 "/api/languages",
                                 "/api/admin/agent/**",
+                                "/api/admin/files/*",
                                 "/api/admin/judging/judge-nodes",
                                 "/api/custom-runs",
                                 "/api/submissions",

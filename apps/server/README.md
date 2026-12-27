@@ -32,6 +32,7 @@ python3 scripts/check-config-artifacts.py
 `CHERRY_SERVER_TASKS_ENABLED`。构建和模型能力还分别需要配置执行器和模型凭据。
 同一业务库只能配套同一组队列和测试数据目录，不能与其他环境混用。
 助手默认没有模型连接。已有单体库通过 V7 增加个人连接表，管理员在[后台设置模型](./CONFIGURATION.md#ai-助手)即可使用。
+升级前请确认[数据库迁移](../../docs/database-design.md#模块化单体的目标库)范围。V9 会清除旧 Bot 及其关联数据，保留管理员的模型连接。V8 起上传文件需要独立的持久目录。
 
 在 `apps/server` 下执行以下命令。测试自动使用临时 MySQL、Redis、RabbitMQ 和本地判题、构建替身。
 

@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -26,11 +27,11 @@ class ResponsesModelTests {
     final AtomicReference<JsonNode> received = new AtomicReference<>();
     final AtomicReference<String> authorization = new AtomicReference<>();
     final Connection connection = new Connection("https://example.org/v1", "fixture", "test-only");
-    final CountDownLatch deltaReceived = new CountDownLatch(1);
+    final CountDownLatch release = new CountDownLatch(1);
     HttpServer server;
     ResponsesModel model;
     Prompt prompt;
-    static final String DELTA = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\n";
+    static final String DELTA = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"中间草稿\"}\n\n";
     static final String END = """
             data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","id":"ignored"},{"type":"message","content":[{"type":"output_text","text":"你好"}]},{"type":"function_call","name":"read_data","arguments":"{}"}],"usage":{"input_tokens":43,"output_tokens":10}}}
 
@@ -53,7 +54,7 @@ class ResponsesModelTests {
 
     @AfterEach
     void close() {
-        deltaReceived.countDown();
+        release.countDown();
         server.stop(0);
         model.close();
     }
@@ -72,7 +73,7 @@ class ResponsesModelTests {
                 }
                 if (wait)
                     try {
-                        deltaReceived.await(4, java.util.concurrent.TimeUnit.SECONDS);
+                        release.await(4, java.util.concurrent.TimeUnit.SECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
@@ -82,14 +83,9 @@ class ResponsesModelTests {
     }
 
     @Test
-    void streamsBeforeCompletionAndAcceptsOnlyFinalToolArguments() throws Exception {
-        stub(END, true);
-        StringBuilder buffer = new StringBuilder();
-        var reply = model.respond(connection, prompt, s -> {
-            buffer.append(s);
-            deltaReceived.countDown();
-        });
-        assertEquals("你好", buffer.toString());
+    void acceptsOnlyFinalTextAndToolArguments() throws Exception {
+        stub(END, false);
+        var reply = model.respond(connection, prompt);
         assertEquals(new Reply("你好", List.of(new Call("read_data", "{}")), 43, 10), reply);
         var body = received.get();
         assertEquals(
@@ -105,9 +101,9 @@ class ResponsesModelTests {
     @Test
     void eachCallUsesOnlyItsOwnModelAndCredential() throws Exception {
         stub(END, false);
-        model.respond(connection, prompt, s -> {});
+        model.respond(connection, prompt);
         var next = new Connection("https://other.example.org", "other-model", "other-key");
-        model.respond(next, prompt, s -> {});
+        model.respond(next, prompt);
         assertEquals("Bearer other-key", authorization.get());
         assertEquals("other-model", received.get().required("model").asString());
         assertFalse(next.toString().contains("other-key"));
@@ -129,7 +125,7 @@ class ResponsesModelTests {
                 exchange.sendResponseHeaders(200, -1);
             }
         });
-        assertThrows(AgentException.class, () -> model.respond(connection, prompt, s -> {}));
+        assertThrows(AgentException.class, () -> model.respond(connection, prompt));
         assertFalse(followed.get());
     }
 
@@ -144,8 +140,9 @@ class ResponsesModelTests {
                 exchange.getResponseBody().write(bytes);
             }
         });
-        var failure = assertThrows(AgentException.class, () -> model.respond(connection, prompt, s -> {}));
+        var failure = assertThrows(AgentException.class, () -> model.respond(connection, prompt));
         assertFalse(failure.getMessage().contains(connection.apiKey()));
+        assertEquals(status == 500, failure instanceof ModelFailure f && f.retryable());
         String expected = switch (status) {
             case 401, 403 -> "API Key";
             case 404 -> "Base URL";
@@ -159,20 +156,73 @@ class ResponsesModelTests {
     void rejectsHeaderInjectionBeforeContactingModel() {
         stub(END, false);
         var invalid = new Connection(connection.baseUrl(), connection.model(), "test-only\r\nX-Bad: injected");
-        assertThrows(AgentException.class, () -> model.respond(invalid, prompt, s -> {}));
+        assertThrows(AgentException.class, () -> model.respond(invalid, prompt));
         assertNull(received.get());
     }
 
     @Test
     void interruptedStreamCannotAuthorizePartialCall() {
         stub("data: {\"type\":\"response.function_call_arguments.done\",\"arguments\":\"{}\"}\n\n", false);
-        assertThrows(AgentException.class, () -> model.respond(connection, prompt, s -> {}));
+        assertThrows(AgentException.class, () -> model.respond(connection, prompt));
     }
 
     @Test
     void incompleteResponseNeverReturnsActions() {
         stub(END.replace("response.completed", "response.incomplete"), false);
-        assertThrows(AgentException.class, () -> model.respond(connection, prompt, s -> {}));
+        assertThrows(AgentException.class, () -> model.respond(connection, prompt));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "max_output_tokens,输出上限,false",
+        "content_filter,限制,false",
+        "server_error,繁忙,true",
+        "insufficient_quota,额度,false"
+    })
+    void failedOrIncompleteResponsesRetainUsageAndExcludeRawProviderData(String code, String hint, boolean retryable) {
+        stub("""
+                data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"%s"},"error":{"message":"private-provider-error"},"usage":{"input_tokens":5,"output_tokens":7}}}
+
+                """.formatted(code), false);
+        var failure = assertThrows(ModelFailure.class, () -> model.respond(connection, prompt));
+        assertEquals(5, failure.inputTokens());
+        assertEquals(7, failure.outputTokens());
+        assertEquals(retryable, failure.retryable());
+        assertTrue(failure.getMessage().contains(hint));
+        assertFalse(failure.getMessage().contains("private-provider-error"));
+    }
+
+    @Test
+    void unfinishedCallInvalidatesWholeResponse() {
+        stub(END.replace("\"name\"", "\"status\":\"incomplete\",\"name\""), false);
+        assertEquals(
+                "MODEL_PARTIAL_ITEM",
+                assertThrows(ModelFailure.class, () -> model.respond(connection, prompt))
+                        .code());
+    }
+
+    @Test
+    void tooManyCallsRejectsWholeBatchBeforeRetry() {
+        var item = "{\"type\":\"function_call\",\"name\":\"read_data\",\"arguments\":\"{}\"}";
+        stub(END.replace(item, (item + ",").repeat(8) + item), false);
+        var failure = assertThrows(ModelFailure.class, () -> model.respond(connection, prompt));
+        assertEquals("MODEL_TOOL_LIMIT", failure.code());
+        assertTrue(failure.retryable());
+        assertEquals(43, failure.inputTokens());
+    }
+
+    @Test
+    void missingUsageIsNotRetried() {
+        stub(END.replace("usage", "unused"), false);
+        var failure = assertThrows(AgentException.class, () -> model.respond(connection, prompt));
+        assertTrue(failure.getMessage().contains("用量"));
+        assertFalse(failure instanceof ModelFailure f && f.retryable());
+    }
+
+    @Test
+    void acceptsCrDelimitedEvents() throws Exception {
+        stub(END.replace("\n", "\r"), false);
+        assertEquals("你好", model.respond(connection, prompt).text());
     }
 
     @Test
@@ -180,7 +230,7 @@ class ResponsesModelTests {
         stub(END, true);
         assertEquals(
                 "AGENT_MODEL_TIMEOUT",
-                assertThrows(AgentException.class, () -> model.respond(connection, prompt, s -> {}))
+                assertThrows(AgentException.class, () -> model.respond(connection, prompt))
                         .code());
     }
 }

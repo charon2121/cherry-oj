@@ -5,13 +5,20 @@ import type {
   AgentBotRequest,
   AgentBotUpdate,
   AgentConfigUpdateWritable,
-  AgentConversationRequest,
   AgentDecision,
   AgentDetail,
   AgentMessageRequest,
+  AgentReadRequest,
   AgentTriggerRequest,
+  AvatarUpload,
 } from '@/generated/api';
-import { ApiError, type ApiPath, requestJson, requestVoid } from '@/lib/api/api-client';
+import {
+  ApiError,
+  type ApiPath,
+  requestBytes,
+  requestJson,
+  requestVoid,
+} from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 
 import {
@@ -50,7 +57,7 @@ function write<T>(
       (await requestJson(path, schema, { csrfToken, expectedUserId: owner, method, body })).data,
   );
 }
-function change(owner: string, method: 'POST' | 'DELETE', path: ApiPath, body?: object) {
+function change(owner: string, method: 'POST' | 'PUT' | 'DELETE', path: ApiPath, body?: object) {
   return withCsrf((csrfToken) =>
     requestVoid(path, { csrfToken, expectedUserId: owner, method, ...(body ? { body } : {}) }),
   );
@@ -100,7 +107,25 @@ function detailQuery(owner: string, id: string) {
     },
   });
 }
+const files = '/api/admin/files';
+const avatarSchema = z.object({ id: z.string().uuid() }) satisfies z.ZodType<AvatarUpload>;
 export const agentQueries = {
+  avatar: (owner: string, id: string) =>
+    queryOptions({
+      queryKey: ['agent', owner, 'avatar', id] as const,
+      gcTime: 0,
+      staleTime: Infinity,
+      queryFn: async ({ signal }) => {
+        const mediaType = 'image/png';
+        const bytes = await requestBytes(
+          `${files}/${encodeURIComponent(id)}`,
+          2 * 1024 * 1024,
+          signal,
+          { mediaType, expectedUserId: owner },
+        );
+        return new Blob([bytes], { type: mediaType });
+      },
+    }),
   config: (owner: string) => ({
     ...read(owner, `${base}/config`, configSchema),
     refetchOnWindowFocus: 'always' as const,
@@ -125,8 +150,10 @@ export const agentApi = {
     write(owner, 'POST', `${base}/bots`, request, botSchema),
   editBot: (owner: string, id: string, request: AgentBotUpdate) =>
     write(owner, 'PUT', botPath(id), request, botSchema),
-  start: (owner: string, request: AgentConversationRequest) =>
-    write(owner, 'POST', `${base}/conversations`, request, conversationSchema),
+  uploadAvatar: (owner: string, image: Blob) =>
+    write(owner, 'POST', `${files}/avatars`, image, avatarSchema),
+  markRead: (owner: string, id: string, request: AgentReadRequest) =>
+    change(owner, 'PUT', `${chatPath(id)}/read`, request),
   send: (owner: string, id: string, request: AgentMessageRequest) =>
     write(owner, 'POST', `${chatPath(id)}/messages`, request, messageSchema),
   earlier: async (owner: string, id: string, before: number) =>

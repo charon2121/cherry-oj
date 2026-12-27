@@ -18,12 +18,14 @@ public class AgentService {
     private final AgentStore store;
     private final AgentConnections connections;
     private final Tools tools;
+    private final AgentAvatars avatars;
 
-    public AgentService(AgentStore store, AgentConnections connections, Tools tools) {
+    public AgentService(AgentStore store, AgentConnections connections, Tools tools, AgentAvatars avatars) {
         this.store = store;
         this.db = store.db;
         this.connections = connections;
         this.tools = tools;
+        this.avatars = avatars;
     }
 
     private void requireConnection(ConnectionRow row) {
@@ -36,6 +38,7 @@ public class AgentService {
 
     private String validate(BotRequest b) {
         text(b.name(), 40);
+        if (b.avatarFileId() != null) uuid(b.avatarFileId());
         if (b.instructions() == null
                 || b.instructions().codePointCount(0, b.instructions().length()) > 4000
                 || b.avatar() == null) throw invalid("请检查 Bot 的头像与工作指令。");
@@ -51,29 +54,34 @@ public class AgentService {
     @Transactional
     public Bot createBot(String owner, BotRequest b) {
         String id = store.id();
+        String chat = store.id();
         db.addBot(id, owner, b, validate(b), store.now());
+        db.addConversation(chat, id, store.now());
+        if (b.avatarFileId() != null) avatars.replace(owner, id, null, b.avatarFileId());
+        store.changed(owner, chat);
         return db.bot(id).view(store.json);
     }
 
     @Transactional
     public Bot updateBot(String owner, String bot, BotUpdate change) {
-        var current = require(db.lockBot(owner, uuid(bot))).view(store.json);
+        var row = require(db.lockBot(owner, uuid(bot)));
+        var current = row.view(store.json);
         if (current.version() != change.version()) throw conflict("Bot 已修改，请重新核对。");
         var names = validate(change.request());
-        // 无变化的保存（包括权限列表重排）不应使在途审批、任务和订阅失效。
-        if (current.name().equals(change.name())
-                && current.avatar() == change.avatar()
-                && current.instructions().equals(change.instructions())
-                && current.memoryEnabled() == change.memoryEnabled()
-                && current.maxSteps() == change.maxSteps()
-                && current.tokenBudget() == change.tokenBudget()
-                && Set.copyOf(current.tools()).equals(Set.copyOf(change.tools()))) return current;
-        if (db.editBot(bot, owner, change, names, store.now()) != 1) throw conflict("Bot 已修改，请重新核对。");
-        // 新指令、预算或权限不能追授给旧的计划和订阅。
-        for (var c : db.conversations(owner)) {
-            if (!c.botId().equals(bot)) continue;
-            store.cancelAll(owner, c.id(), "Bot 设置已更改，原任务已停止。");
-        }
+        boolean policyChanged = !current.instructions().equals(change.instructions())
+                || current.memoryEnabled() != change.memoryEnabled()
+                || current.maxSteps() != change.maxSteps()
+                || current.tokenBudget() != change.tokenBudget()
+                || !Set.copyOf(current.tools()).equals(Set.copyOf(change.tools()));
+        boolean newFile = !Objects.equals(current.avatarFileId(), change.avatarFileId());
+        if (!policyChanged && !newFile && current.name().equals(change.name()) && current.avatar() == change.avatar())
+            return current;
+        if (newFile) avatars.replace(owner, bot, current.avatarFileId(), change.avatarFileId());
+        long policyVersion = row.policyVersion() + (policyChanged ? 1 : 0);
+        if (db.editBot(bot, owner, change, names, policyVersion, store.now()) != 1) throw conflict("Bot 已修改，请重新核对。");
+        // 资料编辑不影响授权。新指令、预算或权限不能追授给旧的计划和订阅。
+        if (policyChanged) store.cancelAll(owner, current.conversationId(), "Bot 设置已更改，原任务已停止。");
+        else store.changed(owner, current.conversationId());
         return db.bot(bot).view(store.json);
     }
 
@@ -112,16 +120,15 @@ public class AgentService {
         return db.conversations(owner);
     }
 
-    public Conversation conversation(String owner, String chat) {
+    private Conversation conversation(String owner, String chat) {
         return require(db.chat(owner, uuid(chat)));
     }
 
     @Transactional
-    public Conversation createConversation(String owner, ConversationRequest request) {
-        var b = owned(owner, request.botId());
-        String chat = store.id();
-        db.addConversation(chat, b.id(), store.now());
-        return conversation(owner, chat);
+    public void markRead(String owner, String chat, long sequence) {
+        store.lock(owner, chat);
+        if (sequence < 0 || sequence > db.lastSequence(chat)) throw invalid("消息序号无效。");
+        if (db.markRead(chat, sequence) == 1) store.changed(owner, chat);
     }
 
     @Transactional(readOnly = true)
@@ -156,10 +163,10 @@ public class AgentService {
         var waiting = db.active(chat).stream()
                 .filter(w -> w.parentId() == null
                         && w.steps() == 0
-                        && w.botVersion() == b.version()
+                        && w.botVersion() == b.policyVersion()
                         && (w.status() == AgentRunStatus.READY || w.status() == AgentRunStatus.RUNNING))
                 .findFirst();
-        var run = waiting.map(Work::id).orElseGet(() -> store.newRun(chat, b.version(), value, null));
+        var run = waiting.map(Work::id).orElseGet(() -> store.newRun(chat, b.policyVersion(), value, null));
         var message = store.message(chat, run, AgentRole.USER, value, client, request.artifactId());
         store.schedule(chat);
         store.changed(owner, chat);
@@ -196,7 +203,7 @@ public class AgentService {
         if (!step.digest().equals(decision.digest())) throw conflict("操作内容已变化，请重新核对。");
         if (step.approved() != null && step.approved() == decision.approve()) return;
         Work work = require(db.run(chat, step.runId()));
-        if (step.status() != AgentActionStatus.PENDING || !work.active() || bot.version() != work.botVersion())
+        if (step.status() != AgentActionStatus.PENDING || !work.active() || bot.policyVersion() != work.botVersion())
             throw conflict("该操作已处理或已失效。");
         if (decision.approve()) {
             requireConnection(db.connection(owner));
@@ -226,7 +233,7 @@ public class AgentService {
         var connection = db.shareConnection(owner);
         var b = store.lock(owner, chat);
         requireConnection(connection);
-        var trigger = store.trigger(chat, b.version(), request);
+        var trigger = store.trigger(chat, b.policyVersion(), request);
         store.changed(owner, chat);
         return trigger;
     }

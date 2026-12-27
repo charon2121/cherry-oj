@@ -116,8 +116,10 @@ class TaskHttpTests extends TaskBrowserHttpTest {
     void unavailableToolsAreNotOfferedEvenIfBotHasGrants(@Autowired Tools tools) throws Exception {
         var assistant = new Bot(
                 "id",
+                "chat",
                 "test",
                 AgentAvatar.BOT,
+                null,
                 "",
                 java.util.List.of("code_run", "calibration_run", "authoring_build", "memory_save", "problem_read"),
                 false,

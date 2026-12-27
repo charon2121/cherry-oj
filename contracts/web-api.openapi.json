@@ -4325,7 +4325,7 @@
       },
       "post": {
         "operationId": "createAgentBot",
-        "summary": "创建个人 Bot。",
+        "summary": "创建个人 Bot 和唯一的长期聊天。",
         "security": [
           {
             "cookieAuth": []
@@ -4341,7 +4341,7 @@
         ],
         "responses": {
           "200": {
-            "description": "创建个人 Bot。",
+            "description": "创建个人 Bot 和唯一的长期聊天。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -4367,6 +4367,12 @@
           "409": {
             "$ref": "#/components/responses/ApiProblemResponse"
           },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
           }
@@ -4386,7 +4392,7 @@
     "/api/admin/agent/bots/{botId}": {
       "put": {
         "operationId": "updateAgentBot",
-        "summary": "按版本替换 Bot 配置，旧任务不得继承新授权。",
+        "summary": "按版本更新 Bot。只改昵称或头像时保留任务与订阅。",
         "security": [
           {
             "cookieAuth": []
@@ -4411,7 +4417,7 @@
         ],
         "responses": {
           "200": {
-            "description": "按版本替换 Bot 配置，旧任务不得继承新授权。",
+            "description": "按版本更新 Bot。只改昵称或头像时保留任务与订阅。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -4435,6 +4441,12 @@
             "$ref": "#/components/responses/ApiProblemResponse"
           },
           "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
             "$ref": "#/components/responses/ApiProblemResponse"
           },
           "default": {
@@ -4729,7 +4741,7 @@
     "/api/admin/agent/conversations": {
       "get": {
         "operationId": "listAgentConversations",
-        "summary": "按最近活动倒序列出本人的对话。",
+        "summary": "列出本人各 Bot 的聊天、最后一条消息摘要及未读数。",
         "security": [
           {
             "cookieAuth": []
@@ -4742,7 +4754,7 @@
         ],
         "responses": {
           "200": {
-            "description": "按最近活动倒序列出本人的对话。",
+            "description": "列出本人各 Bot 的聊天、最后一条消息摘要及未读数。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -4770,65 +4782,6 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
-          }
-        }
-      },
-      "post": {
-        "operationId": "createAgentConversation",
-        "summary": "开始独立对话。",
-        "security": [
-          {
-            "cookieAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ExpectedAdminId"
-          },
-          {
-            "$ref": "#/components/parameters/CsrfToken"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "开始独立对话。",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestId"
-              },
-              "Cache-Control": {
-                "schema": {
-                  "type": "string",
-                  "const": "no-store"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentConversationSuccess"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ApiProblemResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ApiProblemResponse"
-          },
-          "default": {
-            "$ref": "#/components/responses/ApiProblemResponse"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentConversationRequest"
-              }
-            }
           }
         }
       }
@@ -5374,10 +5327,10 @@
         }
       }
     },
-    "/api/admin/agent/conversations/{conversationId}/events": {
-      "get": {
-        "operationId": "streamAgentEvents",
-        "summary": "按会话修订号恢复进度。重连时只重读已提交状态，不重跑模型。",
+    "/api/admin/agent/conversations/{conversationId}/read": {
+      "put": {
+        "operationId": "markAgentConversationRead",
+        "summary": "标记本人看到的消息序号，重复请求不回退进度。",
         "security": [
           {
             "cookieAuth": []
@@ -5388,6 +5341,9 @@
             "$ref": "#/components/parameters/ExpectedAdminId"
           },
           {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
             "name": "conversationId",
             "in": "path",
             "required": true,
@@ -5395,20 +5351,68 @@
               "type": "string",
               "format": "uuid"
             }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "标记本人看到的消息序号，重复请求不回退进度。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentReadRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agent/events": {
+      "get": {
+        "operationId": "streamAgentEvents",
+        "summary": "订阅本人全部 Bot 的变更通知。连接和重连时重读联系人及当前聊天。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
           }
         ],
         "responses": {
           "200": {
-            "description": "按会话修订号恢复进度。重连时只重读已提交状态，不重跑模型。",
+            "description": "订阅本人全部 Bot 的变更通知。连接和重连时重读联系人及当前聊天。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -5424,7 +5428,7 @@
               "text/event-stream": {
                 "schema": {
                   "type": "string",
-                  "description": "SSE data 为 AgentEvent JSON，CHANGE 按会话 revision 通知重读，DELTA 为临时回复。",
+                  "description": "SSE data 为 AgentEvent JSON。仅按会话 revision 通知已提交变化，无模型分片或聊天正文。",
                   "x-event-schema": {
                     "$ref": "#/components/schemas/AgentEvent"
                   }
@@ -5436,6 +5440,147 @@
             "$ref": "#/components/responses/ApiProblemResponse"
           },
           "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/files/avatars": {
+      "post": {
+        "operationId": "uploadAdminAvatar",
+        "summary": "上传本人 Bot 头像。未绑定文件在 24 小时后回收。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "上传本人 Bot 头像。未绑定文件在 24 小时后回收。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarUploadSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "description": "裁剪后的 512×512 PNG，最多 2 MiB。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/files/{fileId}": {
+      "get": {
+        "operationId": "getAdminFile",
+        "summary": "读取本人头像文件。文件不存在或不属于本人时均返回 404。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "name": "fileId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "读取本人头像文件。文件不存在或不属于本人时均返回 404。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Content-Length": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2097152
+                }
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
             "$ref": "#/components/responses/ApiProblemResponse"
           },
           "default": {
@@ -9232,7 +9377,8 @@
           "tools",
           "memoryEnabled",
           "maxSteps",
-          "tokenBudget"
+          "tokenBudget",
+          "avatarFileId"
         ],
         "properties": {
           "name": {
@@ -9246,7 +9392,19 @@
               "BOT",
               "CODE",
               "BOOK",
-              "ACTIVITY"
+              "ACTIVITY",
+              "FOX",
+              "PANDA",
+              "WHALE",
+              "CAT",
+              "RABBIT",
+              "PENGUIN",
+              "FROG",
+              "DOG",
+              "BEAR",
+              "KOALA",
+              "TIGER",
+              "CHICK"
             ]
           },
           "instructions": {
@@ -9275,6 +9433,14 @@
             "type": "integer",
             "minimum": 1024,
             "maximum": 500000
+          },
+          "avatarFileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人上传的头像文件。为空时显示内置头像。"
           }
         }
       },
@@ -9289,7 +9455,8 @@
           "memoryEnabled",
           "maxSteps",
           "tokenBudget",
-          "version"
+          "version",
+          "avatarFileId"
         ],
         "properties": {
           "name": {
@@ -9303,7 +9470,19 @@
               "BOT",
               "CODE",
               "BOOK",
-              "ACTIVITY"
+              "ACTIVITY",
+              "FOX",
+              "PANDA",
+              "WHALE",
+              "CAT",
+              "RABBIT",
+              "PENGUIN",
+              "FROG",
+              "DOG",
+              "BEAR",
+              "KOALA",
+              "TIGER",
+              "CHICK"
             ]
           },
           "instructions": {
@@ -9336,6 +9515,14 @@
           "version": {
             "type": "integer",
             "minimum": 0
+          },
+          "avatarFileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人上传的头像文件。为空时显示内置头像。"
           }
         }
       },
@@ -9352,7 +9539,9 @@
           "maxSteps",
           "tokenBudget",
           "version",
-          "updatedAt"
+          "updatedAt",
+          "avatarFileId",
+          "conversationId"
         ],
         "properties": {
           "id": {
@@ -9370,7 +9559,19 @@
               "BOT",
               "CODE",
               "BOOK",
-              "ACTIVITY"
+              "ACTIVITY",
+              "FOX",
+              "PANDA",
+              "WHALE",
+              "CAT",
+              "RABBIT",
+              "PENGUIN",
+              "FROG",
+              "DOG",
+              "BEAR",
+              "KOALA",
+              "TIGER",
+              "CHICK"
             ]
           },
           "instructions": {
@@ -9407,17 +9608,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
-          }
-        }
-      },
-      "AgentConversationRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "botId"
-        ],
-        "properties": {
-          "botId": {
+          },
+          "avatarFileId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人上传的头像文件。为空时显示内置头像。"
+          },
+          "conversationId": {
             "type": "string",
             "format": "uuid"
           }
@@ -9429,11 +9629,13 @@
         "required": [
           "id",
           "botId",
-          "title",
           "revision",
           "updatedAt",
           "active",
-          "needsApproval"
+          "needsApproval",
+          "lastMessage",
+          "lastMessageAt",
+          "unreadCount"
         ],
         "properties": {
           "id": {
@@ -9443,11 +9645,6 @@
           "botId": {
             "type": "string",
             "format": "uuid"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 0,
-            "maxLength": 100
           },
           "revision": {
             "type": "integer",
@@ -9462,6 +9659,26 @@
           },
           "needsApproval": {
             "type": "boolean"
+          },
+          "lastMessage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "最近一条完整消息的摘要。没有消息时为空。"
+          },
+          "lastMessageAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "unreadCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "已读序号之后的非本人消息数。"
           }
         }
       },
@@ -10010,16 +10227,13 @@
         "required": [
           "type",
           "conversationId",
-          "revision",
-          "runId",
-          "text"
+          "revision"
         ],
         "properties": {
           "type": {
             "type": "string",
             "enum": [
-              "CHANGE",
-              "DELTA"
+              "CHANGE"
             ]
           },
           "conversationId": {
@@ -10029,21 +10243,6 @@
           "revision": {
             "type": "integer",
             "minimum": 0
-          },
-          "runId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "text": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "minLength": 0,
-            "maxLength": 65536
           }
         }
       },
@@ -10188,22 +10387,6 @@
           }
         }
       },
-      "AgentConversationSuccess": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "data",
-          "meta"
-        ],
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/AgentConversation"
-          },
-          "meta": {
-            "$ref": "#/components/schemas/ApiMeta"
-          }
-        }
-      },
       "AgentDetailSuccess": {
         "type": "object",
         "additionalProperties": false,
@@ -10278,6 +10461,48 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/AgentTrigger"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "AgentReadRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AvatarUpload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AvatarUploadSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AvatarUpload"
           },
           "meta": {
             "$ref": "#/components/schemas/ApiMeta"

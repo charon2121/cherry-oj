@@ -18,11 +18,12 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { agentApi, agentQueries } from '../api/agent-api';
 import { refreshChat } from '../hooks/use-chat';
-import type { Inspector } from './inspector';
-import { actionLabels } from './timeline';
+import { actionLabels } from './tool-history';
+
+export type ReviewTarget = { type: 'action'; id: string } | { type: 'artifact'; id: string };
 
 type Props = {
-  target: Exclude<Inspector, { type: 'activity' }>;
+  target: ReviewTarget;
   state: AgentDetail;
   config: AgentConfig;
   close: () => void;

@@ -4,7 +4,7 @@ import type { AgentDetail, AgentEvent } from '@/generated/api';
 import * as api from '@/lib/api/api-client';
 
 import { mergeHistory, prependHistory } from './agent-api';
-import { readEvents, subscribeToChat } from './events';
+import { readEvents, subscribeToContacts } from './events';
 
 const id = '78b94c97-519e-4a58-ae11-44d94771a287';
 const run = '966ba351-9aa1-4264-b4bb-075efe6af1ca';
@@ -12,11 +12,9 @@ const time = '2026-12-01T00:00:00Z';
 const change = {
   conversationId: id,
   revision: 2,
-  runId: null,
   type: 'CHANGE',
-  text: null,
 } as const;
-const delta = { ...change, type: 'DELTA', runId: run, text: '进行中 🍒' } as const;
+const other = { ...change, conversationId: run };
 
 function streamOf(data: string, split = false) {
   return new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -38,9 +36,9 @@ describe('对话事件', () => {
 
   it('能跨字节解析多行事件，忽略注释和断线前未完成的事件', async () => {
     const frames = [
-      ': connected',
+      ': 已连接 🍒',
       '',
-      'data: ' + JSON.stringify(delta),
+      'data: ' + JSON.stringify(other),
       '',
       ': alive',
       '',
@@ -50,25 +48,25 @@ describe('对话事件', () => {
       'data: ' + JSON.stringify(change),
     ].join('\r\n');
     const events: AgentEvent[] = [];
-    await readEvents(streamOf(frames, true), id, (event) => events.push(event));
-    expect(events).toEqual([delta, change]);
+    await readEvents(streamOf(frames, true), (event) => events.push(event));
+    expect(events).toEqual([other, change]);
   });
 
   it.each([
-    { ...change, conversationId: run },
+    { ...change, conversationId: 'bad' },
     { ...change, type: 'UNKNOWN' },
     { ...change, text: '冒充状态' },
-    { ...delta, runId: null },
-    { ...delta, text: 'x'.repeat(512 * 1024) },
-  ])('拒绝错误对话、错误状态和过长的事件 %#', async (event) => {
+    { ...change, type: 'DELTA' },
+    { ...change, text: 'x'.repeat(4096) },
+  ])('拒绝错误编号、错误状态和过长的事件 %#', async (event) => {
     const accept = vi.fn();
     await expect(
-      readEvents(streamOf('data:' + JSON.stringify(event) + '\n\n'), id, accept),
+      readEvents(streamOf('data:' + JSON.stringify(event) + '\n\n'), accept),
     ).rejects.toThrow();
     expect(accept).not.toHaveBeenCalled();
   });
 
-  it('漏掉心跳时按最后落地的版本重连，离开页面后不再重连', async () => {
+  it('漏掉心跳时重连账号订阅，离开页面后不再重连', async () => {
     vi.useFakeTimers();
     const request = vi.spyOn(api, 'requestEvents').mockImplementation((_path, _owner, signal) =>
       Promise.resolve(
@@ -81,16 +79,14 @@ describe('对话事件', () => {
         }),
       ),
     );
-    let cursor = 2;
     const status = vi.fn();
-    const stop = subscribeToChat(run, id, () => cursor, vi.fn(), status);
+    const stop = subscribeToContacts(run, vi.fn(), status);
     try {
       await vi.advanceTimersByTimeAsync(44000);
       expect(request).toHaveBeenCalledTimes(1);
-      cursor = 7;
       await vi.advanceTimersByTimeAsync(3000);
       expect(request).toHaveBeenCalledTimes(2);
-      expect(request.mock.calls[1]?.[0]).toContain('after=7');
+      expect(request.mock.calls[1]?.[0]).toBe('/api/admin/agent/events');
       expect(status).not.toHaveBeenCalledWith('reconnecting');
     } finally {
       stop();
@@ -105,7 +101,7 @@ describe('对话事件', () => {
       .spyOn(api, 'requestEvents')
       .mockRejectedValue(new api.ApiError('会话变化', { status: 409, kind: 'contract' }));
     const status = vi.fn();
-    const stop = subscribeToChat(run, id, () => 1, vi.fn(), status);
+    const stop = subscribeToContacts(run, vi.fn(), status);
     await vi.advanceTimersByTimeAsync(60000);
     stop();
     expect(status).toHaveBeenCalledWith('blocked');
@@ -118,7 +114,9 @@ function page(revision: number, ...positions: number[]): AgentDetail {
     conversation: {
       id,
       botId: id,
-      title: '题库',
+      lastMessage: null,
+      lastMessageAt: null,
+      unreadCount: 0,
       revision,
       active: false,
       needsApproval: false,

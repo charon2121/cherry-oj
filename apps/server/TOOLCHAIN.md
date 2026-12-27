@@ -44,7 +44,7 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
   应用入口解析 Servlet 请求和文件上传，将[业务失败原因映射到 HTTP 状态码](cherry-server/src/main/java/com/cherryoj/server/web/api/HttpFailures.java)。
   Web 入口注册 Servlet 完成日志过滤器，通过 OpenTelemetry 关联追踪信息。离线初始化不加载该过滤器。
   自测和提交的[请求正文上限](cherry-server/src/main/java/com/cherryoj/server/web/ExecutionBodyLimit.java)根据契约中的源码和输入上限计算。
-  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知、V6 AI 助手、V7 个人模型连接的顺序建库。
+  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知、V6 AI 助手、V7 个人模型连接、V8 私有文件、V9 联系人的顺序建库。
 - `account-module` 管理密码、登录会话、账号与离线初始化。
 - `problem-module` 负责题目、测试数据、题包、出题任务及候选。Commons Compress 用于按条校验 ZIP，限制解压规模。
 - `judging-module` 负责节点租约、容量、限制、标定、就绪、自测和正式判题。

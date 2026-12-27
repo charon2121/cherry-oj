@@ -13,8 +13,6 @@ import {
   Switch,
   TextArea,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from '@heroui/react';
 import { useMutation } from '@tanstack/react-query';
@@ -24,11 +22,11 @@ import { useState } from 'react';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { useAdminId } from '@/features/auth/lib/admin-id';
 import type { AgentBot, AgentBotRequest, AgentConfig, AgentTool } from '@/generated/api';
-import { agentAvatarValues } from '@/generated/states';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { agentApi } from '../api/agent-api';
-import { botAvatars } from './bot-mark';
+import { AvatarPicker } from './avatar-picker';
+import { BotMark } from './bot-mark';
 
 function ToolPermissions({
   tools,
@@ -121,6 +119,8 @@ function ToolPermissions({
   );
 }
 
+type BotDraft = Omit<AgentBotRequest, 'avatarFileId'> & { photo: string | Blob | null };
+
 type EditorProps = {
   initial?: AgentBot;
   config: AgentConfig;
@@ -131,9 +131,10 @@ type EditorProps = {
 
 export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: EditorProps) {
   const owner = useAdminId();
-  const [value, setValue] = useState<AgentBotRequest>(() => ({
+  const [value, setValue] = useState<BotDraft>(() => ({
     name: initial?.name ?? '',
     avatar: initial?.avatar ?? 'BOT',
+    photo: initial?.avatarFileId ?? null,
     instructions: initial?.instructions ?? '',
     tools:
       initial?.tools ??
@@ -142,26 +143,45 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
     maxSteps: initial?.maxSteps ?? 12,
     tokenBudget: initial?.tokenBudget ?? 100000,
   }));
-  const update = (patch: Partial<AgentBotRequest>) => setValue((old) => ({ ...old, ...patch }));
+  const update = (patch: Partial<BotDraft>) => setValue((old) => ({ ...old, ...patch }));
+  const upload = useMutation({
+    gcTime: 0,
+    mutationFn: (photo: Blob) => agentApi.uploadAvatar(owner, photo),
+  });
   const save = useMutation({
-    mutationFn: (body: AgentBotRequest) =>
-      initial
+    gcTime: 0,
+    mutationFn: async ({ photo, ...fields }: BotDraft) => {
+      // 裁剪和取消均在本地完成。头像已上传但保存失败时，重试沿用同一个文件。
+      let avatarFileId: string | null;
+      if (photo instanceof Blob) {
+        const file =
+          upload.variables === photo && upload.data ? upload.data : await upload.mutateAsync(photo);
+        avatarFileId = file.id;
+      } else {
+        avatarFileId = photo;
+      }
+      const body = { ...fields, avatarFileId };
+      return initial
         ? agentApi.editBot(owner, initial.id, { ...body, version: initial.version })
-        : agentApi.createBot(owner, body),
+        : agentApi.createBot(owner, body);
+    },
     onSuccess: onSaved,
   });
   const invalidName = value.name.length > 0 && (!value.name.trim() || [...value.name].length > 40);
   const long = [...value.instructions].length > 4000;
-  const unchanged =
+  const samePolicy =
     initial !== undefined &&
-    initial.name === value.name.trim() &&
-    initial.avatar === value.avatar &&
     initial.instructions === value.instructions &&
     initial.maxSteps === value.maxSteps &&
     initial.tokenBudget === value.tokenBudget &&
     initial.memoryEnabled === value.memoryEnabled &&
     initial.tools.length === value.tools.length &&
     initial.tools.every((name) => value.tools.includes(name));
+  const unchanged =
+    samePolicy &&
+    initial.name === value.name.trim() &&
+    initial.avatar === value.avatar &&
+    initial.avatarFileId === value.photo;
   const selected = config.tools.filter(
     (tool) => value.memoryEnabled || !tool.name.startsWith('memory_'),
   );
@@ -182,14 +202,20 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
           <Modal.Body>
             <Form
               id="agent-bot"
-              className="grid gap-5"
+              className="grid grid-cols-1 gap-5"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!invalidName && !long && !unchanged && !save.isPending)
                   save.mutate({ ...value, name: value.name.trim() });
               }}
             >
-              <div className="flex flex-wrap items-start gap-3">
+              <div className="flex items-center gap-4">
+                <BotMark
+                  avatar={value.avatar}
+                  avatarFileId={typeof value.photo === 'string' ? value.photo : null}
+                  preview={value.photo instanceof Blob ? value.photo : null}
+                  large
+                />
                 <TextField
                   name="name"
                   className="min-w-36 flex-1"
@@ -204,29 +230,13 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
                     {invalidName ? '请输入 1 至 40 个字符。' : '请填写名称。'}
                   </FieldError>
                 </TextField>
-                <div className="grid gap-1">
-                  <Label id="bot-avatar-label">图标</Label>
-                  <ToggleButtonGroup
-                    aria-labelledby="bot-avatar-label"
-                    selectionMode="single"
-                    disallowEmptySelection
-                    selectedKeys={[value.avatar]}
-                    onSelectionChange={(keys) => {
-                      const avatar = agentAvatarValues.find((name) => keys.has(name));
-                      if (avatar) update({ avatar });
-                    }}
-                  >
-                    {agentAvatarValues.map((id) => {
-                      const { icon: Icon, label } = botAvatars[id];
-                      return (
-                        <ToggleButton key={id} id={id} isIconOnly aria-label={label}>
-                          <Icon aria-hidden />
-                        </ToggleButton>
-                      );
-                    })}
-                  </ToggleButtonGroup>
-                </div>
               </div>
+              <AvatarPicker
+                value={value}
+                initial={initial}
+                disabled={save.isPending}
+                choose={update}
+              />
               <Button
                 type="button"
                 variant="tertiary"
@@ -317,7 +327,7 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
                   <FieldError>请输入 1,024 至 500,000。</FieldError>
                 </NumberField>
               </div>
-              {initial && !unchanged && (
+              {initial && !samePolicy && (
                 <Alert status="warning">
                   <Alert.Indicator />
                   <Alert.Content>

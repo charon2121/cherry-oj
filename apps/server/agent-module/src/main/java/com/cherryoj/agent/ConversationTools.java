@@ -196,7 +196,7 @@ public final class ConversationTools implements Provider {
     private Outcome add(Input i, AgentTriggerKind kind, Instant time) {
         var t = store.trigger(
                 i.scope().conversationId(),
-                i.scope().bot().version(),
+                i.scope().run().botVersion(),
                 new TriggerRequest(kind, i.text("instruction"), time));
         return done("已设置主动任务", t.id());
     }

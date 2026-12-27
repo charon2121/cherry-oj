@@ -8,7 +8,7 @@ curl --fail-with-body --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
   "$BASE/api/admin/agent/config"
 ```
 
-在已有的本人会话中，将 `CHAT` 设置为会话 UUID，`CSRF` 设置为当前会话令牌。发送会在模型启用时消耗额度。
+从本人 Bot 的 `conversationId` 读取唯一的会话 UUID，赋给 `CHAT`，`CSRF` 设置为当前会话令牌。发送会在模型启用时消耗额度。
 每条新消息使用新 UUID，重试同一条消息沿用原值。
 
 ```sh
@@ -19,7 +19,7 @@ curl --fail-with-body --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
   "$BASE/api/admin/agent/conversations/$CHAT/messages"
 curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
   -H 'Accept: text/event-stream, application/problem+json' \
-  "$BASE/api/admin/agent/conversations/$CHAT/events?after=0"
+  "$BASE/api/admin/agent/events"
 ```
 
 ## 请求与身份
@@ -30,8 +30,10 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
 
 - 所有请求包括读取和事件订阅必须携带单个 `X-Expected-User-Id`，写请求还要通过 CSRF 校验。响应均为 `no-store`。
   服务器按登录账号限定对象范围，Bot、会话、产物和操作记录不可跨管理员读取或修改。
-- `GET /config` 返回本人的模型连接状态、任务与沙箱开关和工具目录。通过 `/bots` 创建和修改 Bot，`/conversations` 创建与查询会话。
-  更新 Bot 需提交原版本。设置发生变化时，取消该 Bot 旧版本的未完成工作及提醒、订阅。原样保存不影响已有任务。
+- `GET /config` 返回本人的模型连接状态、任务与沙箱开关和工具目录。`POST /bots` 同事务创建一位 Bot 和唯一聊天，返回的 `conversationId` 长期不变。
+  更新 Bot 需提交原版本。仅修改昵称或头像保留任务及审批。变更指令、授权工具、记忆开关或执行预算会取消未完成工作及提醒、订阅。
+- `GET /conversations` 按最后一条消息时间倒序，同一时间按编号倒序，无消息用创建时间排序。返回 `lastMessage`（最多 100 个码点）、`lastMessageAt`（无消息时两者均为空）、`unreadCount` 及工作、审批状态。
+- `PUT /conversations/{conversationId}/read` 提交 `{"sequence":5}`，只推进本人已读位置。0 和已读序号幂等，成功 204，负数和超出当前末尾的序号返回 422。未读只计已读位置之后的非 USER 消息。
 - `POST /conversations/{conversationId}/messages` 只接收客户端消息 UUID、1–16000 个 Unicode 码点的非空正文和可选的同会话产物 UUID。
   会话内同编号同内容返回原消息，内容不同返回 409。202 与 `Location` 表示已受理，客户端可以立即继续发送。
 - 详情按消息序号升序返回最近 100 条，使用 `before` 读取严格早于某序号的消息，`hasEarlier` 表示仍有更早的记录。
@@ -59,14 +61,22 @@ curl --no-buffer --cookie "$COOKIE_JAR" -H "X-Expected-User-Id: $OWNER" \
   已经发出的请求无法撤回，迟到的响应不能写回。对话、产物、记忆和已完成的业务操作保留。
   主动继续旧对话时，授权的历史上下文会随新请求发往新地址。同地址修改模型或密钥时保留在途工作，下一次模型调用使用新值。
 
+## 头像文件
+
+以下两个接口使用完整路径，沿用预期账号、管理员权限、写入 CSRF 和 `no-store`。本轮只接收头像，不提供任意文件上传。
+
+- `POST /api/admin/files/avatars` 使用原始 `image/png` 请求体，固定 512×512，最多 2 MiB。服务端验证并重新编码，成功 200，`data.id` 是文件 UUID。超限 413、媒体类型错误 415、图片无效 422。
+- `GET /api/admin/files/{fileId}` 仅本人可读，成功 200，返回带长度的 PNG。过期、不存在或归属不符均为 404。
+- 创建和更新 Bot 时提交内置头像 `avatar` 以及可空的 `avatarFileId`。文件非空时优先使用文件，清空时回到内置头像。内置值以 Web 契约枚举为准。
+  绑定和解除绑定随 Bot 事务生效。一个文件同时只关联一位 Bot，绑定不可用文件返回 404。上传后未绑定或被替换的文件在 24 小时后回收。
+
 ## 事件与恢复
 
-`GET /conversations/{conversationId}/events?after=N` 返回 UTF-8 SSE。游标为客户端**已完整读取的会话版本**，初始为 0。
-大于当前版本时返回 409，客户端重新核对身份和会话。接收完整的空行分隔事件后解析 `data` 中的 `AgentEvent`。
+`GET /api/admin/agent/events` 返回 UTF-8 SSE。每个页面只订阅本人账号一次，切换联系人不重建连接。
 
-- `CHANGE` 通知读取最新状态。请求游标落后时立即通知，允许跨过多个中间版本。重连可重新取得消息、进度和待审批动作。
-- `DELTA` 只在同会话、同版本、同一执行中任务显示临时文字。不会推进游标。中断时丢弃不完整分片，最终内容以持久消息为准。
-- 空闲时约每 15 秒发送注释心跳。服务端核对会话有效性，约五分钟后轮换连接。客户端按最后读到的版本退避重连。离开页面关闭流，不停止后台工作。
+- 空行分隔事件，`data` 中的 `AgentEvent` 只含 `type=CHANGE`、`conversationId` 和 `revision`。只推送已提交的变更提示。回复完整保存后才可读取，模型分片不发给浏览器。
+- 连接和重连时重读联系人、各聊天摘要和当前详情。按会话版本合并通知，允许跨过中间版本。刷新不重新执行模型。
+- 空闲时约每 15 秒发送注释心跳。服务端核对会话有效性，约五分钟后轮换连接。客户端退避重连，身份失效后停止重连。离开页面关闭流，后台工作继续。
 
 ## 模型和工具
 

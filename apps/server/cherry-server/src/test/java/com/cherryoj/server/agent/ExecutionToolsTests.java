@@ -25,8 +25,10 @@ class ExecutionToolsTests {
         var tools = new Tools(json, List.of(provider));
         var bot = new Bot(
                 "id",
+                "chat",
                 "test",
                 AgentAvatar.BOT,
+                null,
                 "",
                 List.of("code_run", "calibration_run"),
                 false,

@@ -184,7 +184,19 @@ public final class States {
         BOT,
         CODE,
         BOOK,
-        ACTIVITY
+        ACTIVITY,
+        FOX,
+        PANDA,
+        WHALE,
+        CAT,
+        RABBIT,
+        PENGUIN,
+        FROG,
+        DOG,
+        BEAR,
+        KOALA,
+        TIGER,
+        CHICK
     }
 
     public enum AgentRole {
@@ -219,8 +231,7 @@ public final class States {
     }
 
     public enum AgentEventType {
-        CHANGE,
-        DELTA
+        CHANGE
     }
 
     public enum JobError {

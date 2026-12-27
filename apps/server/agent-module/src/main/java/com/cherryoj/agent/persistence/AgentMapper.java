@@ -44,31 +44,36 @@ public interface AgentMapper {
     List<String> activeChats(String owner);
 
     String BOT = """
-        SELECT id,owner_id,name,avatar,instructions,tools,memory_enabled,max_steps,token_budget,version,updated_at
-        FROM agent_bot
+        SELECT b.id,c.id AS conversation_id,b.owner_id,b.name,b.avatar,b.avatar_file_id,b.instructions,
+               b.tools,b.memory_enabled,b.max_steps,b.token_budget,b.version,b.policy_version,b.updated_at
+        FROM agent_bot b JOIN agent_conversation c ON c.bot_id=b.id
         """;
 
-    @Select(BOT + " WHERE owner_id=#{owner} ORDER BY updated_at DESC,id DESC")
+    @Select(BOT + " WHERE b.owner_id=#{owner} ORDER BY b.updated_at DESC,b.id DESC")
     List<BotRow> bots(String owner);
 
-    @Select(BOT + " WHERE id=#{id} AND owner_id=#{owner} FOR UPDATE")
+    @Select(BOT + " WHERE b.id=#{id} AND b.owner_id=#{owner} FOR UPDATE")
     BotRow lockBot(String owner, String id);
 
-    @Select(BOT + " WHERE id=#{id}")
+    @Select(BOT + " WHERE b.id=#{id}")
     BotRow bot(String id);
 
     @Insert("""
-        INSERT INTO agent_bot(id,owner_id,name,avatar,instructions,tools,memory_enabled,max_steps,token_budget,updated_at)
-        VALUES(#{id},#{owner},#{b.name},#{b.avatar},#{b.instructions},#{tools},#{b.memoryEnabled},#{b.maxSteps},#{b.tokenBudget},#{now})
+        INSERT INTO agent_bot(id,owner_id,name,avatar,avatar_file_id,instructions,tools,
+                              memory_enabled,max_steps,token_budget,updated_at)
+        VALUES(#{id},#{owner},#{b.name},#{b.avatar},#{b.avatarFileId},#{b.instructions},#{tools},
+               #{b.memoryEnabled},#{b.maxSteps},#{b.tokenBudget},#{now})
         """)
     void addBot(String id, String owner, BotRequest b, String tools, Instant now);
 
     @Update("""
-        UPDATE agent_bot SET name=#{b.name},avatar=#{b.avatar},instructions=#{b.instructions},tools=#{tools},
-            memory_enabled=#{b.memoryEnabled},max_steps=#{b.maxSteps},token_budget=#{b.tokenBudget},version=version+1,updated_at=#{now}
+        UPDATE agent_bot SET name=#{b.name},avatar=#{b.avatar},avatar_file_id=#{b.avatarFileId},
+            instructions=#{b.instructions},tools=#{tools},memory_enabled=#{b.memoryEnabled},
+            max_steps=#{b.maxSteps},token_budget=#{b.tokenBudget},version=version+1,
+            policy_version=#{policyVersion},updated_at=#{now}
         WHERE id=#{id} AND owner_id=#{owner} AND version=#{b.version}
         """)
-    int editBot(String id, String owner, BotUpdate b, String tools, Instant now);
+    int editBot(String id, String owner, BotUpdate b, String tools, long policyVersion, Instant now);
 
     @Select("SELECT id,text,version,updated_at FROM agent_memory WHERE bot_id=#{bot} ORDER BY updated_at DESC,id DESC")
     List<Memory> memories(String bot);
@@ -89,29 +94,34 @@ public interface AgentMapper {
     int deleteMemory(String bot, String id, long version);
 
     String CHAT = """
-        SELECT c.id,c.bot_id,c.title,c.revision,c.updated_at,
+        SELECT c.id,c.bot_id,c.revision,c.updated_at,
           EXISTS(SELECT 1 FROM agent_run r WHERE r.conversation_id=c.id AND r.status IN ('READY','RUNNING','WAITING')) AS active,
-          EXISTS(SELECT 1 FROM agent_step s WHERE s.conversation_id=c.id AND s.kind='TOOL' AND s.status='PENDING') AS needs_approval
+          EXISTS(SELECT 1 FROM agent_step s WHERE s.conversation_id=c.id AND s.kind='TOOL' AND s.status='PENDING') AS needs_approval,
+          LEFT(m.text,100) AS last_message,m.created_at AS last_message_at,
+          (SELECT COUNT(*) FROM agent_message u WHERE u.conversation_id=c.id
+               AND u.sequence>c.read_sequence AND u.role<>'USER') AS unread_count
         FROM agent_conversation c JOIN agent_bot b ON b.id=c.bot_id
+        LEFT JOIN agent_message m ON m.conversation_id=c.id
+          AND m.sequence=(SELECT MAX(sequence) FROM agent_message WHERE conversation_id=c.id)
         """;
 
-    @Select(CHAT + " WHERE b.owner_id=#{owner} ORDER BY c.updated_at DESC,c.id DESC")
+    @Select(CHAT + " WHERE b.owner_id=#{owner} ORDER BY COALESCE(m.created_at,c.created_at) DESC,c.id DESC")
     List<Conversation> conversations(String owner);
 
     @Select(CHAT + " WHERE b.owner_id=#{owner} AND c.id=#{id}")
     Conversation chat(String owner, String id);
 
-    @Select(CHAT + " WHERE c.id=#{id} FOR UPDATE")
-    Conversation lock(String id);
+    @Select("SELECT bot_id FROM agent_conversation WHERE id=#{id} FOR UPDATE")
+    String lock(String id);
 
-    @Insert("INSERT INTO agent_conversation(id,bot_id,title,updated_at) VALUES(#{id},#{bot},'新对话',#{now})")
+    @Insert("INSERT INTO agent_conversation(id,bot_id,created_at,updated_at) VALUES(#{id},#{bot},#{now},#{now})")
     void addConversation(String id, String bot, Instant now);
 
     @Update("UPDATE agent_conversation SET revision=revision+1,updated_at=#{now} WHERE id=#{id}")
     void touch(String id, Instant now);
 
-    @Update("UPDATE agent_conversation SET title=#{title} WHERE id=#{id}")
-    void title(String id, String title);
+    @Update("UPDATE agent_conversation SET read_sequence=#{sequence} WHERE id=#{id} AND read_sequence<#{sequence}")
+    int markRead(String id, long sequence);
 
     @Select("SELECT revision FROM agent_conversation WHERE id=#{id}")
     long revision(String id);
@@ -134,6 +144,12 @@ public interface AgentMapper {
     @Select(
             "SELECT EXISTS(SELECT 1 FROM agent_message WHERE conversation_id=#{chat} AND sequence>#{seen} AND role='USER')")
     boolean hasNewInput(String chat, long seen);
+
+    @Select("""
+        SELECT EXISTS(SELECT 1 FROM agent_run r JOIN agent_message m ON m.run_id=r.id
+          WHERE r.conversation_id=#{chat} AND r.status='READY' AND r.steps=0 AND m.role='USER')
+        """)
+    boolean hasQueuedInput(String chat);
 
     @Select(MESSAGES + " AND client_message_id=#{client}")
     Message resend(String chat, String client);

@@ -27,21 +27,26 @@ public final class AgentRows {
 
     public record BotRow(
             String id,
+            String conversationId,
             String ownerId,
             String name,
             AgentAvatar avatar,
+            String avatarFileId,
             String instructions,
             String tools,
             boolean memoryEnabled,
             int maxSteps,
             int tokenBudget,
             long version,
+            long policyVersion,
             Instant updatedAt) {
         Bot view(ObjectMapper json) {
             return new Bot(
                     id,
+                    conversationId,
                     name,
                     avatar,
+                    avatarFileId,
                     instructions,
                     json.readValue(tools, new TypeReference<List<String>>() {}),
                     memoryEnabled,

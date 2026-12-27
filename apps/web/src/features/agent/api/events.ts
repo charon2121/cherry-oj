@@ -1,10 +1,9 @@
 import type { AgentEvent } from '@/generated/api';
 import { ApiError, requestEvents } from '@/lib/api/api-client';
 
-import { chatPath } from './agent-api';
 import { eventSchema } from './schemas';
 
-const maxFrameLength = 512 * 1024;
+const maxFrameLength = 4096;
 function checkLength(length: number) {
   if (length > maxFrameLength) throw new ApiError('实时事件过长。', { kind: 'contract' });
 }
@@ -12,7 +11,6 @@ function checkLength(length: number) {
 /** 分隔符和 UTF-8 字符都可能跨网络分片。只有完整事件才能影响界面。 */
 export async function readEvents(
   stream: ReadableStream<Uint8Array>,
-  id: string,
   accept: (event: AgentEvent) => void,
   onChunk?: () => void,
 ) {
@@ -38,8 +36,6 @@ export async function readEvents(
           .join('\n');
         if (!data) continue;
         const event = eventSchema.parse(JSON.parse(data) as unknown);
-        if (event.conversationId !== id)
-          throw new ApiError('实时事件与当前对话不一致。', { kind: 'contract' });
         accept(event);
       }
       checkLength(pending.length);
@@ -52,10 +48,8 @@ export async function readEvents(
 
 export type ConnectionState = 'live' | 'reconnecting' | 'blocked';
 
-export function subscribeToChat(
+export function subscribeToContacts(
   owner: string,
-  id: string,
-  cursor: () => number,
   accept: (event: AgentEvent) => void,
   status: (value: ConnectionState) => void,
 ) {
@@ -76,18 +70,13 @@ export function subscribeToChat(
     }
     heartbeat();
     try {
-      const body = await requestEvents(
-        `${chatPath(id)}/events?after=${cursor()}`,
-        owner,
-        request.signal,
-      );
+      const body = await requestEvents('/api/admin/agent/events', owner, request.signal);
       if (signal.aborted) return;
       window.clearTimeout(notice);
       notice = undefined;
       status('live');
       await readEvents(
         body,
-        id,
         (event) => {
           delay = 500;
           if (!signal.aborted) accept(event);

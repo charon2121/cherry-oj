@@ -60,6 +60,8 @@ export const botSchema = z.object({
   id,
   name: text,
   avatar: z.enum(agentAvatarValues),
+  avatarFileId: id.nullable(),
+  conversationId: id,
   instructions: text,
   tools: z.array(toolName),
   memoryEnabled: z.boolean(),
@@ -71,7 +73,9 @@ export const botSchema = z.object({
 export const conversationSchema = z.object({
   id,
   botId: id,
-  title: text,
+  lastMessage: text.nullable(),
+  lastMessageAt: time.nullable(),
+  unreadCount: count,
   revision: count,
   updatedAt: time,
   active: z.boolean(),
@@ -147,16 +151,8 @@ export const detailSchema = z.object({
   artifacts: z.array(artifact),
   triggers: z.array(triggerSchema),
 }) satisfies z.ZodType<AgentDetail>;
-export const eventSchema = z
-  .object({
-    type: z.enum(agentEventTypeValues),
-    conversationId: id,
-    revision: count,
-    runId: id.nullable(),
-    text: text.nullable(),
-  })
-  .refine((event) =>
-    event.type === 'CHANGE'
-      ? event.text === null && event.runId === null
-      : event.runId !== null && event.text !== null,
-  ) satisfies z.ZodType<AgentEvent>;
+export const eventSchema = z.strictObject({
+  type: z.enum(agentEventTypeValues),
+  conversationId: id,
+  revision: count,
+}) satisfies z.ZodType<AgentEvent>;

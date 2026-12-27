@@ -65,7 +65,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
     }
 
     private Map<String, Object> config(String... tools) {
-        return new HashMap<>(Map.of(
+        var result = new HashMap<String, Object>(Map.of(
                 "name",
                 "出题助手",
                 "avatar",
@@ -80,6 +80,8 @@ class AgentHttpTests extends TaskBrowserHttpTest {
                 10,
                 "tokenBudget",
                 100000));
+        result.put("avatarFileId", null);
+        return result;
     }
 
     private String bot(String... tools) throws Exception {
@@ -88,7 +90,14 @@ class AgentHttpTests extends TaskBrowserHttpTest {
 
     private String chat(String bot) throws Exception {
         return CHATS + "/"
-                + admin.post(CHATS, Map.of("botId", bot), 200).at("/data/id").asString();
+                + data(BOTS)
+                        .path("items")
+                        .valueStream()
+                        .filter(item -> bot.equals(item.path("id").asString()))
+                        .findFirst()
+                        .orElseThrow()
+                        .required("conversationId")
+                        .asString();
     }
 
     private JsonNode send(String path, String text) throws Exception {
@@ -321,40 +330,53 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         admin.post(path + "/messages", body, 403);
     }
 
-    private HttpResponse<InputStream> events(String path, long after) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "/events?after=" + after))
+    private BufferedReader events(Browser viewer) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + BASE + "/events"))
                 .timeout(Duration.ofSeconds(10))
-                .header("Cookie", admin.cookie)
-                .header("X-Expected-User-Id", admin.id)
+                .header("Cookie", viewer.cookie)
+                .header("X-Expected-User-Id", viewer.id)
                 .header("Accept", "text/event-stream")
                 .GET()
                 .build();
         var response = CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("cache-control")).contains("no-store");
-        return response;
+        var stream =
+                new BufferedReader(new InputStreamReader(response.body(), java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(stream.readLine()).startsWith(":connected");
+        return stream;
     }
 
-    private String event(InputStream stream, String type) throws Exception {
-        return CompletableFuture.supplyAsync(
-                        () -> new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))
-                                .lines()
-                                .filter(line -> line.startsWith("data:") && line.contains(type))
-                                .findFirst()
-                                .orElse(""))
-                .get(10, TimeUnit.SECONDS);
+    private JsonNode event(BufferedReader stream) throws Exception {
+        var line = CompletableFuture.supplyAsync(() -> stream.lines()
+                        .filter(value -> value.startsWith("data:"))
+                        .findFirst()
+                        .orElseThrow())
+                .get(5, TimeUnit.SECONDS);
+        var event = JSON.readTree(line.substring(5));
+        assertThat(event.propertyNames()).containsExactlyInAnyOrder("type", "conversationId", "revision");
+        assertThat(event.required("type").asString()).isEqualTo("CHANGE");
+        return event;
     }
 
     @Test
-    void sendWhileStreamingAndReconnect() throws Exception {
+    void sendWhileGeneratingAndReceiveOnlyCommittedChangesForAllContacts() throws Exception {
         String path = chat(bot("memory_save"));
         var gate = model.pause("先按旧要求", call("memory_save", Map.of("text", "过时的记忆")));
         model.answer("两条一起处理");
-        try (var stream = events(path, 0).body()) {
+        try (var stream = events(admin)) {
             send(path, "准备一个计划");
-            assertThat(event(stream, "DELTA")).contains("先按旧要求");
+            await().atMost(WAIT).until(() -> model.requests.size() == 1);
             send(path, "再加一个要求");
-            assertThat(data(path).path("messages")).hasSize(2);
+            var state = data(path);
+            assertThat(state.path("messages")).hasSize(2);
+            assertThat(state.at("/conversation/active").asBoolean()).isTrue();
+            assertThat(state.at("/conversation/unreadCount").asLong()).isZero();
+            var second = chat(bot());
+            var change = event(stream);
+            assertThat(path).endsWith(change.required("conversationId").asString());
+            while (path.endsWith(change.required("conversationId").asString())) change = event(stream);
+            assertThat(second).endsWith(change.required("conversationId").asString());
         } finally {
             gate.countDown();
         }
@@ -363,11 +385,63 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         assertThat(detail.path("actions")).isEmpty();
         assertThat(model.requests).hasSize(2);
         assertThat(model.requests.stream().toList().getLast().toString()).contains("准备一个计划", "再加一个要求");
-        try (var stream = events(path, 1).body()) {
-            assertThat(event(stream, "CHANGE"))
-                    .contains("\"revision\":"
-                            + detail.at("/conversation/revision").asLong());
+        try (var stream = events(admin)) {
+            admin.request("PUT", path + "/read", Map.of("sequence", 3), 204);
+            var change = event(stream);
+            assertThat(path).endsWith(change.required("conversationId").asString());
+            assertThat(change.required("revision").asLong())
+                    .isEqualTo(detail.at("/conversation/revision").asLong() + 1);
         }
+    }
+
+    @Test
+    void contactCreationPreviewAndReadCursorRemainConsistentAcrossTabs() throws Exception {
+        var missingAvatar = config();
+        missingAvatar.remove("avatarFileId");
+        admin.post(BOTS, missingAvatar, 400);
+        var profile = config();
+        profile.put("avatar", "PENGUIN");
+        var added = admin.post(BOTS, profile, 200).required("data");
+        assertThat(added.path("avatar").asString()).isEqualTo("PENGUIN");
+        String bot = added.required("id").asString();
+        assertThat(added.required("avatarFileId").isNull()).isTrue();
+        var id = added.required("conversationId");
+        String path = CHATS + "/" + id.asString();
+        assertThat(chat(bot)).isEqualTo(path);
+        var empty = data(path).required("conversation");
+        assertThat(empty.has("title")).isFalse();
+        assertThat(empty.required("lastMessage").isNull()).isTrue();
+        assertThat(empty.required("lastMessageAt").isNull()).isTrue();
+        assertThat(empty.required("unreadCount").asLong()).isZero();
+        String read = path + "/read";
+        admin.request("PUT", read, Map.of(), 400);
+        admin.request("PUT", read, Map.of("sequence", -1), 422);
+        admin.request("PUT", read, Map.of("sequence", 0), 204);
+        admin.request("PUT", read, Map.of("sequence", 1), 422);
+        assertThat(data(path).required("conversation")).isEqualTo(empty);
+
+        model.answer("之前的回复");
+        send(path, "第一条");
+        done(path);
+        model.answer("🍒".repeat(101));
+        send(path, "第二条");
+        var detail = done(path);
+        var preview = data(CHATS).at("/items/0");
+        assertThat(preview).isEqualTo(detail.required("conversation"));
+        assertThat(preview.required("lastMessage").asString()).isEqualTo("🍒".repeat(100));
+        assertThat(preview.required("lastMessageAt")).isEqualTo(detail.at("/messages/3/createdAt"));
+        assertThat(preview.required("unreadCount").asLong()).isEqualTo(2);
+
+        var newer = chat(bot());
+        admin.request("PUT", read, Map.of("sequence", 2), 204);
+        var partial = data(path).required("conversation");
+        assertThat(partial.required("unreadCount").asLong()).isOne();
+        admin.request("PUT", read, Map.of("sequence", 2), 204);
+        admin.request("PUT", read, Map.of("sequence", 1), 204);
+        assertThat(data(path).required("conversation")).isEqualTo(partial);
+        admin.request("PUT", read, Map.of("sequence", 4), 204);
+        assertThat(data(path).at("/conversation/unreadCount").asLong()).isZero();
+        assertThat(newer).endsWith(data(CHATS).at("/items/0/id").asString());
     }
 
     @Test
@@ -379,6 +453,20 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         model.answer("已经保存");
         send(path, "记住我的偏好");
         var action = pending(path);
+        var rename = config("artifact_create", "memory_save");
+        rename.put("version", 0);
+        rename.put("avatar", "TIGER");
+        rename.put("name", "新昵称");
+        try (var stream = events(admin)) {
+            var renamed = admin.request("PUT", BOTS + "/" + id, rename, 200).required("data");
+            assertThat(renamed.required("version").asLong()).isOne();
+            assertThat(renamed.required("avatar").asString()).isEqualTo("TIGER");
+            assertThat(data(BOTS).at("/items/0/avatar").asString()).isEqualTo("TIGER");
+            assertThat(renamed.required("conversationId"))
+                    .isEqualTo(event(stream).required("conversationId"));
+            assertThat(data(path).at("/conversation/needsApproval").asBoolean()).isTrue();
+            admin.request("PUT", BOTS + "/" + id, rename, 409);
+        }
         String route = path + "/actions/" + action.get("id").asString();
         assertThat(data(route).get("arguments").asString()).contains("题目先给例子");
         admin.post(route + "/decision", Map.of("digest", "a".repeat(64), "approve", true), 409);
@@ -648,7 +736,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         assertThat(state.path("artifacts")).hasSize(1);
         var artifact = state.at("/artifacts/0/id").asString();
         var request = Map.of("clientMessageId", UUID.randomUUID(), "text", "查看产物", "artifactId", artifact);
-        String other = chat(id);
+        String other = chat(bot());
         admin.get(other + "/artifacts/" + artifact, 404);
         admin.post(other + "/messages", request, 404);
         model.answer("已阅读");
@@ -674,7 +762,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
     void stopWhileStreamingDoesNotBlockIndependentChat() throws Exception {
         String id = bot("memory_save");
         var one = chat(id);
-        var two = chat(id);
+        var two = chat(bot());
         var gate = model.pause("仍在生成", call("memory_save", Map.of("text", "不能保存")));
         try {
             var message = send(one, "需要时间的任务");
@@ -861,23 +949,131 @@ class AgentHttpTests extends TaskBrowserHttpTest {
             other.get(path, 404);
             other.get(action, 404);
             other.get(BOTS + "/" + bot + "/memories", 404);
-            other.post(CHATS, Map.of("botId", bot), 404);
+            other.request("PUT", path + "/read", Map.of("sequence", 1), 404);
             other.post(path + "/messages", Map.of("clientMessageId", UUID.randomUUID(), "text", "提问"), 404);
             other.post(
                     action + "/decision", Map.of("digest", pending.get("digest").asString(), "approve", true), 404);
-            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path + "/events?after=0"))
-                    .timeout(Duration.ofSeconds(5))
-                    .header("Cookie", other.cookie)
-                    .header("X-Expected-User-Id", other.id)
-                    .header("Accept", "text/event-stream, application/problem+json")
-                    .GET()
-                    .build();
-            assertThat(CLIENT.send(request, HttpResponse.BodyHandlers.discarding())
-                            .statusCode())
-                    .isEqualTo(404);
+            try (var stream = events(other)) {
+                bot();
+                var visible = other.post(BOTS, config(), 200).at("/data/conversationId");
+                assertThat(event(stream).required("conversationId")).isEqualTo(visible);
+            }
         }
         assertThat(data(action).at("/action/status").asString()).isEqualTo("PENDING");
         admin.post(path + "/runs/" + pending.path("runId").asString() + "/stop", null, 204);
+    }
+
+    @Test
+    void reconnectOnlyRetriesTheModelAfterToolsAndSendsOneFinalReply() throws Exception {
+        var path = chat(bot("catalog_statistics"));
+        model.answer("我先看看", call("catalog_statistics", Map.of()));
+        model.disconnect();
+        model.answer("完成统计");
+        send(path, "分析题库");
+        var detail = done(path);
+        assertThat(detail.path("messages")).hasSize(2);
+        assertThat(detail.at("/messages/1/text").asString()).isEqualTo("完成统计");
+        assertThat(detail.path("actions")).hasSize(1);
+        assertThat(detail.at("/actions/0/status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(detail.at("/runs/0/steps").intValue()).isEqualTo(3);
+        assertThat(model.requests).hasSize(3);
+        var last = model.requests.stream().toList().getLast();
+        var input = last.path("input");
+        assertThat(input.get(input.size() - 1).path("content").asString()).contains("toolResults", "SUCCEEDED");
+        assertThat(last.toString()).doesNotContain("断流前的片段", "我先看看");
+    }
+
+    @Test
+    void repeatedDisconnectionStopsAfterThreeAttemptsAndLaterInputStillRuns() throws Exception {
+        var path = chat(bot("catalog_statistics"));
+        model.disconnect();
+        model.disconnect();
+        model.disconnect();
+        model.answer("已恢复");
+        send(path, "分析一下");
+        var detail = done(path);
+        assertThat(detail.path("messages")).hasSize(2);
+        assertThat(detail.at("/runs/0/steps").intValue()).isEqualTo(3);
+        assertThat(detail.at("/runs/0/status").asString()).isEqualTo("FAILED");
+        assertThat(model.requests).hasSize(3);
+        send(path, "继续");
+        assertThat(done(path).at("/messages/3/text").asString()).isEqualTo("已恢复");
+    }
+
+    @Test
+    void messageDuringBackoffIsAnsweredByTheQueuedTaskOnly() throws Exception {
+        var path = chat(bot("catalog_statistics"));
+        model.disconnect();
+        model.disconnect();
+        model.answer("一起处理");
+        var run = send(path, "检查题库").path("runId").asString();
+        await().atMost(WAIT)
+                .until(() -> jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM agent_step WHERE run_id=? AND status='READY' AND attempt_no=3",
+                                Integer.class,
+                                run)
+                        == 1);
+        send(path, "只看公开题");
+        var detail = done(path);
+        assertThat(detail.path("messages")).hasSize(3);
+        assertThat(detail.at("/messages/2/text").asString()).isEqualTo("一起处理");
+        assertThat(model.requests).hasSize(3);
+        assertThat(model.requests.stream().toList().getLast().toString()).contains("检查题库", "只看公开题");
+    }
+
+    @Test
+    void interruptedResponseDoesNotConsumeMoreThanConfiguredSteps() throws Exception {
+        var cfg = config("catalog_statistics");
+        cfg.put("maxSteps", 2);
+        var path = chat(admin.post(BOTS, cfg, 200).at("/data/id").asString());
+        model.disconnect();
+        model.disconnect();
+        model.answer("不该出现");
+        send(path, "检查预算");
+        var detail = done(path);
+        assertThat(detail.path("messages")).hasSize(2);
+        assertThat(detail.at("/messages/1/text").asString()).contains("中断");
+        assertThat(detail.path("actions")).isEmpty();
+        assertThat(detail.at("/runs/0/status").asString()).isEqualTo("FAILED");
+        assertThat(model.requests).hasSize(2);
+    }
+
+    @Test
+    void newInputDuringSecondAttemptSupersedesTheFirstDecision() throws Exception {
+        var path = chat(bot("memory_save"));
+        model.disconnect();
+        var gate = model.pause("过时计划", call("memory_save", Map.of("text", "不应生效")));
+        try {
+            send(path, "记住一件事");
+            await().atMost(WAIT).until(() -> model.requests.size() == 2);
+            model.answer("好的");
+            send(path, "算了");
+        } finally {
+            gate.countDown();
+        }
+        var state = done(path);
+        assertThat(state.path("messages")).hasSize(3);
+        assertThat(state.at("/messages/2/text").asString()).isEqualTo("好的");
+        assertThat(state.path("actions")).isEmpty();
+        assertThat(model.requests).hasSize(3);
+    }
+
+    @Test
+    void stoppedDuringRetryCannotSendOrCommitTools() throws Exception {
+        var path = chat(bot("memory_save"));
+        model.disconnect();
+        var gate = model.pause("无效", call("memory_save", Map.of("text", "不应生效")));
+        try {
+            var run = send(path, "记住").path("runId").asString();
+            await().atMost(WAIT).until(() -> model.requests.size() == 2);
+            admin.post(path + "/runs/" + run + "/stop", null, 204);
+        } finally {
+            gate.countDown();
+        }
+        var state = done(path);
+        assertThat(state.at("/runs/0/status").asString()).isEqualTo("CANCELLED");
+        assertThat(state.path("actions")).isEmpty();
+        assertThat(state.path("messages")).hasSize(2);
     }
 
     @Test
@@ -934,7 +1130,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         model.reset();
         model.answer("", read);
         model.answer("当前对话中找不到");
-        var other = chat(bot);
+        var other = chat(bot("artifact_read"));
         send(other, "检查文件");
         assertThat(done(other).at("/actions/0/status").asString()).isEqualTo("FAILED");
         assertThat(model.requests.toString()).doesNotContain("末段结论", "长报告");

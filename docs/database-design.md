@@ -14,10 +14,10 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 
 ## 模块化单体的目标库
 
-一个 MySQL 8.4 业务库保存[各模块的 34 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
+一个 MySQL 8.4 业务库保存[各模块的 35 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
 `task_outbox`。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
 
-独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用七份 Flyway 迁移。
+独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用九份 Flyway 迁移。
 [单体迁移目录](../apps/server/cherry-server/src/main/resources/db/migration)中的账号 V1 创建账号、登录会话和审计三张表，
 [题目 V2](../apps/server/cherry-server/src/main/resources/db/migration/V2__problems_and_authoring.sql) 增加题库、语言、出题和数据管理的 11 张表，
 [限制 V3](../apps/server/cherry-server/src/main/resources/db/migration/V3__node_registry_and_limits.sql) 增加节点、租约和限制相关的 6 张表。
@@ -26,6 +26,9 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 [AI 助手 V6](../apps/server/cherry-server/src/main/resources/db/migration/V6__agent.sql) 增加八张助手表并允许 Outbox 写入 `AGENT`。
 [个人模型连接 V7](../apps/server/cherry-server/src/main/resources/db/migration/V7__agent_connection.sql) 增加 `agent_connection`，按管理员编号保存地址、模型、密钥密文和版本。
 清除连接后保留版本计数。主密钥保存在[独立文件](../apps/server/CONFIGURATION.md#ai-助手)。已有单体库由 Flyway 继续升级。
+私有文件迁移 `V8__files.sql` 保存文件归属、摘要、用途、引用与到期时间，文件内容由独立存储持久化。
+联系人迁移 `V9__agent_contacts.sql` 为每位 Bot 限定唯一聊天，分离配置版本与执行策略版本，增加已读位置及头像文件引用。
+**V9 为破坏性迁移。** 清空旧 Bot、对话、记忆、触发器、任务、审批、产物和对应的 AGENT 通知，保留个人模型连接、账号和其他业务数据。
 
 ### 记录与事务
 
@@ -61,7 +64,7 @@ binlog 可能包含源码、会话和其他业务行。订阅端属于受信任�
 
 ## 1. 范围与结论
 
-物理类型与约束以 [V1–V7 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
+物理类型与约束以 [V1–V9 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
 一套应用实例使用同一业务库、队列和文件根。测试与开发、部署环境相互隔离。
 
 ## 2. 全局物理约定

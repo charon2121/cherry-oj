@@ -43,8 +43,10 @@ public final class AgentDtos {
 
     public record Bot(
             String id,
+            String conversationId,
             String name,
             AgentAvatar avatar,
+            String avatarFileId,
             String instructions,
             List<String> tools,
             boolean memoryEnabled,
@@ -56,6 +58,7 @@ public final class AgentDtos {
     public record BotRequest(
             String name,
             AgentAvatar avatar,
+            @JsonProperty(required = true) String avatarFileId,
             String instructions,
             List<String> tools,
             @JsonProperty(required = true) boolean memoryEnabled,
@@ -66,6 +69,7 @@ public final class AgentDtos {
     public record BotUpdate(
             String name,
             AgentAvatar avatar,
+            @JsonProperty(required = true) String avatarFileId,
             String instructions,
             List<String> tools,
             @JsonProperty(required = true) boolean memoryEnabled,
@@ -74,20 +78,23 @@ public final class AgentDtos {
             @JsonProperty(required = true) long version)
             implements ClosedRequest {
         public BotRequest request() {
-            return new BotRequest(name, avatar, instructions, tools, memoryEnabled, maxSteps, tokenBudget);
+            return new BotRequest(
+                    name, avatar, avatarFileId, instructions, tools, memoryEnabled, maxSteps, tokenBudget);
         }
     }
 
     public record Conversation(
             String id,
             String botId,
-            String title,
             long revision,
             Instant updatedAt,
             boolean active,
-            boolean needsApproval) {}
+            boolean needsApproval,
+            String lastMessage,
+            Instant lastMessageAt,
+            long unreadCount) {}
 
-    public record ConversationRequest(String botId) implements ClosedRequest {}
+    public record ReadRequest(@JsonProperty(required = true) long sequence) implements ClosedRequest {}
 
     public record Memory(String id, String text, long version, Instant updatedAt) {}
 
@@ -165,5 +172,5 @@ public final class AgentDtos {
             List<Artifact> artifacts,
             List<Trigger> triggers) {}
 
-    public record Event(AgentEventType type, String conversationId, long revision, String runId, String text) {}
+    public record Event(AgentEventType type, String conversationId, long revision) {}
 }

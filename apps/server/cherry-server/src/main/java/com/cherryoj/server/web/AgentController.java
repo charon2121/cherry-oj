@@ -128,12 +128,13 @@ final class AgentController {
         return ApiSuccess.of(new Items<>(service.conversations(owner)), requestId);
     }
 
-    @PostMapping("/conversations")
-    ApiSuccess<Conversation> createConversation(
+    @PutMapping(CHAT + "/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void markRead(
             @RequestAttribute(BrowserSessions.ADMIN) String owner,
-            @RequestHeader(BrowserRequests.HEADER) String requestId,
-            @RequestBody ConversationRequest body) {
-        return ApiSuccess.of(service.createConversation(owner, body), requestId);
+            @PathVariable String conversationId,
+            @RequestBody ReadRequest body) {
+        service.markRead(owner, conversationId, body.sequence());
     }
 
     @GetMapping(CHAT)
@@ -213,19 +214,12 @@ final class AgentController {
         service.deleteTrigger(owner, conversationId, triggerId);
     }
 
-    @GetMapping(value = CHAT + "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter events(
             @RequestAttribute(BrowserSessions.ADMIN) String owner,
-            @PathVariable String conversationId,
-            @RequestParam(defaultValue = "0") long after,
             HttpServletRequest request,
             HttpServletResponse response) {
         response.setHeader("X-Accel-Buffering", "no");
-        return stream.open(
-                owner,
-                conversationId,
-                after,
-                () -> service.conversation(owner, conversationId).revision(),
-                sessions.streamAccess(request, owner));
+        return stream.open(owner, sessions.streamAccess(request, owner));
     }
 }
