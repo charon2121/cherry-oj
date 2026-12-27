@@ -1,0 +1,168 @@
+name: cherry-oj
+services:
+  setup:
+    image: ghcr.io/charon2121/cherry-oj:server
+    network_mode: none
+    user: "0:0"
+    entrypoint: ["sh", "/prepare.sh"]
+    volumes:
+      - state:/state
+      - assets:/assets
+      - mysql-data:/database:ro
+      - mysql-init:/mysql-init
+      - queue-auth:/queue-auth
+      - judge-auth:/judge-auth
+
+  mysql:
+    image: mysql:8.4
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /docker-entrypoint-initdb.d/root-password
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qx mysqld /proc/1/comm && mysqladmin ping --silent -h 127.0.0.1"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+
+  rabbit:
+    image: rabbitmq:4.2-alpine
+    hostname: cherry-queue
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        read -r RABBITMQ_DEFAULT_PASS < /queue-auth/password
+        export RABBITMQ_DEFAULT_PASS
+        exec docker-entrypoint.sh rabbitmq-server
+    environment:
+      RABBITMQ_DEFAULT_USER: cherry
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+      - queue-auth:/queue-auth:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+
+  sessions:
+    image: redis:7-alpine
+    volumes: [session-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+
+  server:
+    image: ghcr.io/charon2121/cherry-oj:server
+    depends_on:
+      mysql: {condition: service_healthy}
+      rabbit: {condition: service_healthy}
+      sessions: {condition: service_healthy}
+    stop_grace_period: 30s
+    volumes:
+      - assets:/assets
+      - state:/state
+    environment:
+      CHERRY_SERVER_TEST_DATA_ROOT: /assets
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      CHERRY_WEB_ORIGIN: http://cherry-oj.localhost:17050
+      CHERRY_SERVER_DB_URL: jdbc:mysql://mysql/cherry_server?serverTimezone=UTC
+      CHERRY_SERVER_DB_USERNAME: cherry_server
+      CHERRY_REDIS_HOST: sessions
+      CHERRY_SERVER_NODE_ENABLED: "true"
+      CHERRY_SERVER_TASKS_ENABLED: "true"
+      CHERRY_AGENT_KEY_FILE: /state/agent.key
+      CHERRY_SERVER_FILES_ROOT: /state/files
+      CHERRY_AGENT_SANDBOX_ENABLED: "false"
+      CHERRY_SERVER_BINLOG_HOST: mysql
+      CHERRY_SERVER_BINLOG_USER: cherry_stream
+      CHERRY_SERVER_BINLOG_ID: 41729
+      CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
+      CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
+      CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds
+      CHERRY_SERVER_AUTHORING_JUDGE_URL: http://127.0.0.1:5051
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+
+  # devhost 只运行本机可信代码，判题接口与管理端口均不发布。
+  judge:
+    image: ghcr.io/charon2121/cherry-oj:judge
+    depends_on:
+      server: {condition: service_healthy}
+    network_mode: service:server
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        read -r CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN < /judge-auth/token
+        export CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN
+        exec /usr/local/bin/judge
+    environment:
+      CHERRY_OJ_LOGGING_PATH: /var/log/cherry-oj
+      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:5051
+      CHERRY_OJ_EXECUTION_BACKEND: devhost
+      CHERRY_OJ_EXECUTION_ALLOW_UNSAFE_BACKEND: "true"
+      CHERRY_OJ_EXECUTION_PARALLELISM: 2
+      CHERRY_OJ_EXECUTION_QUEUE_SIZE: 8
+      CHERRY_OJ_EXECUTION_STORE_ROOT: /var/lib/cherry-oj/store
+      CHERRY_OJ_EXECUTION_STORE_MAX_BLOB_BYTES: 67108864
+      CHERRY_OJ_JUDGE_TESTDATA_WORK_ROOT: /var/lib/cherry-oj/testdata
+      CHERRY_OJ_JUDGE_NODE_ENABLED: "true"
+      CHERRY_OJ_JUDGE_NODE_LANGUAGES: cpp,c,java
+      CHERRY_OJ_JUDGE_NODE_ID: judge-local-1
+      CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: http://127.0.0.1:8080
+      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: http://127.0.0.1:5051
+      CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL: 3s
+    volumes:
+      - assets:/assets:ro
+      - judge-auth:/judge-auth:ro
+      - engine-logs:/var/log/cherry-oj
+      - judge-testdata:/var/lib/cherry-oj/testdata
+    tmpfs:
+      - /var/lib/cherry-oj/store:rw,nosuid,nodev,noexec,size=256m,mode=0700,uid=10001,gid=10001
+      - /tmp:rw,nosuid,nodev,exec,size=1g,mode=1777
+    mem_limit: 2560m
+    pids_limit: 640
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5051/version"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 15s
+
+  web:
+    image: ghcr.io/charon2121/cherry-oj:web
+    depends_on:
+      judge: {condition: service_healthy}
+    ports: ["127.0.0.1:17050:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/problems"]
+      interval: 3s
+      retries: 10
+
+volumes:
+  state:
+  assets:
+  mysql-data:
+  mysql-init:
+  queue-auth:
+  judge-auth:
+  rabbit-data:
+  session-data:
+  engine-logs:
+  judge-testdata:

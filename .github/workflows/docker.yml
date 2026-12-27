@@ -1,0 +1,80 @@
+name: Docker 发布
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: cherry-oj-docker-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/charon2121/cherry-oj
+  COMPOSE_PROJECT_NAME: cherry-oj
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'charon2121/cherry-oj'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      ARCH: ${{ matrix.arch }}
+      COMPOSE_FILE: deploy/docker/check.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: 构建原生镜像
+        run: python3 deploy/docker/build.py "$IMAGE:$GITHUB_SHA" "$ARCH"
+      - name: 空卷安装和保留数据重启
+        run: |
+          sed -E "s|$IMAGE:([a-z]+)|$IMAGE:$GITHUB_SHA-\1-$ARCH|g" deploy/docker/compose.yaml > "$COMPOSE_FILE"
+          docker compose up -d --wait --wait-timeout 240
+          python3 deploy/docker/smoke.py
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240
+          python3 deploy/docker/smoke.py
+      - name: 上传本架构镜像
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for role in web server judge; do
+            docker push "$IMAGE:$GITHUB_SHA-$role-$ARCH"
+          done
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: 合并双架构镜像并发布当前提交的安装配置
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for role in web server judge; do
+            ref="$IMAGE:$GITHUB_SHA-$role"
+            docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
+          done
+          sed "s|$IMAGE:|$IMAGE:$GITHUB_SHA-|g" deploy/docker/compose.yaml > release.yaml
+          docker compose -f release.yaml publish -y "$IMAGE:$GITHUB_SHA"
+      - name: 从 GHCR 试装后更新 latest
+        run: |
+          docker compose -p cherry-oj -f "oci://$IMAGE:$GITHUB_SHA" up -d --wait --wait-timeout 240
+          COMPOSE_FILE=release.yaml python3 deploy/docker/smoke.py
+          docker compose -f release.yaml publish -y "$IMAGE:latest"

@@ -22,6 +22,7 @@
 
 ## 入口
 
+- [本地开发指南](./local-development.md)涵盖完整环境、示例题和单独运行判题节点的方法。
 - [`product.md`](./product.md)：全局产品定位、范围、路线和已确认决定；
 - [`architecture.md`](./architecture.md)：系统拓扑、服务职责和通信边界；
 - [`data-model.md`](./data-model.md)：领域模型与模块数据归属；

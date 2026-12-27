@@ -127,7 +127,7 @@ npm run test:e2e
 - 日常 Web CI 执行 `npm run check`、`npm run build` 和 `npm run test:e2e -- e2e/development-origin.spec.ts e2e/design-system.spec.ts --workers=2`。开发入口测试使用独立的 Vite 缓存，验证地址跳转和依赖变化前后的首页渲染。登录页与语言管理页使用固定视口及模拟数据，在双主题下运行 axe-core 并比对截图。主动调整布局时先检查差异图，确认变化符合设计后再用 `npm run test:e2e -- e2e/design-system.spec.ts --grep "login and language list" --update-snapshots` 更新基线。
 - 日常 Web CI 还会运行 `npm run test:e2e -- --grep '@core' --workers=2 --timeout=60000`，覆盖出题、作答、草稿归属与提交历史。
 - 普通 Playwright 回归使用生产预览服务器和模拟接口。真实节点离线与恢复回归单独运行。构建 Java、Web 和[开发判题镜像](../server/README.md#隔离端到端验证)后，在仓库根目录执行 `python3 scripts/e2e.py --judge-node-ui`。测试在临时单体中登录、创建私有题并上传 ZIP，仅启停该环境的判题节点，结束后清理临时项目。
-- 真实出题与提交使用独立配置 `e2e/live.config.ts`，默认浏览器套件不会执行写入。按[本地开发说明](../../README.md#一键启动本地开发环境)启动后，在根目录运行 `python3 scripts/dev.py check`。日常门禁见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
+- 真实出题与提交使用独立配置 `e2e/live.config.ts`，默认浏览器套件不会执行写入。按[本地开发说明](../../docs/local-development.md#启停与示例题)启动后，在根目录运行 `python3 scripts/dev.py check`。日常门禁见 [Git 工作流](../../docs/git-workflow.md#43-ci-会检查什么)。
 
 ## 目录怎么分工
 
