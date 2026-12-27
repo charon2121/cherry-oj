@@ -2,8 +2,10 @@ package com.cherryoj.agent;
 
 import com.cherryoj.agent.AgentDtos.*;
 import com.cherryoj.contract.States.AgentActionStatus;
+import com.cherryoj.contract.States.AgentAutonomy;
 import com.cherryoj.contract.States.AgentAvatar;
 import com.cherryoj.contract.States.AgentRunStatus;
+import com.cherryoj.contract.States.AgentScope;
 import com.cherryoj.contract.States.AgentTriggerKind;
 import java.time.Instant;
 import java.util.List;
@@ -19,7 +21,8 @@ public final class AgentRows {
         ALARM
     }
 
-    public record ConnectionRow(String ownerId, String baseUrl, String model, byte[] encryptedKey, long version) {
+    public record ConnectionRow(
+            String id, String ownerId, String name, String baseUrl, String model, byte[] encryptedKey) {
         boolean configured() {
             return encryptedKey != null;
         }
@@ -32,6 +35,9 @@ public final class AgentRows {
             String name,
             AgentAvatar avatar,
             String avatarFileId,
+            String connectionId,
+            AgentAutonomy autonomy,
+            AgentScope scope,
             String instructions,
             String tools,
             boolean memoryEnabled,
@@ -47,6 +53,9 @@ public final class AgentRows {
                     name,
                     avatar,
                     avatarFileId,
+                    connectionId,
+                    autonomy,
+                    scope,
                     instructions,
                     json.readValue(tools, new TypeReference<List<String>>() {}),
                     memoryEnabled,

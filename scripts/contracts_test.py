@@ -168,10 +168,14 @@ class ContractsTest(unittest.TestCase):
         paths = doc["paths"]["/api/admin/agent/config"]
         schemas = doc["components"]["schemas"]
         self.assertEqual(set(paths), {"get", "put", "delete"})
-        self.assertTrue(schemas["AgentConfigUpdate"]["properties"]["apiKey"]["writeOnly"])
+        for request in ("AgentConfigUpdate", "AgentConnectionRequest"):
+            self.assertTrue(schemas[request]["properties"]["apiKey"]["writeOnly"])
         self.assert_keys(schemas["AgentConfig"]["required"],
-                         present=("baseUrl", "model", "version", "hasApiKey", "enabled", "tasksEnabled"))
-        self.assert_keys(schemas["AgentConfig"]["properties"], absent=("apiKey", "encryptedKey", "ownerId"))
+                         present=("baseUrl", "model", "version", "hasApiKey", "enabled", "tasksEnabled",
+                                  "defaultConnectionId", "connections"))
+        self.assertEqual(schemas["AgentConfig"]["properties"]["connections"]["maxItems"], 32)
+        for response_type in ("AgentConfig", "AgentConnection"):
+            self.assert_keys(schemas[response_type]["properties"], absent=("apiKey", "encryptedKey", "ownerId"))
         for method, status in (("get", "200"), ("put", "200"), ("delete", "204")):
             response = paths[method]["responses"][status]
             self.assertEqual(response["headers"]["Cache-Control"]["schema"]["const"], "no-store")

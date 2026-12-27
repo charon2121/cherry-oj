@@ -35,9 +35,7 @@ class AgentMigrationTests {
         Flyway.configure().dataSource(source).target("7").load().migrate();
         jdbc.update(insert, "AGENT", 1);
         seedLegacyChats(jdbc);
-        var current = Flyway.configure().dataSource(source).load();
-        current.migrate();
-        current.validate();
+        Flyway.configure().dataSource(source).target("9").load().migrate();
         assertThat(jdbc.queryForList(pending, String.class)).isEqualTo(before);
         assertThat(jdbc.queryForObject(
                         "SELECT model FROM agent_connection WHERE owner_id='owner' AND version=3", String.class))
@@ -50,6 +48,27 @@ class AgentMigrationTests {
             VALUES(UUID(),'bot',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
             """;
         assertThat(jdbc.update(chat)).isOne();
+        byte[] key =
+                jdbc.queryForObject("SELECT encrypted_key FROM agent_connection WHERE owner_id='owner'", byte[].class);
+        jdbc.update("INSERT INTO agent_connection(owner_id,version,updated_at) VALUES('cleared',7,UTC_TIMESTAMP(6))");
+        var current = Flyway.configure().dataSource(source).load();
+        current.migrate();
+        current.validate();
+        assertThat(jdbc.queryForObject("""
+                SELECT p.encrypted_key FROM agent_connection c JOIN agent_model_profile p
+                    ON p.owner_id=c.owner_id AND p.id=c.default_connection_id
+                WHERE c.owner_id='owner' AND c.version=3 AND p.model='kept' AND p.base_url='https://example.org/v1'
+                """, byte[].class)).isEqualTo(key);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_connection WHERE owner_id='cleared'
+                    AND version=7 AND default_connection_id IS NULL
+                """, Long.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_model_profile", Long.class))
+                .isOne();
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM agent_bot b JOIN agent_conversation c ON b.id=c.bot_id
+                WHERE b.id='bot' AND b.connection_id IS NULL
+                """, Long.class)).isOne();
         assertThatThrownBy(() -> jdbc.update(chat)).hasRootCauseInstanceOf(SQLException.class);
         assertThat(jdbc.update(insert, "AGENT", 1)).isOne();
         assertThat(jdbc.update(insert, "AGENT", 3)).isOne();

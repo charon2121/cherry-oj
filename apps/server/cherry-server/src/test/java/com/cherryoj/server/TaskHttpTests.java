@@ -7,7 +7,9 @@ import static org.awaitility.Awaitility.await;
 import com.cherryoj.agent.AgentDtos.Bot;
 import com.cherryoj.agent.AgentException;
 import com.cherryoj.agent.Tools;
+import com.cherryoj.contract.States.AgentAutonomy;
 import com.cherryoj.contract.States.AgentAvatar;
+import com.cherryoj.contract.States.AgentScope;
 import com.cherryoj.judging.formal.EventJudge;
 import com.cherryoj.messaging.TaskMessage.Kind;
 import com.cherryoj.messaging.TaskOutbox;
@@ -120,6 +122,9 @@ class TaskHttpTests extends TaskBrowserHttpTest {
                 "test",
                 AgentAvatar.BOT,
                 null,
+                null,
+                AgentAutonomy.COPILOT,
+                AgentScope.PRIVATE,
                 "",
                 java.util.List.of("code_run", "calibration_run", "authoring_build", "memory_save", "problem_read"),
                 false,

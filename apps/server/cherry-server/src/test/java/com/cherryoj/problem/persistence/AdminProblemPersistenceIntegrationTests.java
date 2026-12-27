@@ -15,6 +15,7 @@ import com.cherryoj.problem.api.ProblemRequests.CreateProblemRequest;
 import com.cherryoj.problem.api.ProblemRequests.SampleInput;
 import com.cherryoj.problem.api.ProblemRequests.UpdateProblemRequest;
 import com.cherryoj.problem.application.AdminProblemService;
+import com.cherryoj.problem.application.ProblemAgentEdits;
 import com.cherryoj.problem.application.PublicProblemService;
 import com.cherryoj.problem.application.TestDataService;
 import com.cherryoj.problem.application.TestDataService.PrivateBaseline;
@@ -34,6 +35,7 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -42,6 +44,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.ObjectMapper;
 
 @DirtiesContext
 @SpringBootTest(classes = CherryServer.class)
@@ -68,6 +71,12 @@ class AdminProblemPersistenceIntegrationTests {
 
     @Autowired
     AdminProblemService admin;
+
+    @Autowired
+    ProblemAgentEdits edits;
+
+    @Autowired
+    ObjectMapper json;
 
     @Autowired
     PublicProblemService publicProblems;
@@ -376,6 +385,128 @@ class AdminProblemPersistenceIntegrationTests {
                         ProblemApiException.class,
                         error -> assertThat(error.code()).isEqualTo("VALIDATION_FAILED"));
         assertThat(publicProblems.detail(slug).statementMarkdown()).isEqualTo("new statement");
+    }
+
+    @Test
+    void agentEditsOnlyChangedStatementFieldsAndCanRevertOnceWithOriginalOwnerBotAndVersion() {
+        String id = ProblemFixtures.insertPublic(
+                jdbc, "agent-live", "原题名", "EASY", "不变标签", LocalDateTime.of(2026, 1, 1, 0, 0));
+        var source = agentSource();
+        var original = publicProblems.detail("agent-live");
+        var patch = json.readTree("""
+                {"title":"新题名","difficulty":"HARD","hintMarkdown":"提示","tags":["不变标签"],
+                 "samples":[{"ordinal":1,"input":"2\\n","output":"3\\n","explanationMarkdown":"样例说明"}]}
+                """);
+        var changed = edits.update(source, id, 0, patch);
+        assertThat(changed.rowVersion()).isOne();
+        assertThat(changed.visibility()).isEqualTo(Visibility.PUBLIC);
+        assertThat(publicProblems.detail("agent-live").title()).isEqualTo("新题名");
+        assertThat(changed.samples().getFirst().input()).isEqualTo("2\n");
+        var summary = edits.describe(ACTOR, source.botId(), source.actionId());
+        assertThat(summary.fields()).containsExactlyInAnyOrder("title", "difficulty", "hintMarkdown", "samples");
+        assertThat(summary.version()).isOne();
+        assertThat(summary.reverted()).isFalse();
+        String stored = jdbc.queryForObject("""
+                SELECT CAST(JSON_ARRAY(before_json, after_json) AS CHAR)
+                FROM problem_agent_edit WHERE action_id = UUID_TO_BIN(?)
+                """, String.class, source.actionId());
+        assertThat(stored)
+                .contains("原题名", "新题名", "样例说明")
+                .doesNotContain("不变标签", "int main", "starterCode", "judgeTemplate", "testData", "statementMarkdown");
+        var other = UUID.randomUUID().toString();
+        assertThat(edits.describe(other, source.botId(), source.actionId())).isNull();
+        assertThat(edits.describe(ACTOR, other, source.actionId())).isNull();
+        assertThatThrownBy(() -> edits.revert(other, source.botId(), source.actionId(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(() -> edits.revert(ACTOR, other, source.actionId(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(() -> edits.revert(ACTOR, source.botId(), source.actionId(), 0))
+                .isInstanceOf(ProblemApiException.class);
+        assertThat(admin.getProblem(id)).isEqualTo(changed);
+
+        edits.revert(ACTOR, source.botId(), source.actionId(), 1);
+        edits.revert(ACTOR, source.botId(), source.actionId(), 1);
+        assertThat(edits.describe(ACTOR, source.botId(), source.actionId()).reverted())
+                .isTrue();
+        assertThat(admin.getProblem(id).rowVersion()).isEqualTo(2);
+        assertThat(publicProblems.detail("agent-live")).isEqualTo(original);
+        String audit = jdbc.queryForObject("""
+                SELECT CAST(JSON_ARRAYAGG(detail_json) AS CHAR) FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?)
+                """, String.class, id);
+        assertThat(audit).contains(source.actionId(), source.botId()).doesNotContain("原题名", "新题名", "样例说明", "int main");
+    }
+
+    @Test
+    void agentPublicEditsRejectForbiddenFieldsAndRollbackWhenSnapshotCannotBeRecorded() {
+        String id = ProblemFixtures.insertPublic(
+                jdbc, "agent-safe", "原题名", "EASY", "标签", LocalDateTime.of(2026, 1, 1, 0, 0));
+        var source = agentSource();
+        for (String field : List.of(
+                "slug",
+                "starterCode",
+                "judgeTemplate",
+                "codeMode",
+                "testData",
+                "allowedLanguages",
+                "visibility",
+                "rowVersion",
+                "unexpected")) {
+            var patch = json.createObjectNode().put("title", "拒绝").put(field, "不可更改");
+            assertThatThrownBy(() -> edits.preview(admin.getProblem(id), patch))
+                    .isInstanceOf(ProblemApiException.class);
+            assertThatThrownBy(() -> edits.update(source, id, 0, patch)).isInstanceOf(ProblemApiException.class);
+        }
+        assertThatThrownBy(() -> edits.update(source, id, 0, json.readTree("{\"samples\":[]}")))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(() -> edits.update(source, id, 0, json.readTree("{\"title\":\"原题名\"}")))
+                .isInstanceOf(ProblemApiException.class);
+        assertThat(edits.describe(ACTOR, source.botId(), source.actionId())).isNull();
+        var saved = edits.update(source, id, 0, json.createObjectNode().put("title", "已保存"));
+        // 同一 action 不能写入第二份快照。随后插入失败必须连题面、样例与审计一起回滚。
+        assertThatThrownBy(() ->
+                        edits.update(source, id, 1, json.createObjectNode().put("title", "不能提交")))
+                .isInstanceOf(DuplicateKeyException.class);
+        assertThat(admin.getProblem(id)).isEqualTo(saved);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM problem_audit_event WHERE problem_id = UUID_TO_BIN(?) AND action = 'PROBLEM_UPDATED'
+                """, Integer.class, id)).isOne();
+        var manual = admin.update(id, coreUpdate(saved.slug(), null, saved.rowVersion()), ACTOR);
+        assertThatThrownBy(() -> edits.revert(ACTOR, source.botId(), source.actionId(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        assertThatThrownBy(() -> edits.update(
+                        agentSource(), id, 1, json.createObjectNode().put("title", "过期修改")))
+                .isInstanceOf(ProblemApiException.class);
+        assertThat(admin.getProblem(id)).isEqualTo(manual);
+        assertThat(edits.describe(ACTOR, source.botId(), source.actionId()).reverted())
+                .isFalse();
+    }
+
+    @Test
+    void agentPublicEditsRejectDraftsArchivedProblemsAndUnexpectedDivergence() {
+        var draft = admin.create(
+                new CreateProblemRequest("agent-private", "草稿", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        var patch = json.createObjectNode().put("title", "新标题");
+        assertThatThrownBy(() -> edits.update(agentSource(), draft.id(), 0, patch))
+                .isInstanceOf(ProblemApiException.class);
+        String id = ProblemFixtures.insertPublic(
+                jdbc, "agent-conflict", "原题名", "EASY", "标签", LocalDateTime.of(2026, 1, 1, 0, 0));
+        var source = agentSource();
+        edits.update(source, id, 0, patch);
+        jdbc.update("UPDATE problem SET title = '其他内容' WHERE id = UUID_TO_BIN(?)", id);
+        assertThatThrownBy(() -> edits.revert(ACTOR, source.botId(), source.actionId(), 1))
+                .isInstanceOf(ProblemApiException.class);
+        assertThat(admin.getProblem(id).title()).isEqualTo("其他内容");
+        var archived = admin.archive(id, 1, ACTOR);
+        assertThatThrownBy(() -> edits.update(agentSource(), id, archived.rowVersion(), patch))
+                .isInstanceOf(ProblemApiException.class);
+    }
+
+    private static ProblemAgentEdits.Source agentSource() {
+        return new ProblemAgentEdits.Source(
+                ACTOR,
+                UUID.randomUUID().toString(),
+                UUID.randomUUID().toString(),
+                UUID.randomUUID().toString());
     }
 
     @Test

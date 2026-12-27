@@ -23,9 +23,13 @@ public final class Tools {
         }
     }
 
-    public record Input(Scope scope, JsonNode args, String baseline) {
-        Input bound(String baseline) {
-            return new Input(scope, args, baseline);
+    public record Input(Scope scope, JsonNode args, String baseline, String actionId) {
+        public Input(Scope scope, JsonNode args, String baseline) {
+            this(scope, args, baseline, null);
+        }
+
+        Input bound(String baseline, String actionId) {
+            return new Input(scope, args, baseline, actionId);
         }
 
         public String text(String key) {
@@ -168,7 +172,30 @@ public final class Tools {
                 .toList();
     }
 
+    // 默认保持审批。只允许明确列出的业务写操作由管理员预先授权。
+    private static final Set<String> DELEGATABLE = Set.of(
+            "memory_save",
+            "reminder_create",
+            "event_subscribe",
+            "problem_create",
+            "problem_update",
+            "problem_update_public",
+            "problem_revert",
+            "code_run",
+            "authoring_build");
+
+    boolean requiresApproval(Bot bot, Entry entry) {
+        return entry.tool().approval()
+                && (bot.autonomy() != States.AgentAutonomy.AUTONOMOUS
+                        || !DELEGATABLE.contains(entry.tool().name()));
+    }
+
     private boolean allowed(Bot bot, Entry entry) {
+        var tool = entry.tool();
+        if (bot.autonomy() == States.AgentAutonomy.ADVISOR && tool.approval()) return false;
+        if (tool.name().equals("problem_update_public") || tool.name().equals("problem_revert")) {
+            if (bot.scope() != States.AgentScope.ALL || !bot.tools().contains("problem_update_public")) return false;
+        }
         return bot.tools().contains(entry.tool().name())
                 && entry.available().getAsBoolean()
                 && (bot.memoryEnabled() || !entry.tool().name().startsWith("memory_"));

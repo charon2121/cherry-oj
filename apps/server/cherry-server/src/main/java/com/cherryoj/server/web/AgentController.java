@@ -19,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/admin/agent")
 final class AgentController {
     private static final String CHAT = "/conversations/{conversationId}";
+    private static final String CONNECTION = "/connections/{connectionId}";
     private static final String MEMORY = "/bots/{botId}/memories";
     private final AgentService service;
     private final AgentConnections connections;
@@ -58,6 +59,41 @@ final class AgentController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void deleteConfig(@RequestAttribute(BrowserSessions.ADMIN) String owner, @RequestParam @Min(0) long version) {
         connections.delete(owner, version);
+    }
+
+    @PostMapping("/connections")
+    ApiSuccess<Config> createConnection(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @RequestBody ConnectionRequest body) {
+        return ApiSuccess.of(connections.create(owner, body), requestId);
+    }
+
+    @PutMapping(CONNECTION)
+    ApiSuccess<Config> updateConnection(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String connectionId,
+            @RequestBody ConnectionRequest body) {
+        return ApiSuccess.of(connections.update(owner, connectionId, body), requestId);
+    }
+
+    @PutMapping(CONNECTION + "/default")
+    ApiSuccess<Config> setDefaultConnection(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String connectionId,
+            @RequestBody Version body) {
+        return ApiSuccess.of(connections.setDefault(owner, connectionId, body.version()), requestId);
+    }
+
+    @DeleteMapping(CONNECTION)
+    ApiSuccess<Config> deleteConnection(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String connectionId,
+            @RequestParam @Min(0) long version) {
+        return ApiSuccess.of(connections.delete(owner, connectionId, version), requestId);
     }
 
     @GetMapping("/bots")
@@ -175,6 +211,16 @@ final class AgentController {
             @PathVariable String conversationId,
             @PathVariable String actionId) {
         return ApiSuccess.of(service.action(owner, conversationId, actionId), requestId);
+    }
+
+    @PostMapping(CHAT + "/actions/{actionId}/revert")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void revert(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestBody Version body,
+            @PathVariable String conversationId,
+            @PathVariable String actionId) {
+        service.revert(owner, conversationId, actionId, body.version());
     }
 
     @PostMapping(CHAT + "/actions/{actionId}/decision")

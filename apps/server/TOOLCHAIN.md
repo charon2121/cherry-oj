@@ -44,12 +44,13 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
   应用入口解析 Servlet 请求和文件上传，将[业务失败原因映射到 HTTP 状态码](cherry-server/src/main/java/com/cherryoj/server/web/api/HttpFailures.java)。
   Web 入口注册 Servlet 完成日志过滤器，通过 OpenTelemetry 关联追踪信息。离线初始化不加载该过滤器。
   自测和提交的[请求正文上限](cherry-server/src/main/java/com/cherryoj/server/web/ExecutionBodyLimit.java)根据契约中的源码和输入上限计算。
-  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知、V6 AI 助手、V7 个人模型连接、V8 私有文件、V9 联系人的顺序建库。
+  Flyway 按 V1 账号、V2 题目、V3 运行限制、V4 提交与判题、V5 任务通知、V6 AI 助手、V7 个人模型连接、V8 私有文件、
+  V9 联系人、V10 模型目录、V11 公开题面修改记录、V12 Bot 执行策略的顺序建库。各次迁移对已有数据的影响见[物理模型](../../docs/database-design.md#模块化单体的目标库)。
 - `account-module` 管理密码、登录会话、账号与离线初始化。
-- `problem-module` 负责题目、测试数据、题包、出题任务及候选。Commons Compress 用于按条校验 ZIP，限制解压规模。
+- `problem-module` 负责题目、测试数据、题包、出题任务及候选，以及助手的公开题面修改记录与撤销。Commons Compress 用于按条校验 ZIP，限制解压规模。
 - `judging-module` 负责节点租约、容量、限制、标定、就绪、自测和正式判题。
 - `submission-module` 管理提交、幂等、冻结输入和读模型。
-- `agent-module` 管理个人模型连接、Bot、对话、任务、产物、记忆和触发器，按 JSON Schema 校验工具参数。
+- `agent-module` 管理个人模型目录、Bot、对话、任务、产物、记忆和触发器，核对执行策略和工具授权，按 JSON Schema 校验工具参数。
   模型请求使用 Spring Boot BOM 管理的 Apache HttpClient 5，专用 DNS 解析器将核验过的地址直接交给连接器，保留 TLS 主机名校验。
   关闭重定向、自动重试、Cookie、请求头与报文调试日志。API Key 通过 JDK 的 AES-GCM 加密，主密钥单独保管。
 - `task-support` 通过 MySQL binlog 订阅触发按编号发布，使用 RabbitMQ 的确认与订阅推送。

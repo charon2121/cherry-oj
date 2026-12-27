@@ -180,6 +180,17 @@ public final class States {
         STALE
     }
 
+    public enum AgentAutonomy {
+        ADVISOR,
+        COPILOT,
+        AUTONOMOUS
+    }
+
+    public enum AgentScope {
+        PRIVATE,
+        ALL
+    }
+
     public enum AgentAvatar {
         BOT,
         CODE,

@@ -9,7 +9,9 @@ import com.cherryoj.agent.AgentDtos.Bot;
 import com.cherryoj.agent.AgentEvents;
 import com.cherryoj.agent.AgentException;
 import com.cherryoj.agent.Tools;
+import com.cherryoj.contract.States.AgentAutonomy;
 import com.cherryoj.contract.States.AgentAvatar;
+import com.cherryoj.contract.States.AgentScope;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,9 @@ class ExecutionToolsTests {
                 "test",
                 AgentAvatar.BOT,
                 null,
+                null,
+                AgentAutonomy.COPILOT,
+                AgentScope.PRIVATE,
                 "",
                 List.of("code_run", "calibration_run"),
                 false,

@@ -5,6 +5,8 @@ import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.*;
 import static com.cherryoj.agent.Tools.Outcome.done;
 
+import com.cherryoj.agent.AgentDtos;
+import com.cherryoj.agent.AgentEdits;
 import com.cherryoj.agent.Tools;
 import com.cherryoj.contract.States.*;
 import com.cherryoj.problem.api.AdminProblemDtos.Problem;
@@ -20,9 +22,10 @@ record ProblemTools(
         ObjectMapper json,
         Validator validator,
         AdminProblemService admin,
+        ProblemAgentEdits edits,
         PublicProblemService catalog,
         ProblemPublicationService publication)
-        implements Provider {
+        implements Provider, AgentEdits {
     private static final String GROUP = "题目";
     private static final Field PROBLEM = id("problemId");
     private static final Field DRAFT = field(
@@ -145,6 +148,35 @@ record ProblemTools(
                 this::update,
                 PROBLEM,
                 DRAFT);
+        tools.add(
+                "problem_update_public",
+                "修改公开题面",
+                GROUP,
+                "按编号局部修改在用公开题面，保存后立即生效。省略的字段保持原值，数组需整组提供。",
+                true,
+                ATOMIC,
+                i -> {
+                    var p = admin.getProblem(i.text("problemId"));
+                    edits.preview(p, patch(i));
+                    return json.writeValueAsString(baseline(p));
+                },
+                this::updatePublic,
+                PROBLEM,
+                field(
+                        "draft",
+                        "JSON 对象字符串。仅可写 title、difficulty（EASY/MEDIUM/HARD/UNRATED）、statementMarkdown、inputDescriptionMarkdown、outputDescriptionMarkdown、constraintsMarkdown、hintMarkdown、tags（字符串数组）、samples（含 ordinal 从 1 开始、input、output、explanationMarkdown 的数组）。",
+                        48000));
+        tools.add(
+                "problem_revert",
+                "撤销公开题面修改",
+                GROUP,
+                "用原 problem_update_public 操作的 actionId 撤销本 Bot 对指定公开题面的修改。题目已有后续修改时不可撤销。",
+                true,
+                ATOMIC,
+                this::revertBaseline,
+                this::revertPublic,
+                PROBLEM,
+                id("actionId"));
     }
 
     ObjectNode baseline(Problem p) {
@@ -175,11 +207,13 @@ record ProblemTools(
         if (p.visibility() == Visibility.PUBLIC && p.status() == ProblemStatus.ACTIVE) {
             data.put("slug", p.slug())
                     .put("title", p.title())
+                    .put("difficulty", p.difficulty().name())
                     .put("statementMarkdown", p.statementMarkdown())
                     .put("inputDescriptionMarkdown", p.inputDescriptionMarkdown())
                     .put("outputDescriptionMarkdown", p.outputDescriptionMarkdown())
                     .put("constraintsMarkdown", p.constraintsMarkdown())
                     .put("hintMarkdown", p.hintMarkdown());
+            data.set("tags", json.valueToTree(p.tags()));
             data.set("samples", json.valueToTree(p.samples()));
         }
         return done("已读取题目概况", json.writeValueAsString(data));
@@ -244,6 +278,51 @@ record ProblemTools(
         if (p.rowVersion() != json.readTree(i.baseline()).required("rowVersion").asLong())
             throw conflict("题目版本已变化，请重新准备。");
         return saved("已更新私有题", admin.updateDraft(p.id(), content(i, p), i.owner()));
+    }
+
+    private JsonNode patch(Input i) {
+        try {
+            return json.readTree(i.text("draft"));
+        } catch (JacksonException e) {
+            throw invalid("题面 JSON 无效，请核对字段和类型。");
+        }
+    }
+
+    private Outcome updatePublic(Input i) {
+        var source = new ProblemAgentEdits.Source(
+                i.owner(), i.scope().bot().id(), i.scope().run().id(), i.actionId());
+        var version = json.readTree(i.baseline()).required("rowVersion").asLong();
+        return saved("已更新公开题面", edits.update(source, i.text("problemId"), version, patch(i)));
+    }
+
+    private String revertBaseline(Input i) {
+        var edit = edits.describe(i.owner(), i.scope().bot().id(), i.text("actionId"));
+        if (edit == null || !edit.problemId().equals(i.text("problemId"))) throw missing();
+        var p = admin.getProblem(edit.problemId());
+        if (edit.reverted()
+                || p.rowVersion() != edit.version()
+                || p.status() != ProblemStatus.ACTIVE
+                || p.visibility() != Visibility.PUBLIC) throw conflict("这次题面修改已撤销或题目已变化。");
+        var data = baseline(p);
+        data.set("fields", json.valueToTree(edit.fields()));
+        return json.writeValueAsString(data);
+    }
+
+    private Outcome revertPublic(Input i) {
+        long version = json.readTree(i.baseline()).required("rowVersion").asLong();
+        revert(i.owner(), i.scope().bot().id(), i.text("actionId"), version);
+        return saved("已撤销公开题面修改", admin.getProblem(i.text("problemId")));
+    }
+
+    @Override
+    public AgentDtos.Edit describe(String owner, String botId, String actionId) {
+        var edit = edits.describe(owner, botId, actionId);
+        return edit == null ? null : new AgentDtos.Edit(edit.fields(), edit.version(), edit.reverted());
+    }
+
+    @Override
+    public void revert(String owner, String botId, String actionId, long version) {
+        edits.revert(owner, botId, actionId, version);
     }
 
     private Outcome saved(String label, Problem p) {

@@ -71,7 +71,7 @@ public final class AgentRuntime {
             if (step.kind() == Kind.ALARM) return body.apply(new Claim(null, step, 0, null));
             var work = db.run(chat, step.runId());
             // 与会话锁内的领取绑定。旧执行即使迟到也不能把已构造的上下文发到新地址。
-            var connection = db.connection(bot.ownerId());
+            var connection = connections.resolve(bot);
             if (!work.active()
                     || bot.policyVersion() != work.botVersion()
                     || !events.administrator(bot.ownerId())
@@ -317,7 +317,7 @@ public final class AgentRuntime {
             return;
         }
         var entry = tools.authorize(scope.bot(), call.name());
-        boolean approval = entry.tool().approval();
+        boolean approval = tools.requiresApproval(scope.bot(), entry);
         String digest = approval ? digest(id, scope, call, plan.baseline()) : null;
         db.addStep(
                 id,
@@ -364,10 +364,11 @@ public final class AgentRuntime {
 
     private Outcome perform(Claim c, Entry entry) {
         var step = c.step();
-        if (entry.tool().approval() && !Boolean.TRUE.equals(step.approved())) throw conflict("尚未批准此操作。");
+        if (tools.requiresApproval(c.scope().bot(), entry) && !Boolean.TRUE.equals(step.approved()))
+            throw conflict("尚未批准此操作。");
         var input = tools.parse(entry, c.scope(), step.arguments());
         if (!Objects.equals(step.baseline(), entry.baseline().apply(input))) throw conflict("目标状态已变更，原确认失效。");
-        return entry.handler().apply(input.bound(step.baseline()));
+        return entry.handler().apply(input.bound(step.baseline(), step.id()));
     }
 
     private void finishTool(Step step, Outcome result) {
@@ -440,7 +441,7 @@ public final class AgentRuntime {
         var b = store.lock(null, chat);
         db.fired(row.id(), store.now());
         if (b.policyVersion() != row.botVersion()
-                || !connections.available(db.connection(b.ownerId()))
+                || !connections.available(connections.resolve(b))
                 || !events.administrator(b.ownerId())) {
             store.message(chat, null, AgentRole.SYSTEM, "模型或授权已变化，未执行主动任务。", null, null);
         } else if (db.active(chat).size() >= 24) {

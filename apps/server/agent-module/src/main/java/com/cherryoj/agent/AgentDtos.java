@@ -1,15 +1,20 @@
 package com.cherryoj.agent;
 
 import com.cherryoj.contract.States.AgentActionStatus;
+import com.cherryoj.contract.States.AgentAutonomy;
 import com.cherryoj.contract.States.AgentAvatar;
 import com.cherryoj.contract.States.AgentEventType;
 import com.cherryoj.contract.States.AgentRole;
 import com.cherryoj.contract.States.AgentRunStatus;
+import com.cherryoj.contract.States.AgentScope;
 import com.cherryoj.contract.States.AgentTriggerKind;
 import com.cherryoj.json.ClosedRequest;
+import com.cherryoj.json.OmittableString;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import jakarta.validation.constraints.Min;
 import java.time.Instant;
 import java.util.List;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 public final class AgentDtos {
     private AgentDtos() {}
@@ -24,7 +29,32 @@ public final class AgentDtos {
             boolean hasApiKey,
             long version,
             boolean sandboxEnabled,
-            List<Tool> tools) {}
+            List<Tool> tools,
+            String defaultConnectionId,
+            List<Connection> connections) {}
+
+    public record Connection(
+            String id, String name, String baseUrl, String model, boolean hasApiKey, boolean available) {}
+
+    public record Version(
+            @JsonProperty(required = true) @Min(0) long version) implements ClosedRequest {}
+
+    public record ConnectionRequest(
+            @JsonProperty(required = true) String name,
+            @JsonProperty(required = true) String baseUrl,
+            @JsonProperty(required = true) String model,
+
+            @JsonProperty(access = JsonProperty.Access.WRITE_ONLY, required = true)
+            String apiKey,
+
+            @JsonProperty(required = true) long version,
+            @JsonDeserialize(using = OmittableString.class) String reuseFromId)
+            implements ClosedRequest {
+        @Override
+        public String toString() {
+            return "ConnectionRequest[version=" + version + "]";
+        }
+    }
 
     public record ConfigUpdate(
             String baseUrl,
@@ -47,6 +77,9 @@ public final class AgentDtos {
             String name,
             AgentAvatar avatar,
             String avatarFileId,
+            String connectionId,
+            AgentAutonomy autonomy,
+            AgentScope scope,
             String instructions,
             List<String> tools,
             boolean memoryEnabled,
@@ -59,17 +92,28 @@ public final class AgentDtos {
             String name,
             AgentAvatar avatar,
             @JsonProperty(required = true) String avatarFileId,
+            String connectionId,
+            AgentAutonomy autonomy,
+            AgentScope scope,
             String instructions,
             List<String> tools,
             @JsonProperty(required = true) boolean memoryEnabled,
             int maxSteps,
             int tokenBudget)
-            implements ClosedRequest {}
+            implements ClosedRequest {
+        public BotRequest {
+            if (autonomy == null) autonomy = AgentAutonomy.COPILOT;
+            if (scope == null) scope = AgentScope.PRIVATE;
+        }
+    }
 
     public record BotUpdate(
             String name,
             AgentAvatar avatar,
             @JsonProperty(required = true) String avatarFileId,
+            String connectionId,
+            AgentAutonomy autonomy,
+            AgentScope scope,
             String instructions,
             List<String> tools,
             @JsonProperty(required = true) boolean memoryEnabled,
@@ -77,9 +121,24 @@ public final class AgentDtos {
             int tokenBudget,
             @JsonProperty(required = true) long version)
             implements ClosedRequest {
+        public BotUpdate {
+            if (autonomy == null) autonomy = AgentAutonomy.COPILOT;
+            if (scope == null) scope = AgentScope.PRIVATE;
+        }
+
         public BotRequest request() {
             return new BotRequest(
-                    name, avatar, avatarFileId, instructions, tools, memoryEnabled, maxSteps, tokenBudget);
+                    name,
+                    avatar,
+                    avatarFileId,
+                    connectionId,
+                    autonomy,
+                    scope,
+                    instructions,
+                    tools,
+                    memoryEnabled,
+                    maxSteps,
+                    tokenBudget);
         }
     }
 
@@ -141,7 +200,9 @@ public final class AgentDtos {
             Instant createdAt,
             Instant updatedAt) {}
 
-    public record ActionDetail(Action action, String arguments, String result, String baseline) {}
+    public record Edit(List<String> fields, long version, boolean reverted) {}
+
+    public record ActionDetail(Action action, String arguments, String result, String baseline, Edit edit) {}
 
     public record Decision(
             String digest, @JsonProperty(required = true) boolean approve) implements ClosedRequest {}

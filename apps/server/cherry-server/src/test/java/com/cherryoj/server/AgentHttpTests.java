@@ -4,8 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.cherryoj.agent.AgentConnections;
+import com.cherryoj.agent.AgentDtos.BotUpdate;
 import com.cherryoj.agent.AgentDtos.ConfigUpdate;
 import com.cherryoj.agent.AgentException;
+import com.cherryoj.agent.AgentService;
 import com.cherryoj.agent.model.AgentModel.Call;
 import com.cherryoj.agent.model.LocalResponses;
 import com.cherryoj.server.nodes.NodeRegistered;
@@ -40,6 +42,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
 
     private static final String BASE = "/api/admin/agent";
     private static final String CONFIG = BASE + "/config";
+    private static final String CONNECTIONS = BASE + "/connections";
     private static final String ENDPOINT = "https://model.example.com/v1";
     private static final String KEY = "fixture-" + UUID.randomUUID();
     private static final String BOTS = BASE + "/bots";
@@ -62,6 +65,25 @@ class AgentHttpTests extends TaskBrowserHttpTest {
 
     private Map<String, Object> connection(String url, String name, String key, long version) {
         return Map.of("baseUrl", url, "model", name, "apiKey", key, "version", version);
+    }
+
+    private Map<String, Object> profile(String url, String modelId, String key, long version) {
+        var body = new HashMap<>(connection(url, modelId, key, version));
+        body.put("name", "模型 " + modelId);
+        return body;
+    }
+
+    private Browser anotherAccount(String username, String role) throws Exception {
+        jdbc.update("""
+              INSERT INTO user_account(id,username,username_normalized,password_hash,role,status,password_change_required,created_at,updated_at)
+              SELECT UUID_TO_BIN(UUID()),?,?,password_hash,?,'ACTIVE',false,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
+              FROM user_account WHERE username='owner'
+              """, username, username, role);
+        var other = new Browser();
+        other.csrf();
+        other.login(username, PASSWORD);
+        other.expected = other.id;
+        return other;
     }
 
     private Map<String, Object> config(String... tools) {
@@ -143,7 +165,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         var version = current.required("version").asLong();
         var first = chat(bot());
         var second = chat(bot());
-        var query = "SELECT encrypted_key FROM agent_connection WHERE owner_id=?";
+        var query = "SELECT encrypted_key FROM agent_model_profile WHERE owner_id=?";
         byte[] before = jdbc.queryForObject(query, byte[].class, admin.id);
         assertThat(before).isNotNull();
         assertThat(new String(before, java.nio.charset.StandardCharsets.ISO_8859_1))
@@ -194,9 +216,11 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         assertThat(cleared.required("model").isNull()).isTrue();
         assertThat(cleared.required("baseUrl").isNull()).isTrue();
         assertThat(cleared.required("version").asLong()).isEqualTo(version + 1);
+        assertThat(cleared.required("defaultConnectionId").isNull()).isTrue();
+        assertThat(cleared.required("connections")).isEmpty();
         assertThat(jdbc.queryForObject(
-                        "SELECT encrypted_key FROM agent_connection WHERE owner_id=?", byte[].class, admin.id))
-                .isNull();
+                        "SELECT COUNT(*) FROM agent_model_profile WHERE owner_id=?", Long.class, admin.id))
+                .isZero();
         admin.request("PUT", CONFIG, body, 409);
         admin.request("PUT", CONFIG, connection(ENDPOINT, "fixture", "", version + 1), 422);
         admin.post(path + "/messages", Map.of("text", "不会发出", "clientMessageId", UUID.randomUUID()), 503);
@@ -209,10 +233,11 @@ class AgentHttpTests extends TaskBrowserHttpTest {
     @Test
     void unreadableKeyCannotBeReusedAndOwnerCanReplaceIt() throws Exception {
         var path = chat(bot());
-        jdbc.update("UPDATE agent_connection SET encrypted_key=RANDOM_BYTES(50) WHERE owner_id=?", admin.id);
+        jdbc.update("UPDATE agent_model_profile SET encrypted_key=RANDOM_BYTES(50) WHERE owner_id=?", admin.id);
         var broken = data(CONFIG);
         assertThat(broken.required("hasApiKey").asBoolean()).isTrue();
         assertThat(broken.required("enabled").asBoolean()).isFalse();
+        assertThat(broken.at("/connections/0/available").asBoolean(true)).isFalse();
         admin.post(path + "/messages", Map.of("text", "不会发出", "clientMessageId", UUID.randomUUID()), 503);
         long version = broken.required("version").asLong();
         admin.request("PUT", CONFIG, connection(ENDPOINT, "fixture", "", version), 422);
@@ -301,6 +326,196 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         } finally {
             gate.countDown();
         }
+    }
+
+    @Test
+    void modelDirectoryCopiesOnlySameEndpointKeysAndKeepsCopiesIndependent() throws Exception {
+        var foreignId = data(CONFIG).required("defaultConnectionId").asString();
+        admin = anotherAccount("profile-copy", "ADMIN");
+        var copy = profile(ENDPOINT + "/responses/", "second", "", 0);
+        copy.put("reuseFromId", null);
+        admin.post(CONNECTIONS, copy, 400);
+        copy.put("reuseFromId", foreignId);
+        admin.post(CONNECTIONS, copy, 404);
+        admin.request("PUT", CONNECTIONS + "/" + foreignId + "/default", Map.of("version", 0), 404);
+        var settings = config();
+        settings.put("connectionId", foreignId);
+        admin.post(BOTS, settings, 404);
+        var first =
+                admin.post(CONNECTIONS, profile(ENDPOINT, "first", KEY, 0), 200).required("data");
+        var originalId = first.required("defaultConnectionId").asString();
+        assertThat(first.at("/connections/0/id").asString()).isEqualTo(originalId);
+        assertThat(first.at("/connections/0/available").asBoolean()).isTrue();
+        assertThat(first.at("/connections/0/name").asString()).isEqualTo("模型 first");
+        copy.put("reuseFromId", originalId);
+        admin.post(CONNECTIONS, copy, 409);
+        copy.put("version", 1);
+        var otherUrl = new HashMap<>(copy);
+        otherUrl.put("baseUrl", ENDPOINT + "/other");
+        admin.post(CONNECTIONS, otherUrl, 422);
+        var twoKeys = new HashMap<>(copy);
+        twoKeys.put("apiKey", "extra");
+        admin.post(CONNECTIONS, twoKeys, 422);
+        var original = CONNECTIONS + "/" + originalId;
+        admin.request("PUT", original, copy, 422);
+        assertThat(data(CONFIG)).isEqualTo(first);
+        var second = admin.post(CONNECTIONS, copy, 200).required("data");
+        var cloneId = second.at("/connections/1/id").asString();
+        assertThat(second.toString()).doesNotContain(KEY, "apiKey", "encryptedKey");
+        assertThat(second.required("defaultConnectionId").asString()).isEqualTo(originalId);
+        assertThat(second.at("/connections/1/baseUrl").asString()).isEqualTo(ENDPOINT);
+        var keys = jdbc.queryForList(
+                "SELECT encrypted_key FROM agent_model_profile WHERE owner_id=?", byte[].class, admin.id);
+        assertThat(keys).hasSize(2);
+        assertThat(keys.getFirst()).isNotEqualTo(keys.getLast());
+
+        settings.put("connectionId", cloneId);
+        var fixed = admin.post(BOTS, settings, 200).required("data");
+        assertThat(fixed.required("connectionId").asString()).isEqualTo(cloneId);
+        var pinned = CHATS + "/" + fixed.required("conversationId").asString();
+        var follower = chat(bot());
+        admin.request("DELETE", CONFIG + "?version=2", null, 409);
+        admin.request("DELETE", original + "?version=2", null, 409);
+        admin.request("DELETE", CONNECTIONS + "/" + cloneId + "?version=2", null, 409);
+        var rotated = "new-" + UUID.randomUUID();
+        admin.request("PUT", original, profile(ENDPOINT, "updated", rotated, 2), 200);
+        for (var path : List.of(follower, pinned)) {
+            model.answer("收到");
+            send(path, "测试");
+            done(path);
+        }
+        assertThat(model.authorizations).containsExactly("Bearer " + rotated, "Bearer " + KEY);
+        assertThat(model.requests)
+                .extracting(r -> r.required("model").asString())
+                .containsExactly("updated", "second");
+        var choose = CONNECTIONS + "/" + cloneId + "/default";
+        admin.request("PUT", choose, Map.of(), 400);
+        admin.request("PUT", choose, Map.of("version", 2), 409);
+        admin.request("PUT", choose, Map.of("version", 3), 200);
+        var last = admin.request("DELETE", original + "?version=4", null, 200).required("data");
+        assertThat(last.required("connections")).hasSize(1);
+        assertThat(last.required("model").asString()).isEqualTo("second");
+        admin.request("DELETE", CONFIG + "?version=5", null, 409);
+        settings.put("connectionId", null);
+        settings.put("version", fixed.required("version").asLong());
+        admin.request("PUT", BOTS + "/" + fixed.required("id").asString(), settings, 200);
+        var empty = admin.request("DELETE", CONNECTIONS + "/" + cloneId + "?version=5", null, 200)
+                .required("data");
+        assertThat(empty.required("version").asLong()).isEqualTo(6);
+        assertThat(empty.required("connections")).isEmpty();
+        assertThat(empty.required("defaultConnectionId").isNull()).isTrue();
+    }
+
+    @Test
+    void modelDirectorySwitchCancelsOnlyWorkWhoseDestinationChanges() throws Exception {
+        admin = anotherAccount("profile-switch", "ADMIN");
+        var first =
+                admin.post(CONNECTIONS, profile(ENDPOINT, "first", KEY, 0), 200).required("data");
+        var firstId = first.required("defaultConnectionId").asString();
+        var secondUrl = "https://other.example.com/v1";
+        var second = admin.post(CONNECTIONS, profile(secondUrl, "second", "second-key", 1), 200)
+                .required("data");
+        var secondId = second.at("/connections/1/id").asString();
+        var follower = chat(bot("memory_save"));
+        var settings = config();
+        settings.put("connectionId", firstId);
+        var pinned = CHATS + "/"
+                + admin.post(BOTS, settings, 200).at("/data/conversationId").asString();
+        var reminder = Map.of(
+                "kind",
+                "ONCE",
+                "instruction",
+                "提醒",
+                "dueAt",
+                Instant.now().plusSeconds(7200).toString());
+        for (var path : List.of(follower, pinned)) admin.post(path + "/triggers", reminder, 200);
+        model.answer("", call("memory_save", Map.of("text", "等待批准")));
+        send(follower, "记下来");
+        var action = pending(follower);
+        var gate = model.pause("未受影响");
+        try {
+            send(pinned, "你好");
+            await().atMost(WAIT).until(() -> model.requests.size() == 2);
+            admin.request("PUT", CONNECTIONS + "/" + secondId + "/default", Map.of("version", 2), 200);
+            assertThat(done(follower).required("triggers")).isEmpty();
+            decide(follower, action, true, 409);
+            var busy = data(pinned);
+            assertThat(busy.at("/runs/0/status").asString()).isEqualTo("RUNNING");
+            assertThat(busy.required("triggers")).hasSize(1);
+        } finally {
+            gate.countDown();
+        }
+        assertThat(done(pinned).at("/messages/1/text").asString()).isEqualTo("未受影响");
+        model.answer("新地址");
+        send(follower, "继续");
+        done(follower);
+        assertThat(model.addresses).containsExactly(ENDPOINT, ENDPOINT, secondUrl);
+        admin.post(follower + "/triggers", reminder, 200);
+        var path = CONNECTIONS + "/" + firstId;
+        admin.request("PUT", path, profile(secondUrl, "third", "", 3), 422);
+        assertThat(data(pinned).required("triggers")).hasSize(1);
+        admin.request("PUT", path, profile(secondUrl, "third", "third-key", 3), 200);
+        assertThat(data(pinned).required("triggers")).isEmpty();
+        assertThat(data(follower).required("triggers")).hasSize(1);
+        admin.request("PUT", path + "/default", Map.of("version", 4), 200);
+        assertThat(data(follower).required("triggers")).hasSize(1);
+    }
+
+    @Test
+    void modelDirectoryConcurrentPinAndDeleteHaveOneWinner(
+            @Autowired AgentService bots, @Autowired AgentConnections connections) throws Exception {
+        admin = anotherAccount("profile-race", "ADMIN");
+        admin.post(CONNECTIONS, profile(ENDPOINT, "first", KEY, 0), 200);
+        var second = admin.post(CONNECTIONS, profile(ENDPOINT, "second", KEY, 1), 200);
+        var id = second.at("/data/connections/1/id").asString();
+        var botId = bot();
+        var settings = config();
+        settings.put("version", 0);
+        settings.put("connectionId", id);
+        var edit = JSON.convertValue(settings, BotUpdate.class);
+        var gate = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pin = pool.submit(() -> {
+                gate.await(5, TimeUnit.SECONDS);
+                try {
+                    bots.updateBot(admin.id, botId, edit);
+                    return true;
+                } catch (AgentException error) {
+                    assertThat(error.code()).isEqualTo("AGENT_NOT_FOUND");
+                    return false;
+                }
+            });
+            var delete = pool.submit(() -> {
+                gate.await(5, TimeUnit.SECONDS);
+                try {
+                    connections.delete(admin.id, id, 2);
+                    return true;
+                } catch (AgentException error) {
+                    assertThat(error.code()).isEqualTo("AGENT_CHANGED");
+                    return false;
+                }
+            });
+            boolean pinned = pin.get(10, TimeUnit.SECONDS);
+            assertThat(delete.get(10, TimeUnit.SECONDS)).isNotEqualTo(pinned);
+            assertThat(data(CONFIG).required("connections")).hasSize(pinned ? 2 : 1);
+            assertThat(data(BOTS).at("/items/0/connectionId").asString(null)).isEqualTo(pinned ? id : null);
+        }
+    }
+
+    @Test
+    void modelDirectoryEnforcesPerAdminCountAndUnicodeNameLength() throws Exception {
+        admin = anotherAccount("profile-count", "ADMIN");
+        var change = profile(ENDPOINT, "first", KEY, 0);
+        change.put("name", "🌸".repeat(61));
+        admin.post(CONNECTIONS, change, 422);
+        change.put("name", "🌸".repeat(60));
+        admin.post(CONNECTIONS, change, 200);
+        for (int i = 1; i < 32; i++) admin.post(CONNECTIONS, profile(ENDPOINT, "model-" + i, KEY, i), 200);
+        admin.post(CONNECTIONS, profile(ENDPOINT, "overflow", KEY, 32), 422);
+        var full = data(CONFIG);
+        assertThat(full.required("connections")).hasSize(32);
+        assertThat(full.required("version").asLong()).isEqualTo(32);
+        assertThat(model.requests).isEmpty();
     }
 
     @Test
@@ -915,15 +1130,7 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         // 临时库内的第二个管理员与用户，不共用网页会话。
         for (String role : List.of("ADMIN", "USER")) {
             var username = role.equals("ADMIN") ? "second-owner" : "reader";
-            jdbc.update("""
-              INSERT INTO user_account(id,username,username_normalized,password_hash,role,status,password_change_required,created_at,updated_at)
-              SELECT UUID_TO_BIN(UUID()),?,?,password_hash,?,'ACTIVE',false,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
-              FROM user_account WHERE username='owner'
-              """, username, username, role);
-            var other = new Browser();
-            other.csrf();
-            other.login(username, PASSWORD);
-            other.expected = other.id;
+            var other = anotherAccount(username, role);
             if (role.equals("USER")) {
                 other.get(BASE + "/config", 403);
                 other.request("PUT", CONFIG, connection(ENDPOINT, "fixture", KEY, 0), 403);
@@ -1164,5 +1371,148 @@ class AgentHttpTests extends TaskBrowserHttpTest {
             SELECT COUNT(*) FROM task_outbox t JOIN agent_step s ON UUID_TO_BIN(s.id) = t.task_id
               WHERE s.run_id=? AND t.kind='AGENT' AND t.settled_at IS NOT NULL
             """, Integer.class, run)).isOne();
+    }
+
+    @Test
+    void advisorCannotWriteEvenWhenTheModelRequestsGrantedTools() throws Exception {
+        var req = config("memory_save", "problem_update_public", "problem_revert", "problem_read");
+        req.put("autonomy", "ADVISOR");
+        req.put("scope", "ALL");
+        var bot = admin.post(BOTS, req, 200).at("/data/id").asString();
+        var path = chat(bot);
+        model.answer("", call("memory_save", Map.of("text", "不应保存")));
+        model.answer("已提供建议");
+        send(path, "帮我看一下");
+        var detail = done(path);
+        assertThat(detail.at("/actions/0/status").asString()).isEqualTo("FAILED");
+        assertThat(data(BOTS + "/" + bot + "/memories").path("items")).isEmpty();
+        assertThat(model.requests.iterator().next().path("tools").toString())
+                .contains("problem_read")
+                .doesNotContain("memory_save", "problem_update_public", "problem_revert");
+    }
+
+    @Test
+    void delegatedMemoryIsAutomaticButApplyingDataStillRequiresApproval() throws Exception {
+        var req = config("memory_save", "problem_update_public", "authoring_build", "testdata_apply");
+        req.put("autonomy", "AUTONOMOUS");
+        var bot = admin.post(BOTS, req, 200).at("/data/id").asString();
+        var path = chat(bot);
+        model.answer("", call("memory_save", Map.of("text", "按难度整理")));
+        model.answer("已记录");
+        send(path, "记住按难度整理");
+        var action = done(path).at("/actions/0");
+        assertThat(action.path("status").asString()).isEqualTo("SUCCEEDED");
+        assertThat(action.path("approved").isNull()).isTrue();
+        assertThat(action.path("digest").isNull()).isTrue();
+        assertThat(data(BOTS + "/" + bot + "/memories").path("items")).hasSize(1);
+        assertThat(model.requests.iterator().next().path("tools").toString()).doesNotContain("problem_update_public");
+
+        var target = draft(admin, "delegated-build");
+        var problem = target.substring(ROOT.length() + 1);
+        var input = """
+            {"mode":"ANSWERS_ONLY","languageId":"cpp","referenceSource":"reference",
+            "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
+            "cases":[{"name":"sample","input":"2 3\\n"},{"name":"negative","input":"-3 -2\\n"}]}
+            """;
+        model.answer("", call("authoring_build", Map.of("problemId", problem, "input", input)));
+        model.answer("已生成");
+        send(path, "生成候选");
+        var build = done(path).at("/actions/0");
+        assertThat(build.path("status").asString()).as(build.toString()).isEqualTo("SUCCEEDED");
+        assertThat(build.path("approved").isNull()).isTrue();
+        model.answer(
+                "",
+                call(
+                        "testdata_apply",
+                        Map.of(
+                                "problemId",
+                                problem,
+                                "jobId",
+                                build.path("jobId").asString(),
+                                "mode",
+                                "REPLACE",
+                                "testDataDigest",
+                                DIGEST)));
+        model.answer("已取消");
+        send(path, "应用候选");
+        var apply = pending(path);
+        assertThat(apply.path("tool").asString()).isEqualTo("testdata_apply");
+        decide(path, apply, false, 204);
+        done(path);
+        assertThat(data(target).path("testData").isNull()).isTrue();
+    }
+
+    private String publishedSum(String slug) throws Exception {
+        var path = draft(admin, slug);
+        admin.patch(path, ProblemHttpTests.content(slug), 200);
+        var cases = JSON.readTree("""
+             {"baseDigest":null,"testcases":[{"name":"one","input":"2 3","output":"5"}]}
+             """);
+        var digest =
+                admin.patch(path + "/test-data", cases, 200).at("/data/digest").asString();
+        var limits = JSON.readTree("""
+            {"languageId":"cpp","kind":"BASE","cpuNs":1000000000,"memoryBytes":268435456,"clockNs":null,"testDataDigest":"%s","expectedCalibrationId":null}
+            """.formatted(digest));
+        admin.request("PUT", path + "/limits", limits, 204);
+        register(31555);
+        admin.post(
+                path + "/publish",
+                Map.of("rowVersion", data(path).path("rowVersion").asLong()),
+                200);
+        return path;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AUTONOMOUS", "COPILOT"})
+    void publicStatementUsesScopedPermissionAndVersionedUndo(String mode) throws Exception {
+        String target = publishedSum("edit-" + mode.toLowerCase(Locale.ROOT));
+        String problem = target.substring(ROOT.length() + 1);
+        var original = data(target);
+        var settings = config("problem_update_public", "problem_revert");
+        settings.put("scope", "ALL");
+        settings.put("autonomy", mode);
+        var bot = admin.post(BOTS, settings, 200).at("/data/id").asString();
+        var path = chat(bot);
+        boolean automatic = mode.equals("AUTONOMOUS");
+        var editCall = call(
+                "problem_update_public",
+                Map.of("problemId", problem, "draft", "{\"title\":\"两数之和\",\"hintMarkdown\":\"先读两个整数\"}"));
+        model.answer("", editCall);
+        model.answer("修改完成");
+        send(path, "修正题目");
+        if (!automatic) {
+            var pending = pending(path);
+            assertThat(data(target).path("title")).isEqualTo(original.path("title"));
+            decide(path, pending, true, 204);
+        }
+        var action = done(path).at("/actions/0");
+        assertThat(action.path("status").asString()).as(action.toString()).isEqualTo("SUCCEEDED");
+        assertThat(action.path("approved").isNull()).isEqualTo(automatic);
+        var current = data(target);
+        assertThat(current.path("title").asString()).isEqualTo("两数之和");
+        for (var field : List.of("visibility", "slug", "testData", "allowedLanguages", "samples"))
+            assertThat(current.path(field)).isEqualTo(original.path(field));
+        var actionId = action.path("id").asString();
+        var route = path + "/actions/" + actionId;
+        var edit = data(route).path("edit");
+        assertThat(edit.path("fields").toString()).contains("title", "hintMarkdown");
+        var version = edit.path("version").asLong();
+        assertThat(version).isEqualTo(current.path("rowVersion").asLong());
+        var undo = Map.of("version", version);
+        admin.post(route + "/revert", Map.of("version", version + 1), 409);
+        admin.post(chat(bot("problem_update_public")) + "/actions/" + actionId + "/revert", undo, 404);
+        if (automatic) {
+            model.answer("", call("problem_revert", Map.of("problemId", problem, "actionId", actionId)));
+            model.answer("已撤销");
+            send(path, "撤销刚才的修改");
+            assertThat(done(path).at("/actions/0/status").asString()).isEqualTo("SUCCEEDED");
+        } else admin.post(route + "/revert", undo, 204);
+        assertThat(data(route).at("/edit/reverted").asBoolean()).isTrue();
+        var restored = data(target);
+        admin.post(route + "/revert", undo, 204);
+        assertThat(data(target)).isEqualTo(restored);
+        assertThat(restored.path("title")).isEqualTo(original.path("title"));
+        assertThat(restored.path("hintMarkdown")).isEqualTo(original.path("hintMarkdown"));
+        assertThat(restored.path("rowVersion").asLong()).isEqualTo(version + 1);
     }
 }

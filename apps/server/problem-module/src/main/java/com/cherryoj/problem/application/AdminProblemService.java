@@ -165,13 +165,12 @@ public class AdminProblemService {
         return updateContent(problemId, current, request, actorUserId);
     }
 
-    private Problem updateContent(
-            String problemId, ProblemRow current, UpdateProblemRequest request, String actorUserId) {
+    static List<String> validateContent(Visibility visibility, CodeMode mode, UpdateProblemRequest request) {
         List<String> tags = normalizeTags(request.tags());
-        validateSamples(request.samples(), current.visibility() == Visibility.PUBLIC);
-        validateJudgeTemplate(current.codeMode(), request.judgeTemplate());
+        validateSamples(request.samples(), visibility == Visibility.PUBLIC);
+        validateJudgeTemplate(mode, request.judgeTemplate());
         // 公开题目的修改立即生效，所以不能把它改成用户看不懂的样子；要大改请先转为私有。
-        if (current.visibility() == Visibility.PUBLIC
+        if (visibility == Visibility.PUBLIC
                 && (!hasContent(
                                 request.title(),
                                 request.statementMarkdown(),
@@ -180,6 +179,12 @@ public class AdminProblemService {
                         || request.samples().isEmpty())) {
             throw validation("已公开的题目必须保留完整题面和至少一个样例；需要大改请先转为私有。");
         }
+        return tags;
+    }
+
+    private Problem updateContent(
+            String problemId, ProblemRow current, UpdateProblemRequest request, String actorUserId) {
+        List<String> tags = validateContent(current.visibility(), current.codeMode(), request);
         LocalDateTime now = DatabaseTime.utcMicros(clock);
         ProblemRow changed = new ProblemRow(
                 current.id(),
@@ -224,9 +229,14 @@ public class AdminProblemService {
                 request.judgeTemplate() != null && !request.judgeTemplate().equals(language.judgeTemplate());
         String judgeTemplate = templateChanged ? request.judgeTemplate() : language.judgeTemplate();
         LocalDateTime templateUpdatedAt = templateChanged ? now : language.judgeTemplateUpdatedAt();
-        if (mapper.updateLanguage(
-                        problemId, language.languageId(), request.starterCode(), judgeTemplate, templateUpdatedAt)
-                != 1) {
+        if ((templateChanged || !request.starterCode().equals(language.starterCode()))
+                && mapper.updateLanguage(
+                                problemId,
+                                language.languageId(),
+                                request.starterCode(),
+                                judgeTemplate,
+                                templateUpdatedAt)
+                        != 1) {
             throw new IllegalStateException("Problem language row disappeared while updating " + problemId);
         }
         audit.append(

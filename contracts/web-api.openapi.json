@@ -4161,7 +4161,7 @@
       },
       "put": {
         "operationId": "updateAgentConfig",
-        "summary": "按版本保存本人所有 Bot 共用的模型连接。更换地址会停止旧任务、审批、提醒和订阅。",
+        "summary": "按版本保存本人的默认连接。更换地址时停止相关任务、提醒和订阅。",
         "security": [
           {
             "cookieAuth": []
@@ -4177,7 +4177,7 @@
         ],
         "responses": {
           "200": {
-            "description": "按版本保存本人所有 Bot 共用的模型连接。更换地址会停止旧任务、审批、提醒和订阅。",
+            "description": "按版本保存本人的默认连接。更换地址时停止相关任务、提醒和订阅。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -4226,7 +4226,7 @@
       },
       "delete": {
         "operationId": "deleteAgentConfig",
-        "summary": "按版本清除本人的模型连接并停止旧任务、审批、提醒和订阅。保留历史记录。",
+        "summary": "清除仅有的未绑定默认连接，停止相关任务、提醒和订阅。",
         "security": [
           {
             "cookieAuth": []
@@ -4251,7 +4251,7 @@
         ],
         "responses": {
           "204": {
-            "description": "按版本清除本人的模型连接并停止旧任务、审批、提醒和订阅。保留历史记录。",
+            "description": "清除仅有的未绑定默认连接，停止相关任务、提醒和订阅。",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestId"
@@ -5585,6 +5585,370 @@
           },
           "default": {
             "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/agent/connections": {
+      "post": {
+        "operationId": "createAgentConnection",
+        "summary": "新增本人模型。首次添加自动设为默认。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "新增本人模型。首次添加自动设为默认。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConnectionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agent/connections/{connectionId}": {
+      "put": {
+        "operationId": "updateAgentConnection",
+        "summary": "修改本人模型。更换地址时须提供新密钥，停止受影响的任务、提醒和订阅。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "修改本人模型。更换地址时须提供新密钥，停止受影响的任务、提醒和订阅。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentConnectionRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAgentConnection",
+        "summary": "删除未绑定的模型。存在其他模型时须先切换默认模型。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除未绑定的模型。存在其他模型时须先切换默认模型。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/agent/connections/{connectionId}/default": {
+      "put": {
+        "operationId": "setDefaultAgentConnection",
+        "summary": "切换本人默认模型，跨地址时停止跟随默认模型的工作。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "connectionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "切换本人默认模型，跨地址时停止跟随默认模型的工作。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConfigSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentVersion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agent/conversations/{conversationId}/actions/{actionId}/revert": {
+      "post": {
+        "operationId": "revertAgentAction",
+        "summary": "撤销本人原 Bot 成功写入的题面。提交写后版本，冲突时不覆盖后续修改。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "actionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "撤销本人原 Bot 成功写入的题面。提交写后版本，冲突时不覆盖后续修改。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentVersion"
+              }
+            }
           }
         }
       }
@@ -9282,12 +9646,14 @@
           "hasApiKey",
           "version",
           "sandboxEnabled",
-          "tools"
+          "tools",
+          "defaultConnectionId",
+          "connections"
         ],
         "properties": {
           "enabled": {
             "type": "boolean",
-            "description": "任务服务已开启且本人的密钥可以解密。不代表远端验证通过。"
+            "description": "任务服务已开启且默认连接密钥可解密。不代表远端验证通过。"
           },
           "tasksEnabled": {
             "type": "boolean",
@@ -9326,6 +9692,20 @@
             "items": {
               "$ref": "#/components/schemas/AgentTool"
             }
+          },
+          "defaultConnectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentConnection"
+            },
+            "maxItems": 32
           }
         }
       },
@@ -9441,6 +9821,32 @@
             ],
             "format": "uuid",
             "description": "本人上传的头像文件。为空时显示内置头像。"
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人模型编号。为空时跟随默认模型。"
+          },
+          "autonomy": {
+            "type": "string",
+            "enum": [
+              "ADVISOR",
+              "COPILOT",
+              "AUTONOMOUS"
+            ],
+            "default": "COPILOT"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "PRIVATE",
+              "ALL"
+            ],
+            "default": "PRIVATE",
+            "description": "题目修改范围，ALL 仍须授予对应工具。"
           }
         }
       },
@@ -9523,6 +9929,32 @@
             ],
             "format": "uuid",
             "description": "本人上传的头像文件。为空时显示内置头像。"
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人模型编号。为空时跟随默认模型。"
+          },
+          "autonomy": {
+            "type": "string",
+            "enum": [
+              "ADVISOR",
+              "COPILOT",
+              "AUTONOMOUS"
+            ],
+            "default": "COPILOT"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "PRIVATE",
+              "ALL"
+            ],
+            "default": "PRIVATE",
+            "description": "题目修改范围，ALL 仍须授予对应工具。"
           }
         }
       },
@@ -9541,7 +9973,10 @@
           "version",
           "updatedAt",
           "avatarFileId",
-          "conversationId"
+          "conversationId",
+          "connectionId",
+          "autonomy",
+          "scope"
         ],
         "properties": {
           "id": {
@@ -9620,6 +10055,32 @@
           "conversationId": {
             "type": "string",
             "format": "uuid"
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "本人模型编号。为空时跟随默认模型。"
+          },
+          "autonomy": {
+            "type": "string",
+            "enum": [
+              "ADVISOR",
+              "COPILOT",
+              "AUTONOMOUS"
+            ],
+            "default": "COPILOT"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "PRIVATE",
+              "ALL"
+            ],
+            "default": "PRIVATE",
+            "description": "题目修改范围，ALL 仍须授予对应工具。"
           }
         }
       },
@@ -9891,7 +10352,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "人工批准或拒绝为 true 或 false。无人工决定为 null，成功且无审批摘要表示自动执行。"
           },
           "decidedAt": {
             "type": [
@@ -9962,6 +10424,16 @@
             ],
             "minLength": 0,
             "maxLength": 65536
+          },
+          "edit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -10506,6 +10978,136 @@
           },
           "meta": {
             "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "AgentConnection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "baseUrl",
+          "model",
+          "hasApiKey",
+          "available"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$",
+            "description": "服务支持的 Responses 模型标识。"
+          },
+          "hasApiKey": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "该连接的密钥可用，不代表远端已验证。"
+          }
+        }
+      },
+      "AgentConnectionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "baseUrl",
+          "model",
+          "apiKey",
+          "version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[!-~]+$",
+            "description": "服务支持的 Responses 模型标识。"
+          },
+          "apiKey": {
+            "type": "string",
+            "writeOnly": true,
+            "maxLength": 4096,
+            "pattern": "^[!-~]*$",
+            "description": "新增需填写，复用同地址已存密钥或保留当前密钥时传空字符串。"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "首次为 0。保存及清除连接后递增。"
+          },
+          "reuseFromId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "仅新增时使用，同一管理员且规范化地址相同。"
+          }
+        }
+      },
+      "AgentVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentEdit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fields",
+          "version",
+          "reverted"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reverted": {
+            "type": "boolean"
           }
         }
       }
