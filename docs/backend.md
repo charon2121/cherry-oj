@@ -18,10 +18,10 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 | 模块 | 写入与校验职责 |
 |---|---|
 | account-module | 账号、密码、会话与账号审计 |
-| problem-module | 题目、语言、测试文件、题包、出题作业及管理员审核 |
+| problem-module | 题目、语言、测试文件、题包、出题作业及管理员审核，助手修改公开题面的记录与撤销 |
 | submission-module | 源码、冻结输入、幂等请求、历史与题目进度 |
 | judging-module | 节点租约、容量、限制推导、标定、就绪、判题任务与尝试 |
-| agent-module | 管理员的模型连接、Bot、会话和执行步骤，模型上下文、工具授权、预算、审批、产物、记忆与触发器 |
+| agent-module | 管理员的模型目录、默认连接与 Bot 绑定，会话和执行步骤，模型上下文、工具授权、执行模式、题目范围、预算、审批、产物、记忆与触发器 |
 | task-support | 任务 Outbox、binlog 订阅、路由确认、消费及恢复定时器 |
 | common | 跨模块共享的契约、失败类型、JSON、文本校验、UUIDv7 和响应限长读取，无业务表 |
 | cherry-server | 浏览器与节点 HTTP 入口、身份检查、请求日志、Flyway 迁移、配置装配、跨模块协调及事务 |

@@ -19,18 +19,23 @@
 | --- | --- | --- |
 | 账号 | V1 | `user_account`、`user_login_session`、`user_audit_event` |
 | 题目 | V2 | `problem`、`problem_sample`、`language`、`problem_language`、`problem_retired_test_data`、`problem_audit_event` |
+| 题目（助手编辑记录） | V11 | `problem_agent_edit` |
 | 题目（题包） | V2 | `problem_package_material`、`problem_package_language`、`problem_package_import` |
 | 出题任务 | V2 | `problem_authoring_job`、`problem_authoring_queue` |
 | 提交 | V4 | `submission`、`judge_input`、`submission_request` |
 | 判题（节点和容量） | V3 | `judge_node_registry_lock`、`judge_node`、`judge_node_session`、`judge_node_dispatch` |
 | 判题（限制和执行） | V3、V4 | `language_calibration`、`judging_audit_event`、`judge_task`、`judge_attempt` |
 | 私有文件 | V8 | `stored_file` |
-| AI 助手 | V6、V7、V9 | `agent_bot`、`agent_conversation`、`agent_message`、`agent_run`、`agent_step`、`agent_artifact`、`agent_memory`、`agent_trigger`、`agent_connection` |
+| AI 助手 | V6、V9、V10、V12 | `agent_bot`、`agent_conversation`、`agent_message`、`agent_run`、`agent_step`、`agent_artifact`、`agent_memory`、`agent_trigger` |
+| AI 助手（个人模型目录） | V7、V10 | `agent_connection`、`agent_model_profile` |
 
-单体的 35 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)。
+单体的 37 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)，合计 38 张表。
 `problem_authoring_queue` 的单行记录负责出题并发控制和租约，排队任务本身保存在 `problem_authoring_job`。
 
-Bot 按管理员隔离，一位 Bot 对应唯一聊天，同一管理员的所有 Bot 共用其个人模型连接。记忆属于单个 Bot，消息、任务、步骤、产物和触发器受会话归属约束。`agent_step.id` 只标识一次决策、工具或唤醒步骤。
+Bot 与模型目录按管理员隔离。`agent_connection` 保存目录版本和默认连接编号，每份命名连接及密钥密文保存在 `agent_model_profile`。
+`agent_bot.connection_id` 为空时跟随默认连接，否则固定使用本人指定的连接。Bot 的执行模式和题目范围与工具授权共同决定可执行操作。
+
+一位 Bot 对应唯一聊天。记忆属于单个 Bot，消息、任务、步骤、产物和触发器受会话归属约束。`agent_step.id` 只标识一次决策、工具或唤醒步骤。
 同一会话中的消息按序号读取，增量文字在回复完成前不进入消息历史。审批关联原步骤、参数和对象基线。
 
 模块间传递业务标识，由各自的持久化代码处理存储差异。
@@ -58,6 +63,9 @@ Problem p-a-plus-b  （PUBLIC / ACTIVE）
 管理员改了题目，改动立即生效。公开题目须保留完整题面和至少一组样例，每组输入或输出至少有一侧非空。在线编辑、ZIP 导入和生成产物应用成功后，题目的测试数据地址指向新的完整目录。追加时先保留原顺序，再放入新增测试点。判题按提交冻结的指纹
 读对应的完整目录，结果记录实际读取的数据指纹（`testDataDigest`）。
 当前指纹变更后，旧指纹下的基准、推导和覆盖都不适用于新数据。公开题同步切换到新限制组，私有题可手动设置或通过标程标定恢复可用限制。
+
+助手修改在用公开题面后，题目模块以原操作编号保存实际变化字段的前后值，供原管理员和 Bot 撤销。
+只有题目仍在用且公开、行版本与变更后的值均匹配时才能恢复这些字段。撤销仍是对当前题目的普通写入，既有提交的冻结输入保持不变。
 
 ### 2.2 Submission 与 JudgeInput
 
@@ -248,6 +256,7 @@ problem
 problem_sample
 problem_language
 problem_audit_event
+problem_agent_edit
 problem_package_material
 problem_package_language
 problem_package_import

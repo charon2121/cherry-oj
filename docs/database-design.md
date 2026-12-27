@@ -14,10 +14,10 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 
 ## 模块化单体的目标库
 
-一个 MySQL 8.4 业务库保存[各模块的 35 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
-`task_outbox`。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
+一个 MySQL 8.4 业务库保存[各模块的 37 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
+`task_outbox`，共 38 张应用表。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
 
-独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用九份 Flyway 迁移。
+独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用 12 份 Flyway 迁移。
 [单体迁移目录](../apps/server/cherry-server/src/main/resources/db/migration)中的账号 V1 创建账号、登录会话和审计三张表，
 [题目 V2](../apps/server/cherry-server/src/main/resources/db/migration/V2__problems_and_authoring.sql) 增加题库、语言、出题和数据管理的 11 张表，
 [限制 V3](../apps/server/cherry-server/src/main/resources/db/migration/V3__node_registry_and_limits.sql) 增加节点、租约和限制相关的 6 张表。
@@ -30,6 +30,21 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 联系人迁移 `V9__agent_contacts.sql` 为每位 Bot 限定唯一聊天，分离配置版本与执行策略版本，增加已读位置及头像文件引用。
 **V9 为破坏性迁移。** 清空旧 Bot、对话、记忆、触发器、任务、审批、产物和对应的 AGENT 通知，保留个人模型连接、账号和其他业务数据。
 
+模型目录迁移 `V10__agent_model_profiles.sql` 将已有连接保留为默认模型，原样迁移密文，沿用原主密钥和目录版本。V9 已有 Bot 继续跟随默认模型。
+公开题面修改迁移 `V11__problem_agent_edit.sql` 由题目模块记录助手操作的实际字段差异。
+执行策略迁移 `V12__agent_autonomy.sql` 为已有 Bot 设置协作模式和私有题写入范围。
+
+### 助手模型目录与执行策略
+
+| 表 | 字段及约束 |
+| --- | --- |
+| `agent_connection` | 管理员 `owner_id CHAR(36)` 为主键。`default_connection_id CHAR(36)` 可空，目录变更递增 `version BIGINT` 并更新 `updated_at DATETIME(6)`。删除最后一个模型后保留版本 |
+| `agent_model_profile` | `owner_id` 与 `id` 两个 `CHAR(36)` 组成主键。保存 `name VARCHAR(60)`、`base_url VARCHAR(1024)`、`model VARCHAR(128)`、`encrypted_key VARBINARY(4125)`、`created_at DATETIME(6)`，均非空 |
+| `agent_bot` | `connection_id CHAR(36)` 为空时跟随默认模型。`autonomy VARCHAR(16)` 取 `ADVISOR`、`COPILOT` 或 `AUTONOMOUS`。`problem_scope VARCHAR(8)` 取 `PRIVATE` 或 `ALL`。两项策略均非空 |
+
+目录的默认连接、Bot 的固定连接分别与管理员编号组成外键，指向同一管理员的模型记录。
+服务在目录锁内核对每人最多 32 个连接。主密钥单独备份，恢复时须与业务库中的密文匹配，详见[后端配置](../apps/server/CONFIGURATION.md#ai-助手)。
+
 ### 记录与事务
 
 | 操作 | 同一事务提交的内容 |
@@ -37,8 +52,9 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 | 受理正式提交 | 以用户和幂等键确定唯一请求。写提交、冻结输入、幂等记录、判题任务及首个通知。幂等重放不再创建通知 |
 | 受理出题任务 | 校验当前题目与出题容量，写冻结任务及通知。已存在的相同任务沿用原记录 |
 | 受理助手消息 | 按会话与客户端消息编号去重。分配消息序号并持久化消息、任务和后续决策安排，提交后通知订阅者 |
-| 变更助手连接 | 按管理员锁定连接并核对版本。换地址或清除时停止该管理员的未完成工作并撤销提醒与订阅。受理新消息和创建触发器时先取连接共享锁，再锁定会话 |
+| 变更助手连接 | 按管理员锁定目录并核对版本。仅停止实际服务地址变化的 Bot 的未完成工作，撤销其待审批操作、提醒和订阅。编辑 Bot、受理新消息和创建触发器时先取目录共享锁，再锁定会话 |
 | 审批助手操作 | 核对归属、任务、Bot 版本、参数摘要与对象基线，记录决定并按结果安排执行或继续对话 |
+| 助手编辑公开题面 | 题目模块在同一事务更新题面、写入操作差异和审计。撤销时核对原操作、题目状态和写入后的行版本与字段值，同步记录撤销时间和审计 |
 | 开始执行 | 按通知查指定任务，锁内复核状态、尝试号和时限，建立租约。正式判题同时写执行尝试和提交进度 |
 | 完成或终止 | 在有效租约下写业务结果、终态和通知处理时间。判题模块写任务与尝试，提交模块写用户可见结果。出题模块写产物并释放出题租约 |
 | 重试 | 核对前次尝试，结束旧尝试与通知，更新任务并为下一次尝试写新通知。出题重试需要管理员明确触发 |
@@ -64,7 +80,7 @@ binlog 可能包含源码、会话和其他业务行。订阅端属于受信任�
 
 ## 1. 范围与结论
 
-物理类型与约束以 [V1–V9 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
+物理类型与约束以 [V1–V12 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
 一套应用实例使用同一业务库、队列和文件根。测试与开发、部署环境相互隔离。
 
 ## 2. 全局物理约定
@@ -145,6 +161,7 @@ Web 入口 Session 在 Redis。账号模块按会话标识摘要查询登录记�
 problem
   ├─ problem_sample
   ├─ problem_language
+  ├─ problem_agent_edit
   └─ problem_audit_event
 ```
 
@@ -234,6 +251,17 @@ problem
 | `trace_id` | `VARCHAR(128)` | 是 | 跨模块调用与日志关联标识。 |
 | `detail_json` | `JSON` | 是 | 受控审计详情；不得包含密码、源码、令牌或其他敏感正文。 |
 | `created_at` | `DATETIME(6)` | 否 | 记录创建时间，UTC。 |
+
+#### `problem_agent_edit`
+
+| 字段 | MySQL 类型 | 可空 | 功能 |
+|---|---|---:|---|
+| `action_id` | `BINARY(16)` | 否 | 原助手工具步骤编号，主键。 |
+| `problem_id` | `BINARY(16)` | 否 | 题目模块内部外键，关联当前题目。 |
+| `owner_id`、`bot_id`、`run_id` | `BINARY(16)` | 否 | 原管理员、Bot 和任务编号，仅作跨模块引用。 |
+| `before_version`、`after_version` | `BIGINT` | 否 | 保存前后的题目行版本，后者比前者大 1。 |
+| `before_json`、`after_json` | `JSON` | 否 | 规范化后实际改变的公开题面字段及其前后值。两个对象均非空，字段集合相同。 |
+| `created_at`、`reverted_at` | `DATETIME(6)` | 仅后者 | 写入时间、撤销时间。重复撤销不再写入题面。 |
 
 ### 4.4 数据库不能单独表达的不变量
 
