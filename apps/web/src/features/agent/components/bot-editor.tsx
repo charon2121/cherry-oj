@@ -1,7 +1,6 @@
 import {
-  Alert,
+  AlertDialog,
   Button,
-  Checkbox,
   Disclosure,
   FieldError,
   Form,
@@ -15,126 +14,50 @@ import {
   TextField,
   Typography,
 } from '@heroui/react';
-import { useMutation } from '@tanstack/react-query';
-import { ChevronRight, Plug, ShieldCheck } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { useAdminId } from '@/features/auth/lib/admin-id';
-import type { AgentBot, AgentBotRequest, AgentConfig, AgentTool } from '@/generated/api';
+import type { AgentBot, AgentBotRequest, AgentConfig } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import { agentApi } from '../api/agent-api';
+import { agentApi, agentQueries } from '../api/agent-api';
+import { isActive } from '../run-state';
 import { AvatarPicker } from './avatar-picker';
 import { BotMark } from './bot-mark';
+import { BotModel, modelFor } from './bot-model';
+import { BotPolicy, isVisibleTool } from './bot-policy';
+import { ToolPermissions } from './tool-permissions';
 
-function ToolPermissions({
-  tools,
-  selected,
-  change,
-}: {
-  tools: AgentTool[];
-  selected: string[];
-  change: (next: string[]) => void;
-}) {
-  const groups = new Map<string, AgentTool[]>();
-  for (const tool of tools) {
-    const group = groups.get(tool.group) ?? [];
-    group.push(tool);
-    groups.set(tool.group, group);
-  }
-  function select(items: AgentTool[], on: boolean) {
-    const names = new Set(items.map((t) => t.name));
-    change(
-      on ? [...new Set([...selected, ...names])] : selected.filter((value) => !names.has(value)),
-    );
-  }
-  return (
-    <div className="divide-separator border-separator divide-y rounded-xl border px-3">
-      {[...groups.entries()].map(([name, items]) => {
-        const count = items.filter((item) => selected.includes(item.name)).length;
-        return (
-          <Disclosure key={name} className="py-1">
-            <Disclosure.Heading className="flex items-center gap-2">
-              <Checkbox
-                aria-label={`授权全部${name}工具`}
-                isSelected={count === items.length}
-                isIndeterminate={count > 0 && count < items.length}
-                onChange={(on) => select(items, on)}
-              >
-                <Checkbox.Content>
-                  <Checkbox.Control>
-                    <Checkbox.Indicator />
-                  </Checkbox.Control>
-                </Checkbox.Content>
-              </Checkbox>
-              <Button
-                type="button"
-                variant="ghost"
-                slot="trigger"
-                className="min-w-0 flex-1 justify-between"
-              >
-                <span>{name}</span>
-                <span className="text-muted ml-auto font-normal tabular-nums">
-                  {count} / {items.length}
-                </span>
-                <Disclosure.Indicator />
-              </Button>
-            </Disclosure.Heading>
-            <Disclosure.Content>
-              <Disclosure.Body className="grid gap-3 py-3 pl-3">
-                {items.map((item) => (
-                  <Checkbox
-                    key={item.name}
-                    isSelected={selected.includes(item.name)}
-                    onChange={(on) => select([item], on)}
-                  >
-                    <Checkbox.Content className="items-start gap-3">
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      <span className="grid gap-1 text-sm">
-                        <span className="flex flex-wrap gap-x-2">
-                          {item.label}
-                          {item.approval && (
-                            <span className="text-warning-soft-foreground inline-flex items-center gap-1 text-xs">
-                              <ShieldCheck aria-hidden className="size-3.5" />
-                              需审批
-                            </span>
-                          )}
-                        </span>
-                        <span className="text-muted text-xs font-normal wrap-anywhere">
-                          {item.description}
-                        </span>
-                      </span>
-                    </Checkbox.Content>
-                  </Checkbox>
-                ))}
-              </Disclosure.Body>
-            </Disclosure.Content>
-          </Disclosure>
-        );
-      })}
-    </div>
-  );
-}
-
-type BotDraft = Omit<AgentBotRequest, 'avatarFileId'> & { photo: string | Blob | null };
+type BotDraft = Omit<Required<AgentBotRequest>, 'avatarFileId'> & { photo: string | Blob | null };
 
 type EditorProps = {
   initial?: AgentBot;
   config: AgentConfig;
-  onConfigure: () => void;
+  modelOnly: boolean;
+  onConfigure: (onCreated: (id: string) => void) => void;
   onClose: () => void;
   onSaved: (bot: AgentBot) => void;
 };
 
-export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: EditorProps) {
+export function BotEditor({
+  initial,
+  config,
+  modelOnly,
+  onConfigure,
+  onClose,
+  onSaved,
+}: EditorProps) {
   const owner = useAdminId();
+  const client = useQueryClient();
   const [value, setValue] = useState<BotDraft>(() => ({
     name: initial?.name ?? '',
     avatar: initial?.avatar ?? 'BOT',
     photo: initial?.avatarFileId ?? null,
+    autonomy: initial?.autonomy ?? 'COPILOT',
+    scope: initial?.scope ?? 'PRIVATE',
+    connectionId: initial?.connectionId ?? null,
     instructions: initial?.instructions ?? '',
     tools:
       initial?.tools ??
@@ -143,6 +66,12 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
     maxSteps: initial?.maxSteps ?? 12,
     tokenBudget: initial?.tokenBudget ?? 100000,
   }));
+  const [baseline] = useState(value);
+  const [decision, setDecision] = useState<'discard' | 'impact'>();
+  const snapshot = useQuery({
+    ...agentQueries.detail(owner, initial?.conversationId ?? ''),
+    enabled: false,
+  }).data;
   const update = (patch: Partial<BotDraft>) => setValue((old) => ({ ...old, ...patch }));
   const upload = useMutation({
     gcTime: 0,
@@ -160,6 +89,21 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
       } else {
         avatarFileId = photo;
       }
+      if (!initial || initial.connectionId !== fields.connectionId) {
+        // 目录和 Bot 独立更新。只复核切换涉及的连接，不因其他模型的改动丢弃表单。
+        const fresh = await client.fetchQuery({ ...agentQueries.config(owner), staleTime: 0 });
+        const changed = (id: string | null) => {
+          const before = modelFor(config, id);
+          const after = modelFor(fresh, id);
+          return (
+            before?.id !== after?.id ||
+            before?.baseUrl !== after?.baseUrl ||
+            before?.model !== after?.model
+          );
+        };
+        if (changed(fields.connectionId) || (initial && changed(initial.connectionId)))
+          throw new Error('模型连接已变化，请核对后再保存。');
+      }
       const body = { ...fields, avatarFileId };
       return initial
         ? agentApi.editBot(owner, initial.id, { ...body, version: initial.version })
@@ -169,8 +113,15 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
   });
   const invalidName = value.name.length > 0 && (!value.name.trim() || [...value.name].length > 40);
   const long = [...value.instructions].length > 4000;
+  const profile = modelFor(config, value.connectionId);
+  const invalidModel = !!value.connectionId && !profile;
+  const changedAddress =
+    !!initial && modelFor(config, initial.connectionId)?.baseUrl !== profile?.baseUrl;
   const samePolicy =
     initial !== undefined &&
+    !changedAddress &&
+    initial.autonomy === value.autonomy &&
+    initial.scope === value.scope &&
     initial.instructions === value.instructions &&
     initial.maxSteps === value.maxSteps &&
     initial.tokenBudget === value.tokenBudget &&
@@ -179,185 +130,298 @@ export function BotEditor({ initial, config, onConfigure, onClose, onSaved }: Ed
     initial.tools.every((name) => value.tools.includes(name));
   const unchanged =
     samePolicy &&
+    initial.connectionId === value.connectionId &&
     initial.name === value.name.trim() &&
     initial.avatar === value.avatar &&
     initial.avatarFileId === value.photo;
+  const dirty = initial ? !unchanged : JSON.stringify(value) !== JSON.stringify(baseline);
+  const risk = !!initial && !samePolicy;
+  const saveChanges = () => save.mutate({ ...value, name: value.name.trim() });
+  const close = () => (dirty ? setDecision('discard') : onClose());
+  const work = snapshot?.runs.filter(isActive);
+  const pending = snapshot?.actions.filter((a) => a.status === 'PENDING');
+  const subscriptions = snapshot?.triggers.filter((t) => t.kind === 'NODE_REGISTERED');
+  const notices = snapshot?.triggers.filter((t) => t.kind === 'ONCE');
   const selected = config.tools.filter(
-    (tool) => value.memoryEnabled || !tool.name.startsWith('memory_'),
+    (tool) =>
+      isVisibleTool(tool, value) && (value.memoryEnabled || !tool.name.startsWith('memory_')),
   );
   return (
-    <Modal.Backdrop
-      isOpen
-      onOpenChange={(open) => {
-        if (!open && !save.isPending) onClose();
-      }}
-      isDismissable={false}
-      isKeyboardDismissDisabled={save.isPending}
-    >
-      <Modal.Container size="lg" scroll="inside">
-        <Modal.Dialog>
-          <Modal.Header>
-            <Modal.Heading>{initial ? '编辑 Bot' : '创建 Bot'}</Modal.Heading>
-          </Modal.Header>
-          <Modal.Body>
-            <Form
-              id="agent-bot"
-              className="grid grid-cols-1 gap-5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!invalidName && !long && !unchanged && !save.isPending)
-                  save.mutate({ ...value, name: value.name.trim() });
-              }}
-            >
-              <div className="flex items-center gap-4">
-                <BotMark
-                  avatar={value.avatar}
-                  avatarFileId={typeof value.photo === 'string' ? value.photo : null}
-                  preview={value.photo instanceof Blob ? value.photo : null}
-                  large
-                />
-                <TextField
-                  name="name"
-                  className="min-w-36 flex-1"
-                  value={value.name}
-                  onChange={(name) => update({ name })}
-                  isRequired
-                  isInvalid={invalidName}
-                >
-                  <Label>名称</Label>
-                  <Input placeholder="例如，算法出题助手" />
-                  <FieldError>
-                    {invalidName ? '请输入 1 至 40 个字符。' : '请填写名称。'}
-                  </FieldError>
-                </TextField>
-              </div>
-              <AvatarPicker
-                value={value}
-                initial={initial}
-                disabled={save.isPending}
-                choose={update}
-              />
-              <Button
-                type="button"
-                variant="tertiary"
-                className="min-w-0 justify-start"
-                fullWidth
-                onPress={onConfigure}
-                isDisabled={save.isPending}
+    <>
+      <Modal.Backdrop
+        isOpen
+        onOpenChange={(open) => {
+          if (!open && !save.isPending) close();
+        }}
+        isDismissable={false}
+        isKeyboardDismissDisabled={save.isPending}
+      >
+        <Modal.Container size={modelOnly ? 'sm' : 'lg'} scroll="inside">
+          <Modal.Dialog>
+            <Modal.Header>
+              <Modal.Heading className="wrap-anywhere">
+                {modelOnly ? `为 ${initial?.name} 选择模型` : initial ? '编辑 Bot' : '创建 Bot'}
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <Form
+                id="agent-bot"
+                className="grid grid-cols-1 gap-5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (invalidModel || invalidName || long || unchanged || save.isPending) return;
+                  if (risk) setDecision('impact');
+                  else saveChanges();
+                }}
               >
-                <Plug aria-hidden />
-                模型连接
-                <span className="text-muted ml-auto min-w-0 truncate font-normal">
-                  {config.model ?? '未配置'}
-                </span>
-                <ChevronRight aria-hidden />
-              </Button>
-              <TextField
-                name="instructions"
-                value={value.instructions}
-                onChange={(instructions) => update({ instructions })}
-                isInvalid={long}
-              >
-                <Label>工作指令</Label>
-                <TextArea
-                  rows={4}
-                  placeholder="描述它的职责、偏好和工作方式"
-                  className="resize-y"
+                {!modelOnly && (
+                  <>
+                    <div className="flex items-center gap-4">
+                      <BotMark
+                        avatar={value.avatar}
+                        avatarFileId={typeof value.photo === 'string' ? value.photo : null}
+                        preview={value.photo instanceof Blob ? value.photo : null}
+                        large
+                      />
+                      <TextField
+                        name="name"
+                        className="min-w-36 flex-1"
+                        value={value.name}
+                        onChange={(name) => update({ name })}
+                        isRequired
+                        isInvalid={invalidName}
+                      >
+                        <Label>名称</Label>
+                        <Input placeholder="例如，算法出题助手" />
+                        <FieldError>
+                          {invalidName ? '请输入 1 至 40 个字符。' : '请填写名称。'}
+                        </FieldError>
+                      </TextField>
+                    </div>
+                    <Disclosure>
+                      <Disclosure.Heading>
+                        <Button slot="trigger" type="button" variant="ghost" size="sm">
+                          更换头像
+                          <Disclosure.Indicator />
+                        </Button>
+                      </Disclosure.Heading>
+                      <Disclosure.Content>
+                        <Disclosure.Body className="py-2">
+                          <AvatarPicker
+                            value={value}
+                            initial={initial}
+                            disabled={save.isPending}
+                            choose={update}
+                          />
+                        </Disclosure.Body>
+                      </Disclosure.Content>
+                    </Disclosure>
+                  </>
+                )}
+                <BotModel
+                  config={config}
+                  selected={value.connectionId}
+                  select={(connectionId) => update({ connectionId })}
+                  manage={onConfigure}
+                  disabled={save.isPending}
                 />
-                <FieldError>最多 4,000 个字符。</FieldError>
-              </TextField>
-              <Switch
-                isSelected={value.memoryEnabled}
-                onChange={(memoryEnabled) =>
-                  update({
-                    memoryEnabled,
-                    tools: memoryEnabled
-                      ? value.tools
-                      : value.tools.filter((name) => !name.startsWith('memory_')),
-                  })
-                }
-              >
-                <Switch.Content>
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
-                  使用本 Bot 的长期记忆
-                </Switch.Content>
-              </Switch>
-              <div className="grid gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Typography type="h6">工具授权</Typography>
-                  <Typography type="body-sm" color="muted">
-                    隔离执行{config.sandboxEnabled ? '已启用' : '未启用'}
-                  </Typography>
-                </div>
-                <ToolPermissions
-                  tools={selected}
-                  selected={value.tools}
-                  change={(tools) => update({ tools })}
+                {invalidModel && <ErrorNotice message="所选模型已被移除，请重新选择。" />}
+                {!modelOnly && (
+                  <>
+                    <TextField
+                      name="instructions"
+                      value={value.instructions}
+                      onChange={(instructions) => update({ instructions })}
+                      isInvalid={long}
+                    >
+                      <Label>工作指令</Label>
+                      <TextArea
+                        rows={2}
+                        placeholder="可选，描述职责、偏好和工作方式"
+                        className="resize-y"
+                      />
+                      <FieldError>最多 4,000 个字符。</FieldError>
+                    </TextField>
+                    <BotPolicy catalog={config.tools} value={value} update={update} />
+                    <Switch
+                      isSelected={value.memoryEnabled}
+                      onChange={(memoryEnabled) =>
+                        update({
+                          memoryEnabled,
+                          tools: memoryEnabled
+                            ? value.tools
+                            : value.tools.filter((name) => !name.startsWith('memory_')),
+                        })
+                      }
+                    >
+                      <Switch.Content>
+                        <Switch.Control>
+                          <Switch.Thumb />
+                        </Switch.Control>
+                        使用本 Bot 的长期记忆
+                      </Switch.Content>
+                    </Switch>
+                    <div className="grid gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Typography type="h6">工具授权</Typography>
+                        <Typography type="body-sm" color="muted">
+                          隔离执行{config.sandboxEnabled ? '已启用' : '未启用'}
+                        </Typography>
+                      </div>
+                      <Typography type="body-sm" color="muted">
+                        勾选的是授权上限。实际执行还受工作模式、题目范围和运行环境限制。
+                      </Typography>
+                      <ToolPermissions
+                        autonomy={value.autonomy}
+                        tools={selected}
+                        selected={value.tools}
+                        change={(tools) => update({ tools })}
+                      />
+                    </div>
+                    <Disclosure>
+                      <Disclosure.Heading>
+                        <Button
+                          type="button"
+                          slot="trigger"
+                          variant="ghost"
+                          className="w-full min-w-0 justify-start px-1"
+                        >
+                          任务预算
+                          <span className="text-muted ml-auto truncate font-normal tabular-nums">
+                            {value.maxSteps} 次 · {value.tokenBudget.toLocaleString()} Token
+                          </span>
+                          <Disclosure.Indicator />
+                        </Button>
+                      </Disclosure.Heading>
+                      <Disclosure.Content>
+                        <Disclosure.Body className="grid grid-cols-1 gap-3 py-3 sm:grid-cols-2">
+                          <NumberField
+                            minValue={1}
+                            maxValue={32}
+                            value={value.maxSteps}
+                            onChange={(maxSteps) => update({ maxSteps })}
+                            isRequired
+                          >
+                            <Label>每项任务最多调用次数</Label>
+                            <NumberField.Group>
+                              <NumberField.DecrementButton />
+                              <NumberField.Input className="min-w-0 flex-1" />
+                              <NumberField.IncrementButton />
+                            </NumberField.Group>
+                            <FieldError>请输入 1 至 32。</FieldError>
+                          </NumberField>
+                          <NumberField
+                            minValue={1024}
+                            maxValue={500000}
+                            value={value.tokenBudget}
+                            onChange={(tokenBudget) => update({ tokenBudget })}
+                            isRequired
+                          >
+                            <Label>每项任务 Token 预算</Label>
+                            <NumberField.Group>
+                              <NumberField.Input className="w-full min-w-0" />
+                            </NumberField.Group>
+                            <FieldError>请输入 1,024 至 500,000。</FieldError>
+                          </NumberField>
+                        </Disclosure.Body>
+                      </Disclosure.Content>
+                    </Disclosure>
+                  </>
+                )}
+                <ErrorNotice
+                  message={save.isError ? apiErrorMessage(save.error, '保存失败。') : undefined}
                 />
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <NumberField
-                  minValue={1}
-                  maxValue={32}
-                  value={value.maxSteps}
-                  onChange={(maxSteps) => update({ maxSteps })}
-                  isRequired
+              </Form>
+            </Modal.Body>
+            <Modal.Footer className="flex-wrap">
+              {risk && (
+                <Typography
+                  role="status"
+                  type="body-sm"
+                  className="text-warning-soft-foreground w-full wrap-anywhere"
                 >
-                  <Label>每项任务最多调用次数</Label>
-                  <NumberField.Group>
-                    <NumberField.DecrementButton />
-                    <NumberField.Input className="min-w-0 flex-1" />
-                    <NumberField.IncrementButton />
-                  </NumberField.Group>
-                  <FieldError>请输入 1 至 32。</FieldError>
-                </NumberField>
-                <NumberField
-                  minValue={1024}
-                  maxValue={500000}
-                  value={value.tokenBudget}
-                  onChange={(tokenBudget) => update({ tokenBudget })}
-                  isRequired
-                >
-                  <Label>每项任务 Token 预算</Label>
-                  <NumberField.Group>
-                    <NumberField.Input className="w-full min-w-0" />
-                  </NumberField.Group>
-                  <FieldError>请输入 1,024 至 500,000。</FieldError>
-                </NumberField>
-              </div>
-              {initial && !samePolicy && (
-                <Alert status="warning">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>
-                      保存后将停止该 Bot 的进行中任务，并取消已有提醒和订阅。
-                    </Alert.Title>
-                  </Alert.Content>
-                </Alert>
+                  {changedAddress && profile && `后续消息和相关上下文将发往 ${profile.baseUrl}。`}
+                  保存将停止该 Bot 未完成的任务，取消待审批操作、提醒和订阅。
+                </Typography>
               )}
-              <ErrorNotice
-                message={save.isError ? apiErrorMessage(save.error, '保存失败。') : undefined}
-              />
-            </Form>
-          </Modal.Body>
-          <Modal.Footer>
-            <Button slot="close" variant="tertiary" isDisabled={save.isPending}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              form="agent-bot"
-              isPending={save.isPending}
-              isDisabled={unchanged}
-            >
-              {save.isPending && <Spinner size="sm" color="current" aria-hidden />}
-              {initial ? '保存设置' : '创建并对话'}
-            </Button>
-          </Modal.Footer>
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
+              <Button slot="close" variant="tertiary" isDisabled={save.isPending}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                form="agent-bot"
+                isPending={save.isPending}
+                isDisabled={invalidModel || unchanged}
+              >
+                {save.isPending && <Spinner size="sm" color="current" aria-hidden />}
+                {risk ? '核对影响' : initial ? '保存设置' : '创建并对话'}
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+      {decision && (
+        <AlertDialog.Backdrop
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setDecision(undefined);
+          }}
+        >
+          <AlertDialog.Container size="sm">
+            <AlertDialog.Dialog>
+              <AlertDialog.Header>
+                <AlertDialog.Heading className="wrap-anywhere">
+                  {decision === 'discard' ? '放弃本次编辑？' : `核对「${initial?.name}」的变更`}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                {decision === 'discard' ? (
+                  '未保存的更改会丢失，已保存的设置不受影响。'
+                ) : (
+                  <div className="grid gap-3 text-sm wrap-anywhere">
+                    <p>保存将停止此 Bot 的未完成任务，取消待审批操作、提醒和订阅。</p>
+                    {changedAddress && profile && (
+                      <p>
+                        后续对话和已授权的上下文将发往 {profile.baseUrl}。已发出的请求无法撤回。
+                      </p>
+                    )}
+                    {snapshot && work && pending && notices && subscriptions ? (
+                      <p>
+                        上次读取时有 {work.length} 个未完成任务（含 {pending.length} 项待审批）、
+                        {notices.length} 个提醒和 {subscriptions.length}{' '}
+                        个订阅。以保存时的状态为准。
+                      </p>
+                    ) : (
+                      <p>尚未取得工作清单，具体数量未知。</p>
+                    )}
+                    <p>已提交的操作不会撤销，聊天和产物会保留。</p>
+                  </div>
+                )}
+              </AlertDialog.Body>
+              <AlertDialog.Footer className="flex-wrap">
+                <Button slot="close" variant="tertiary">
+                  返回编辑
+                </Button>
+                <Button
+                  variant="danger"
+                  isDisabled={save.isPending || (decision === 'impact' && invalidModel)}
+                  onPress={() => {
+                    setDecision(undefined);
+                    if (decision === 'discard') onClose();
+                    else saveChanges();
+                  }}
+                >
+                  {decision === 'discard'
+                    ? '放弃编辑'
+                    : work?.length === 0 && !snapshot?.triggers.length && !pending?.length
+                      ? '确认保存'
+                      : '停止并保存'}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      )}
+    </>
   );
 }

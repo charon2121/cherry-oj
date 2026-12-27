@@ -1,6 +1,6 @@
 import './timeline.css';
 
-import { Button, buttonVariants, cn, Spinner, Typography } from '@heroui/react';
+import { Button, buttonVariants, cn, ScrollShadow, Spinner, Typography } from '@heroui/react';
 import { Link } from '@tanstack/react-router';
 import { ArrowUpRight, FileText, Paperclip, ShieldCheck } from 'lucide-react';
 import { Fragment, memo } from 'react';
@@ -20,6 +20,7 @@ import type {
 } from '@/generated/api';
 
 import type { PendingMessage, useMessages } from '../hooks/use-chat';
+import { assignment } from '../run-state';
 import { BotMark } from './bot-mark';
 import type { ReviewTarget } from './review';
 
@@ -30,6 +31,32 @@ export const Reply = memo(function Reply({ text }: { text: string }) {
         className={cn(markdownProseClasses, '[&_pre]:max-w-full [&_pre]:overflow-auto')}
       >
         <Markdown
+          components={{
+            td: ({ children, style }) => (
+              <td
+                style={style}
+                className={
+                  typeof children === 'string' && /^[\w.+-]+$/.test(children)
+                    ? 'whitespace-nowrap'
+                    : undefined
+                }
+              >
+                {children}
+              </td>
+            ),
+            table: ({ children }) => (
+              <ScrollShadow
+                orientation="horizontal"
+                size={16}
+                role="region"
+                aria-label="回复表格，可横向滚动"
+                tabIndex={0}
+                className="focus-visible:outline-focus max-w-full overflow-x-auto overscroll-x-contain rounded-sm wrap-normal focus-visible:outline-2 focus-visible:-outline-offset-2 [&_code]:whitespace-nowrap [&_table]:w-max! [&_table]:min-w-full [&_table]:table-auto [&_td]:max-w-72 [&_td]:min-w-20 [&_th]:whitespace-nowrap"
+              >
+                <table>{children}</table>
+              </ScrollShadow>
+            ),
+          }}
           skipHtml
           disallowedElements={['img', 'a']}
           unwrapDisallowed
@@ -188,6 +215,7 @@ function Attachment({ item, inspect }: { item: AgentArtifact; inspect: Inspect }
 
 function Message({
   message,
+  openTask,
   bot,
   attachment,
   inspect,
@@ -196,6 +224,7 @@ function Message({
   config,
 }: {
   message: AgentMessage | Sending;
+  openTask: ((runId: string) => void) | undefined;
   bot: AgentBot;
   attachment: AgentArtifact | undefined;
   inspect: Inspect;
@@ -208,6 +237,10 @@ function Message({
     !(message.clientMessageId && history.initial.pending.has(message.clientMessageId));
   if (message.role === 'USER') {
     const pending = 'pending' in message ? message.pending : undefined;
+    const relation =
+      'runId' in message && message.clientMessageId
+        ? assignment(history.previousRuns[message.clientMessageId], message.runId)
+        : '';
     return (
       <article
         aria-label="我"
@@ -226,6 +259,11 @@ function Message({
           {attachment && <Attachment item={attachment} inspect={inspect} />}
           {message.text}
         </div>
+        {relation && (
+          <Typography role="status" type="body-sm" color="muted" className="text-right">
+            {relation}
+          </Typography>
+        )}
         {pending?.failure && (
           <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
             <span role="alert" className="text-danger-soft-foreground wrap-anywhere">
@@ -251,7 +289,8 @@ function Message({
       </article>
     );
   }
-  if (message.role === 'SYSTEM')
+  if (message.role === 'SYSTEM') {
+    const runId = message.runId;
     return (
       <Typography
         data-message-sequence={message.sequence}
@@ -260,8 +299,14 @@ function Message({
         role="status"
       >
         {message.text}
+        {runId && openTask && (
+          <Button className="ml-1" size="sm" variant="ghost" onPress={() => openTask(runId)}>
+            查看关联任务
+          </Button>
+        )}
       </Typography>
     );
+  }
   return (
     <article
       aria-label={bot.name}
@@ -293,18 +338,21 @@ function Message({
 
 export function Timeline({
   history,
+  openTask,
   state,
   bot,
   config,
   inspect,
 }: {
   history: ReturnType<typeof useMessages>;
+  openTask: (runId: string) => void;
   state: AgentDetail;
   bot: AgentBot;
   config: AgentConfig;
   inspect: Inspect;
 }) {
   const rows = timeline(history, state);
+  const available = new Set(state.runs.map((run) => run.id));
   return (
     <>
       {rows.map((row, index) => {
@@ -342,6 +390,11 @@ export function Timeline({
             {showTime && <MessageTime created={created} />}
             <Message
               message={row.item}
+              openTask={
+                row.item.role === 'SYSTEM' && row.item.runId && available.has(row.item.runId)
+                  ? openTask
+                  : undefined
+              }
               history={history}
               config={config}
               bot={bot}

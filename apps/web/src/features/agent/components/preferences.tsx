@@ -22,10 +22,25 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { agentApi, agentQueries } from '../api/agent-api';
 import { refreshChat } from '../hooks/use-chat';
 
-function Remove({ label, remove, busy }: { label: string; remove: () => void; busy: boolean }) {
+function Remove({
+  label,
+  remove,
+  busy,
+  consequence,
+}: {
+  label: string;
+  remove: () => void;
+  busy: boolean;
+  consequence?: string;
+}) {
   const [confirm, setConfirm] = useState(false);
   return confirm ? (
     <div className="flex flex-wrap gap-1">
+      {consequence && (
+        <Typography type="body-sm" className="w-full">
+          {consequence}
+        </Typography>
+      )}
       <Button size="sm" variant="danger" onPress={remove} isPending={busy}>
         确认{label}
       </Button>
@@ -158,6 +173,7 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
   const client = useQueryClient();
   const owner = useAdminId();
   const chat = state.conversation.id;
+  const [notice, notify] = useState('');
   const [event, onEvent] = useState(false);
   const [date, setDate] = useState('');
   const [instruction, change] = useState('');
@@ -165,7 +181,9 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
   const refresh = () => refreshChat(client, owner, chat);
   const create = useMutation({
     mutationFn: (request: AgentTriggerRequest) => agentApi.trigger(owner, chat, request),
-    onSuccess: () => {
+    onMutate: () => notify(''),
+    onSuccess: (saved) => {
+      notify(saved.kind === 'ONCE' ? '一次提醒已设置。' : '已订阅节点注册。');
       change('');
       setDate('');
       return refresh();
@@ -173,9 +191,11 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
   });
   const remove = useMutation({
     mutationFn: (id: string) => agentApi.removeTrigger(owner, chat, id),
+    onMutate: () => notify(''),
+    onSuccess: () => notify('已取消后续触发，已开始的任务不受影响。'),
     onSettled: refresh,
   });
-  const error = create.error ?? remove.error;
+  const full = state.triggers.length >= 16;
   const long = [...instruction].length > 1000;
   function submit() {
     const due = new Date(date);
@@ -196,16 +216,17 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
       });
   }
   return (
-    <div className="grid gap-4">
-      {enabled && (
+    <div className="grid min-w-0 grid-cols-1 gap-4">
+      {enabled && !full && (
         <Form
-          className="grid min-w-0 gap-3"
+          className="grid min-w-0 grid-cols-1 gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             submit();
           }}
         >
           <ToggleButtonGroup
+            className="w-full min-w-0"
             aria-label="触发条件"
             selectionMode="single"
             disallowEmptySelection
@@ -217,11 +238,11 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
               create.reset();
             }}
           >
-            <ToggleButton id="once">
+            <ToggleButton id="once" className="min-w-0 flex-1 px-1">
               <CalendarClock aria-hidden />
               一次提醒
             </ToggleButton>
-            <ToggleButton id="node">
+            <ToggleButton id="node" className="min-w-0 flex-1 px-1">
               <Radio aria-hidden />
               节点注册
             </ToggleButton>
@@ -231,10 +252,11 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
               判题节点注册时触发，每小时最多一次。
             </Typography>
           ) : (
-            <div className="grid gap-1">
+            <div className="grid min-w-0 grid-cols-1 gap-1">
               <Label htmlFor="agent-due">本地时间</Label>
               <Input
                 id="agent-due"
+                className="w-full min-w-0 text-sm"
                 type="datetime-local"
                 value={date}
                 required
@@ -248,6 +270,7 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
             </div>
           )}
           <TextField
+            className="min-w-0"
             value={instruction}
             onChange={change}
             isRequired
@@ -256,6 +279,7 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
           >
             <Label>届时交给 Bot 的任务</Label>
             <TextArea
+              className="w-full min-w-0"
               rows={3}
               placeholder={event ? '检查节点与任务积压情况' : '整理本次出题进度'}
             />
@@ -273,7 +297,28 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
           </Button>
         </Form>
       )}
-      {error && <ErrorNotice message={apiErrorMessage(error, '无法更新提醒。')} />}
+      {!enabled && (
+        <Typography type="body-sm" color="muted">
+          当前无法新建提醒，已有提醒和订阅仍可查看或取消。
+        </Typography>
+      )}
+      {full && (
+        <Typography type="body-sm" color="muted">
+          已达到 16 项上限。需要新增时请先取消不再使用的提醒或订阅。
+        </Typography>
+      )}
+      {notice && (
+        <Typography type="body-sm" role="status">
+          {notice}
+        </Typography>
+      )}
+      {create.isError && <ErrorNotice message={apiErrorMessage(create.error, '无法设置提醒。')} />}
+      {remove.isError && (
+        <ErrorNotice message={apiErrorMessage(remove.error, '取消未确认，请核对当前清单。')} />
+      )}
+      {state.triggers.length > 0 && (
+        <Typography type="h6">有效提醒与订阅 · {state.triggers.length}</Typography>
+      )}
       {!state.triggers.length && (
         <Typography type="body-sm" color="muted">
           暂无提醒或订阅
@@ -283,10 +328,15 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
         <article key={item.id} className="border-separator grid min-w-0 gap-2 border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-1">
             <Typography type="body-sm" color="muted">
-              {item.dueAt ? new Date(item.dueAt).toLocaleString() : '节点注册'}
+              {item.kind === 'ONCE'
+                ? item.dueAt
+                  ? `一次提醒 · 本地时间 ${new Date(item.dueAt).toLocaleString()}`
+                  : '一次提醒 · 时间待核对'
+                : '节点注册 · 每小时最多一次'}
             </Typography>
             <Remove
               label={item.kind === 'ONCE' ? '取消提醒' : '取消订阅'}
+              consequence="仅取消后续触发。已开始的任务需单独停止。"
               remove={() => remove.mutate(item.id)}
               busy={remove.isPending}
             />
@@ -295,6 +345,7 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
           {item.lastFiredAt && (
             <Typography type="body-sm" color="muted">
               最近触发于 {new Date(item.lastFiredAt).toLocaleString()}
+              。触发不代表已执行，请在聊天中核对结果。
             </Typography>
           )}
         </article>

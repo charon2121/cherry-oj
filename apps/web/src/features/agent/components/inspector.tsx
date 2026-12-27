@@ -1,24 +1,18 @@
-import { Button, Drawer, Tabs, Typography } from '@heroui/react';
+import { Button, Drawer, SearchField, Tabs, Typography } from '@heroui/react';
 import { Paperclip, Square } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
-import type { AgentAction, AgentBot, AgentConfig, AgentDetail, AgentRun } from '@/generated/api';
+import type { AgentAction, AgentBot, AgentConfig, AgentDetail } from '@/generated/api';
 
+import { reference } from '../artifact-reference';
+import { exceptions, isActive, runLabels } from '../run-state';
 import { Memories, Reminders } from './preferences';
 import { Review, type ReviewTarget } from './review';
 import { ApprovalRow, ArtifactRow } from './timeline';
 import { ToolHistory } from './tool-history';
 
 type Tab = 'tasks' | 'artifacts' | 'memory' | 'triggers';
-export type Inspector = { type: 'activity'; tab: Tab } | ReviewTarget;
-const labels: Record<AgentRun['status'], string> = {
-  READY: '等待处理',
-  RUNNING: '处理中',
-  WAITING: '等待结果',
-  COMPLETED: '已完成',
-  CANCELLED: '已停止',
-  FAILED: '未完成',
-};
+export type Inspector = { type: 'activity'; tab: Tab; runId?: string | undefined } | ReviewTarget;
 const tabs: Record<Tab, string> = {
   tasks: '任务',
   artifacts: '产物',
@@ -30,11 +24,15 @@ type Props = {
   state: AgentDetail;
   bot: AgentBot;
   tab: Tab;
+  runId?: string | undefined;
   config: AgentConfig;
   close: () => void;
   stop: (run: string) => void;
   stopping: boolean;
+  unknownId: string | undefined;
+  recovery: ReactNode;
   attach: (id: string) => void;
+  fillRevision: (problemId: string) => void;
 };
 
 function Tasks({
@@ -42,6 +40,8 @@ function Tasks({
   config,
   stop,
   stopping,
+  runId,
+  unknownId,
   inspect,
 }: Props & {
   inspect: (target: ReviewTarget) => void;
@@ -61,23 +61,30 @@ function Tasks({
     if (list) list.push(action);
     else target.set(action.runId, [action]);
   }
+  const linked = runId && runs.get(runId);
+  if (runId && !linked)
+    return (
+      <Typography type="body-sm" color="muted">
+        当前清单中没有这项任务。
+      </Typography>
+    );
   const ordered = [
     ...state.runs.filter((run) => approvals.has(run.id)),
     ...state.runs.filter((run) => !approvals.has(run.id)),
   ];
   return (
     <div className="divide-separator grid min-w-0 divide-y">
-      {ordered.map((run) => {
-        const active =
-          run.status === 'READY' || run.status === 'WAITING' || run.status === 'RUNNING';
+      {(linked ? [linked] : ordered).map((run) => {
+        const active = isActive(run);
         const parent = run.parentId && runs.get(run.parentId);
         const pending = approvals.get(run.id);
         const history = actions.get(run.id);
+        const outcome = exceptions(history ?? []);
         return (
           <article key={run.id} className="grid min-w-0 gap-2 py-4 first:pt-0">
             <div className="flex items-center justify-between gap-2">
-              <Typography type="body-sm" color="muted" className="min-w-0 truncate">
-                {pending ? '待审批' : labels[run.status]} ·{' '}
+              <Typography type="body-sm" color="muted" className="min-w-0 wrap-anywhere">
+                {pending ? '待审批' : runLabels[run.status]} ·{' '}
                 {new Date(run.createdAt).toLocaleString('zh-CN', {
                   dateStyle: 'short',
                   timeStyle: 'short',
@@ -88,7 +95,8 @@ function Tasks({
                 <Button
                   size="sm"
                   variant="secondary"
-                  isDisabled={stopping}
+                  aria-label={`停止 · ${run.objective}`}
+                  isDisabled={stopping || unknownId === run.id}
                   onPress={() => stop(run.id)}
                 >
                   <Square aria-hidden />
@@ -96,22 +104,36 @@ function Tasks({
                 </Button>
               )}
             </div>
+            {outcome && (
+              <Typography
+                type="body-sm"
+                className={
+                  history?.some((a) => a.status === 'FAILED')
+                    ? 'text-danger-soft-foreground font-medium'
+                    : 'text-muted'
+                }
+              >
+                {outcome}
+              </Typography>
+            )}
+            {run.status === 'CANCELLED' && (
+              <Typography type="body-sm" color="muted">
+                已提交的操作不会自动撤销。
+              </Typography>
+            )}
             {parent && (
               <Typography type="body-sm" color="muted" className="truncate">
                 上级任务 · {parent.objective}
               </Typography>
             )}
             <p className="text-sm font-medium wrap-anywhere whitespace-pre-wrap">{run.objective}</p>
-            <Typography type="body-sm" color="muted" className="tabular-nums">
-              {run.steps} 次模型调用 · 输入 {run.inputTokens.toLocaleString()} / 输出{' '}
-              {run.outputTokens.toLocaleString()} Token
-            </Typography>
             {pending?.map((action) => (
               <ApprovalRow key={action.id} action={action} config={config} inspect={inspect} />
             ))}
-            {history && (
+            {(history || run.steps > 0) && (
               <ToolHistory
-                actions={history}
+                actions={history ?? []}
+                run={run}
                 tools={config.tools}
                 inspect={(id) => inspect({ type: 'action', id })}
               />
@@ -124,6 +146,12 @@ function Tasks({
 }
 export function ChatActivity(props: Props) {
   const { state, tab, close, attach, config, bot } = props;
+  const [linked, setLinked] = useState(props.runId);
+  const [filter, search] = useState('');
+  const artifacts = state.artifacts.filter((item) =>
+    item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
+  );
+  const sources = new Map(state.runs.map((run) => [run.id, run.objective]));
   const [target, inspect] = useState<ReviewTarget>();
   return (
     <>
@@ -152,7 +180,18 @@ export function ChatActivity(props: Props) {
                   </Tabs.List>
                 </Tabs.ListContainer>
                 <Tabs.Panel id="tasks" className="pt-5">
-                  <Tasks {...props} inspect={inspect} />
+                  {props.recovery}
+                  {state.runs.some(isActive) && (
+                    <Typography type="body-sm" color="muted">
+                      停止包含其子任务，已提交的操作仍会保留。
+                    </Typography>
+                  )}
+                  {linked && (
+                    <Button size="sm" variant="secondary" onPress={() => setLinked(undefined)}>
+                      查看全部任务
+                    </Button>
+                  )}
+                  <Tasks {...props} runId={linked} inspect={inspect} />
                 </Tabs.Panel>
                 <Tabs.Panel id="artifacts" className="grid min-w-0 gap-3 pt-5">
                   {!state.artifacts.length && (
@@ -160,17 +199,41 @@ export function ChatActivity(props: Props) {
                       暂无产物
                     </Typography>
                   )}
-                  {state.artifacts.map((item) => (
+                  {state.artifacts.length > 5 && (
+                    <SearchField value={filter} onChange={search} aria-label="筛选当前对话的产物">
+                      <SearchField.Group>
+                        <SearchField.SearchIcon />
+                        <SearchField.Input placeholder="搜索产物标题" />
+                        <SearchField.ClearButton aria-label="清除筛选" />
+                      </SearchField.Group>
+                    </SearchField>
+                  )}
+                  {state.artifacts.length > 0 && !artifacts.length && (
+                    <Typography type="body-sm" color="muted">
+                      没有匹配的产物，请清除筛选。
+                    </Typography>
+                  )}
+                  {artifacts.map((item) => (
                     <div
                       key={item.id}
                       className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1"
                     >
+                      <div className="col-span-full grid gap-1">
+                        <time className="text-muted text-xs" dateTime={item.createdAt}>
+                          {new Date(item.createdAt).toLocaleString()}
+                        </time>
+                        {sources.has(item.runId) && (
+                          <Typography className="line-clamp-2 wrap-anywhere" type="body-sm">
+                            {sources.get(item.runId)}
+                          </Typography>
+                        )}
+                      </div>
                       <ArtifactRow item={item} inspect={inspect} />
                       <Button
                         size="sm"
                         variant="ghost"
                         isIconOnly
-                        aria-label={`附加 ${item.title}`}
+                        aria-label={`附加 ${reference(item)}`}
                         onPress={() => attach(item.id)}
                       >
                         <Paperclip aria-hidden />
@@ -181,7 +244,7 @@ export function ChatActivity(props: Props) {
                 <Tabs.Panel id="memory" className="pt-5">
                   <Memories bot={bot} />
                 </Tabs.Panel>
-                <Tabs.Panel id="triggers" className="pt-5">
+                <Tabs.Panel id="triggers" className="min-w-0 pt-5">
                   <Reminders state={state} enabled={config.enabled} />
                 </Tabs.Panel>
               </Tabs>
@@ -191,11 +254,13 @@ export function ChatActivity(props: Props) {
       </Drawer.Backdrop>
       {target && (
         <Review
+          bot={props.bot}
           target={target}
           state={state}
           config={config}
           close={() => inspect(undefined)}
           attach={attach}
+          fillRevision={props.fillRevision}
         />
       )}
     </>

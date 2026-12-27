@@ -7,6 +7,7 @@ import { apiErrorMessage } from '@/lib/api/api-error-message';
 import { newIdempotencyKey } from '@/lib/api/idempotency-key';
 
 import { agentApi, agentQueries, prependHistory } from '../api/agent-api';
+import { isActive } from '../run-state';
 
 export function refreshChat(client: QueryClient, owner: string, id: string) {
   return Promise.all([
@@ -29,11 +30,12 @@ export type PendingMessage = {
 };
 export function useComposers() {
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({});
+  const [previousRuns, remember] = useState<Record<string, string[]>>({});
   const [pending, setPending] = useState<PendingMessage[]>([]);
   function change(chat: string, value: ComposerDraft) {
     setDrafts((old) => ({ ...old, [chat]: value }));
   }
-  return { drafts, pending, change, setPending };
+  return { drafts, pending, change, setPending, previousRuns, remember };
 }
 export type Composers = ReturnType<typeof useComposers>;
 
@@ -94,6 +96,8 @@ export function useMessages(chat: string, state: AgentDetail, composers: Compose
   function submit() {
     if (!draft.text.trim() || [...draft.text].length > 16000) return;
     const request = { ...draft, clientMessageId: newIdempotencyKey() };
+    const roots = state.runs.filter((run) => !run.parentId && isActive(run)).map((run) => run.id);
+    if (roots.length) composers.remember((old) => ({ ...old, [request.clientMessageId]: roots }));
     const createdAt = new Date().toISOString();
     setPending((old) => [...old, { chat, request, createdAt }]);
     change(chat, { text: '' });
@@ -112,6 +116,7 @@ export function useMessages(chat: string, state: AgentDetail, composers: Compose
   return {
     draft,
     initial,
+    previousRuns: composers.previousRuns,
     change: (next: ComposerDraft) => change(chat, next),
     submit,
     retry,

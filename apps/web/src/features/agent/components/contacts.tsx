@@ -1,6 +1,6 @@
 import { Button, cn, SearchField, Tooltip, Typography } from '@heroui/react';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Plug, Plus, Settings2 } from 'lucide-react';
+import { ArrowLeft, Boxes, ChevronDown, Plus, Settings2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import type { AgentBot } from '@/generated/api';
@@ -14,6 +14,7 @@ export type Contact = {
   date: string | null;
   unread: number;
   working: boolean;
+  stale: boolean;
   needsApproval: boolean;
 };
 
@@ -35,30 +36,40 @@ export function ConnectionButton({
   model,
   configure,
   empty,
+  sidebar,
 }: {
   model: string | null;
   configure: () => void;
   empty?: boolean;
+  sidebar?: boolean;
 }) {
   return (
-    <Tooltip delay={400}>
-      <Button
-        variant="ghost"
-        isIconOnly={!empty}
-        aria-label={empty ? '模型连接' : model ? `模型连接，当前为 ${model}` : '设置模型连接'}
-        onPress={configure}
-      >
-        <Plug aria-hidden />
-        <span className={empty ? 'max-w-40 truncate' : 'sr-only'}>{model ?? '设置模型'}</span>
-      </Button>
-      <Tooltip.Content>{model ? `模型连接 · ${model}` : '设置模型连接'}</Tooltip.Content>
-    </Tooltip>
+    <Button
+      size={empty || sidebar ? 'md' : 'sm'}
+      isIconOnly={!empty && !sidebar}
+      className={cn(sidebar && 'w-full min-w-0 justify-start gap-2')}
+      variant={model ? 'tertiary' : empty ? 'primary' : 'secondary'}
+      aria-label={model ? `模型管理，当前为 ${model}` : '添加模型连接'}
+      onPress={configure}
+    >
+      {model ? <Boxes aria-hidden /> : <Plus aria-hidden />}
+      {(empty || sidebar) && (model ? '模型管理' : '添加模型')}
+      {model && (sidebar || empty) && (
+        <span className="text-muted ml-auto max-w-32 min-w-0 truncate font-normal">{model}</span>
+      )}
+    </Button>
   );
 }
 
 function ContactRow({ contact, current }: { contact: Contact; current: boolean }) {
   const { bot, id, preview, date, unread, working, needsApproval } = contact;
-  const status = needsApproval ? '待审批' : working ? '工作中' : undefined;
+  const status = contact.stale
+    ? '未同步'
+    : needsApproval
+      ? '待审批'
+      : working
+        ? '工作中'
+        : undefined;
   return (
     <Link
       to="/admin/agent"
@@ -77,7 +88,7 @@ function ContactRow({ contact, current }: { contact: Contact; current: boolean }
         avatar={bot.avatar}
         avatarFileId={bot.avatarFileId}
         working={working}
-        needsApproval={needsApproval}
+        needsApproval={needsApproval && !contact.stale}
         large
       />
       <span className="grid min-w-0 flex-1 gap-1">
@@ -93,7 +104,20 @@ function ContactRow({ contact, current }: { contact: Contact; current: boolean }
           )}
         </span>
         <span className="flex h-5 min-w-0 items-center gap-1.5 text-sm">
-          {status && <span className="sr-only">{status}</span>}
+          {status && (
+            <span
+              className={cn(
+                'shrink-0 text-xs font-medium',
+                contact.stale
+                  ? 'text-muted'
+                  : needsApproval
+                    ? 'text-warning-soft-foreground'
+                    : 'text-accent-soft-foreground',
+              )}
+            >
+              {status}
+            </span>
+          )}
           <span className={cn('min-w-0 flex-1 truncate', !current && 'text-muted')}>{preview}</span>
           {unread > 0 && (
             <span
@@ -142,7 +166,6 @@ export function Contacts({
         <Typography type="h5" className="min-w-0 flex-1">
           联系人
         </Typography>
-        <ConnectionButton model={model} configure={configure} />
         <Tooltip delay={400}>
           <Button variant="secondary" isIconOnly aria-label="创建 Bot" onPress={create}>
             <Plus aria-hidden />
@@ -166,7 +189,7 @@ export function Contacts({
       </div>
       <nav
         aria-label="联系人列表"
-        className="grid min-h-0 content-start gap-1 overflow-y-auto overscroll-contain px-2 pb-2"
+        className="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overscroll-contain px-2 pb-2"
       >
         {matches.map((contact) => (
           <ContactRow key={contact.bot.id} contact={contact} current={current === contact.id} />
@@ -177,12 +200,16 @@ export function Contacts({
           </Typography>
         )}
       </nav>
+      <div className="border-separator shrink-0 border-t p-3">
+        <ConnectionButton sidebar model={model} configure={configure} />
+      </div>
     </aside>
   );
 }
 
 export type HeaderProps = {
   contact: Contact;
+  pickModel: () => void;
   edit: () => void;
   back: (() => void) | undefined;
   configure: () => void;
@@ -192,13 +219,26 @@ export type HeaderProps = {
 export function ChatHeader({
   contact,
   edit,
+  pickModel,
   back,
   configure,
   model,
   activity,
+  unsynced,
   stop,
-}: HeaderProps & { activity?: string; stop?: ReactNode }) {
+}: HeaderProps & { activity?: string; unsynced?: boolean; stop?: ReactNode }) {
   const { bot, working, needsApproval } = contact;
+  const stale = contact.stale || unsynced;
+  const publicEdits = bot.scope === 'ALL' && bot.tools.includes('problem_update_public');
+  const identity =
+    bot.autonomy === 'ADVISOR'
+      ? '顾问 · 只读'
+      : bot.autonomy === 'AUTONOMOUS'
+        ? publicEdits
+          ? '自主 · 公开题面可直接修改'
+          : '自主 · 未开放公开题面'
+        : '协作 · ' + (publicEdits ? '公开题面需审批' : '未开放公开题面');
+  const status = stale ? '状态暂未同步' : needsApproval ? '待审批' : activity || identity;
   return (
     <header className="border-separator bg-surface text-surface-foreground flex min-h-16 min-w-0 shrink-0 items-center gap-1 border-b px-2 py-2 sm:px-4">
       {back && (
@@ -206,32 +246,45 @@ export function ChatHeader({
           <ArrowLeft aria-hidden />
         </Button>
       )}
-      <div className="min-w-0 flex-1">
-        <Button
-          className="h-auto max-w-full justify-start gap-2 px-1 py-1"
-          variant="ghost"
-          onPress={edit}
-          aria-label={`编辑 ${bot.name}`}
-        >
-          <BotMark
-            avatar={bot.avatar}
-            avatarFileId={bot.avatarFileId}
-            working={working}
-            needsApproval={needsApproval}
-          />
-          <span className="grid min-w-0 gap-0.5 text-left">
-            <span className="truncate font-semibold">{bot.name}</span>
-            {needsApproval && <span className="text-warning-soft-foreground text-xs">待审批</span>}
-            {!needsApproval && activity && (
-              <span role="status" className="text-muted truncate text-xs font-normal">
-                {activity}
-              </span>
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
+        <BotMark
+          avatar={bot.avatar}
+          avatarFileId={bot.avatarFileId}
+          working={!stale && working}
+          needsApproval={!stale && needsApproval}
+        />
+        <div className="grid min-w-0 gap-0.5">
+          <h1 className="line-clamp-2 text-sm font-semibold wrap-anywhere" title={bot.name}>
+            {bot.name}
+          </h1>
+          <span
+            role="status"
+            className={cn(
+              'text-xs wrap-anywhere',
+              !stale && needsApproval ? 'text-warning-soft-foreground' : 'text-muted',
             )}
+          >
+            {status}
           </span>
-        </Button>
+        </div>
       </div>
       {stop}
-      {back && <ConnectionButton model={model} configure={configure} />}
+      {back ? (
+        <ConnectionButton model={model} configure={configure} />
+      ) : (
+        model && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted max-w-52 min-w-0 gap-1"
+            aria-label={`当前模型 ${model}`}
+            onPress={pickModel}
+          >
+            <span className="truncate">{model}</span>
+            <ChevronDown aria-hidden />
+          </Button>
+        )
+      )}
       <Tooltip delay={400}>
         <Button variant="ghost" isIconOnly aria-label="Bot 设置" onPress={edit}>
           <Settings2 aria-hidden />

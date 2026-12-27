@@ -8,7 +8,8 @@ import type {
   AgentAction,
   AgentBot,
   AgentConfig,
-  AgentConfigUpdateWritable,
+  AgentConnection,
+  AgentConnectionRequestWritable,
   AgentDecision,
   AgentDetail,
   AgentMemory,
@@ -28,6 +29,9 @@ const bot: AgentBot = {
   name: '算法题助手',
   avatar: 'CODE',
   avatarFileId: null,
+  connectionId: null,
+  autonomy: 'COPILOT',
+  scope: 'PRIVATE',
   conversationId: randomUUID(),
   instructions: '先核对题库，给出新题和样例。',
   maxSteps: 12,
@@ -37,13 +41,23 @@ const bot: AgentBot = {
   updatedAt: now,
   tools: ['catalog_statistics', 'problem_create'],
 };
+const firstConnection: AgentConnection = {
+  id: randomUUID(),
+  name: 'test-model',
+  model: 'test-model',
+  baseUrl: 'https://api.openai.com/v1',
+  available: true,
+  hasApiKey: true,
+};
 const config: AgentConfig = {
+  defaultConnectionId: firstConnection.id,
+  connections: [firstConnection],
   enabled: true,
   tasksEnabled: true,
   hasApiKey: true,
-  baseUrl: 'https://api.openai.com/v1',
+  baseUrl: firstConnection.baseUrl,
   version: 1,
-  model: 'test-model',
+  model: firstConnection.model,
   sandboxEnabled: false,
   tools: [
     {
@@ -63,6 +77,8 @@ const config: AgentConfig = {
   ],
 };
 const unconfigured = {
+  defaultConnectionId: null,
+  connections: [],
   enabled: false,
   hasApiKey: false,
   model: null,
@@ -180,7 +196,7 @@ function respond(route: Route, data: object, status = 200) {
     json: { data, meta: { requestId } },
   });
 }
-function problem(route: Route, status: number) {
+function problem(route: Route, status: number, detail = '当前版本已变化。') {
   return route.fulfill({
     status,
     contentType: 'application/problem+json',
@@ -190,7 +206,7 @@ function problem(route: Route, status: number) {
       type: 'about:blank',
       title: '需要重新核对',
       code: 'CONFLICT',
-      detail: '当前版本已变化。',
+      detail,
       meta: { requestId },
     },
   });
@@ -208,10 +224,12 @@ async function mockAdmin(
   const captured = {
     bots,
     chats,
-    connection: { ...config, ...options.connection },
-    updates: [] as AgentConfigUpdateWritable[],
+    connection: structuredClone({ ...config, ...options.connection }),
+    updates: [] as AgentConnectionRequestWritable[],
+    defaults: [] as string[],
     cleared: [] as number[],
     sent: [] as AgentMessageRequest[],
+    contents: new Map<string, string>(),
     decisions: [] as AgentDecision[],
     memories: [] as AgentMemory[],
     unexpected: [] as string[],
@@ -260,24 +278,57 @@ async function mockAdmin(
     expect(req.headers()['x-expected-user-id']).toBe(owner);
     if (!read) expect(req.headers()['x-csrf-token']).toBe(csrf);
     const noContent = () => route.fulfill({ status: 204, headers });
-    if (path === '/config') {
+    if (path === '/config' && read) return respond(route, captured.connection);
+    if (path === '/connections' || path.startsWith('/connections/')) {
       const current = captured.connection;
-      if (read) return respond(route, current);
-      if (method === 'DELETE') {
+      const id = path.split('/')[2];
+      const previous = current.connections.find((row) => row.id === id);
+      if (id && !previous) return problem(route, 404);
+      if (path.endsWith('/default')) {
+        if (!previous) return problem(route, 404);
+        expect(method).toBe('PUT');
+        expect(req.postDataJSON()).toEqual({ version: current.version });
+        current.defaultConnectionId = previous.id;
+        captured.defaults.push(previous.id);
+      } else if (method === 'DELETE') {
         expect(url.searchParams.get('version')).toBe(String(current.version));
+        if (bots.some((row) => row.connectionId === id)) {
+          return problem(route, 409, '还有 Bot 固定使用此模型，请先为它们切换模型。');
+        }
+        if (id === current.defaultConnectionId) {
+          expect(current.connections).toHaveLength(1);
+          current.defaultConnectionId = null;
+        }
         captured.cleared.push(current.version);
-        Object.assign(current, unconfigured, { version: current.version + 1 });
-        return noContent();
+        current.connections = current.connections.filter((row) => row.id !== id);
+      } else {
+        expect(method).toBe(id ? 'PUT' : 'POST');
+        const update = req.postDataJSON() as AgentConnectionRequestWritable;
+        captured.updates.push(update);
+        if (update.version !== current.version) return problem(route, 409);
+        const { name, baseUrl, model, reuseFromId } = update;
+        const value = { name, baseUrl, model, hasApiKey: true, available: true };
+        if (previous) {
+          expect(reuseFromId).toBeUndefined();
+          Object.assign(previous, value);
+        } else {
+          if (reuseFromId) {
+            expect(update.apiKey).toBe('');
+            expect(current.connections.find((row) => row.id === reuseFromId)?.baseUrl).toBe(
+              baseUrl,
+            );
+          } else expect(update.apiKey).not.toBe('');
+          const created = { id: randomUUID(), ...value };
+          current.connections.push(created);
+          current.defaultConnectionId ??= created.id;
+        }
       }
-      expect(method).toBe('PUT');
-      const update = req.postDataJSON() as AgentConfigUpdateWritable;
-      captured.updates.push(update);
-      if (update.version !== current.version) return problem(route, 409);
+      const selected = current.connections.find((row) => row.id === current.defaultConnectionId);
       Object.assign(current, {
-        enabled: current.tasksEnabled,
-        baseUrl: update.baseUrl,
-        hasApiKey: true,
-        model: update.model,
+        enabled: current.tasksEnabled && !!selected?.available,
+        baseUrl: selected?.baseUrl ?? null,
+        hasApiKey: !!selected?.hasApiKey,
+        model: selected?.model ?? null,
         version: current.version + 1,
       });
       return respond(route, current);
@@ -427,8 +478,14 @@ async function mockAdmin(
       touch();
       return noContent();
     }
-    if (path.includes('/artifacts/'))
-      return respond(route, { artifact: d.artifacts[0]!, content: 'int main() { return 0; }' });
+    if (path.includes('/artifacts/')) {
+      const artifact = d.artifacts.find((item) => path.endsWith(item.id));
+      if (!artifact) return problem(route, 404);
+      return respond(route, {
+        artifact,
+        content: captured.contents.get(artifact.id) ?? 'int main() { return 0; }',
+      });
+    }
     if (path.includes('/triggers')) {
       if (method === 'DELETE') {
         d.triggers = [];
@@ -496,7 +553,7 @@ test('@core 从后台创建 Bot，模型运行中可追发、换行、重试同�
   ongoing(detail);
   detail.conversation.revision++;
   await page.reload();
-  await expect(page.getByText(/正在输入…/)).toBeVisible();
+  await expect(page.getByText(/^处理中$/)).toBeVisible();
   await text.fill('先看语言');
   await text.press('Shift+Enter');
   await text.pressSequentially('C++');
@@ -505,6 +562,7 @@ test('@core 从后台创建 Bot，模型运行中可追发、换行、重试同�
   await text.press('Enter');
   await expect.poll(() => state.sent.map((m) => m.text)).toEqual(['先看语言\nC++', '再看提交']);
   await expect(text).toBeFocused();
+  await expect(page.getByText('已补充到原任务')).toHaveCount(2);
   expect(Object.keys(state.sent[0]!).sort()).toEqual(['clientMessageId', 'text']);
   expect(state.sent[0]!.clientMessageId).not.toBe(state.sent[1]!.clientMessageId);
   state.nextError = true;
@@ -517,12 +575,12 @@ test('@core 从后台创建 Bot，模型运行中可追发、换行、重试同�
   await expect(page.getByRole('log').getByText('请加上节点', { exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: '停止任务' }).click();
   await expect(page.getByRole('button', { name: '停止任务' })).toHaveCount(0);
-  await expect(page.getByText(/正在输入…/)).toHaveCount(0);
+  await expect(page.getByText(/^处理中$/)).toHaveCount(0);
   expect(state.chats[0]?.runs[0]?.status).toBe('CANCELLED');
   expect(state.unexpected).toEqual([]);
 });
 
-test('@core 对方输入期间不展示半句，完整消息在重连和刷新后仍只有一条', async ({ page }, info) => {
+test('@core 任务处理期间不展示半句，完整消息在重连和刷新后仍只有一条', async ({ page }, info) => {
   const detail = openConversation(bot.id);
   ongoing(detail);
   reply(detail, '好。只用正整数，还是也考虑零和负数？');
@@ -531,7 +589,7 @@ test('@core 对方输入期间不展示半句，完整消息在重连和刷新�
   const fragment = '我打算用两个正数';
   await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
   await page.goto('/admin/agent?chat=' + detail.conversation.id);
-  const typing = page.getByText(/正在输入…/);
+  const typing = page.getByText(/^处理中$/);
   await expect(typing).toBeVisible();
   // 每次模拟订阅只返回一个事件。下一次订阅发起时，上一次已完整读完。
   await expect.poll(() => state.calls).toBeGreaterThan(1);
@@ -563,7 +621,7 @@ test('窄屏长回复从首段开始读，翻看历史期间收到新消息不�
   await mockAdmin(page, { chats: [detail] });
   await page.setViewportSize({ width: 320, height: 620 });
   await page.goto('/admin/agent?chat=' + detail.conversation.id);
-  const typing = page.getByText(/正在输入…/);
+  const typing = page.getByText(/^处理中$/);
   await expect(typing).toBeVisible();
   const paragraphs = Array.from(
     { length: 40 },
@@ -625,7 +683,7 @@ for (const mobile of [true, false]) {
       await page.goto('/admin/agent');
       if (mobile) await page.getByRole('link', { name: /算法题助手/ }).click();
       await expect(page.getByRole('log').getByText('草稿已就绪。', { exact: true })).toBeVisible();
-      await expect(page.getByText(/正在输入…/)).toHaveCount(0);
+      await expect(page.getByText(/^处理中$/)).toHaveCount(0);
       await noOverflow(page);
       await page.screenshot({ animations: 'disabled', path: info.outputPath('chat.png') });
       await page.getByRole('button', { name: '核对并审批' }).click();
@@ -795,7 +853,7 @@ test('未修改 Bot 时不能误停任务，改动再撤销恢复原状态', asy
   const instructions = dialog.getByRole('textbox', { name: '工作指令' });
   await expect(save).toBeDisabled();
   await instructions.fill('检查本周题库');
-  await expect(save).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: '核对影响' })).toBeEnabled();
   await expect(dialog.getByText(/停止该 Bot/)).toBeVisible();
   await instructions.fill(bot.instructions);
   await expect(save).toBeDisabled();
@@ -838,11 +896,48 @@ test('后台读取出错时保留编辑内容，恢复后可从结果直接打�
   await expect(text).toHaveValue('未发送的补充说明');
 });
 
+test('首次添加自定义模型可直接填写服务商的模型 ID，保存不产生模型请求', async ({ page }, info) => {
+  const state = await mockAdmin(page, { bots: [], chats: [], connection: unconfigured });
+  const baseUrl = 'https://models.example.test/compat/v1';
+  const requests: string[] = [];
+  await page.route('https://models.example.test/**', (route) => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/admin/agent');
+  await expect(page.getByRole('heading', { name: '接入你的模型' })).toBeVisible();
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('start.png') });
+  await page.getByRole('button', { name: '添加模型连接' }).click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  const custom = dialog.getByRole('radio', { name: '自定义服务' });
+  const address = dialog.getByRole('textbox', { name: /接口地址/ });
+  const model = dialog.getByRole('textbox', { name: /模型名/ });
+  await custom.click();
+  await expect(address).toHaveValue('');
+  await expect(model).toHaveValue('');
+  await address.fill(baseUrl);
+  await model.fill('team/instruct-2026:fast');
+  await dialog.getByRole('radio', { name: 'OpenAI' }).click();
+  await expect(address).toHaveValue('https://api.openai.com/v1');
+  await custom.click();
+  await expect(address).toHaveValue(baseUrl);
+  await expect(model).toHaveValue('team/instruct-2026:fast');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('custom.png') });
+  await dialog.getByLabel('API Key', { exact: true }).fill(randomUUID());
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '创建 Bot' })).toBeVisible();
+  expect(state.updates[0]).toMatchObject({ baseUrl, model: 'team/instruct-2026:fast', version: 0 });
+  expect(state.sent).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
 test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填', async ({ page }, info) => {
   const state = await mockAdmin(page, { bots: [], chats: [], connection: unconfigured });
   await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
   await page.goto('/admin/agent');
-  await expect(page.getByRole('button', { name: '模型连接' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '添加模型连接' })).toBeVisible();
   await page.getByRole('button', { name: '创建 Bot' }).click();
   const editor = page.getByRole('dialog', { name: '创建 Bot' });
   const name = editor.getByRole('textbox', { name: '名称' });
@@ -867,16 +962,25 @@ test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填
   await expect(editor).toBeVisible();
   await expect(name).toHaveValue('出题助理');
   await expect(open).toBeFocused();
-  await expect(open).toContainText('gpt-4.1-mini');
+  await expect(editor.getByRole('button', { name: /使用模型/ })).toContainText(
+    '跟随默认 · gpt-4.1-mini',
+  );
   expect(state.updates).toEqual([
-    { version: 0, baseUrl: 'https://api.openai.com/v1', apiKey: key, model: 'gpt-4.1-mini' },
+    {
+      version: 0,
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: key,
+      model: 'gpt-4.1-mini',
+      name: 'gpt-4.1-mini',
+    },
   ]);
   await editor.getByRole('button', { name: '创建并对话' }).click();
   const text = page.getByRole('textbox', { name: '消息' });
   await expect(text).toBeEnabled();
   await text.fill('尚未发送');
-  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
   await connection.click();
+  await dialog.getByRole('button', { name: '编辑 gpt-4.1-mini' }).click();
   await expect(input).toHaveValue('');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('connection-saved.png') });
   await dialog.getByRole('textbox', { name: '模型名' }).fill('other-model');
@@ -886,6 +990,7 @@ test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填
     version: 1,
     baseUrl: 'https://api.openai.com/v1',
     apiKey: '',
+    name: 'other-model',
     model: 'other-model',
   });
   await expect(text).toHaveValue('尚未发送');
@@ -893,6 +998,122 @@ test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href])),
   ).not.toContain(key);
   expect(state.sent).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test('@core 复用接口只引用原模型编号，返回 Bot 编辑器后自动选中新增模型', async ({ page }) => {
+  const state = await mockAdmin(page, { bots: [], chats: [] });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  await editor.getByRole('textbox', { name: '名称' }).fill('小助手');
+  const manage = editor.getByRole('button', { name: '模型连接' });
+  await manage.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '复用 test-model 接口' }).click();
+  const key = dialog.getByLabel('API Key', { exact: true });
+  const address = dialog.getByRole('textbox', { name: /接口地址/ });
+  await expect(key).toHaveValue('');
+  await expect(key).toHaveJSProperty('required', false);
+  await address.fill('https://other.example.com/v1');
+  await expect(key).toHaveJSProperty('required', true);
+  await address.fill(firstConnection.baseUrl);
+  const model = dialog.getByRole('textbox', { name: /模型名/ });
+  await expect(model).toHaveValue('');
+  await model.fill('team/custom');
+  await dialog.getByRole('textbox', { name: '显示名称' }).fill('题面审核');
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  await expect(manage).toBeFocused();
+  await expect(editor.getByRole('button', { name: /使用模型/ })).toContainText('题面审核');
+  expect(state.updates).toEqual([
+    {
+      version: 1,
+      name: '题面审核',
+      model: 'team/custom',
+      baseUrl: firstConnection.baseUrl,
+      apiKey: '',
+      reuseFromId: firstConnection.id,
+    },
+  ]);
+  const added = state.connection.connections.find((item) => item.name === '题面审核');
+  expect(added).toBeDefined();
+  expect(state.connection.defaultConnectionId).toBe(firstConnection.id);
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  await expect(page.getByRole('textbox', { name: '消息' })).toBeEnabled();
+  expect(state.bots[0]?.connectionId).toBe(added?.id);
+  await page.getByRole('button', { name: /模型管理，当前为 test-model/ }).click();
+  await dialog.getByRole('button', { name: '编辑 题面审核' }).click();
+  await expect(dialog.getByRole('button', { name: '清除连接' })).toBeDisabled();
+  await expect(dialog.getByText(/请先为「小助手」改选模型/)).toBeVisible();
+  expect(state.sent).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test('新增模型保留默认值，切换至其他地址前先确认，原地址模型仍可选', async ({ page }, info) => {
+  const state = await mockAdmin(page);
+  await page.setViewportSize({ width: 320, height: 620 });
+  await page.goto('/admin/agent');
+  const manage = page.getByRole('button', { name: /模型管理，当前为/ });
+  await manage.click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '添加模型' }).click();
+  await dialog.getByRole('radio', { name: '自定义服务' }).click();
+  const baseUrl = 'https://custom.example.com/v1';
+  await dialog.getByRole('textbox', { name: /接口地址/ }).fill(baseUrl);
+  await dialog.getByRole('textbox', { name: /模型名/ }).fill('custom-2');
+  await dialog.getByRole('textbox', { name: '显示名称' }).fill('日常');
+  await dialog.getByLabel('API Key', { exact: true }).fill(randomUUID());
+  await dialog.getByRole('button', { name: '保存连接' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.connection.defaultConnectionId).toBe(firstConnection.id);
+  await manage.click();
+  await noOverflow(page);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('models-mobile.png') });
+  const choose = dialog.getByRole('button', { name: '设为默认 日常' });
+  await choose.click();
+  const confirm = page.getByRole('alertdialog', { name: '切换默认模型？' });
+  await expect(confirm).toContainText(baseUrl);
+  await expect(confirm).toContainText('取消待审批操作、提醒和订阅');
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(state.defaults).toEqual([]);
+  await choose.click();
+  await confirm.getByRole('button', { name: '确认切换' }).click();
+  await expect(dialog.getByRole('button', { name: '设为默认 test-model' })).toBeVisible();
+  expect(state.defaults).toEqual([state.connection.connections.find((c) => c.name === '日常')?.id]);
+  await dialog.getByRole('button', { name: '编辑 日常' }).click();
+  await expect(dialog.getByRole('button', { name: '清除连接' })).toBeDisabled();
+  await dialog.getByRole('button', { name: '返回模型列表' }).click();
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await expect(manage).toHaveAccessibleName(/模型管理，当前为 日常/);
+  expect(state.sent).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test('达到 32 个模型后仍可按模型 ID 搜索、切换同地址默认和编辑', async ({ page }) => {
+  const others = Array.from({ length: 31 }, (_, index) => ({
+    ...firstConnection,
+    id: randomUUID(),
+    name: `模型${index}`,
+    model: `service/m${index}`,
+  }));
+  const state = await mockAdmin(page, {
+    connection: { connections: [firstConnection, ...others] },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await expect(dialog.getByRole('button', { name: '添加模型' })).toBeDisabled();
+  await dialog.getByRole('searchbox', { name: '搜索模型' }).fill('service/m27');
+  await expect(dialog.getByRole('listitem')).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: '复用 模型27 接口' })).toBeDisabled();
+  await dialog.getByRole('button', { name: '设为默认 模型27' }).click();
+  await expect(dialog.getByRole('listitem')).toContainText('默认');
+  expect(state.defaults).toEqual([others[27]?.id]);
+  await dialog.getByRole('button', { name: '编辑 模型27' }).click();
+  await expect(dialog.getByRole('textbox', { name: /模型名/ })).toHaveValue('service/m27');
+  await dialog.getByRole('button', { name: '返回模型列表' }).click();
+  await expect(dialog.getByRole('searchbox', { name: '搜索模型' })).toHaveValue('service/m27');
   expect(state.unexpected).toEqual([]);
 });
 
@@ -905,9 +1126,10 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   await page.getByRole('link', { name: /算法题助手/ }).click();
   const text = page.getByRole('textbox', { name: '消息' });
   await text.fill('待发草稿');
-  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
   await connection.click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const address = dialog.getByRole('textbox', { name: /接口地址/ });
   const secret = dialog.getByLabel('API Key', { exact: true });
   const save = dialog.getByRole('button', { name: '保存连接' });
@@ -915,8 +1137,14 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   await address.fill('http://api.example.test/v1');
   await save.click();
   await expect(dialog.getByText(/请填写公网 HTTPS 地址/)).toBeVisible();
+  await address.fill(config.baseUrl!);
+  await secret.fill('entered-for-the-original-provider');
+  await dialog.getByRole('button', { name: '显示 API Key' }).click();
+  await expect(secret).toHaveAttribute('type', 'text');
   const baseUrl = 'https://api.example.test/v1';
   await address.fill(baseUrl);
+  await expect(secret).toHaveValue('');
+  await expect(secret).toHaveAttribute('type', 'password');
   await save.click();
   await expect(secret).toBeFocused();
   const key = randomUUID();
@@ -939,8 +1167,11 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   await save.click();
   await confirm.getByRole('button', { name: '确认更换' }).click();
   await expect(dialog).toHaveCount(0);
-  expect(state.updates).toEqual([{ baseUrl, apiKey: key, model: config.model, version: 1 }]);
+  expect(state.updates).toEqual([
+    { baseUrl, apiKey: key, name: firstConnection.name, model: config.model, version: 1 },
+  ]);
   await connection.click();
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   await expect(address).toHaveValue(baseUrl);
   await expect(secret).toHaveValue('');
   await dialog.getByRole('button', { name: '清除连接' }).click();
@@ -950,24 +1181,109 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   await confirm.getByRole('button', { name: '确认清除' }).click();
   await expect(text).toBeDisabled();
   await expect(text).toHaveValue('待发草稿');
-  await page.getByRole('button', { name: '设置模型连接' }).click();
+  await page.getByRole('button', { name: '添加模型连接' }).click();
   await expect(secret).toHaveValue('');
   expect(state.cleared).toEqual([2]);
   expect(state.sent).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
 
+test('切换服务保留各自的模型草稿，不能把默认模型误存到之前的连接', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
+  const address = dialog.getByRole('textbox', { name: /接口地址/ });
+  const model = dialog.getByRole('textbox', { name: /模型名/ });
+  const custom = dialog.getByRole('radio', { name: '自定义服务' });
+  const openai = dialog.getByRole('radio', { name: 'OpenAI' });
+  const save = dialog.getByRole('button', { name: '保存连接' });
+  const key = dialog.getByLabel('API Key', { exact: true });
+  await custom.click();
+  await expect(key).toHaveJSProperty('required', true);
+  await address.fill('https://localhost:8443/v1');
+  await model.fill('custom-model');
+  await key.fill(randomUUID());
+  await save.click();
+  await expect(dialog.getByText(/请填写公网 HTTPS 地址/)).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await address.fill('https://custom.example.com/v1');
+  await openai.click();
+  await expect(model).toHaveValue(config.model!);
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '继续编辑' }).click();
+  await custom.click();
+  await expect(model).toHaveValue('custom-model');
+  await expect(address).toHaveValue('https://custom.example.com/v1');
+  await openai.click();
+  await address.fill('https://other.example.com/v1');
+  await openai.click();
+  await expect(model).toHaveValue(config.model!);
+  await expect(save).toBeDisabled();
+  expect(state.updates).toEqual([]);
+});
+
+test('清除确认框打开时同步到新绑定，说明由谁占用并阻止删除', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: '编辑 test-model' }).click();
+  await page.getByRole('button', { name: '清除连接' }).click();
+  const confirm = page.getByRole('alertdialog', { name: '清除模型连接？' });
+  const clear = confirm.getByRole('button', { name: '确认清除' });
+  await expect(clear).toBeEnabled();
+  state.bots.forEach((item) => (item.connectionId = firstConnection.id));
+  await expect(clear).toBeDisabled();
+  await expect(confirm.getByText(/请先为「算法题助手」改选模型/)).toBeVisible();
+  await confirm.getByRole('button', { name: '继续编辑' }).click();
+  await expect(page.getByRole('button', { name: '清除连接' })).toBeDisabled();
+  expect(state.cleared).toEqual([]);
+});
+
+test('清除请求到达时其他窗口刚绑定模型，重读 Bot 并保留本次编辑', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
+  const model = dialog.getByRole('textbox', { name: /模型名/ });
+  await model.fill('local-edit');
+  const clear = dialog.getByRole('button', { name: '清除连接' });
+  await clear.click();
+  await page.route('**/api/admin/agent/connections/**', async (route) => {
+    if (route.request().method() === 'DELETE')
+      state.bots.forEach((item) => (item.connectionId = firstConnection.id));
+    await route.fallback();
+  });
+  const confirm = page.getByRole('alertdialog', { name: '清除模型连接？' });
+  await confirm.getByRole('button', { name: '确认清除' }).click();
+  await expect(dialog.getByText(/还有 Bot 固定使用此模型/)).toBeVisible();
+  await expect(clear).toBeDisabled();
+  await expect(dialog.getByText(/请先为「算法题助手」改选模型/)).toBeVisible();
+  await expect(model).toHaveValue('local-edit');
+  await expect(dialog.getByRole('button', { name: '放弃并重载' })).toHaveCount(0);
+  expect(state.cleared).toEqual([]);
+  expect(state.updates).toEqual([]);
+});
+
 test('模型连接版本冲突先保留输入，放弃后加载新版本，取消不会写入', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  const connection = page.getByRole('button', { name: /模型连接，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
   await connection.click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const model = dialog.getByRole('textbox', { name: '模型名' });
   await model.fill('old-draft');
   const key = dialog.getByLabel('API Key', { exact: true });
   await key.fill(randomUUID());
-  Object.assign(state.connection, { version: 2, model: 'saved-elsewhere' });
+  Object.assign(state.connection, {
+    version: 2,
+    model: 'saved-elsewhere',
+    connections: [{ ...firstConnection, name: 'saved-elsewhere', model: 'saved-elsewhere' }],
+  });
   await dialog.getByRole('button', { name: '保存连接' }).click();
   await expect(dialog.getByText(/模型连接已变化/)).toBeVisible();
   await expect(model).toHaveValue('old-draft');
@@ -984,13 +1300,16 @@ test('模型连接版本冲突先保留输入，放弃后加载新版本，取�
 });
 
 test('任务停用或已存密钥无法读取时提示不同原因，未启用任务仍可更新连接', async ({ page }) => {
-  const state = await mockAdmin(page, { connection: { enabled: false } });
+  const state = await mockAdmin(page, {
+    connection: { enabled: false, connections: [{ ...firstConnection, available: false }] },
+  });
   await page.goto('/admin/agent');
   await expect(page.getByText(/无法读取已保存的 API Key/)).toBeVisible();
   state.connection.tasksEnabled = false;
   await page.reload();
   await expect(page.getByText(/任务服务未启用/)).toBeVisible();
-  await page.getByRole('button', { name: /模型连接，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: '编辑 test-model' }).click();
   const key = randomUUID();
   await page.getByLabel('API Key', { exact: true }).fill(key);
   await page.getByRole('button', { name: '保存连接' }).click();
@@ -1020,8 +1339,9 @@ test('任务停用仍能查看或拒绝待审批操作，不允许批准执行',
 test('接口地址以 /responses 结尾时可沿用密钥，输入无效模型或密钥时不提交', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型连接，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
+  await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const address = dialog.getByRole('textbox', { name: /接口地址/ });
   const key = dialog.getByLabel('API Key', { exact: true });
   const model = dialog.getByRole('textbox', { name: '模型名' });
@@ -1135,6 +1455,7 @@ test('头像取消不上传，裁剪保存后刷新可见，换回预设不影�
   await page.goto('/admin/agent');
   const settings = page.getByRole('button', { name: 'Bot 设置' });
   await settings.click();
+  await page.getByRole('button', { name: '更换头像' }).click();
   const input = page.locator('input[type="file"][aria-label="上传头像"]');
   const bitmap = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -1187,7 +1508,8 @@ test('头像取消不上传，裁剪保存后刷新可见，换回预设不影�
     )
     .toEqual([512]);
   await settings.click();
-  await page.getByRole('radio', { name: '小鲸鱼' }).check({ force: true });
+  await page.getByRole('button', { name: '更换头像' }).click();
+  await page.getByRole('radio', { name: '小鲸鱼' }).press('Space');
   await page.getByRole('button', { name: '保存设置' }).click();
   await expect(contact.locator('img')).toHaveCount(0);
   expect(uploads).toBe(1);
@@ -1195,10 +1517,11 @@ test('头像取消不上传，裁剪保存后刷新可见，换回预设不影�
   expect(state.bots[0]?.avatar).toBe('WHALE');
   await page.setViewportSize({ width: 320, height: 730 });
   await settings.click();
+  await page.getByRole('button', { name: '更换头像' }).click();
   const gallery = page.getByRole('radiogroup', { name: '头像' });
   await expect(gallery.getByRole('radio')).toHaveCount(16);
-  await gallery.getByRole('radio', { name: '小企鹅' }).check({ force: true });
-  await gallery.getByRole('radio', { name: '小老虎' }).check({ force: true });
+  await gallery.getByRole('radio', { name: '小企鹅' }).press('Space');
+  await gallery.getByRole('radio', { name: '小老虎' }).press('Space');
   await expect(gallery.getByRole('radio', { name: '小老虎' })).toBeChecked();
   const dialog = page.getByRole('dialog', { name: '编辑 Bot' });
   await expect
@@ -1213,13 +1536,15 @@ test('头像取消不上传，裁剪保存后刷新可见，换回预设不影�
   expect(state.bots[0]?.avatar).toBe('TIGER');
   await page.reload();
   const activePortrait = page
-    .getByRole('button', { name: '编辑 算法题助手' })
+    .getByRole('heading', { name: '算法题助手' })
+    .locator('../..')
     .locator('[data-working=true] .agent-portrait-eyes');
   await expect(activePortrait).toBeVisible();
   await expect
     .poll(() => activePortrait.evaluate((el) => getComputedStyle(el).animationName))
     .toBe('agent-gaze');
   await settings.click();
+  await page.getByRole('button', { name: '更换头像' }).click();
   await expect(page.getByRole('radio', { name: '小老虎' })).toBeChecked();
   expect(state.unexpected).toEqual([]);
 });
@@ -1245,7 +1570,7 @@ test('工具调用只在任务中按需展开，聊天保留待审批和产物',
   await expect(log.getByText(/题库分布|工具调用/)).toHaveCount(0);
   await page.getByRole('button', { name: /对话详情/ }).click();
   const toggle = page.getByRole('button', { name: /工具调用 · 10/ });
-  await expect(toggle).toContainText('1 项未完成');
+  await expect(page.getByText('1 次操作未完成')).toBeVisible();
   const result = page.getByRole('button', { name: '查看题库分布 · 已完成' });
   await expect(result).toHaveCount(0);
   await toggle.click();
@@ -1290,5 +1615,639 @@ for (const motion of ['reduce', 'no-preference'] as const) {
     await expect(page.getByRole('log').getByText('已核对题库')).toBeVisible();
     await expect.poll(() => state.calls).toBeGreaterThan(calls + 1);
     expect(await effects()).toBe('');
+  });
+}
+
+const publicTools: AgentConfig['tools'] = [
+  ...config.tools,
+  {
+    name: 'problem_update_public',
+    label: '编辑公开题面',
+    group: '题目',
+    approval: true,
+    description: '修改公开题面',
+  },
+  {
+    name: 'problem_revert',
+    label: '撤销公开题面修改',
+    group: '题目',
+    approval: true,
+    description: '撤销本 Bot 的修改',
+  },
+];
+
+test('从标题栏给单个 Bot 切换模型，保留聊天草稿和全局默认模型', async ({ page }, info) => {
+  const alternate = {
+    ...firstConnection,
+    id: randomUUID(),
+    name: '题库专用',
+    model: 'code-large',
+    baseUrl: 'https://provider.example.test/v1',
+  };
+  const state = await mockAdmin(page, {
+    connection: { connections: [firstConnection, alternate] },
+  });
+  await page.goto('/admin/agent');
+  const draft = page.getByRole('textbox', { name: '消息' });
+  await draft.fill('补充一个样例');
+  await page.getByRole('button', { name: '当前模型 test-model' }).click();
+  const dialog = page.getByRole('dialog', { name: /为 算法题助手 选择模型/ });
+  await dialog.getByRole('button', { name: /使用模型/ }).click();
+  await page.getByRole('option', { name: /题库专用/ }).click();
+  await expect(dialog.getByText(/后续消息和相关上下文/)).toContainText(alternate.baseUrl);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('switch-model.png') });
+  await dialog.getByRole('button', { name: '核对影响' }).click();
+  await page.getByRole('button', { name: /停止并保存|确认保存/ }).click();
+  await expect(page.getByRole('button', { name: '当前模型 题库专用' })).toBeVisible();
+  await expect(draft).toHaveValue('补充一个样例');
+  expect(state.bots[0]?.connectionId).toBe(alternate.id);
+  expect(state.connection.defaultConnectionId).toBe(firstConnection.id);
+  expect(state.sent).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole('button', { name: '当前模型 题库专用' })).toBeVisible();
+  state.connection.connections[1]!.available = false;
+  await page.reload();
+  await expect(draft).toBeDisabled();
+  await expect(page.getByText(/无法读取已保存的 API Key/)).toBeVisible();
+});
+
+test('选中后其他窗口更换了地址，复核新地址后才能绑定 Bot', async ({ page }) => {
+  const alternate = {
+    ...firstConnection,
+    id: randomUUID(),
+    name: '题库专用',
+    baseUrl: 'https://provider.example.test/v1',
+  };
+  const state = await mockAdmin(page, {
+    connection: { connections: [firstConnection, alternate] },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '当前模型 test-model' }).click();
+  const dialog = page.getByRole('dialog', { name: /为 算法题助手 选择模型/ });
+  await dialog.getByRole('button', { name: /使用模型/ }).click();
+  await page.getByRole('option', { name: /题库专用/ }).click();
+  await expect(dialog.getByText(/后续消息和相关上下文/)).toContainText(alternate.baseUrl);
+  state.connection.connections[1]!.baseUrl = 'https://changed.example.test/v1';
+  const save = dialog.getByRole('button', { name: '核对影响' });
+  await save.click();
+  await page.getByRole('button', { name: /停止并保存|确认保存/ }).click();
+  await expect(dialog.getByText(/模型连接已变化/)).toBeVisible();
+  await expect(dialog.getByText(/后续消息和相关上下文/)).toContainText('changed.example.test');
+  expect(state.bots[0]?.connectionId).toBeNull();
+  await save.click();
+  await page.getByRole('button', { name: /停止并保存|确认保存/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.bots[0]?.connectionId).toBe(alternate.id);
+});
+
+test('自主模式需明确开放公开题写入，编辑器切换与保存保留权限', async ({ page }, info) => {
+  const state = await mockAdmin(page, { connection: { tools: publicTools } });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  const dialog = page.getByRole('dialog', { name: '编辑 Bot' });
+  await expect(dialog.getByRole('radio', { name: '协作' })).toBeChecked();
+  const allow = dialog.getByRole('switch', { name: /允许编辑和撤销公开题面/ });
+  await dialog.getByRole('radio', { name: '顾问' }).click();
+  await expect(allow).toHaveCount(0);
+  await dialog.getByRole('radio', { name: '自主' }).click();
+  await expect(allow).not.toBeChecked();
+  await allow.press('Space');
+  await expect(dialog.getByText(/公开题面修改会直接生效/)).toBeVisible();
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('autonomy.png') });
+  await dialog.getByRole('button', { name: '核对影响' }).click();
+  await page.getByRole('button', { name: /停止并保存|确认保存/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.bots[0]).toMatchObject({ autonomy: 'AUTONOMOUS', scope: 'ALL' });
+  expect(state.bots[0]?.tools).toEqual(
+    expect.arrayContaining(['problem_update_public', 'problem_revert']),
+  );
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  await expect(allow).toBeChecked();
+  await allow.press('Space');
+  await dialog.getByRole('button', { name: '核对影响' }).click();
+  await page.getByRole('button', { name: /停止并保存|确认保存/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.bots[0]?.scope).toBe('PRIVATE');
+  expect(state.bots[0]?.tools).not.toContain('problem_update_public');
+});
+
+for (const conflict of [true, false]) {
+  test(
+    conflict ? '题面版本已变时撤销不覆盖新内容' : '在操作记录确认撤销公开题面',
+    async ({ page }, info) => {
+      const detail = openConversation(bot.id);
+      const edit = proposal(detail);
+      Object.assign(edit, {
+        status: 'SUCCEEDED',
+        digest: null,
+        tool: 'problem_update_public',
+        summary: '已修改公开题面',
+        problemId: randomUUID(),
+      });
+      detail.conversation.needsApproval = false;
+      detail.conversation.active = false;
+      detail.runs[0]!.status = 'COMPLETED';
+      await mockAdmin(page, {
+        chats: [detail],
+        bots: [
+          { ...bot, tools: publicTools.map((t) => t.name), scope: 'ALL', autonomy: 'AUTONOMOUS' },
+        ],
+        connection: { tools: publicTools },
+      });
+      let reverted = false;
+      const url = '**/actions/' + edit.id;
+      await page.route(url, (route) =>
+        respond(route, {
+          action: edit,
+          arguments: JSON.stringify({ draft: JSON.stringify({ title: '新标题' }) }),
+          baseline: null,
+          result: null,
+          edit: { fields: ['title'], version: 3, reverted },
+        }),
+      );
+      const calls: unknown[] = [];
+      await page.route(url + '/revert', (route) => {
+        const request = route.request();
+        expect(request.method()).toBe('POST');
+        expect(request.headers()['x-expected-user-id']).toBe(owner);
+        expect(request.headers()['x-csrf-token']).toBe(csrf);
+        calls.push(request.postDataJSON());
+        if (conflict) return problem(route, 409);
+        reverted = true;
+        return route.fulfill({ status: 204, headers });
+      });
+      await page.goto('/admin/agent');
+      await page.getByRole('button', { name: /对话详情/ }).click();
+      await page.getByRole('button', { name: /工具调用 · 1/ }).click();
+      await page.getByRole('button', { name: '编辑公开题面 · 已完成' }).click();
+      await expect(page.getByText('自动执行')).toBeVisible();
+      await expect(page.getByText('变更了题名')).toBeVisible();
+      const undo = page.getByRole('button', { name: '撤销修改' });
+      await undo.click();
+      await page.getByRole('alertdialog').getByRole('button', { name: '取消' }).click();
+      expect(calls).toEqual([]);
+      await page.screenshot({ animations: 'disabled', path: info.outputPath('undo.png') });
+      await undo.click();
+      await page.getByRole('button', { name: '确认撤销' }).click();
+      if (conflict) {
+        await expect(page.getByText(/未覆盖后续修改/)).toBeVisible();
+        await expect(undo).toBeDisabled();
+      } else {
+        await expect(page.getByText('已撤销', { exact: true })).toBeVisible();
+        await expect(undo).toHaveCount(0);
+      }
+      expect(calls).toEqual([{ version: 3 }]);
+    },
+  );
+}
+
+const sizes = [
+  { width: 1366, height: 850 },
+  { width: 320, height: 700 },
+];
+async function evidence(page: Page, batch: string) {
+  await noOverflow(page);
+  await page.screenshot({
+    animations: 'disabled',
+    path: test.info().outputPath(batch + '-' + page.viewportSize()?.width + '.jpg'),
+    quality: 88,
+  });
+}
+for (const size of sizes) {
+  test('体验01 轮次结束与修改失败分开显示 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const action = proposal(d);
+    d.conversation.needsApproval = false;
+    action.tool = 'problem_update';
+    action.status = 'FAILED';
+    action.summary = '只能操作在用的私有题。';
+    action.digest = null;
+    d.actions.push({ ...action, id: randomUUID() });
+    reply(d, '已完成查询，修改未能写入。');
+    await mockAdmin(page, {
+      chats: [d],
+      connection: {
+        tools: [
+          ...config.tools,
+          { ...config.tools[1]!, name: 'problem_update', label: '修改私有题' },
+        ],
+      },
+    });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    await page.getByRole('button', { name: /对话详情，最近一轮有 2 次操作未完成/ }).click();
+    const row = page.getByRole('article').filter({ hasText: '本轮已结束' });
+    await expect(row).toContainText('2 次修改未完成');
+    await evidence(page, '01-outcome');
+  });
+}
+
+for (const size of sizes) {
+  test('体验02 风险保存和取消 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    proposal(d);
+    d.triggers.push({
+      id: randomUUID(),
+      kind: 'NODE_REGISTERED',
+      lastFiredAt: null,
+      dueAt: null,
+      createdAt: now,
+      instruction: '检查节点',
+    });
+    const api = await mockAdmin(page, { chats: [d] });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    await page.getByRole('button', { name: 'Bot 设置' }).click();
+    const dialog = page.getByRole('dialog');
+    const field = dialog.getByRole('textbox', { name: '工作指令' });
+    await field.fill('只检查样例');
+    await dialog.getByRole('textbox', { name: '名称' }).press('Enter');
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toContainText('1 个未完成任务（含 1 项待审批）');
+    await expect(confirm).toContainText('1 个订阅');
+    await evidence(page, '02-impact');
+    await confirm.getByRole('button', { name: '返回编辑' }).click();
+    await expect(field).toHaveValue('只检查样例');
+    await page.keyboard.press('Escape');
+    await confirm.getByRole('button', { name: '放弃编辑' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(api.bots[0]?.instructions).toBe(bot.instructions);
+  });
+  test('体验02 通知失联保留停止入口，无回执不报成功 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    ongoing(d);
+    await mockAdmin(page, { chats: [d] });
+    await page.route('**/agent/events', (r) => r.abort());
+    await page.route('**/runs/*/stop', (r) => r.abort());
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    await page.getByRole('button', { name: '查看上次的任务' }).click();
+    const drawer = page.getByRole('dialog');
+    await drawer.getByRole('button', { name: /停止 ·/ }).click();
+    await expect(drawer).toContainText('停止结果尚未确认');
+    await expect(drawer).not.toContainText('已停止');
+    await evidence(page, '02-recovery');
+    await page.unroute('**/runs/*/stop');
+    await drawer.getByRole('button', { name: '重新同步' }).click();
+    await drawer.getByRole('button', { name: /停止 ·/ }).click();
+    await expect(drawer).toContainText('已停止');
+  });
+}
+
+for (const size of sizes) {
+  test('体验03 创建只需名称，示例不代发 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const api = await mockAdmin(page, { bots: [], chats: [] });
+    await page.goto('/admin/agent');
+    await page.getByRole('button', { name: '创建 Bot' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radiogroup', { name: '头像' })).not.toBeVisible();
+    await dialog.getByRole('textbox', { name: '名称' }).fill('题库小助手');
+    await evidence(page, '03-create');
+    await dialog.getByRole('button', { name: '创建并对话' }).click();
+    const example = page.getByRole('button', { name: '查看题库难度分布' });
+    await example.click();
+    const message = page.getByRole('textbox', { name: '消息' });
+    await expect(message).toBeFocused();
+    await expect(message).toHaveValue('查看题库难度分布');
+    expect(api.sent).toHaveLength(0);
+    await expect(example).toHaveCount(0);
+    await page.reload();
+    await expect(example).toBeVisible();
+    api.bots[0]!.tools = [];
+    await page.reload();
+    await expect(message).toBeEnabled();
+    await expect(example).toHaveCount(0);
+  });
+}
+test('体验03 离开前检查未发内容，取消后原文仍在', async ({ page }) => {
+  await mockAdmin(page);
+  await page.goto('/admin');
+  const nav = page.getByRole('navigation', { name: '管理主导航' });
+  await nav.getByRole('link', { name: 'AI 助手' }).click();
+  const input = page.getByRole('textbox', { name: '消息' });
+  await input.fill('保留我');
+  const link = nav.getByRole('link', { name: '题目', exact: true });
+  await link.click({ timeout: 3000 });
+  const guard = page.getByRole('alertdialog');
+  await expect(guard).toContainText('算法题助手');
+  await guard.getByRole('button', { name: '留下检查' }).click();
+  await expect(input).toHaveValue('保留我');
+  await link.click();
+  await guard.getByRole('button', { name: '放弃并离开' }).click();
+  await expect(page).toHaveURL(/\/admin\/problems/);
+});
+for (const size of sizes) {
+  test('体验04 失败直接打开，同秒记录可区分 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const a = proposal(d);
+    d.conversation.needsApproval = false;
+    a.status = 'FAILED';
+    a.summary = '题目标识已占用。';
+    d.actions.push(
+      { ...a, id: randomUUID() },
+      {
+        ...a,
+        id: randomUUID(),
+        tool: 'catalog_statistics',
+        status: 'SUCCEEDED',
+        digest: null,
+        problemId: randomUUID(),
+        summary: '已统计题库分布',
+      },
+    );
+    reply(d, '查询成功，创建时发现题目标识冲突。');
+    await mockAdmin(page, { chats: [d] });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    await page.getByRole('button', { name: /对话详情/ }).click();
+    const row = page.getByRole('button', { name: /创建私有题 · 未完成 · 记录 2/ });
+    await expect(row).toBeVisible();
+    await expect(page.getByText(/次模型调用/)).not.toBeVisible();
+    await expect(page.getByRole('button', { name: /查看题库分布 · 已完成/ })).toHaveCount(0);
+    await evidence(page, '04-records');
+    await row.click();
+    await expect(page.getByText('题目标识已占用。')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+    await page.getByRole('button', { name: /工具调用 · 3/ }).click();
+    await expect(page.getByText(/次模型调用/)).toBeVisible();
+    await expect(page.getByRole('button', { name: /查看题库分布 · 已完成/ })).toBeVisible();
+  });
+}
+
+for (const size of sizes) {
+  test('体验05 同名产物、长文、替换与失败恢复 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const runId = ongoing(d, 'RUNNING', '核对入门题的样例');
+    reply(d, '已生成报告。');
+    const old = {
+      id: randomUUID(),
+      title: '题面质量检查报告',
+      runId,
+      createdAt: '2026-12-20T02:00:00Z',
+    };
+    const recent = { ...old, id: randomUUID(), createdAt: now };
+    d.artifacts.push(recent, old);
+    const api = await mockAdmin(page, { chats: [d] });
+    api.contents.set(old.id, '😀'.repeat(12001));
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    const input = page.getByRole('textbox', { name: '消息' });
+    await input.fill('只看末尾约束，先给建议');
+    const files = page.getByRole('button', { name: '附加产物' });
+    await files.click();
+    await page
+      .getByRole('button', { name: /^附加 题面.*20/ })
+      .last()
+      .click();
+    await expect(input).toBeFocused();
+    await expect(page.getByText(/未授权续读/)).toBeVisible();
+    await evidence(page, '05-reference');
+    await files.click();
+    await page
+      .getByRole('button', { name: /^附加 题面/ })
+      .first()
+      .click();
+    const guard = page.getByRole('alertdialog');
+    await guard.getByRole('button', { name: '取消' }).click();
+    await page
+      .getByRole('button', { name: /^附加 题面/ })
+      .first()
+      .click();
+    const path = '**/artifacts/' + recent.id;
+    await page.route(path, (r) => problem(r, 404));
+    await guard.getByRole('button', { name: '替换附件' }).click();
+    await expect(input).toHaveValue('只看末尾约束，先给建议');
+    await expect(page.getByRole('button', { name: '发送消息' })).toBeDisabled();
+    await page.unroute(path);
+    await page.getByRole('button', { name: '重新读取' }).click();
+    await expect(page.getByRole('button', { name: '发送消息' })).toBeEnabled();
+    await expect(page.getByText(/未授权续读/)).toHaveCount(0);
+    await page.getByRole('button', { name: '移除附件' }).click();
+    await expect(input).toBeFocused();
+    expect(api.sent).toHaveLength(0);
+  });
+}
+
+for (const size of sizes) {
+  test('体验06 联系人状态与只读身份，搜索无结果后恢复 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const first = { ...bot, name: '题库顾问', autonomy: 'ADVISOR' as const };
+    const second = { ...bot, id: randomUUID(), name: '出题助手', avatar: 'FOX' as const };
+    const third = { ...bot, id: randomUUID(), name: '巡检助手', avatar: 'BOOK' as const };
+    const a = openConversation(first.id, '**样例** 已核对');
+    const b = openConversation(second.id);
+    proposal(b);
+    b.conversation.unreadCount = 2;
+    const c = openConversation(third.id);
+    ongoing(c);
+    await mockAdmin(page, { bots: [first, second, third], chats: [a, b, c] });
+    await page.goto('/admin/agent');
+    const list = page.getByRole('navigation', { name: '联系人列表' });
+    await expect(list.getByText('样例 已核对')).toBeVisible();
+    await expect(list.getByText('待审批')).toBeVisible();
+    await expect(list.getByText('工作中')).toBeVisible();
+    await expect(list.getByLabel('2 条未读消息')).toBeVisible();
+    await evidence(page, '06-contacts');
+    const field = page.getByRole('searchbox', { name: '搜索联系人' });
+    await field.fill('没有此人');
+    await expect(list).toContainText('没有找到联系人');
+    await field.press('Escape');
+    await list.getByRole('link', { name: /题库顾问/ }).click();
+    await expect(page.getByText('顾问 · 只读')).toBeVisible();
+    await noOverflow(page);
+  });
+}
+
+for (const size of sizes) {
+  test('体验07 触发与执行分开，只跳到消息明确关联的任务 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const runId = startRun(d, '核对节点语言', 'RUNNING');
+    d.messages.push(
+      {
+        id: randomUUID(),
+        sequence: 1,
+        role: 'SYSTEM',
+        text: '节点注册 · 核对节点语言',
+        runId,
+        createdAt: now,
+        artifactId: null,
+        clientMessageId: null,
+      },
+      {
+        id: randomUUID(),
+        sequence: 2,
+        role: 'SYSTEM',
+        text: '模型或授权已变化，未执行主动任务。',
+        runId: null,
+        createdAt: now,
+        artifactId: null,
+        clientMessageId: null,
+      },
+    );
+    startRun(d, '另一项任务', 'WAITING');
+    d.triggers.push({
+      id: randomUUID(),
+      kind: 'NODE_REGISTERED',
+      lastFiredAt: now,
+      dueAt: null,
+      createdAt: now,
+      instruction: '核对节点语言',
+    });
+    await mockAdmin(page, { chats: [d] });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    const linked = page.getByRole('button', { name: '查看关联任务' });
+    await expect(linked).toHaveCount(1);
+    await linked.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('核对节点语言');
+    await expect(dialog).not.toContainText('另一项任务');
+    await dialog.getByRole('button', { name: '查看全部任务' }).click();
+    await expect(dialog).toContainText('另一项任务');
+    await dialog.getByRole('tab', { name: '提醒' }).click();
+    await expect(dialog).toContainText('触发不代表已执行');
+    await expect(dialog.getByRole('button', { name: '设置提醒' })).toBeInViewport({ ratio: 1 });
+    await dialog.getByRole('button', { name: '取消订阅' }).click();
+    await expect(dialog).toContainText('已开始的任务需单独停止');
+    await dialog.getByRole('button', { name: '确认取消订阅' }).scrollIntoViewIfNeeded();
+    await evidence(page, '07-reminder');
+    await dialog.getByRole('button', { name: '确认取消订阅' }).click();
+    await expect(dialog).toContainText('暂无提醒或订阅');
+    expect(d.runs.every((run) => run.status !== 'CANCELLED')).toBe(true);
+  });
+}
+
+for (const size of [...sizes, { width: 390, height: 844 }]) {
+  test('体验08 表格局部滚动、键盘退出和服务停用 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    if (size.width !== 390)
+      await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const d = openConversation(bot.id);
+    ongoing(d, 'RUNNING', '核对各题的评测模式和语言');
+    reply(
+      d,
+      [
+        '两道题的评测配置如下。',
+        '',
+        '| 题目标识 | 模式 | 语言 | 时间限制 | 内存限制 |',
+        '| --- | --- | --- | --- | --- |',
+        '| qa7-c774-sum | CORE | PyPy | 1 秒 | 128 MiB |',
+        '| shortest-path | ACM | C++20 | 2 秒 | 256 MiB |',
+        '',
+        '整数求和使用核心代码模式，最短路径需要自行处理输入和输出。',
+      ].join('\n'),
+    );
+    const api = await mockAdmin(page, { chats: [d] });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    const table = page.getByRole('region', { name: /回复表格/ });
+    const identifier = table.getByRole('cell', { name: 'CORE' });
+    await expect(identifier).toBeVisible();
+    expect(
+      await identifier.evaluate((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+    const slug = table.getByRole('cell', { name: 'qa7-c774-sum' });
+    expect(await slug.evaluate((cell) => getComputedStyle(cell).whiteSpace)).toBe('nowrap');
+    await table.focus();
+    await evidence(page, '08-table');
+    if (size.width < 400) {
+      await table.press('ArrowRight');
+      await expect.poll(() => table.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+    }
+    await table.press('Tab');
+    await expect(table).not.toBeFocused();
+    if (size.width === 1366) {
+      await page.evaluate(() => {
+        document.documentElement.style.zoom = '200%';
+      });
+      await expect(identifier).toBeVisible();
+      await noOverflow(page);
+    }
+    api.connection.tasksEnabled = false;
+    api.connection.enabled = false;
+    await page.reload();
+    await expect(page.getByText('任务服务未启用，暂时无法发送消息。')).toBeVisible();
+    await expect(page.getByRole('button', { name: '发送消息' })).toBeDisabled();
+    await expect(identifier).toBeVisible();
+    await noOverflow(page);
+  });
+}
+for (const size of sizes) {
+  test('体验08 修订要求追加到草稿，保留附件，不代发 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const a = proposal(d);
+    const problemId = randomUUID();
+    a.tool = 'problem_update';
+    a.status = 'FAILED';
+    a.digest = null;
+    a.summary = '仅可修改在用的私有题。';
+    d.conversation.needsApproval = false;
+    d.artifacts.push({
+      id: randomUUID(),
+      title: '课堂练习题目修订检查清单及勘误记录',
+      createdAt: now,
+      runId: a.runId,
+    });
+    reply(d, '修改未能写入。');
+    const api = await mockAdmin(page, { chats: [d] });
+    await page.route('**/actions/' + a.id, (route) =>
+      respond(route, {
+        action: a,
+        result: null,
+        baseline: null,
+        arguments: JSON.stringify({ problemId }),
+      }),
+    );
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    const input = page.getByRole('textbox', { name: '消息' });
+    await input.fill('请保留题号。');
+    await page.getByRole('button', { name: '附加产物' }).click();
+    await page.getByRole('button', { name: /附加 课堂练习/ }).click();
+    await page.getByRole('button', { name: /对话详情/ }).click();
+    await page.getByRole('button', { name: /未完成 · 记录 1/ }).click();
+    await page.getByRole('button', { name: '填入修订要求' }).click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(
+      '请保留题号。\n请为题目 ' + problemId + ' 提供修订建议，先不要写入。',
+    );
+    await expect(page.getByRole('button', { name: /已附加 课堂练习/ })).toBeVisible();
+    expect(api.sent).toHaveLength(0);
+    await evidence(page, '08-revision');
+  });
+}
+
+for (const size of sizes) {
+  test('体验08 审批回执丢失先重读，中途不重复写入 ' + size.width, async ({ page }) => {
+    await page.setViewportSize(size);
+    const d = openConversation(bot.id);
+    const a = proposal(d);
+    const api = await mockAdmin(page, { chats: [d] });
+    const decisionPath = '**/actions/' + a.id + '/decision';
+    let calls = 0;
+    await page.route(decisionPath, (r) => {
+      calls++;
+      return r.abort();
+    });
+    await page.goto('/admin/agent?chat=' + d.conversation.id);
+    await page.getByRole('button', { name: '核对并审批' }).click();
+    const approve = page.getByRole('button', { name: '批准执行' });
+    await approve.click();
+    const check = page.getByRole('button', { name: '核对最新记录' });
+    await expect(check).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(page.getByRole('button', { name: '拒绝' })).toBeDisabled();
+    await check.click();
+    await expect(approve).toBeEnabled();
+    await page.getByRole('button', { name: '稍后' }).click();
+    expect(calls).toBe(1);
+    expect(api.decisions).toHaveLength(0);
   });
 }

@@ -42,20 +42,43 @@ test('同一工具的多次调用可分别查看，状态变化不打断键盘�
   );
   const toggle = screen.getByRole('button', { name: /工具调用 · 2/ });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByText('查看题库分布')).not.toBeInTheDocument();
+  expect(screen.getByText('查看题库分布')).toBeVisible();
+  await user.tab();
   await user.tab();
   await user.keyboard('{Enter}');
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await user.tab();
-  expect(screen.getByRole('button', { name: '查看题库分布 · 执行中' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: '查看题库分布 · 执行中 · 记录 2' })).toHaveFocus();
   rerender(
     <ToolHistory actions={[lookup('next', 'FAILED'), first]} tools={tools} inspect={inspect} />,
   );
-  expect(toggle).toHaveTextContent('1 项未完成');
-  expect(screen.getByRole('button', { name: '查看题库分布 · 未完成' })).toHaveFocus();
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: '查看题库分布 · 未完成 · 记录 2' })).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(inspect).toHaveBeenLastCalledWith('next');
   await user.tab();
   await user.keyboard('{Enter}');
   expect(inspect).toHaveBeenLastCalledWith('first');
+});
+
+test('有题号的查询仍折叠，自动执行的写入和目录外记录仍能直达', () => {
+  const actions = [
+    { ...lookup('query', 'SUCCEEDED'), tool: 'problem_check', problemId: 'example' },
+    { ...lookup('write', 'SUCCEEDED'), tool: 'problem_update' },
+    { ...lookup('old', 'SUCCEEDED'), tool: 'legacy' },
+  ];
+  const tools = [
+    {
+      name: 'problem_check',
+      label: '检查公开条件',
+      group: '题库',
+      description: '',
+      approval: false,
+    },
+    { name: 'problem_update', label: '修改私有题', group: '题库', description: '', approval: true },
+  ];
+  render(<ToolHistory actions={actions} tools={tools} inspect={vi.fn()} />);
+  expect(screen.queryByText('检查公开条件')).not.toBeInTheDocument();
+  expect(screen.getByText('修改私有题')).toBeVisible();
+  expect(screen.getByText('legacy')).toBeVisible();
 });

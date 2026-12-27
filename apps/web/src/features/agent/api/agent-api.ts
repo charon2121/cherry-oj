@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type {
   AgentBotRequest,
   AgentBotUpdate,
-  AgentConfigUpdateWritable,
+  AgentConnectionRequestWritable,
   AgentDecision,
   AgentDetail,
   AgentMessageRequest,
@@ -42,19 +42,27 @@ export function canKeepChat(error: unknown) {
   );
 }
 
+const profilePath = (id: string) => `${base}/connections/${encodeURIComponent(id)}` as const;
 const botPath = (id: string) => `${base}/bots/${encodeURIComponent(id)}` as const;
 export const chatPath = (id: string) => `${base}/conversations/${encodeURIComponent(id)}` as const;
 
 function write<T>(
   owner: string,
-  method: 'POST' | 'PUT',
+  method: 'POST' | 'PUT' | 'DELETE',
   path: ApiPath,
-  body: object,
+  body: object | undefined,
   schema: z.ZodType<T>,
 ) {
   return withCsrf(
     async (csrfToken) =>
-      (await requestJson(path, schema, { csrfToken, expectedUserId: owner, method, body })).data,
+      (
+        await requestJson(path, schema, {
+          csrfToken,
+          expectedUserId: owner,
+          method,
+          ...(body ? { body } : {}),
+        })
+      ).data,
   );
 }
 function change(owner: string, method: 'POST' | 'PUT' | 'DELETE', path: ApiPath, body?: object) {
@@ -142,10 +150,18 @@ export const agentQueries = {
     read(owner, `${chatPath(chat)}/artifacts/${id}`, artifactSchema),
 };
 export const agentApi = {
-  saveConfig: (owner: string, request: AgentConfigUpdateWritable) =>
-    write(owner, 'PUT', `${base}/config`, request, configSchema),
-  clearConfig: (owner: string, version: number) =>
-    change(owner, 'DELETE', `${base}/config?version=${version}`),
+  createConnection: (owner: string, body: AgentConnectionRequestWritable) =>
+    write(owner, 'POST', `${base}/connections`, body, configSchema),
+  updateConnection: (owner: string, id: string, body: AgentConnectionRequestWritable) =>
+    write(owner, 'PUT', profilePath(id), body, configSchema),
+  setDefaultConnection: (owner: string, id: string, version: number) =>
+    write(owner, 'PUT', `${profilePath(id)}/default`, { version }, configSchema),
+  deleteConnection: (owner: string, id: string, version: number) =>
+    write(owner, 'DELETE', `${profilePath(id)}?version=${version}`, undefined, configSchema),
+  revert: (owner: string, chat: string, id: string, version: number) =>
+    change(owner, 'POST', `${chatPath(chat)}/actions/${encodeURIComponent(id)}/revert`, {
+      version,
+    }),
   createBot: (owner: string, request: AgentBotRequest) =>
     write(owner, 'POST', `${base}/bots`, request, botSchema),
   editBot: (owner: string, id: string, request: AgentBotUpdate) =>

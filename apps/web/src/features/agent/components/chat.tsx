@@ -1,19 +1,21 @@
-import { Button, cn, Form, TextArea, Tooltip, Typography } from '@heroui/react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertDialog, Button, cn, Form, TextArea, Tooltip, Typography } from '@heroui/react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, Files, ListChecks, Paperclip, Send, Square, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
 import { useAdminId } from '@/features/auth/lib/admin-id';
-import type { AgentConfig, AgentDetail } from '@/generated/api';
+import type { AgentArtifact, AgentConfig, AgentDetail } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
-import { agentApi, canKeepChat } from '../api/agent-api';
+import { agentApi, agentQueries, canKeepChat } from '../api/agent-api';
 import type { ConnectionState } from '../api/events';
+import { reference, referenceHint } from '../artifact-reference';
 import { type Composers, refreshChat, useChat, useMessages } from '../hooks/use-chat';
 import { useChatScroll } from '../hooks/use-chat-scroll';
 import { useReadReceipt } from '../hooks/use-contacts';
+import { activityLabel, isActive } from '../run-state';
 import { BotMark } from './bot-mark';
 import { ChatHeader, type HeaderProps } from './contacts';
 import { ChatActivity, type Inspector } from './inspector';
@@ -32,7 +34,6 @@ export function Chat(props: Props) {
   if (feed.isError && (!feed.data || !canKeepChat(feed.error))) {
     return (
       <>
-        {' '}
         {header}
         <RequestState
           size="page"
@@ -52,7 +53,6 @@ export function Chat(props: Props) {
   if (!feed.data)
     return (
       <>
-        {' '}
         {header}
         <RequestState variant="loading" size="page" title="正在打开对话" progressLabel="加载消息" />
       </>
@@ -63,6 +63,7 @@ export function Chat(props: Props) {
 function ChatView({
   contact,
   edit,
+  pickModel,
   back,
   configure,
   config,
@@ -78,20 +79,72 @@ function ChatView({
   const { draft, change, messages, unsent } = history;
   const [inspector, inspect] = useState<Inspector>();
   const pending = state.actions.filter((a) => a.status === 'PENDING');
-  const active = state.runs.filter(
-    (r) =>
-      (r.status === 'READY' || r.status === 'RUNNING' || r.status === 'WAITING') && !r.parentId,
-  );
+  const active = state.runs.filter((r) => isActive(r) && !r.parentId);
   const stop = useMutation({
+    networkMode: 'always',
     mutationFn: (run: string) => agentApi.stop(owner, id, run),
     onSuccess: () => refreshChat(client, owner, id),
   });
+  const example =
+    config.enabled &&
+    bot.tools.includes('catalog_statistics') &&
+    config.tools.some((t) => t.name === 'catalog_statistics')
+      ? '查看题库难度分布'
+      : undefined;
   const empty = !messages.length && !unsent.length;
   const area = useRef<HTMLTextAreaElement>(null);
   const scroll = useChatScroll(history, state.conversation.revision);
   const { scroller } = scroll;
   useReadReceipt(state, scroller, scroll.away);
   const attachment = state.artifacts.find((artifact) => artifact.id === draft.artifactId);
+  const [replacement, replace] = useState<AgentArtifact>();
+  const [refocus, focusAfterClose] = useState(false);
+  const content = useQuery({
+    ...agentQueries.artifact(owner, id, attachment?.id ?? ''),
+    enabled: !!attachment,
+  });
+  const missing =
+    !!draft.artifactId &&
+    (!attachment || content.isError || content.data?.artifact.id !== attachment.id);
+  const hint =
+    content.data && !missing
+      ? referenceHint(
+          content.data.content,
+          bot.tools.includes('artifact_read') &&
+            config.tools.some((t) => t.name === 'artifact_read'),
+        )
+      : '';
+  useEffect(() => {
+    if (!refocus || inspector) return;
+    const frame = requestAnimationFrame(() => {
+      const field = area.current;
+      if (field) {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+        field.scrollTop = field.scrollHeight;
+      }
+      focusAfterClose(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [refocus, inspector]);
+  function attach(artifactId: string) {
+    const next = state.artifacts.find((item) => item.id === artifactId);
+    if (!next) return;
+    if (attachment && attachment.id !== artifactId && !replacement) {
+      replace(next);
+      return;
+    }
+    change({ ...draft, artifactId });
+    replace(undefined);
+    inspect(undefined);
+    focusAfterClose(true);
+  }
+  function fillRevision(problemId: string) {
+    const request = '请为题目 ' + problemId + ' 提供修订建议，先不要写入。';
+    change({ ...draft, text: draft.text ? draft.text + '\n' + request : request });
+    inspect(undefined);
+    focusAfterClose(true);
+  }
   const over = [...draft.text].length > 16000;
   const [visiblePending, setVisiblePending] = useState(new Set<string>());
   const pendingKey = pending.map((a) => a.id).join(',');
@@ -121,56 +174,100 @@ function ChatView({
     if (!field) return;
     field.style.height = 'auto';
     field.style.height = `${field.scrollHeight + 2}px`;
-  }, [draft.text]);
+  }, [draft.text, draft.artifactId]);
 
   function submit() {
-    if (!config.enabled || over || !draft.text.trim()) return;
+    if (!config.enabled || missing || over || !draft.text.trim()) return;
     scroll.jump();
     history.submit();
     area.current?.focus({ preventScroll: true });
   }
   const close = () => inspect(undefined);
   const activity = () => inspect({ type: 'activity', tab: 'tasks' });
-  const typing = active.some((run) => run.status === 'RUNNING');
-  const working = active.some((run) => !pending.some((action) => action.runId === run.id));
-  const showActivity = config.enabled && connection === 'live' && !feed.isRefetchError && working;
+  const synchronized = connection === 'live' && !feed.isRefetchError;
+  const latest = messages.at(-1)?.runId;
+  const failed =
+    synchronized && !pending.length && latest
+      ? state.actions.filter((action) => action.runId === latest && action.status === 'FAILED')
+          .length
+      : 0;
+  const detailsLabel = offscreen.length
+    ? `对话详情，${offscreen.length} 项待审批`
+    : failed
+      ? `对话详情，最近一轮有 ${failed} 次操作未完成`
+      : '对话详情';
+  const direct = synchronized && active.length === 1;
+  const stopLabel = !synchronized ? '查看上次的任务' : direct ? '停止任务' : '选择要停止的任务';
+  const target = state.runs.find((run) => run.id === stop.variables);
+  const uncertain = stop.isError && target && isActive(target);
+  const recovery = (uncertain || !synchronized) && (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-2 text-sm wrap-anywhere"
+    >
+      <span className="min-w-0 flex-1">
+        {uncertain
+          ? `「${target.objective}」停止结果尚未确认。请重新同步后核对。`
+          : feed.isRefetchError
+            ? '对话暂未同步'
+            : '正在重新连接，以下为上次读取的状态。'}
+      </span>
+      <Button
+        variant="secondary"
+        size="sm"
+        isPending={feed.isFetching}
+        onPress={() => {
+          void feed.refetch().then((result) => {
+            if (result.isSuccess) stop.reset();
+          });
+        }}
+      >
+        重新同步
+      </Button>
+    </div>
+  );
+  const activityText = activityLabel(active, pending);
   return (
     <>
       <ChatHeader
-        contact={contact}
+        contact={{
+          ...contact,
+          needsApproval: pending.length > 0,
+          working: synchronized && active.length > 0 && !pending.length && config.enabled,
+        }}
         edit={edit}
+        pickModel={pickModel}
         configure={configure}
         back={back}
         model={config.model}
-        activity={showActivity ? (typing ? '正在输入…' : '任务进行中') : ''}
+        activity={activityText}
+        unsynced={!synchronized}
         stop={
-          showActivity && (
+          active.length > 0 && (
             <Tooltip delay={400}>
               <Button
                 variant="ghost"
                 isIconOnly
                 onPress={() => {
                   const [only] = active;
-                  if (only && active.length === 1) stop.mutate(only.id);
+                  if (only && direct && !uncertain) stop.mutate(only.id);
                   else activity();
                 }}
                 isPending={stop.isPending}
-                aria-label={active.length === 1 ? '停止任务' : '选择要停止的任务'}
+                aria-label={stopLabel}
               >
                 <Square aria-hidden />
               </Button>
-              <Tooltip.Content>
-                {active.length === 1 ? '停止任务' : '选择要停止的任务'}
-              </Tooltip.Content>
+              <Tooltip.Content>{stopLabel}</Tooltip.Content>
             </Tooltip>
           )
         }
       />
-      <h1 className="sr-only">{bot.name}</h1>
-      <div className={cn('relative min-h-0 flex-1', empty && 'flex flex-col justify-end')}>
+
+      <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scroller}
-          className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
           onScroll={scroll.onScroll}
         >
           {empty ? (
@@ -179,6 +276,22 @@ function ChatView({
               <Typography type="h3" className="max-w-full wrap-anywhere">
                 和 {bot.name} 聊聊
               </Typography>
+              {example && !draft.text && !draft.artifactId && (
+                <>
+                  <Typography type="body-sm" color="muted">
+                    先试一次只读查询。点击示例只会填入消息。
+                  </Typography>
+                  <Button
+                    variant="secondary"
+                    onPress={() => {
+                      change({ text: example });
+                      area.current?.focus();
+                    }}
+                  >
+                    {example}
+                  </Button>
+                </>
+              )}
             </div>
           ) : (
             <div
@@ -203,6 +316,7 @@ function ChatView({
                 />
               )}
               <Timeline
+                openTask={(runId) => inspect({ type: 'activity', tab: 'tasks', runId })}
                 state={state}
                 history={history}
                 config={config}
@@ -213,11 +327,10 @@ function ChatView({
           )}
         </div>
         {scroll.away && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+          <div className="flex shrink-0 justify-center pt-1">
             <Button
               size="sm"
               variant="secondary"
-              className="shadow-overlay pointer-events-auto"
               onPress={() => scroll.jump(scroll.firstUnread?.sequence)}
             >
               <ArrowDown aria-hidden />
@@ -228,37 +341,91 @@ function ChatView({
       </div>
 
       <div className="mx-auto grid max-h-[55%] w-full max-w-4xl shrink-0 gap-2 overflow-y-auto px-3 pt-2 pb-3 sm:px-6 sm:pb-6">
-        {feed.isRefetchError ? (
-          <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            对话暂未同步
-            <Button
-              variant="secondary"
-              size="sm"
-              isPending={feed.isFetching}
-              onPress={() => void feed.refetch()}
-            >
-              重新同步
-            </Button>
-          </div>
-        ) : (
-          connection === 'reconnecting' && (
-            <Typography type="body-sm" color="muted" role="status">
-              正在重新连接，后台任务会继续运行。
-            </Typography>
-          )
-        )}
-        {stop.isError && <ErrorNotice message={apiErrorMessage(stop.error, '无法停止任务。')} />}
+        {recovery}
         {!config.enabled && (
-          <Typography type="body-sm" color="muted" role="status">
-            {!config.tasksEnabled
-              ? '任务服务未启用，暂时无法发送消息。'
-              : config.hasApiKey
-                ? '无法读取已保存的 API Key，请在模型连接中重新填写。'
-                : '设置模型连接后即可发送消息。'}
-          </Typography>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <Typography type="body-sm" color="muted" role="status">
+              {!config.tasksEnabled
+                ? '任务服务未启用，暂时无法发送消息。'
+                : config.hasApiKey
+                  ? '无法读取已保存的 API Key，请在模型连接中重新填写。'
+                  : '设置模型连接后即可发送消息。'}
+            </Typography>
+            {config.tasksEnabled && (
+              <Button size="sm" variant="secondary" onPress={configure}>
+                {config.hasApiKey ? '修复连接' : '添加模型'}
+              </Button>
+            )}
+          </div>
+        )}
+        {draft.artifactId && (
+          <div className="bg-surface-secondary text-surface-secondary-foreground grid min-w-0 gap-1 rounded-xl px-2 py-1">
+            <div className="flex min-w-0 items-center gap-1">
+              {attachment ? (
+                <Button
+                  size="sm"
+                  className="min-w-0 flex-1 justify-start"
+                  variant="ghost"
+                  aria-label={`已附加 ${reference(attachment)}`}
+                  onPress={() => inspect({ type: 'artifact', id: attachment.id })}
+                >
+                  <Files aria-hidden />
+                  <span className="truncate">{attachment.title}</span>
+                  <span className="text-muted shrink-0 text-xs">
+                    {new Date(attachment.createdAt).toLocaleDateString()}
+                  </span>
+                </Button>
+              ) : (
+                <span className="flex-1 text-sm">原产物不可用，请移除或改选。</span>
+              )}
+              <Button
+                variant="ghost"
+                isIconOnly
+                size="sm"
+                aria-label="移除附件"
+                onPress={() => {
+                  change({ text: draft.text });
+                  area.current?.focus();
+                }}
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+            {attachment && missing && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                role="status"
+              >
+                {content.isPending ? (
+                  '正在核对引用范围…'
+                ) : (
+                  <>
+                    未能核对这份产物。
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isPending={content.isFetching}
+                      onPress={() => void content.refetch()}
+                    >
+                      重新读取
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {hint && (
+              <Typography
+                type="body-sm"
+                role="status"
+                className="text-warning-soft-foreground px-2"
+              >
+                {hint}
+              </Typography>
+            )}
+          </div>
         )}
         <Form
-          className="bg-field text-field-foreground shadow-field border-separator has-[textarea:focus-visible]:border-focus flex min-w-0 items-end gap-1 rounded-2xl border p-1.5"
+          className="bg-field text-field-foreground shadow-field border-separator has-[textarea:focus-visible]:border-focus flex min-w-0 items-end gap-1 rounded-2xl border p-1.5 max-sm:flex-wrap"
           onSubmit={(event) => {
             event.preventDefault();
             submit();
@@ -267,12 +434,18 @@ function ChatView({
           <Tooltip delay={400}>
             <Button
               type="button"
-              variant={offscreen.length ? 'secondary' : 'ghost'}
-              isIconOnly={!offscreen.length}
-              aria-label={offscreen.length ? `对话详情，${offscreen.length} 项待审批` : '对话详情'}
+              variant={offscreen.length || failed ? 'secondary' : 'ghost'}
+              isIconOnly={!offscreen.length && !failed}
+              aria-label={detailsLabel}
               onPress={activity}
             >
               <ListChecks aria-hidden />
+              {failed > 0 && (
+                <span className="text-danger-soft-foreground">
+                  {failed}
+                  <span className="max-sm:sr-only"> 次未完成</span>
+                </span>
+              )}
               {offscreen.length > 0 && (
                 <span>
                   {offscreen.length}
@@ -280,7 +453,7 @@ function ChatView({
                 </span>
               )}
             </Button>
-            <Tooltip.Content>对话详情</Tooltip.Content>
+            <Tooltip.Content>{detailsLabel}</Tooltip.Content>
           </Tooltip>
           {state.artifacts.length > 0 && (
             <Tooltip delay={400}>
@@ -296,23 +469,12 @@ function ChatView({
               <Tooltip.Content>附加产物</Tooltip.Content>
             </Tooltip>
           )}
-          <div className="min-w-0 flex-1">
-            {attachment && (
-              <div className="bg-surface-secondary text-surface-secondary-foreground mb-1 flex min-w-0 items-center gap-1 rounded-lg pl-2">
-                <Files className="size-4 shrink-0" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-sm">{attachment.title}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  isIconOnly
-                  size="sm"
-                  aria-label="移除附件"
-                  onPress={() => change({ text: draft.text })}
-                >
-                  <X aria-hidden />
-                </Button>
-              </div>
+          <div
+            className={cn(
+              'min-w-0 flex-1',
+              draft.artifactId && 'max-sm:order-first max-sm:flex-none max-sm:basis-full',
             )}
+          >
             <TextArea
               ref={area}
               aria-label="消息"
@@ -339,8 +501,9 @@ function ChatView({
           <Button
             type="submit"
             aria-label="发送消息"
+            className="ml-auto"
             isIconOnly
-            isDisabled={!config.enabled || !draft.text.trim() || over}
+            isDisabled={!config.enabled || missing || !draft.text.trim() || over}
           >
             <Send aria-hidden />
           </Button>
@@ -351,31 +514,60 @@ function ChatView({
           </Typography>
         )}
       </div>
+      {replacement && attachment && (
+        <AlertDialog.Backdrop
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) replace(undefined);
+          }}
+        >
+          <AlertDialog.Container size="sm">
+            <AlertDialog.Dialog>
+              <AlertDialog.Header>
+                <AlertDialog.Heading>替换已附加的产物？</AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="grid gap-2 wrap-anywhere">
+                  <p>原附件 · {reference(attachment)}</p>
+                  <p>改为 · {reference(replacement)}</p>
+                  <p>保留已输入的消息。</p>
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer className="flex-wrap">
+                <Button slot="close" variant="tertiary">
+                  取消
+                </Button>
+                <Button onPress={() => attach(replacement.id)}>替换附件</Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      )}
       {inspector?.type === 'activity' && (
         <ChatActivity
           state={state}
           bot={bot}
           tab={inspector.tab}
+          runId={inspector.runId}
           config={config}
           close={close}
           stop={(run) => stop.mutate(run)}
           stopping={stop.isPending}
-          attach={(artifactId) => {
-            change({ ...draft, artifactId });
-            close();
-          }}
+          unknownId={uncertain ? target.id : undefined}
+          recovery={recovery}
+          attach={attach}
+          fillRevision={fillRevision}
         />
       )}
       {inspector && inspector.type !== 'activity' && (
         <Review
+          bot={bot}
           target={inspector}
           state={state}
           config={config}
           close={close}
-          attach={(artifactId) => {
-            change({ ...draft, artifactId });
-            close();
-          }}
+          attach={attach}
+          fillRevision={fillRevision}
         />
       )}
     </>

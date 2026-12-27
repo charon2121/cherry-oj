@@ -1,5 +1,6 @@
-import { Button, Toast, Typography } from '@heroui/react';
+import { AlertDialog, Button, Toast, Typography } from '@heroui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useBlocker } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -14,12 +15,13 @@ import { useComposers } from '../hooks/use-chat';
 import { useContactFeed } from '../hooks/use-contacts';
 import { BotEditor } from './bot-editor';
 import { BotMark } from './bot-mark';
+import { chatConfig, modelFor } from './bot-model';
 import { Chat } from './chat';
 import { ConnectionButton, type Contact, Contacts } from './contacts';
 import { ModelConnection } from './model-connection';
 
 type Selection = (chat: string | undefined, replace?: boolean) => void;
-type Panel = { type: 'edit'; bot: AgentBot } | { type: 'create' };
+type Panel = { type: 'edit' | 'model'; bot: AgentBot } | { type: 'create' };
 
 function FirstContact({
   create,
@@ -32,9 +34,6 @@ function FirstContact({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 sm:px-8">
-      <div className="flex justify-end">
-        <ConnectionButton model={model} configure={configure} empty />
-      </div>
       <div className="my-auto grid justify-items-center gap-5 py-6 text-center">
         <div className="relative isolate flex items-center justify-center py-3">
           <span
@@ -51,11 +50,19 @@ function FirstContact({
             <BotMark avatar="CODE" />
           </span>
         </div>
-        <Typography type="h3">创建你的第一个 Bot</Typography>
-        <Button onPress={create}>
-          <Plus aria-hidden />
-          创建 Bot
-        </Button>
+        <Typography type="h3">{model ? '创建你的第一个 Bot' : '接入你的模型'}</Typography>
+        <Typography type="body-sm" color="muted" className="max-w-sm">
+          {model
+            ? '只需填写名称，默认协作，公开题面编辑关闭。'
+            : '添加模型需要服务地址、模型 ID 和 API Key。保存不会调用模型，密钥不会回显。'}
+        </Typography>
+        <div className="flex flex-wrap justify-center gap-2">
+          <ConnectionButton model={model} configure={configure} empty />
+          <Button variant={model ? 'primary' : 'secondary'} onPress={create}>
+            <Plus aria-hidden />
+            创建 Bot
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -68,8 +75,30 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
   const bots = useQuery(agentQueries.bots(owner));
   const chats = useQuery(agentQueries.chats(owner));
   const composers = useComposers();
+  const atRisk =
+    bots.data?.items.filter(({ conversationId: id }) => {
+      const draft = composers.drafts[id];
+      return (
+        draft?.text.trim() ||
+        draft?.artifactId ||
+        composers.pending.some(
+          (m) =>
+            m.chat === id &&
+            !client
+              .getQueryData(agentQueries.detail(owner, id).queryKey)
+              ?.messages.some((saved) => saved.clientMessageId === m.request.clientMessageId),
+        )
+      );
+    }) ?? [];
+  const dirty = atRisk.length > 0;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+    enableBeforeUnload: dirty,
+    withResolver: true,
+    disabled: !dirty,
+  });
   const [panel, setPanel] = useState<Panel>();
-  const [editingConnection, setEditingConnection] = useState(false);
+  const [manager, setManager] = useState<{ onCreated?: (id: string) => void }>();
   const wide = useMediaQuery('(min-width: 60rem)');
   const [search, setSearch] = useState('');
   const first = chats.data?.items[0]?.id;
@@ -130,34 +159,40 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
     );
 
   const all = bots.data.items;
+  const directory = config.data;
+  const defaultName = modelFor(directory, null)?.name ?? null;
   const history = new Map(chats.data.items.map((c) => [c.id, c]));
   const order = new Map(chats.data.items.map((c, index) => [c.id, index]));
   const contacts: Contact[] = all.map((bot) => {
     const id = bot.conversationId;
     const entry = history.get(id);
-    const draft = composers.drafts[id]?.text;
+    const draft = composers.drafts[id];
     const failed = composers.pending.some((message) => message.chat === id && message.failure);
     const preview =
       entry?.lastMessage
         ?.split('\n')
         .find((line) => line.trim())
-        ?.trim() || '发起聊天';
+        ?.trim()
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1') || '发起聊天';
     return {
       bot,
       id,
       preview: failed
         ? '消息发送失败'
-        : id !== currentId && draft?.trim()
-          ? `[草稿] ${draft}`
+        : id !== currentId && (draft?.text.trim() || draft?.artifactId)
+          ? `[草稿] ${draft.text.trim() || '已附加产物'}`
           : preview,
       date: entry?.lastMessageAt ?? null,
       unread: entry?.unreadCount ?? 0,
+      stale: feed.status !== 'live' || chats.isRefetchError,
       working:
         !!entry?.active &&
         !entry.needsApproval &&
         feed.status === 'live' &&
         !chats.isRefetchError &&
-        !!config.data?.enabled,
+        chatConfig(directory, bot.connectionId).enabled,
       needsApproval: entry?.needsApproval ?? false,
     };
   });
@@ -181,7 +216,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
       void client.invalidateQueries({ queryKey: agentQueries.detail(owner, currentId).queryKey });
   }
   const create = () => setPanel({ type: 'create' });
-  const configure = () => setEditingConnection(true);
+  const configure = () => setManager({});
   const back = () => select(undefined, true);
   return (
     <section
@@ -202,7 +237,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
         </div>
       )}
       {!all.length ? (
-        <FirstContact configure={configure} model={config.data.model} create={create} />
+        <FirstContact configure={configure} model={defaultName} create={create} />
       ) : (
         <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-[60rem]:grid-cols-[clamp(16rem,23vw,21rem)_minmax(0,1fr)]">
           <Contacts
@@ -213,7 +248,7 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
             hidden={!wide && !!currentId}
             create={create}
             configure={configure}
-            model={config.data.model}
+            model={defaultName}
           />
           {current ? (
             <div className="flex min-h-0 min-w-0 flex-col">
@@ -223,7 +258,8 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
                 back={wide ? undefined : back}
                 configure={configure}
                 edit={() => setPanel({ type: 'edit', bot: current.bot })}
-                config={config.data}
+                pickModel={() => setPanel({ type: 'model', bot: current.bot })}
+                config={chatConfig(directory, current.bot.connectionId)}
                 composers={composers}
                 connection={feed.status}
               />
@@ -240,20 +276,52 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
       )}
       {panel && (
         <BotEditor
-          {...(panel.type === 'edit' ? { initial: panel.bot } : {})}
+          {...(panel.type !== 'create' ? { initial: panel.bot } : {})}
           config={config.data}
-          onConfigure={configure}
+          modelOnly={panel.type === 'model'}
+          onConfigure={(onCreated) => setManager({ onCreated })}
           onSaved={saved}
           onClose={close}
         />
       )}
-      {editingConnection && (
+      {manager && (
         <ModelConnection
           config={config.data}
-          hasBots={all.length > 0}
+          bots={all}
+          {...manager}
           onAddressChange={refreshWork}
-          onClose={() => setEditingConnection(false)}
+          onClose={() => setManager(undefined)}
         />
+      )}
+      {blocker.status === 'blocked' && (
+        <AlertDialog.Backdrop
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) blocker.reset();
+          }}
+        >
+          <AlertDialog.Container size="sm">
+            <AlertDialog.Dialog>
+              <AlertDialog.Header>
+                <AlertDialog.Heading>离开并放弃未发送内容？</AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="wrap-anywhere">
+                  「{atRisk.map((b) => b.name).join('、')}
+                  」的草稿、附件或未确认消息仅保留在当前页面。离开不会停止已受理的任务。
+                </p>
+              </AlertDialog.Body>
+              <AlertDialog.Footer className="flex-wrap">
+                <Button slot="close" variant="tertiary">
+                  留下检查
+                </Button>
+                <Button variant="danger" onPress={blocker.proceed}>
+                  放弃并离开
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
       )}
     </section>
   );

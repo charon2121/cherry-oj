@@ -977,7 +977,7 @@ export type AgentTool = {
 
 export type AgentConfig = {
     /**
-     * 任务服务已开启且本人的密钥可以解密。不代表远端验证通过。
+     * 任务服务已开启且默认连接密钥可解密。不代表远端验证通过。
      */
     enabled: boolean;
     /**
@@ -996,6 +996,8 @@ export type AgentConfig = {
     version: number;
     sandboxEnabled: boolean;
     tools: Array<AgentTool>;
+    defaultConnectionId: string | null;
+    connections: Array<AgentConnection>;
 };
 
 export type AgentConfigUpdate = {
@@ -1025,6 +1027,15 @@ export type AgentBotRequest = {
      * 本人上传的头像文件。为空时显示内置头像。
      */
     avatarFileId: string | null;
+    /**
+     * 本人模型编号。为空时跟随默认模型。
+     */
+    connectionId?: string | null;
+    autonomy?: 'ADVISOR' | 'COPILOT' | 'AUTONOMOUS';
+    /**
+     * 题目修改范围，ALL 仍须授予对应工具。
+     */
+    scope?: 'PRIVATE' | 'ALL';
 };
 
 export type AgentBotUpdate = {
@@ -1040,6 +1051,15 @@ export type AgentBotUpdate = {
      * 本人上传的头像文件。为空时显示内置头像。
      */
     avatarFileId: string | null;
+    /**
+     * 本人模型编号。为空时跟随默认模型。
+     */
+    connectionId?: string | null;
+    autonomy?: 'ADVISOR' | 'COPILOT' | 'AUTONOMOUS';
+    /**
+     * 题目修改范围，ALL 仍须授予对应工具。
+     */
+    scope?: 'PRIVATE' | 'ALL';
 };
 
 export type AgentBot = {
@@ -1058,6 +1078,15 @@ export type AgentBot = {
      */
     avatarFileId: string | null;
     conversationId: string;
+    /**
+     * 本人模型编号。为空时跟随默认模型。
+     */
+    connectionId: string | null;
+    autonomy: 'ADVISOR' | 'COPILOT' | 'AUTONOMOUS';
+    /**
+     * 题目修改范围，ALL 仍须授予对应工具。
+     */
+    scope: 'PRIVATE' | 'ALL';
 };
 
 export type AgentConversation = {
@@ -1114,6 +1143,9 @@ export type AgentAction = {
     status: 'PENDING' | 'READY' | 'RUNNING' | 'WAITING' | 'SUCCEEDED' | 'REJECTED' | 'FAILED' | 'CANCELLED';
     summary: string;
     digest: string | null;
+    /**
+     * 人工批准或拒绝为 true 或 false。无人工决定为 null，成功且无审批摘要表示自动执行。
+     */
     approved: boolean | null;
     decidedAt: string | null;
     problemId: string | null;
@@ -1128,6 +1160,7 @@ export type AgentActionDetail = {
     arguments: string;
     result: string | null;
     baseline: string | null;
+    edit?: AgentEdit | null;
 };
 
 export type AgentDecision = {
@@ -1272,6 +1305,54 @@ export type AvatarUpload = {
 export type AvatarUploadSuccess = {
     data: AvatarUpload;
     meta: ApiMeta;
+};
+
+export type AgentConnection = {
+    id: string;
+    name: string;
+    /**
+     * 公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。
+     */
+    baseUrl: string;
+    /**
+     * 服务支持的 Responses 模型标识。
+     */
+    model: string;
+    hasApiKey: boolean;
+    /**
+     * 该连接的密钥可用，不代表远端已验证。
+     */
+    available: boolean;
+};
+
+export type AgentConnectionRequest = {
+    name: string;
+    /**
+     * 公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。
+     */
+    baseUrl: string;
+    /**
+     * 服务支持的 Responses 模型标识。
+     */
+    model: string;
+    /**
+     * 首次为 0。保存及清除连接后递增。
+     */
+    version: number;
+    /**
+     * 仅新增时使用，同一管理员且规范化地址相同。
+     */
+    reuseFromId?: string;
+};
+
+export type AgentVersion = {
+    version: number;
+};
+
+export type AgentEdit = {
+    fields: Array<string>;
+    version: number;
+    reverted: boolean;
 };
 
 /**
@@ -1575,6 +1656,30 @@ export type AgentConfigUpdateWritable = {
      * 首次为 0。保存及清除连接后递增。
      */
     version: number;
+};
+
+export type AgentConnectionRequestWritable = {
+    name: string;
+    /**
+     * 公网 HTTPS Base URL，含服务所需路径，如 https://api.openai.com/v1。不得含用户信息、查询串或片段。
+     */
+    baseUrl: string;
+    /**
+     * 服务支持的 Responses 模型标识。
+     */
+    model: string;
+    /**
+     * 新增需填写，复用同地址已存密钥或保留当前密钥时传空字符串。
+     */
+    apiKey: string;
+    /**
+     * 首次为 0。保存及清除连接后递增。
+     */
+    version: number;
+    /**
+     * 仅新增时使用，同一管理员且规范化地址相同。
+     */
+    reuseFromId?: string;
 };
 
 export type CsrfToken = string;
@@ -4041,7 +4146,7 @@ export type DeleteAgentConfigError = DeleteAgentConfigErrors[keyof DeleteAgentCo
 
 export type DeleteAgentConfigResponses = {
     /**
-     * 按版本清除本人的模型连接并停止旧任务、审批、提醒和订阅。保留历史记录。
+     * 清除仅有的未绑定默认连接，停止相关任务、提醒和订阅。
      */
     204: void;
 };
@@ -4128,7 +4233,7 @@ export type UpdateAgentConfigError = UpdateAgentConfigErrors[keyof UpdateAgentCo
 
 export type UpdateAgentConfigResponses = {
     /**
-     * 按版本保存本人所有 Bot 共用的模型连接。更换地址会停止旧任务、审批、提醒和订阅。
+     * 按版本保存本人的默认连接。更换地址时停止相关任务、提醒和订阅。
      */
     200: AgentConfigSuccess;
 };
@@ -5010,3 +5115,246 @@ export type GetAdminFileResponses = {
 };
 
 export type GetAdminFileResponse = GetAdminFileResponses[keyof GetAdminFileResponses];
+
+export type CreateAgentConnectionData = {
+    body: AgentConnectionRequestWritable;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/admin/agent/connections';
+};
+
+export type CreateAgentConnectionErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type CreateAgentConnectionError = CreateAgentConnectionErrors[keyof CreateAgentConnectionErrors];
+
+export type CreateAgentConnectionResponses = {
+    /**
+     * 新增本人模型。首次添加自动设为默认。
+     */
+    200: AgentConfigSuccess;
+};
+
+export type CreateAgentConnectionResponse = CreateAgentConnectionResponses[keyof CreateAgentConnectionResponses];
+
+export type DeleteAgentConnectionData = {
+    body?: never;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        connectionId: string;
+    };
+    query: {
+        version: number;
+    };
+    url: '/api/admin/agent/connections/{connectionId}';
+};
+
+export type DeleteAgentConnectionErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type DeleteAgentConnectionError = DeleteAgentConnectionErrors[keyof DeleteAgentConnectionErrors];
+
+export type DeleteAgentConnectionResponses = {
+    /**
+     * 删除未绑定的模型。存在其他模型时须先切换默认模型。
+     */
+    200: AgentConfigSuccess;
+};
+
+export type DeleteAgentConnectionResponse = DeleteAgentConnectionResponses[keyof DeleteAgentConnectionResponses];
+
+export type UpdateAgentConnectionData = {
+    body: AgentConnectionRequestWritable;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        connectionId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/connections/{connectionId}';
+};
+
+export type UpdateAgentConnectionErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type UpdateAgentConnectionError = UpdateAgentConnectionErrors[keyof UpdateAgentConnectionErrors];
+
+export type UpdateAgentConnectionResponses = {
+    /**
+     * 修改本人模型。更换地址时须提供新密钥，停止受影响的任务、提醒和订阅。
+     */
+    200: AgentConfigSuccess;
+};
+
+export type UpdateAgentConnectionResponse = UpdateAgentConnectionResponses[keyof UpdateAgentConnectionResponses];
+
+export type SetDefaultAgentConnectionData = {
+    body: AgentVersion;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        connectionId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/connections/{connectionId}/default';
+};
+
+export type SetDefaultAgentConnectionErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    503: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type SetDefaultAgentConnectionError = SetDefaultAgentConnectionErrors[keyof SetDefaultAgentConnectionErrors];
+
+export type SetDefaultAgentConnectionResponses = {
+    /**
+     * 切换本人默认模型，跨地址时停止跟随默认模型的工作。
+     */
+    200: AgentConfigSuccess;
+};
+
+export type SetDefaultAgentConnectionResponse = SetDefaultAgentConnectionResponses[keyof SetDefaultAgentConnectionResponses];
+
+export type RevertAgentActionData = {
+    body: AgentVersion;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        conversationId: string;
+        actionId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/conversations/{conversationId}/actions/{actionId}/revert';
+};
+
+export type RevertAgentActionErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type RevertAgentActionError = RevertAgentActionErrors[keyof RevertAgentActionErrors];
+
+export type RevertAgentActionResponses = {
+    /**
+     * 撤销本人原 Bot 成功写入的题面。提交写后版本，冲突时不覆盖后续修改。
+     */
+    204: void;
+};
+
+export type RevertAgentActionResponse = RevertAgentActionResponses[keyof RevertAgentActionResponses];

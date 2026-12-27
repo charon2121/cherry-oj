@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import { configSchema } from './schemas';
 
+const profile = {
+  id: crypto.randomUUID(),
+  name: '模型',
+  model: 'demo',
+  baseUrl: 'https://api.example.test/v1',
+  hasApiKey: true,
+  available: true,
+};
 const configured = {
+  defaultConnectionId: profile.id,
+  connections: [profile],
   enabled: true,
   tasksEnabled: true,
   hasApiKey: true,
@@ -24,6 +34,10 @@ describe('个人模型连接读模型', () => {
     { model: null },
     { baseUrl: 'http://api.example.test' },
     { version: -1 },
+    { defaultConnectionId: crypto.randomUUID() },
+    { connections: [profile, profile] },
+    { connections: [{ ...profile, available: false }] },
+    { connections: [] },
   ])('拒绝不完整或自相矛盾的启用状态 %#', (patch) => {
     expect(configSchema.safeParse({ ...configured, ...patch }).success).toBe(false);
   });
