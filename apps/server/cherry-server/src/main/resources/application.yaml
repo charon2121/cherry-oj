@@ -35,6 +35,8 @@ server:
         secure: "${CHERRY_SESSION_SECURE:false}"
 
 cherry:
+  files:
+    root: "${CHERRY_SERVER_FILES_ROOT:./data/cherry-server/files}"
   agent:
     key-file: "${CHERRY_AGENT_KEY_FILE:./data/cherry-server/private/agent.key}"
     sandbox-enabled: "${CHERRY_AGENT_SANDBOX_ENABLED:false}"

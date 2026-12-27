@@ -10,7 +10,8 @@
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V7 迁移 |
+| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 V1–V9 迁移 |
+| `CHERRY_SERVER_FILES_ROOT` | 私有上传文件根目录，默认 `./data/cherry-server/files`。一键启动使用仅单体挂载的卷 `private-files`，位于 `/var/lib/cherry-files` |
 | `CHERRY_SERVER_TEST_DATA_ROOT` | 测试数据根目录，默认 `./data/cherry-server/testdata`。同一实例每次启动使用同一目录，接入判题节点时将该目录只读挂载给节点 |
 | `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。关闭后同时禁用常规自测和助手自测工具，不影响标定、正式判题和历史查询 |
 | `CHERRY_SERVER_NODE_ENABLED`、`CHERRY_SERVER_NODE_TOKEN` | 默认关闭。设为 `true` 时须提供独立的非空控制令牌，用于节点注册和心跳。节点需能访问单体监听地址 |
@@ -34,6 +35,13 @@
 检查 `tasks.subscribed` 确认订阅建立。数据库或队列断开时已受理的事件由业务库保留，重连后重新核对。HTTP 就绪探针只检查数据库和 Redis。
 
 浏览器仍按 Web 契约发送 `CHERRY_SESSION`。同一主机的不同端口可共用 Cookie，联调时请用独立浏览器配置或不同主机名。
+
+### 私有上传文件
+
+单体按文件编号写入本地目录，所有权、内容摘要和引用关系保存在业务库的 `stored_file` 表。
+Bot 头像仅保存裁剪后重新编码的 PNG，上传后未使用及更换后解除引用的文件在 24 小时后回收。
+请使用服务账号独占的私有目录，权限设为 `0700`，与测试数据、密钥和静态资源分开。多个实例须使用同一份文件。
+备份和恢复时应同时保留业务库及对应的文件目录。开发工作区首次升级时创建独立卷，已初始化后发现卷缺失会中止启动。
 
 ### AI 助手
 

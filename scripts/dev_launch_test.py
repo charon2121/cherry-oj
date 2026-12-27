@@ -34,6 +34,7 @@ class DockerLaunchTest(unittest.TestCase):
         before = sources(self.root)
         for name in (".env", "password", ".local/dev/admin-password", "apps/web/.env.local",
                      "apps/server/data/cherry-server/private/agent.key",
+                     "apps/server/data/cherry-server/files/123",
                      "apps/server/cherry-server/src/main/resources/application-local.yaml",
                      "apps/server/cherry-server/target/app.jar", "apps/web/node_modules/lib/index.ts"):
             file = self.root / name
@@ -93,11 +94,27 @@ class DockerLaunchTest(unittest.TestCase):
             with patch.object(self.stack, "compose") as compose:
                 self.stack.prepare_storage()
                 grant = next(args for args, _ in compose.call_args_list if args[0] == "run")
-                self.assertIn("chmod 700 /var/lib/cherry-agent", " ".join(grant))
+                self.assertIn("chmod 700 /var/lib/cherry-agent /var/lib/cherry-files", " ".join(grant))
             with self.assertRaisesRegex(RuntimeError, "agent-keys"):
                 self.stack.require_storage()
             volumes.return_value += f"\n{project}_agent-keys"
+            with self.assertRaisesRegex(RuntimeError, "private-files"):
+                self.stack.require_storage()
+            volumes.return_value += f"\n{project}_private-files"
             self.stack.require_storage()
+
+    def test_older_workspace_can_initialize_upload_storage_once(self) -> None:
+        project = self.stack.config["COMPOSE_PROJECT_NAME"]
+        (self.stack.home / "agent-keys-initialized").touch()
+        original = "\n".join(f"{project}_{name}" for name in ("mysql-data", "target-assets", "agent-keys"))
+        with patch("dev.subprocess.check_output", return_value=original), patch.object(self.stack, "compose") as compose:
+            self.stack.require_storage()
+            self.stack.prepare_storage()
+            grant = next(args for args, _ in compose.call_args_list if args[0] == "run")
+            self.assertIn('chown "$1" /assets /var/lib/cherry-agent /var/lib/cherry-files', " ".join(grant))
+            self.assertEqual(grant[-1], self.stack.config["DEV_USER"])
+            with self.assertRaisesRegex(RuntimeError, "private-files"):
+                self.stack.require_storage()
 
     def test_port_change_retries_only_with_the_same_workspace_binding(self) -> None:
         stack = self.stack

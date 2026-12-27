@@ -46,6 +46,7 @@ services:
       - ./.local/dev/monolith/toolchains:/opt/toolchains:ro
       - target-assets:/assets
       - agent-keys:/var/lib/cherry-agent
+      - private-files:/var/lib/cherry-files
     environment:
       SERVER_ADDRESS: 0.0.0.0
       SERVER_PORT: 8080
@@ -74,6 +75,7 @@ services:
       CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO:
       CHERRY_PROBLEM_PACKAGE_MAX_SIZE:
       CHERRY_AGENT_KEY_FILE: /var/lib/cherry-agent/agent.key
+      CHERRY_SERVER_FILES_ROOT: /var/lib/cherry-files
       CHERRY_SERVER_AUTHORING_OPENAI_MODEL:
       CHERRY_SERVER_AUTHORING_OPENAI_API_KEY:
       # 开发节点不提供原生 Linux sandbox，禁止把模型生成的程序送入开发执行器。
@@ -125,5 +127,6 @@ volumes:
   mysql-data:
   target-assets:
   agent-keys:
+  private-files:
   rabbit-data:
   session-data:

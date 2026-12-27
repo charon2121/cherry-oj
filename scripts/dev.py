@@ -192,10 +192,12 @@ class Development:
     def prepare_storage(self) -> None:
         self.compose("up", "-d", "--wait", "mysql", "rabbit", "sessions")
         self.compose("run", "--rm", "--no-deps", "-T", "--user", "0", "--entrypoint", "sh",
-                     "server", "-ec", 'chown "$1" /assets /var/lib/cherry-agent && chmod 755 /assets'
-                     ' && chmod 700 /var/lib/cherry-agent', "permissions", self.config["DEV_USER"])
-        # 旧工作区升级时首次建立独立卷。此后缺卷必须先恢复，不能用空卷覆盖原密钥。
+                     "server", "-ec", 'chown "$1" /assets /var/lib/cherry-agent /var/lib/cherry-files'
+                     ' && chmod 755 /assets && chmod 700 /var/lib/cherry-agent /var/lib/cherry-files',
+                     "permissions", self.config["DEV_USER"])
+        # 旧工作区升级时建立各自的独立卷。此后缺卷必须先恢复，不能用空卷覆盖原文件。
         (self.home / "agent-keys-initialized").touch()
+        (self.home / "private-files-initialized").touch()
         self.sql(f"""CREATE DATABASE IF NOT EXISTS cherry_server;
             CREATE USER IF NOT EXISTS 'cherry_server'@'%' IDENTIFIED BY '{self.config["MONOLITH_DB_PASSWORD"]}';
             GRANT ALL ON cherry_server.* TO 'cherry_server'@'%';
@@ -204,16 +206,14 @@ class Development:
 
     def require_storage(self) -> None:
         # 空库与旧题目文件混用会让清理任务误判文件已无引用。已初始化的环境不能自动补空卷。
-        key_volume = (self.home / "agent-keys-initialized").exists()
-        if not (key_volume or (self.home / "admin-password").exists() or (self.home / "monolith/.source").exists()):
+        private = {name for name in ("agent-keys", "private-files") if (self.home / f"{name}-initialized").exists()}
+        if not (private or (self.home / "admin-password").exists() or (self.home / "monolith/.source").exists()):
             return
         project = self.config["COMPOSE_PROJECT_NAME"]
         volumes = subprocess.check_output(
             ["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={project}"],
             env=self.docker_env, text=True, timeout=20)
-        required = {"mysql-data", "target-assets"}
-        if key_volume:
-            required.add("agent-keys")
+        required = {"mysql-data", "target-assets"} | private
         missing = {f"{project}_{name}" for name in required} - set(volumes.split())
         if missing:
             raise RuntimeError("原环境缺少数据卷 " + "、".join(sorted(missing)) + "，请核对 Docker 上下文或恢复原卷")
