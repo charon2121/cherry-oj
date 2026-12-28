@@ -17,6 +17,7 @@ import com.cherryoj.problem.api.TestDataDtos.EditTestDataRequest;
 import com.cherryoj.problem.api.TestDataDtos.ManifestFile;
 import com.cherryoj.problem.config.AuthoringProperties;
 import com.cherryoj.problem.domain.Sha256;
+import com.cherryoj.problem.storage.TestDataStore;
 import com.cherryoj.problem.storage.TestDataStore.EditedCase;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -77,6 +80,12 @@ class PackageRebuildIntegrationTests {
                     grep -q '"reference"' "$2"
                     if grep -Eq '"(generatorSource|wrongSolutions|referenceSource)"' "$2"; then exit 2; fi
                     cp "$(dirname "$0")/answers.json" "$4/result.json"
+                elif grep -q GENERATE_CASES "$2"; then
+                    grep -q '"generatorSource"' "$2"
+                    grep -q '"generatorInput"' "$2"
+                    grep -q '"reference"' "$2"
+                    if grep -Eq '"(input|validatorSource|oracleSource|wrongSolutions|referenceSource)"' "$2"; then exit 2; fi
+                    cp "$(dirname "$0")/generated.json" "$4/result.json"
                 else
                     cp "$(dirname "$0")/result.json" "$4/result.json"
                 fi
@@ -93,6 +102,9 @@ class PackageRebuildIntegrationTests {
                 {"schemaVersion":1,"mode":"ANSWERS_ONLY","stage":"EXPORT","status":"SUCCEEDED",
                 "testDataDigest":"%s","testcaseCount":2,"languages":[{"languageId":"cpp","status":"NOT_RUN","verdict":"RAN"}]}
                 """.formatted(DIGEST));
+        Files.writeString(
+                root.resolve("generated.json"),
+                Files.readString(root.resolve("answers.json")).replace("ANSWERS_ONLY", "GENERATE_CASES"));
         registry.add("cherry.problem.authoring.binary", runner::toString);
         registry.add("cherry.problem.authoring.judge-url", () -> "http://127.0.0.1:15051");
         registry.add("cherry.problem.authoring.toolchain-root", root::toString);
@@ -156,6 +168,136 @@ class PackageRebuildIntegrationTests {
                 "cases":[{"name":"sample","input":"2 3\\n"},{"name":"negative","input":"-3 -2\\n"}]}}
                 """);
         return body.put("rowVersion", version);
+    }
+
+    private ObjectNode generatePlan(long version) {
+        var body = (ObjectNode) json.readTree("""
+                {"kind":"BUILD","input":{"mode":"GENERATE_CASES","languageId":"cpp",
+                "generatorSource":"generator","referenceSource":"reference",
+                "limits":{"cpuNs":1000,"clockNs":1000,"memoryBytes":1000},
+                "cases":[{"name":"sample","generatorInput":"seed 5"},{"name":"negative","generatorInput":"seed 1"}]}}
+                """);
+        return body.put("rowVersion", version);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void generatedCasesStaySeparateUntilAnExplicitAppendOrReplace(boolean append) throws Exception {
+        writeCandidate(runnerSettings.workRoot(), "-5\n");
+        var problem = admin.create(
+                new CreateProblemRequest(
+                        append ? "generate-append" : "generate-replace",
+                        "Generator",
+                        Difficulty.EASY,
+                        CodeMode.ACM,
+                        "cpp"),
+                ACTOR);
+        String id = problem.id();
+        var before = data.edit(
+                id,
+                new EditTestDataRequest(
+                        null,
+                        append
+                                ? List.of(new EditedCase("manual", null, "1 2\n", "3\n"))
+                                : List.of(
+                                        new EditedCase("sample", null, "2 3\n", "old"),
+                                        new EditedCase("negative", null, "-3 -2\n", "old"))),
+                ACTOR);
+        var body = generatePlan(problem.rowVersion());
+        String reviewed = jobs.reviewBuild(id, body);
+        var changed = body.deepCopy();
+        ((ObjectNode) changed.at("/input/cases/0")).put("generatorInput", "seed 6");
+        assertThatThrownBy(() -> jobs.create(id, changed, ACTOR, reviewed))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("AUTHORING_INPUT_CHANGED"));
+        var task = jobs.create(id, body, ACTOR, reviewed);
+        assertThat(task.job().mode()).isEqualTo("GENERATE_CASES");
+        assertThat(jobs.create(id, body, ACTOR)).isEqualTo(task);
+        assertThat(jobs.list(id).items()).containsExactly(task.job());
+        String job = task.job().id();
+        complete(id, job);
+        var result = jobs.get(id, job).buildResult();
+        assertThat(result.path("mode").asString()).isEqualTo("GENERATE_CASES");
+        assertThat(result.at("/languages/0/status").asString()).isEqualTo("NOT_RUN");
+        assertThat(jobs.candidate(id, job, DIGEST, 2))
+                .isEqualTo(new AuthoringService.Candidate(DIGEST, List.of("sample", "negative"), 2, "-3 -2\n", "-5\n"));
+        var apply =
+                json.createObjectNode().put("rowVersion", problem.rowVersion()).put("testDataDigest", DIGEST);
+        assertThatThrownBy(() -> jobs.apply(id, job, apply.put("mode", "UPDATE_OUTPUTS"), ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("VALIDATION_FAILED"));
+        assertThat(data.get(id)).isEqualTo(before);
+
+        var receipt = jobs.apply(id, job, apply.put("mode", append ? "APPEND" : "REPLACE"), ACTOR);
+        assertThat(jobs.apply(id, job, apply, ACTOR)).isEqualTo(receipt);
+        assertThat(receipt.manifest().files())
+                .extracting(ManifestFile::name)
+                .containsExactlyElementsOf(
+                        append
+                                ? List.of(
+                                        "manual.in",
+                                        "manual.out",
+                                        "sample.in",
+                                        "sample.out",
+                                        "negative.in",
+                                        "negative.out")
+                                : List.of("sample.in", "sample.out", "negative.in", "negative.out"));
+        assertThat(data.get(id)).isEqualTo(receipt);
+        assertThat(jobs.get(id, job).appliedTestDataDigest()).isEqualTo(receipt.digest());
+    }
+
+    @Test
+    void failedGeneratorOrReferenceCannotExposeAnArchiveLeftByTheRunner() throws Exception {
+        var problem = admin.create(
+                new CreateProblemRequest("generate-failed", "Generator", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var result = runnerSettings.workRoot().resolve("generated.json");
+        String valid = Files.readString(result);
+        try {
+            for (var stage : List.of(JobStage.GENERATOR, JobStage.ANSWERS)) {
+                Files.writeString(result, """
+                        {"schemaVersion":1,"mode":"GENERATE_CASES","stage":"%s","status":"FAILED","languages":[]}
+                        """.formatted(stage));
+                var body = generatePlan(problem.rowVersion());
+                ((ObjectNode) body.at("/input/cases/0")).put("generatorInput", stage.name());
+                var job = jobs.create(id, body, ACTOR).job().id();
+                attempts.execute(job, 1, () -> {});
+                var failed = jobs.get(id, job);
+                assertThat(failed.job().status()).isEqualTo(JobStatus.FAILED);
+                assertThat(failed.job().stage()).isEqualTo(stage);
+                assertThat(failed.errorCode()).isEqualTo(JobError.AUTHORING_BUILD_FAILED);
+                assertThatThrownBy(() -> jobs.candidate(id, job, DIGEST, 1)).isInstanceOf(ProblemApiException.class);
+            }
+            assertThat(admin.getProblem(id).testData()).isNull();
+        } finally {
+            Files.writeString(result, valid);
+        }
+    }
+
+    @Test
+    void generatedFilesStillRequireCompleteBoundedUtf8OnBothSides(@Autowired TestDataStore store) throws Exception {
+        var problem = admin.create(
+                new CreateProblemRequest("generate-limits", "Generator", Difficulty.EASY, CodeMode.ACM, "cpp"), ACTOR);
+        String id = problem.id();
+        var job =
+                jobs.create(id, generatePlan(problem.rowVersion()), ACTOR).job().id();
+        var frozen = json.readTree(mapper.get(id, job).inputJson());
+        var result = (ObjectNode)
+                json.readTree(Files.readString(runnerSettings.workRoot().resolve("generated.json")));
+        String oversized = "🍒".repeat(16384) + "x";
+        for (var last : List.of(
+                new EditedCase("negative", null, oversized, ""), new EditedCase("negative", null, "", oversized))) {
+            try (var candidate =
+                    store.prepareEdits(id, null, null, List.of(new EditedCase("sample", null, "2 3\n", "5\n"), last))) {
+                result.put("testDataDigest", candidate.info().digest());
+                var artifact = AuthoringArtifact.from(frozen, result);
+                assertThatThrownBy(() -> artifact.verify(store, candidate, 1))
+                        .isInstanceOfSatisfying(
+                                TestDataStore.AssetException.class,
+                                e -> assertThat(e.reason()).isEqualTo(TestDataStore.Reason.ENTRY_TOO_LARGE));
+            }
+        }
+        jobs.cancel(id, job, ACTOR);
     }
 
     @Test

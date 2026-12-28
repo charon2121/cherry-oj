@@ -4,6 +4,7 @@ import static com.cherryoj.contract.AuthoringLimits.*;
 import static com.cherryoj.problem.application.AuthoringInput.*;
 
 import com.cherryoj.contract.States.ApplyMode;
+import com.cherryoj.contract.States.BuildMode;
 import com.cherryoj.contract.States.ComparisonStatus;
 import com.cherryoj.contract.States.JobError;
 import com.cherryoj.contract.States.JobKind;
@@ -370,7 +371,7 @@ public class AuthoringService {
         var job = require(jobs.get(problemId, id));
         var expectedArtifact = checkArtifact(job, digest, rowVersion);
         if (job.appliedJson() != null) return json.readValue(job.appliedJson(), TestData.class);
-        if (mode == ApplyMode.UPDATE_OUTPUTS && !ANSWERS_ONLY.equals(job.jobMode())) {
+        if (mode == ApplyMode.UPDATE_OUTPUTS && !BuildMode.ANSWERS_ONLY.name().equals(job.jobMode())) {
             throw invalid("只有用标程生成答案的任务可以仅更新输出。");
         }
         var artifact = jobs.archive(problemId, id);

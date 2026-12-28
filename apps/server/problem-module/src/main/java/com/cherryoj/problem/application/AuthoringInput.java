@@ -3,6 +3,7 @@ package com.cherryoj.problem.application;
 import static com.cherryoj.contract.AuthoringLimits.*;
 
 import com.cherryoj.contract.States;
+import com.cherryoj.contract.States.BuildMode;
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
 import com.cherryoj.contract.States.JobKind;
@@ -34,7 +35,6 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Component
 final class AuthoringInput {
-    static final String ANSWERS_ONLY = "ANSWERS_ONLY";
     static final Pattern GENERATOR_CASE_NAME = Pattern.compile("[a-z][a-z0-9-]{0,62}");
 
     record Language(LanguageRow row, String prefix) {}
@@ -104,7 +104,7 @@ final class AuthoringInput {
     Frozen build(JsonNode request, Snapshot snapshot) {
         fields(request, "kind", "rowVersion", "input");
         var input = request.path("input");
-        var plan = input.has("mode") ? answerInput(input, snapshot) : runnerInput(input, snapshot, false);
+        var plan = input.has("mode") ? generationInput(input, snapshot) : runnerInput(input, snapshot, false);
         return freeze(JobKind.BUILD, snapshot, plan);
     }
 
@@ -217,18 +217,30 @@ final class AuthoringInput {
         return candidate;
     }
 
-    private ObjectNode answerInput(JsonNode plan, Snapshot snapshot) {
-        fields(plan, "mode", "languageId", "limits", "referenceSource", "cases");
-        if (!ANSWERS_ONLY.equals(plan.path("mode").stringValue(null))) throw invalid("未知的生成模式。");
+    private ObjectNode generationInput(JsonNode plan, Snapshot snapshot) {
+        var mode = parseEnum(BuildMode.class, requiredText(plan, "mode", 32), "未知的生成模式。");
+        String inputField = switch (mode) {
+            case ANSWERS_ONLY -> {
+                fields(plan, "mode", "languageId", "limits", "referenceSource", "cases");
+                yield "input";
+            }
+            case GENERATE_CASES -> {
+                fields(plan, "mode", "languageId", "limits", "referenceSource", "generatorSource", "cases");
+                yield "generatorInput";
+            }
+        };
         String id = requiredText(plan, "languageId", 32);
         var language = snapshot.languages().get(id);
         if (language == null) throw invalid("题目未配置这门标程语言。");
         var runner = json.createObjectNode()
                 .put("schemaVersion", 1)
                 .put("statementDigest", snapshot.statementDigest())
-                .put("mode", ANSWERS_ONLY)
+                .put("mode", mode.name())
                 .put("languageId", id);
         copyLimits(plan, runner);
+        if (mode == BuildMode.GENERATE_CASES) {
+            runner.put("generatorSource", requiredText(plan, "generatorSource", MAX_SOURCE_BYTES));
+        }
         runner.set(
                 "reference",
                 program(
@@ -238,12 +250,12 @@ final class AuthoringInput {
         var cases = runner.putArray("cases");
         var names = new HashSet<String>();
         for (var item : array(plan, "cases", 1, MAX_BUILD_CASES)) {
-            fields(item, "name", "input");
+            fields(item, "name", inputField);
             String name = requiredText(item, "name", 124);
             if (!TestDataMetadata.NAME.matcher(name).matches() || !names.add(name)) {
                 throw invalid("测试点名称无效或重复。");
             }
-            cases.addObject().put("name", name).put("input", text(item, "input", MAX_TRIAL_BYTES));
+            cases.addObject().put("name", name).put(inputField, text(item, inputField, MAX_TRIAL_BYTES));
         }
         return runner;
     }

@@ -3,6 +3,7 @@ package com.cherryoj.problem.application;
 import static com.cherryoj.contract.AuthoringLimits.*;
 
 import com.cherryoj.contract.JudgeVerdict;
+import com.cherryoj.contract.States.BuildMode;
 import com.cherryoj.contract.States.BuildStage;
 import com.cherryoj.contract.States.BuildStatus;
 import com.cherryoj.contract.States.LanguageResultStatus;
@@ -44,8 +45,10 @@ record AuthoringArtifact(JsonNode runner, String digest) {
     private static boolean languageResultsMatch(JsonNode frozen, JsonNode results) {
         if (!results.isArray() || results.isEmpty() || results.size() > MAX_BUILD_LANGUAGES) return false;
         if (frozen.has("mode")) {
-            if (!AuthoringInput.ANSWERS_ONLY.equals(frozen.path("mode").stringValue(null)) || results.size() != 1)
-                return false;
+            String mode = frozen.path("mode").stringValue(null);
+            if ((!BuildMode.ANSWERS_ONLY.name().equals(mode)
+                            && !BuildMode.GENERATE_CASES.name().equals(mode))
+                    || results.size() != 1) return false;
             var language = results.get(0);
             return frozen.path("languageId").equals(language.path("languageId"))
                     && TrialVerdict.RAN.name().equals(language.path("verdict").stringValue(null))
@@ -78,20 +81,23 @@ record AuthoringArtifact(JsonNode runner, String digest) {
     Preview verify(TestDataStore store, TestDataStore.Prepared prepared, int ordinal)
             throws TestDataStore.AssetException {
         if (!prepared.info().digest().equals(digest)) throw changed();
-        boolean answersOnly = runner.has("mode");
+        boolean answersOnly =
+                BuildMode.ANSWERS_ONLY.name().equals(runner.path("mode").stringValue(null));
         Preview preview = null;
         int index = 0;
         for (var item : runner.path("cases")) {
             String name = item.path("name").stringValue(null);
             String input = store.readCandidateFile(prepared, name + ".in", MAX_TRIAL_BYTES);
             String output = store.readCandidateFile(prepared, name + ".out", MAX_TRIAL_BYTES);
-            if (answersOnly) {
-                if (!input.equals(item.path("input").stringValue(null))) throw changed();
-            } else if (output.isEmpty()
-                    || (item.has("sampleInput")
-                            && !input.equals(item.path("sampleInput").stringValue(null)))
-                    || (item.has("expectedOutput")
-                            && !output.equals(item.path("expectedOutput").stringValue(null)))) {
+            // 生成器的参数是种子等指令，只有补答案任务的冻结输入才是候选 .in 原文。
+            if (answersOnly && !input.equals(item.path("input").stringValue(null))) throw changed();
+            if (!runner.has("mode")
+                    && (output.isEmpty()
+                            || (item.has("sampleInput")
+                                    && !input.equals(item.path("sampleInput").stringValue(null)))
+                            || (item.has("expectedOutput")
+                                    && !output.equals(
+                                            item.path("expectedOutput").stringValue(null))))) {
                 throw changed();
             }
             if (++index == ordinal) preview = new Preview(input, output);
