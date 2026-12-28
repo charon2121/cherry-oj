@@ -1,0 +1,173 @@
+{
+  "testdata_list": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "problemId",
+      "page"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    }
+  },
+  "testdata_edit": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "problemId",
+      "baseDigest",
+      "mode",
+      "changes"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "baseDigest": {
+        "type": "string",
+        "pattern": "^(NONE|[a-f0-9]{64})$"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "PATCH",
+          "REPLACE"
+        ]
+      },
+      "changes": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "op",
+            "name",
+            "input",
+            "output"
+          ],
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "ADD",
+                "UPDATE",
+                "DELETE"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            },
+            "input": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "output": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "testdata_generate": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "problemId",
+      "languageId",
+      "limits",
+      "generatorSource",
+      "cases",
+      "referenceSource"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "languageId": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$",
+        "description": "实际值由 languages.json 和本题启用语言约束。"
+      },
+      "limits": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cpuNs",
+          "clockNs",
+          "memoryBytes"
+        ],
+        "properties": {
+          "cpuNs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000000
+          },
+          "clockNs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120000000000
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1073741824
+          }
+        }
+      },
+      "cases": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "generatorInput"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            },
+            "generatorInput": {
+              "type": "string",
+              "maxLength": 65536
+            }
+          }
+        },
+        "description": "名称唯一。按数组顺序逐点把 generatorInput 原样送入 C++ 生成器，固定种子和参数，允许空串。每份参数、生成输入和标程输出各至多 64 KiB UTF-8。"
+      },
+      "referenceSource": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536
+      },
+      "generatorSource": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536
+      }
+    },
+    "description": "testdata_generate 仅在授权且有隔离执行环境时调用。固定使用 GENERATE_CASES 模式，沿用工具参数总长度限制。生成的候选需另行审批应用。"
+  }
+}

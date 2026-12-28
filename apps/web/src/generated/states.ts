@@ -21,6 +21,7 @@ export const jobKindValues = ["BUILD", "PROPOSAL"] as const;
 export const jobStatusValues = ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"] as const;
 export const jobStageValues = ["QUEUED", "MODEL", "INPUT", "GENERATOR", "VALIDATOR", "ANSWERS", "ORACLE", "LANGUAGES", "EXPORT", "COMPLETE"] as const;
 export const applyModeValues = ["APPEND", "REPLACE", "UPDATE_OUTPUTS"] as const;
+export const buildModeValues = ["ANSWERS_ONLY", "GENERATE_CASES"] as const;
 export const comparisonStatusValues = ["MATCH", "DIFFERENT", "NO_BASELINE", "STALE"] as const;
 export const agentAutonomyValues = ["ADVISOR", "COPILOT", "AUTONOMOUS"] as const;
 export const agentScopeValues = ["PRIVATE", "ALL"] as const;

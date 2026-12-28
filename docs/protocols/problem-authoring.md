@@ -25,6 +25,36 @@ HTTP 202 返回现有或新任务，`Location` 指向详情。详情显示当前
 任务摘要和执行结果回显 `mode`。成功时唯一语言的 `verdict=RAN` 表示标程已运行，`status=NOT_RUN` 表示未执行独立验题。
 管理员审核候选与原数据的差异后主动应用，再手动设置运行限制或用标程标定。未传模式的完整验题和题包重建保留全部校验条件。
 
+## 用程序生成测试数据
+
+在用私有题可以提交 `kind=BUILD` 和 [GeneratePlan](../../contracts/problem-authoring.schema.json#/$defs/GeneratePlan)。
+以下示例用于已配置 C++ 的 ACM 加法题，`rowVersion` 取编辑时看到的题目版本。
+
+```json
+{
+  "kind": "BUILD",
+  "rowVersion": 0,
+  "input": {
+    "mode": "GENERATE_CASES",
+    "generatorSource": "#include <iostream>\nint main(){long long n; if(!(std::cin>>n))return 1; std::cout<<n<<' '<<2*n<<'\\n';}",
+    "languageId": "cpp",
+    "referenceSource": "#include <iostream>\nint main(){long long a,b; if(!(std::cin>>a>>b))return 1; std::cout<<a+b<<'\\n';}",
+    "limits": {"cpuNs": 1000000000, "clockNs": 3000000000, "memoryBytes": 268435456},
+    "cases": [{"name": "positive", "generatorInput": "2\n"}, {"name": "zero", "generatorInput": "0\n"}]
+  }
+}
+```
+
+题目模块冻结为 `RunnerGenerateInput`。1–64 个名称唯一的测试点按请求顺序执行和导出，命名与 `ANSWERS_ONLY` 相同。
+每点将 `generatorInput` 原样作为独立 C++ 生成器的 stdin，种子与规模由参数或源码固定，禁止依赖时钟和外部状态。
+生成器按契约中的固定出题工具限制运行。生成器 stdout 是该组输入，随后交给 `languageId` 对应的标程，标程 stdout 是预期输出。
+`limits` 仅约束标程。CORE 模式只给标程拼接冻结的前缀和驱动。
+
+两份源码、每份参数、每个输入和输出分别最多 64 KiB UTF-8。允许空参数、空输入和空输出，保留原始空白。
+任一点编译、执行或输出完整性检查失败，整批不提供可应用的候选。阶段依次为 `GENERATOR`、`ANSWERS` 和 `EXPORT`。
+任务摘要与执行结果回显 `GENERATE_CASES`。成功时标程语言为 `RAN` 和 `NOT_RUN`，未进行独立验题。
+管理员可分别查看每组文件，确认后追加或整套替换。仅更新输出仍专用于 `ANSWERS_ONLY`。
+
 ## 候选预览
 
 对成功的 BUILD 任务，管理员在应用前可以按判题顺序逐组核对候选文件。
@@ -41,7 +71,7 @@ Web 入口返回 `Cache-Control: no-store`。
 
 仅在用私有题可读取，沿用比对的材料、运行环境、原数据和候选校验。指纹格式或序号无效返回 400。
 基线过期、指纹不匹配或候选已不可读取时返回 409，需重新核对或构建。预览不发布数据，也不改变应用确认流程。
-这项读取兼容完整验题、题包重建和仅生成答案三种来源，原有任务详情和报告格式保持不变。
+这项读取兼容完整验题、题包重建、仅生成答案和用程序生成测试数据，原有任务详情和报告格式保持不变。
 
 ## 参与方
 
@@ -67,13 +97,17 @@ Web 入口返回 `Cache-Control: no-store`。
 对同一任务再次应用只返回首次收据，即使改了模式也不会再次写入。已应用任务的详情以 `appliedTestDataDigest` 返回该收据中的整套指纹，未应用时省略。
 追加和更新输出后，整套指纹可能与候选指纹不同。判断是否仍为当前数据时对比整套指纹。
 
-执行器按冻结输入中的 `cases` 顺序执行、生成产物和计算指纹。普通构建仍按名字冻结；题包重建保留作者保存的判题顺序。题包的原测试数据由题目模块在成功后独立比对，执行器只收到展开后的构建输入。
+执行器按冻结输入中的 `cases` 顺序执行、生成产物和计算指纹。完整验题按名字冻结，两种生成模式保留请求顺序，题包重建保留作者保存的判题顺序。题包的原测试数据由题目模块在成功后独立比对，执行器只收到展开后的构建输入。
 
 执行器使用 `schemaVersion: 1`。任务输入出现未知字段或未知版本时拒绝。进程退出成功且结果完整才可应用产物。语言验证记录参考解、CORE 起始代码和实际资源使用，当前在线节点和运行限制由公开检查提供。
 
 CLI 的运行配置和本地示例见 [problem-build](../../apps/judge-engine/cmd/problem-build/README.md)。
 
 ## 实测记录
+
+2026-12-28，通过 SSH 回环把本地 `problem-build` 接到原生 Linux 沙箱。固定 A+B 生成器和标程完成 5 组数据，
+候选 ZIP 中 10 个文件的顺序和内容逐字节核对通过。结果为 `GENERATE_CASES`、`SUCCEEDED`、`RAN` 和 `NOT_RUN`。
+该验收仅覆盖生成流程，未连接外部模型或写入已有题库。
 
 2026-11-24，隔离的 Gateway、problem-service、MySQL 与原生 Linux 判题节点完成后台构建、去重、取消、重试和失败报告验证。
 并发上传后旧构建无法应用，同一产物再次应用只返回原收据。CORE 单任务通过 C、C++、PyPy、Java 的参考解、错误解和起始代码检查。

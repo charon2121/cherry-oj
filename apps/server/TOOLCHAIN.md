@@ -51,9 +51,10 @@ JDK 不是 Maven 依赖，不能通过 `pom.xml` 自动安装。若本地 JDK �
 - `judging-module` 负责节点租约、容量、限制、标定、就绪、自测和正式判题。
 - `submission-module` 管理提交、幂等、冻结输入和读模型。
 - `agent-module` 管理个人模型目录、Bot、对话、任务、产物、记忆和触发器，核对执行策略和工具授权，按 JSON Schema 校验工具参数。
+  私有题测试点工具的嵌套参数由 `scripts/generate_contracts.py` 从 Web 契约提取到 `cherry-server` 的 `agent-testdata.generated.json`，模型与服务端校验使用同一份定义。
   模型请求使用 Spring Boot BOM 管理的 Apache HttpClient 5，专用 DNS 解析器将核验过的地址直接交给连接器，保留 TLS 主机名校验。
   关闭重定向、自动重试、Cookie、请求头与报文调试日志。API Key 通过 JDK 的 AES-GCM 加密，主密钥单独保管。
-- `task-support` 通过 MySQL binlog 订阅触发按编号发布，使用 RabbitMQ 的确认与订阅推送。
+- `task-support` 在 Spring 事务完成后按事件编号异步核实 Outbox 记录，使用 RabbitMQ 的确认与订阅推送。
 - `common` 提供共享契约、业务失败类型、JSON 解析规则、文本与字段校验、UUIDv7 和 JDK HTTP 响应限长读取。
   [独立测试](common/src/test/java/com/cherryoj/CommonClasspathTests.java)检查契约在没有 Spring、Servlet、Tomcat、Flyway、Redis 和 RabbitMQ 的环境下可用。
 

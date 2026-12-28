@@ -67,11 +67,52 @@ Bot 的 `tools`、记忆开关、部署能力及工作模式共同限制模型�
 |---|---|
 | `ADVISOR` | 可查询、分析、管理本轮子任务和生成对话产物，不向模型提供需要审批的工具 |
 | `COPILOT` | 业务写入、高成本执行及停止其他任务逐次确认，审批绑定操作、参数与基线 |
-| `AUTONOMOUS` | 已授权的记忆写入、提醒、订阅、创建私有题、编辑私有题、修改与撤销公开题面、沙箱自测和构建候选可自动执行。应用测试数据、标定、停止其他任务仍需审批 |
+| `AUTONOMOUS` | 已授权的记忆写入、提醒、订阅、创建私有题、编辑私有题、直接编写私有题测试点、修改与撤销公开题面、沙箱自测和构建候选可自动执行。应用程序生成的候选、标定、停止其他任务仍需审批 |
 
 - 公开题面修改要求 `scope=ALL` 且授权 `problem_update_public`。工具输入为题号 `problemId` 与 JSON 字符串 `draft`，只允许在用公开题的标题、难度、描述、输入输出说明、约束、提示、标签和样例。复用原更新检查和版本锁，原题内容及变更快照同事务保存。禁止调整可见性、slug、驱动、语言、测试数据或既有提交。
 - 原操作详情的 `edit` 给出变更字段 `fields`、写后 `version` 和 `reverted`。无可撤销记录时为空。手动撤销使用 `POST /conversations/{conversationId}/actions/{actionId}/revert`，提交写后版本，成功 204。仅原管理员、原 Bot 且仍有原编辑授权时可操作。原版本重复撤销幂等，已发生后续修改或状态变化时拒绝覆盖并返回 409。
 - 模型发起撤销还须获授 `problem_revert`，提交题号与原操作编号，服务端核对记录和版本。手动和模型撤销均只还原原操作涉及的题面字段，写入新版本并记审计。处理结果和快照不向其他 Bot 共享。
+
+## 直接维护私有题测试点
+
+管理员为每位 Bot 分别授权 `testdata_list` 和 `testdata_edit`。已有的检查数据、构建和应用候选权限均不包含这两项。
+两项工具仅适用于在用私有题，即使题目范围为 `ALL` 也不能操作公开题。无需启用沙箱。
+顾问可以查清单和起草文本。协作模式每批编辑审批一次，自主模式获授权后可直接执行整批操作，包括删除和替换。
+
+参数和结果的结构见 [Web 契约](../../contracts/web-api.openapi.json)中的 `AgentTestDataList*` 与 `AgentTestDataEdit*`。
+操作详情沿用 `arguments`、`baseline`、`result` 字符串中的 JSON。每次调用的参数字符串仍限 65,536 个 UTF-16 代码单元。
+
+- `testdata_list` 接收题目 UUID `problemId` 和页码 `page`（1–50）。返回页码、总组数 `testcaseCount`、整套指纹
+  `testDataDigest` 和按判题顺序排列的 `names`，每页 20 组。超出已有组数时名称列表为空。首次写入前指纹为 `NONE`。
+- `testdata_edit` 接收 `problemId`、当前整套指纹 `baseDigest`、`mode` 和 1–64 项 `changes`。每项必须有
+  `op`、`name`、`input`、`output`。名称按[测试数据协议](./testdata.md)填写，同批不得重复。文本保留空格和换行，空字符串写入空文件。
+
+| 操作 | 输入与输出 | 效果 |
+| --- | --- | --- |
+| `ADD` | 两侧都提供文本 | 依次加入新组 |
+| `UPDATE` | 至少提供一侧文本，另一侧可为 `null` | 同名原位修改，`null` 对应的原文件逐字节保留 |
+| `DELETE` | 两侧均为 `null` | 删除已有的同名组 |
+
+`PATCH` 保持原有相对顺序，新增组追加到末尾。`REPLACE` 仅接受 `ADD`，按本批顺序重建整套数据，未列出的原组一并移除。
+最终须有 1–1000 组。编辑基线记录题目版本 `rowVersion`、原组数 `currentCount` 和目标组数 `testcaseCount`。
+题目模块在提交锁内复核在用私有状态、版本与原指纹。冲突时整批不写入，须重新核对。
+成功返回保存后的组数、指纹、`changed` 和 `verified=false`。指纹变化时须重新确认运行限制。
+工具不向模型提供已有输入、输出原文或私有题正文。直接保存不运行标程，不构成独立验题，也不改变程序候选的审批要求。
+
+## 用程序生成私有题测试数据
+
+`testdata_generate` 由管理员逐 Bot 授权。启用受信隔离沙箱和构建器后，协作模式每批确认一次构建，自主模式可直接生成候选。
+顾问不能执行程序。工具不可用时，获授 `artifact_create` 的 Bot 可保存生成器、标程和参数草稿，并说明尚未运行。
+本地 Docker 的直接执行环境保持关闭 Agent 程序执行。旧的 `authoring_build` 只接受完整验题或 `ANSWERS_ONLY`。
+
+- 参数为 [AgentTestDataGenerateArguments](../../contracts/web-api.openapi.json#/components/schemas/AgentTestDataGenerateArguments)。
+  取[生成示例](./problem-authoring.md#用程序生成测试数据)中的 `input`，以 `problemId` 替换 `mode`，直接传对象。
+  模式由服务端固定为 `GENERATE_CASES`。除构建文件限额外，每次工具调用的参数字符串仍受 65,536 个 UTF-16 代码单元上限约束。
+- 审批绑定源码、参数、标程语言、限制和原 BUILD 基线。等待期间释放消费者，任务结束通知唤醒 Bot。
+  模型从操作摘要得到任务编号、模式、状态与阶段，成功时附点数、候选指纹和应用状态，失败时给出安全的原因分类。
+  不回传生成的输入输出、冻结的驱动、私有题面或原始错误日志。
+- 生成成功后仍需另行授权 `testdata_apply`，每批均须人工确认。只支持 `APPEND` 和 `REPLACE`，禁止用直接编辑代替候选审批。
+  候选可逐组预览。已生成、已应用和已独立验题分别显示。
 
 ## 头像文件
 

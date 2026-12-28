@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from authoring_contracts import authoring_files
+from authoring_contracts import authoring_files, generator_parameters
 from execution_contracts import execution_files
 from limit_contracts import limit_files
 from problem_contracts import problem_files
@@ -153,6 +153,7 @@ WEB_ENUMS = {
     "LimitUnavailable": "ProblemLanguageLimits.unavailableReason",
     "JobKind": "ProblemAuthoringJobSummary.kind", "JobStatus": "ProblemAuthoringJobSummary.status",
     "JobStage": "ProblemAuthoringJobSummary.stage", "ApplyMode": "ProblemAuthoringApplyRequest.mode",
+    "BuildMode": "ProblemAuthoringJobSummary.mode",
     "ComparisonStatus": "ProblemPackageComparison.status",
     "AgentAutonomy": "AgentBot.autonomy", "AgentScope": "AgentBot.scope",
     "AgentAvatar": "AgentBot.avatar", "AgentRole": "AgentMessage.role",
@@ -195,6 +196,7 @@ def state_values() -> tuple[dict[str, list[str]], str]:
         ("LimitSource", load("execution-profile.schema.json")["definitions"], "LimitSource"),
         ("RunStatus", load("custom-run-internal.schema.json")["definitions"], "Response.status"),
         ("BuildStage", run, "RunnerProgress.stage"),
+        ("BuildMode", run, "RunnerResult.mode"),
         ("AgentAutonomy", web, "AgentBotRequest.autonomy"),
         ("AgentAutonomy", web, "AgentBotUpdate.autonomy"),
         ("AgentScope", web, "AgentBotRequest.scope"),
@@ -230,6 +232,19 @@ def test_data_headers(api: dict[str, Any]) -> list[str]:
         raise ValueError("运行限制确认与节点使用的 UUID 格式不一致")
     if digest != api["components"]["schemas"]["SetProblemLimitsRequest"]["properties"]["testDataDigest"]["pattern"]:
         raise ValueError("测试数据与手动限制的指纹格式不一致")
+    web = api["components"]["schemas"]
+    for tool in ("AgentTestDataListArguments", "AgentTestDataEditArguments", "AgentTestDataGenerateArguments"):
+        if web[tool]["properties"]["problemId"]["pattern"] != uuid:
+            raise ValueError("助手与工作台的题目编号格式不一致")
+    listing = web["AgentTestDataListResult"]["properties"]
+    edits = web["AgentTestDataEditArguments"]["properties"]
+    if (edits["baseDigest"]["pattern"] != upload or listing["testDataDigest"]["pattern"] != upload
+            or web["AgentTestDataEditResult"]["properties"]["testDataDigest"]["pattern"] != digest):
+        raise ValueError("助手与工作台的测试数据指纹格式不一致")
+    name = web["EditTestDataTestcase"]["properties"]["name"]["pattern"]
+    if (edits["changes"]["items"]["properties"]["name"]["pattern"] != name
+            or listing["names"]["items"]["pattern"] != name):
+        raise ValueError("助手与工作台的测试点名称格式不一致")
     return [f"    public static final String UUID_PATTERN = {json.dumps(uuid)};",
             f"    public static final String TEST_DATA_DIGEST = {json.dumps(digest)};",
             f"    public static final String ZIP_BASE = {json.dumps(upload)};",
@@ -242,6 +257,12 @@ def state_files() -> dict[str, str]:
     api = load("web-api.openapi.json")
     web = api["components"]["schemas"]
     output = limit_files(web, states["CalibrationKind"], NOTICE) | problem_files(web, NOTICE)
+    # 模型接收的结构化参数与管理端审批页使用同一份定义，运行时只打包工具参数。
+    parameters = {"testdata_list": web["AgentTestDataListArguments"],
+                  "testdata_edit": web["AgentTestDataEditArguments"],
+                  "testdata_generate": generator_parameters(web, load("problem-authoring.schema.json")["$defs"])}
+    output["apps/server/cherry-server/src/main/resources/agent-testdata.generated.json"] = (
+        json.dumps(parameters, indent=2, ensure_ascii=False) + "\n")
     default_sort = web["ProblemSort"]["default"]
     if default_sort not in states["Sort"]:
         raise ValueError("题目默认排序必须属于 ProblemSort")

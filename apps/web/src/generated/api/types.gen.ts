@@ -778,7 +778,7 @@ export type PublishLanguageCheck = {
 export type ProblemAuthoringBuildRequest = {
     kind: 'BUILD';
     rowVersion: number;
-    input: BuildPlan | AnswerPlan;
+    input: BuildPlan | AnswerPlan | GeneratePlan;
 };
 
 /**
@@ -822,9 +822,9 @@ export type ProblemAuthoringJobSummary = {
     updatedAt: string;
     appliedAt: string | null;
     /**
-     * 仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。
+     * 只生成答案或由生成器和标程生成整组候选，均未独立验题。完整验题省略此字段。
      */
-    mode?: 'ANSWERS_ONLY';
+    mode?: 'ANSWERS_ONLY' | 'GENERATE_CASES';
 };
 
 /**
@@ -1155,6 +1155,46 @@ export type AgentAction = {
     updatedAt: string;
 };
 
+export type AgentTestDataListArguments = {
+    problemId: string;
+    page: number;
+};
+
+export type AgentTestDataListResult = {
+    page: number;
+    testcaseCount: number;
+    testDataDigest: string;
+    names: Array<string>;
+};
+
+export type AgentTestDataEditArguments = {
+    problemId: string;
+    baseDigest: string;
+    mode: 'PATCH' | 'REPLACE';
+    changes: Array<{
+        op: 'ADD' | 'UPDATE' | 'DELETE';
+        name: string;
+        input: string | null;
+        output: string | null;
+    }>;
+};
+
+export type AgentTestDataEditBaseline = {
+    rowVersion: number;
+    currentCount: number;
+    testcaseCount: number;
+};
+
+export type AgentTestDataEditResult = {
+    testcaseCount: number;
+    testDataDigest: string;
+    changed: boolean;
+    verified: false;
+};
+
+/**
+ * arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。
+ */
 export type AgentActionDetail = {
     action: AgentAction;
     arguments: string;
@@ -1356,6 +1396,18 @@ export type AgentEdit = {
 };
 
 /**
+ * testdata_generate 仅在授权且有隔离执行环境时调用。固定使用 GENERATE_CASES 模式，沿用工具参数总长度限制。生成的候选需另行审批应用。
+ */
+export type AgentTestDataGenerateArguments = {
+    problemId: string;
+    languageId: ProblemAuthoringSchemaLanguageId;
+    limits: Limits;
+    cases: GenerateCases;
+    referenceSource: Source;
+    generatorSource: Source;
+};
+
+/**
  * 每个测试点有唯一的文件主名和实际输入原文，允许空输入。每个输入至多 64 KiB UTF-8，按给定顺序生成和应用。
  */
 export type AnswerCases = Array<{
@@ -1402,6 +1454,26 @@ export type CaseName = string;
 export type Digest = string;
 
 /**
+ * 名称唯一。按数组顺序逐点把 generatorInput 原样送入 C++ 生成器，固定种子和参数，允许空串。每份参数、生成输入和标程输出各至多 64 KiB UTF-8。
+ */
+export type GenerateCases = Array<{
+    name: string;
+    generatorInput: string;
+}>;
+
+/**
+ * 在用私有题。C++ 生成器生成每组输入，所选语言的标程生成预期输出，源码各至多 64 KiB UTF-8。顺序固定，失败或截断不产出候选。成功仅表示生成，未独立验题。
+ */
+export type GeneratePlan = {
+    mode: 'GENERATE_CASES';
+    languageId: ProblemAuthoringSchemaLanguageId;
+    limits: Limits;
+    cases: GenerateCases;
+    referenceSource: Source;
+    generatorSource: Source;
+};
+
+/**
  * 实际值由 languages.json 和本题启用语言约束。
  */
 export type ProblemAuthoringSchemaLanguageId = string;
@@ -1431,7 +1503,7 @@ export type Limits = {
 };
 
 /**
- * UTF-8 result.json，上限 64 KiB。SUCCEEDED 时必有 testDataDigest、testcaseCount，全部指定语言通过。stderr 不作协议字段。详报 report.txt 上限 1 MiB；成功才有 testdata.zip，上限 9 MiB。
+ * UTF-8 result.json，上限 64 KiB。SUCCEEDED 时必有 testDataDigest、testcaseCount，完整验题要求全部指定语言通过。生成模式仅返回所选标程语言的 RAN 和 NOT_RUN。stderr 不作协议字段。详报 report.txt 上限 1 MiB；成功才有 testdata.zip，上限 9 MiB。
  */
 export type RunnerResult = {
     schemaVersion: 1;
@@ -1442,9 +1514,9 @@ export type RunnerResult = {
     languages: Array<LanguageResult>;
     detail?: string;
     /**
-     * 仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。
+     * 只生成答案或由生成器和标程生成整组候选，均未独立验题。完整验题省略此字段。
      */
-    mode?: 'ANSWERS_ONLY';
+    mode?: 'ANSWERS_ONLY' | 'GENERATE_CASES';
 };
 
 export type Source = string;

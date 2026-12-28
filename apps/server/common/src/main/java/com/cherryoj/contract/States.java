@@ -173,6 +173,11 @@ public final class States {
         UPDATE_OUTPUTS
     }
 
+    public enum BuildMode {
+        ANSWERS_ONLY,
+        GENERATE_CASES
+    }
+
     public enum ComparisonStatus {
         MATCH,
         DIFFERENT,

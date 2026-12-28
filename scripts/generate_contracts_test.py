@@ -16,6 +16,17 @@ from problem_contracts import problem_files
 
 
 class GeneratedContractsTest(unittest.TestCase):
+    def test_agent_case_schema_must_follow_the_problem_editor(self) -> None:
+        for schema, key in (("AgentTestDataListArguments", "problemId"),
+                            ("AgentTestDataEditArguments", "baseDigest"),
+                            ("EditTestDataTestcase", "name")):
+            api = load("web-api.openapi.json")
+            api["components"]["schemas"][schema]["properties"][key]["pattern"] = "^stale$"
+            with self.subTest(schema=schema), patch("generate_contracts.load", side_effect=lambda name: (
+                    api if name == "web-api.openapi.json" else load(name))):
+                with self.assertRaisesRegex(ValueError, "助手与工作台"):
+                    state_files()
+
     def test_java_outputs_belong_to_active_modules_and_match_their_packages(self) -> None:
         modules = ET.parse(ROOT / "apps/server/pom.xml").findall("{*}modules/{*}module")
         roots = {Path("apps/server", module.text, "src/main/java") for module in modules}

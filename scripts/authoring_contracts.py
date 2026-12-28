@@ -12,6 +12,22 @@ from execution_contracts import same as same_limit
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def generator_parameters(web: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
+    """模型没有 Web 契约的引用上下文，内联本工具使用的出题字段并核对授权范围。"""
+    tool = web["AgentTestDataGenerateArguments"]
+    plan = defs["GeneratePlan"]
+    parameters = dict(tool["properties"])
+    fields = set(plan["required"]) - {"mode"}
+    if set(parameters) != fields | {"problemId"} or set(tool["required"]) != set(parameters):
+        raise ValueError("生成工具参数须与生成计划一致，仅用 problemId 替代 mode")
+    for key in fields:
+        ref = plan["properties"][key]["$ref"]
+        if parameters[key] != {"$ref": "problem-authoring.schema.json" + ref}:
+            raise ValueError(f"生成工具与生成计划的 {key} 定义不同")
+        parameters[key] = defs[ref.removeprefix("#/$defs/")]
+    return {**tool, "properties": parameters}
+
+
 def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
     def same(*values: int) -> int:
         return same_limit("出题计划、冻结输入与执行结果", *values)
@@ -20,6 +36,13 @@ def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
     runner = defs["RunnerBuildInput"]["properties"]
     result = defs["RunnerResult"]["properties"]
     answers = defs["AnswerCases"]
+    generated = defs["GenerateCases"]
+    for mode, prefix in (("ANSWERS_ONLY", "Answer"), ("GENERATE_CASES", "Generate")):
+        for schema in (defs[prefix + "Plan"], defs["Runner" + prefix + "Input"]):
+            if (schema["properties"]["mode"]["const"] != mode
+                    or mode not in result["mode"]["enum"]
+                    or schema["properties"]["cases"] != {"$ref": f"#/$defs/{prefix}Cases"}):
+                raise ValueError("构建模式与执行器输入不一致")
     limits = defs["Limits"]["properties"]
     # 文件容量由现行协议文字约定。描述变更时停下核对，不把任意文案解析成数值。
     files = {
@@ -37,13 +60,14 @@ def authoring_limits(defs: dict[str, Any]) -> dict[str, int]:
         "SourceBytes": same(defs["Source"]["maxLength"]),
         "TrialBytes": same(
             answers["items"]["properties"]["input"]["maxLength"],
+            generated["items"]["properties"]["generatorInput"]["maxLength"],
             defs["RunnerCase"]["properties"]["sampleInput"]["maxLength"],
             *(defs[case]["properties"][field]["maxLength"]
               for case in ("Case", "RunnerCase") for field in ("generatorInput", "expectedOutput")),
         ),
         "BuildCases": same(
             plan["cases"]["maxItems"], runner["cases"]["maxItems"],
-            answers["maxItems"], result["testcaseCount"]["maximum"],
+            answers["maxItems"], generated["maxItems"], result["testcaseCount"]["maximum"],
         ),
         "BuildLanguages": same(*(step["languages"]["maxItems"] for step in (plan, runner, result))),
         "WrongSolutions": same(

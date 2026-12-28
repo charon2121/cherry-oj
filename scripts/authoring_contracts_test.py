@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from authoring_contracts import authoring_limits, check_package_tools
+from authoring_contracts import authoring_limits, check_package_tools, generator_parameters
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "problem-authoring.schema.json"
 
@@ -24,12 +24,27 @@ class AuthoringContractsTest(unittest.TestCase):
         for field, key in (
             (self.defs["RunnerResult"]["properties"]["languages"], "maxItems"),
             (self.defs["AnswerCases"], "maxItems"),
+            (self.defs["GenerateCases"], "maxItems"),
+            (self.defs["GenerateCases"]["items"]["properties"]["generatorInput"], "maxLength"),
             (self.defs["RunnerCase"]["properties"]["sampleInput"], "maxLength"),
         ):
             field[key] += 1
             with self.assertRaisesRegex(ValueError, "容量不一致"):
                 authoring_limits(self.defs)
             field[key] -= 1
+
+    def test_generate_parameters_are_standalone_and_bound_to_the_job_mode(self) -> None:
+        web = json.loads(SCHEMA.with_name("web-api.openapi.json").read_text(encoding="utf-8"))["components"]["schemas"]
+        tool = generator_parameters(web, self.defs)
+        self.assertNotIn("$ref", json.dumps(tool))
+        self.assertNotIn("mode", tool["properties"])
+        self.assertEqual(tool["properties"]["cases"], self.defs["GenerateCases"])
+        web["AgentTestDataGenerateArguments"]["properties"]["cases"]["$ref"] = "#/unsafe"
+        with self.assertRaisesRegex(ValueError, "cases"):
+            generator_parameters(web, self.defs)
+        self.defs["RunnerGenerateInput"]["properties"]["mode"]["const"] = "ANSWERS_ONLY"
+        with self.assertRaisesRegex(ValueError, "构建模式"):
+            authoring_limits(self.defs)
 
     def test_package_sources_and_resource_limits_must_agree_with_runner(self) -> None:
         package = json.loads(SCHEMA.with_name("problem-package.schema.json").read_text(encoding="utf-8"))["$defs"]

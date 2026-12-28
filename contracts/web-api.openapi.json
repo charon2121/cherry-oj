@@ -8867,6 +8867,9 @@
               },
               {
                 "$ref": "problem-authoring.schema.json#/$defs/AnswerPlan"
+              },
+              {
+                "$ref": "problem-authoring.schema.json#/$defs/GeneratePlan"
               }
             ]
           }
@@ -9073,8 +9076,12 @@
             ]
           },
           "mode": {
-            "const": "ANSWERS_ONLY",
-            "description": "仅生成候选输出，未做独立验题。省略时仍按完整验题协议处理。"
+            "type": "string",
+            "enum": [
+              "ANSWERS_ONLY",
+              "GENERATE_CASES"
+            ],
+            "description": "只生成答案或由生成器和标程生成整组候选，均未独立验题。完整验题省略此字段。"
           }
         }
       },
@@ -10391,7 +10398,182 @@
           }
         }
       },
+      "AgentTestDataListArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "problemId",
+          "page"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        }
+      },
+      "AgentTestDataListResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "page",
+          "testcaseCount",
+          "testDataDigest",
+          "names"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "testcaseCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "testDataDigest": {
+            "type": "string",
+            "pattern": "^(NONE|[a-f0-9]{64})$"
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            }
+          }
+        }
+      },
+      "AgentTestDataEditArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "problemId",
+          "baseDigest",
+          "mode",
+          "changes"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "baseDigest": {
+            "type": "string",
+            "pattern": "^(NONE|[a-f0-9]{64})$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "PATCH",
+              "REPLACE"
+            ]
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "name",
+                "input",
+                "output"
+              ],
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "ADD",
+                    "UPDATE",
+                    "DELETE"
+                  ]
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+                },
+                "input": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "output": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "AgentTestDataEditBaseline": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rowVersion",
+          "currentCount",
+          "testcaseCount"
+        ],
+        "properties": {
+          "rowVersion": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currentCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "testcaseCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        }
+      },
+      "AgentTestDataEditResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "testcaseCount",
+          "testDataDigest",
+          "changed",
+          "verified"
+        ],
+        "properties": {
+          "testcaseCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "testDataDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "verified": {
+            "type": "boolean",
+            "const": false
+          }
+        }
+      },
       "AgentActionDetail": {
+        "description": "arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -11110,6 +11292,40 @@
             "type": "boolean"
           }
         }
+      },
+      "AgentTestDataGenerateArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "problemId",
+          "languageId",
+          "limits",
+          "generatorSource",
+          "cases",
+          "referenceSource"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "languageId": {
+            "$ref": "problem-authoring.schema.json#/$defs/LanguageId"
+          },
+          "limits": {
+            "$ref": "problem-authoring.schema.json#/$defs/Limits"
+          },
+          "cases": {
+            "$ref": "problem-authoring.schema.json#/$defs/GenerateCases"
+          },
+          "referenceSource": {
+            "$ref": "problem-authoring.schema.json#/$defs/Source"
+          },
+          "generatorSource": {
+            "$ref": "problem-authoring.schema.json#/$defs/Source"
+          }
+        },
+        "description": "testdata_generate 仅在授权且有隔离执行环境时调用。固定使用 GENERATE_CASES 模式，沿用工具参数总长度限制。生成的候选需另行审批应用。"
       }
     }
   }
