@@ -9,7 +9,6 @@ import com.cherryoj.agent.AgentDtos.ConfigUpdate;
 import com.cherryoj.agent.AgentException;
 import com.cherryoj.agent.AgentService;
 import com.cherryoj.agent.model.AgentModel.Call;
-import com.cherryoj.agent.model.LocalResponses;
 import com.cherryoj.server.nodes.NodeRegistered;
 import java.io.*;
 import java.net.*;
@@ -21,138 +20,18 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.context.annotation.*;
 import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
-@TestPropertySource(
-        properties = {"cherry.agent.sandbox-enabled=true", "cherry.browser.login-rate-limit-per-minute=100"})
-class AgentHttpTests extends TaskBrowserHttpTest {
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Fixture {
-        @Bean
-        @Primary
-        LocalResponses localResponses(ObjectMapper json) throws IOException {
-            return new LocalResponses(json);
-        }
-    }
-
-    private static final String BASE = "/api/admin/agent";
-    private static final String CONFIG = BASE + "/config";
+@TestPropertySource(properties = "cherry.agent.sandbox-enabled=true")
+class AgentHttpTests extends AgentBrowserHttpTest {
     private static final String CONNECTIONS = BASE + "/connections";
-    private static final String ENDPOINT = "https://model.example.com/v1";
-    private static final String KEY = "fixture-" + UUID.randomUUID();
-    private static final String BOTS = BASE + "/bots";
-    private static final String CHATS = BASE + "/conversations";
-    private static final Duration WAIT = Duration.ofSeconds(15);
-
-    @Autowired
-    LocalResponses model;
-
-    private Browser admin;
-
-    @BeforeEach
-    void connect() throws Exception {
-        model.reset();
-        admin = administrator();
-        admin.expected = admin.id;
-        long version = data(CONFIG).required("version").asLong();
-        admin.request("PUT", CONFIG, connection(ENDPOINT, "local-responses", KEY, version), 200);
-    }
-
-    private Map<String, Object> connection(String url, String name, String key, long version) {
-        return Map.of("baseUrl", url, "model", name, "apiKey", key, "version", version);
-    }
 
     private Map<String, Object> profile(String url, String modelId, String key, long version) {
         var body = new HashMap<>(connection(url, modelId, key, version));
         body.put("name", "模型 " + modelId);
         return body;
-    }
-
-    private Browser anotherAccount(String username, String role) throws Exception {
-        jdbc.update("""
-              INSERT INTO user_account(id,username,username_normalized,password_hash,role,status,password_change_required,created_at,updated_at)
-              SELECT UUID_TO_BIN(UUID()),?,?,password_hash,?,'ACTIVE',false,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
-              FROM user_account WHERE username='owner'
-              """, username, username, role);
-        var other = new Browser();
-        other.csrf();
-        other.login(username, PASSWORD);
-        other.expected = other.id;
-        return other;
-    }
-
-    private Map<String, Object> config(String... tools) {
-        var result = new HashMap<String, Object>(Map.of(
-                "name",
-                "出题助手",
-                "avatar",
-                "BOOK",
-                "instructions",
-                "先检查约束",
-                "tools",
-                List.of(tools),
-                "memoryEnabled",
-                true,
-                "maxSteps",
-                10,
-                "tokenBudget",
-                100000));
-        result.put("avatarFileId", null);
-        return result;
-    }
-
-    private String bot(String... tools) throws Exception {
-        return admin.post(BOTS, config(tools), 200).at("/data/id").asString();
-    }
-
-    private String chat(String bot) throws Exception {
-        return CHATS + "/"
-                + data(BOTS)
-                        .path("items")
-                        .valueStream()
-                        .filter(item -> bot.equals(item.path("id").asString()))
-                        .findFirst()
-                        .orElseThrow()
-                        .required("conversationId")
-                        .asString();
-    }
-
-    private JsonNode send(String path, String text) throws Exception {
-        return admin.post(path + "/messages", Map.of("text", text, "clientMessageId", UUID.randomUUID()), 202)
-                .path("data");
-    }
-
-    private JsonNode data(String path) throws Exception {
-        return admin.get(path, 200).path("data");
-    }
-
-    private JsonNode expect(String path, String pointer, String value) {
-        return await().atMost(WAIT)
-                .until(() -> data(path), item -> value.equals(item.at(pointer).asString("")));
-    }
-
-    private JsonNode done(String path) {
-        return expect(path, "/conversation/active", "false");
-    }
-
-    private Call call(String name, Object args) {
-        return new Call(name, JSON.writeValueAsString(args));
-    }
-
-    private JsonNode pending(String path) {
-        return expect(path, "/actions/0/status", "PENDING").at("/actions/0");
-    }
-
-    private void decide(String path, JsonNode action, boolean approve, int expected) throws Exception {
-        admin.post(
-                path + "/actions/" + action.get("id").asString() + "/decision",
-                Map.of("digest", action.get("digest").asString(), "approve", approve),
-                expected);
     }
 
     @Test
@@ -1440,26 +1319,6 @@ class AgentHttpTests extends TaskBrowserHttpTest {
         decide(path, apply, false, 204);
         done(path);
         assertThat(data(target).path("testData").isNull()).isTrue();
-    }
-
-    private String publishedSum(String slug) throws Exception {
-        var path = draft(admin, slug);
-        admin.patch(path, ProblemHttpTests.content(slug), 200);
-        var cases = JSON.readTree("""
-             {"baseDigest":null,"testcases":[{"name":"one","input":"2 3","output":"5"}]}
-             """);
-        var digest =
-                admin.patch(path + "/test-data", cases, 200).at("/data/digest").asString();
-        var limits = JSON.readTree("""
-            {"languageId":"cpp","kind":"BASE","cpuNs":1000000000,"memoryBytes":268435456,"clockNs":null,"testDataDigest":"%s","expectedCalibrationId":null}
-            """.formatted(digest));
-        admin.request("PUT", path + "/limits", limits, 204);
-        register(31555);
-        admin.post(
-                path + "/publish",
-                Map.of("rowVersion", data(path).path("rowVersion").asLong()),
-                200);
-        return path;
     }
 
     @ParameterizedTest

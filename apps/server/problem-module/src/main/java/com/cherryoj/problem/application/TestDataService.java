@@ -16,6 +16,7 @@ import com.cherryoj.problem.persistence.AdminProblemMapper;
 import com.cherryoj.problem.persistence.AdminProblemRows.LanguageRow;
 import com.cherryoj.problem.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problem.persistence.AdminProblemRows.RetiredData;
+import com.cherryoj.problem.storage.TestDataMetadata.TestcaseEntry;
 import com.cherryoj.problem.storage.TestDataStore;
 import com.cherryoj.problem.storage.TestDataStore.AssetException;
 import com.cherryoj.problem.storage.TestDataStore.Info;
@@ -58,6 +59,8 @@ public class TestDataService {
 
     /** 首次导入显式指定空基线，与未发送确认头区分。 */
     public record PrivateBaseline(String baseDigest) implements UploadConfirmation {}
+
+    public record DraftCases(long rowVersion, String digest, List<String> names) {}
 
     public record ReuseLimits(String baseDigest, List<String> calibrationIds, String traceparent)
             implements UploadConfirmation {}
@@ -113,11 +116,52 @@ public class TestDataService {
             String problemId, TestDataDtos.EditTestDataRequest request, String actorUserId, ReuseLimits reuse) {
         var problem = requireProblem(problemId, false);
         requireActive(problem);
+        return save(problem, prepareEdits(problem, request), actorUserId, reuse, request.baseDigest(), false);
+    }
+
+    /** 只从与本次决策匹配的清单读取有序名称，不打开输入、输出文件。 */
+    public DraftCases draftCases(String problemId) {
+        var problem = requireProblem(problemId, false);
+        requireDraft(problem);
+        var current = describeIfPresent(problem);
+        if (current == null) return new DraftCases(problem.rowVersion(), null, List.of());
+        return new DraftCases(
+                problem.rowVersion(),
+                current.digest(),
+                current.testcases().stream().map(TestcaseEntry::name).toList());
+    }
+
+    /** 助手的授权同时绑定题面和数据。复制文件放在事务外，提交时在同一行锁内复核两者。 */
+    public TestData editDraft(
+            String problemId, long rowVersion, TestDataDtos.EditTestDataRequest request, String actorUserId) {
+        var problem = requireProblem(problemId, false);
+        requireDraft(problem);
+        if (problem.rowVersion() != rowVersion) throw changed();
+        try (var prepared = prepareEdits(problem, request)) {
+            return commitPrepared(
+                    prepared,
+                    actorUserId,
+                    null,
+                    new Baseline(request.baseDigest(), false),
+                    locked -> {
+                        requireDraft(locked);
+                        if (locked.rowVersion() != rowVersion) throw changed();
+                        return null;
+                    },
+                    result -> {});
+        }
+    }
+
+    private static void requireDraft(ProblemRow problem) {
+        requireActive(problem);
+        if (problem.visibility() != Visibility.PRIVATE) throw state("只能维护在用私有题的测试数据。");
+    }
+
+    private Prepared prepareEdits(ProblemRow problem, TestDataDtos.EditTestDataRequest request) {
         var original = describeIfPresent(problem);
         requireDigest(request.baseDigest(), original);
-        var prepared =
-                access(() -> store.prepareEdits(problemId, problem.testDataLocation(), original, request.testcases()));
-        return save(problem, prepared, actorUserId, reuse, request.baseDigest(), false);
+        return access(
+                () -> store.prepareEdits(problem.id(), problem.testDataLocation(), original, request.testcases()));
     }
 
     private Info describeIfPresent(ProblemRow problem) {

@@ -4,6 +4,9 @@ import static com.cherryoj.problem.TestArchives.uploadZip;
 import static com.cherryoj.problem.persistence.ProblemFixtures.ACTOR;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 import com.cherryoj.contract.States.CodeMode;
 import com.cherryoj.contract.States.Difficulty;
@@ -20,6 +23,7 @@ import com.cherryoj.problem.application.LimitWrites;
 import com.cherryoj.problem.application.ProblemAuditWriter;
 import com.cherryoj.problem.application.TestDataMaintenance;
 import com.cherryoj.problem.application.TestDataService;
+import com.cherryoj.problem.application.TestDataService.DraftCases;
 import com.cherryoj.problem.application.TestDataService.PrivateBaseline;
 import com.cherryoj.problem.application.TestDataService.ZipUpload;
 import com.cherryoj.problem.config.TestDataStorageProperties;
@@ -359,6 +363,92 @@ class TestDataPersistenceIntegrationTests {
         assertThat(testData.forJudging(problem.id())).isEqualTo(current);
         assertThat(admin.getProblem(problem.id()).rowVersion()).isEqualTo(problem.rowVersion());
         assertThat(uploadDigests(problem.id())).containsExactlyInAnyOrder(uploaded.digest(), edited.digest());
+    }
+
+    @Test
+    void agentEditsUseOnlyTheBoundDraftAndPreserveUnchangedFilesAndOrder() throws Exception {
+        var draft = createProblem("agent-edit");
+        var id = draft.id();
+        long version = draft.rowVersion();
+        assertThat(testData.draftCases(id)).isEqualTo(new DraftCases(version, null, List.of()));
+        String input = "隐含输入\r\n  \t";
+        var initial = new EditTestDataRequest(
+                null, List.of(new EditedCase("z", null, input, "old"), new EditedCase("a", null, "", "")));
+        var first = testData.editDraft(id, version, initial, ACTOR);
+        assertThat(testData.draftCases(id)).isEqualTo(new DraftCases(version, first.digest(), List.of("z", "a")));
+        assertThatThrownBy(() -> testData.editDraft(id, version, initial, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("TEST_DATA_CHANGED"));
+
+        var keep = new EditedCase("z", "z", null, "new\n");
+        var append = new EditedCase("edge", null, "-1 1\n", "0\n");
+        var patch = new EditTestDataRequest(first.digest(), List.of(keep, append));
+        var saved = testData.editDraft(id, version, patch, ACTOR);
+        assertThat(testData.draftCases(id)).isEqualTo(new DraftCases(version, saved.digest(), List.of("z", "edge")));
+        var directory = Path.of(testData.forJudging(id).location());
+        assertThat(Files.readString(directory.resolve("z.in"))).isEqualTo(input);
+        assertThat(Files.readString(directory.resolve("z.out"))).isEqualTo("new\n");
+        assertThat(directory.resolve("a.in")).doesNotExist();
+        assertThatThrownBy(() -> testData.editDraft(id, version, patch, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class, e -> assertThat(e.code()).isEqualTo("TEST_DATA_CHANGED"));
+        var identical = new EditTestDataRequest(saved.digest(), patch.testcases());
+        assertThat(testData.editDraft(id, version, identical, ACTOR)).isEqualTo(saved);
+        assertThat(uploadDigests(id)).containsExactlyInAnyOrder(first.digest(), saved.digest());
+
+        // 列目录不访问原文。后续写入需复制保留侧时，仍会校验实际内容。
+        Files.writeString(directory.resolve("z.in"), input.replace("隐", "已"));
+        assertThat(testData.draftCases(id).names()).containsExactly("z", "edge");
+        assertThatThrownBy(() -> testData.editDraft(id, version, identical, ACTOR))
+                .isInstanceOfSatisfying(
+                        ProblemApiException.class,
+                        e -> assertThat(e.code()).isEqualTo("TEST_DATA_STORAGE_UNAVAILABLE"));
+        assertThat(testData.get(id)).isEqualTo(saved);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"version", "published", "archived", "data"})
+    void agentRechecksTheDraftUnderLockBeforePublishingOrAcceptingIdenticalData(String change) throws Exception {
+        var id = createProblem("agent-race").id();
+        var original = testData.upload(id, uploadZip(goldenZip()), ACTOR, FIRST_UPLOAD);
+        var before = mapper.findProblem(id);
+        // 仅固定锁外读取的快照。提交时通过真实 SELECT FOR UPDATE 取得其他操作已提交的新状态。
+        var stale = mock(AdminProblemMapper.class, delegatesTo(mapper));
+        doReturn(before).when(stale).findProblem(id);
+        var service =
+                new TestDataService(stale, store, ids, clock, audit, properties, transactionManager, judging, writes);
+        switch (change) {
+            case "version" ->
+                jdbc.update("UPDATE problem SET row_version = row_version + 1 WHERE id = UUID_TO_BIN(?)", id);
+            case "published" ->
+                jdbc.update(
+                        "UPDATE problem SET visibility = 'PUBLIC', published_at = updated_at WHERE id = UUID_TO_BIN(?)",
+                        id);
+            case "archived" -> admin.archive(id, before.rowVersion(), ACTOR);
+            case "data" ->
+                testData.edit(
+                        id,
+                        new EditTestDataRequest(original.digest(), List.of(new EditedCase("other", null, "1", "2"))),
+                        ACTOR);
+            default -> throw new AssertionError(change);
+        }
+        if (change.equals("published") || change.equals("archived")) {
+            assertThatThrownBy(() -> testData.draftCases(id))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.kind()).isEqualTo(FailureKind.CONFLICT));
+        }
+        var current = testData.forJudging(id);
+        var audits = uploadDigests(id);
+        for (var cases : List.of(
+                List.of(new EditedCase("1", "1", null, null), new EditedCase("2", "2", null, null)),
+                List.of(new EditedCase("replace", null, "3", "4")))) {
+            var request = new EditTestDataRequest(original.digest(), cases);
+            assertThatThrownBy(() -> service.editDraft(id, before.rowVersion(), request, ACTOR))
+                    .isInstanceOfSatisfying(
+                            ProblemApiException.class, e -> assertThat(e.kind()).isEqualTo(FailureKind.CONFLICT));
+            assertThat(testData.forJudging(id)).isEqualTo(current);
+            assertThat(uploadDigests(id)).containsExactlyInAnyOrderElementsOf(audits);
+        }
     }
 
     @Test

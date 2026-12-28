@@ -52,8 +52,18 @@ abstract class TaskBrowserHttpTest extends BrowserHttpTest {
             #!/bin/sh
             set -eu
             mkdir "$4"
-            cp "$(dirname "$0")/candidate.zip" "$4/testdata.zip"
-            if grep -q ANSWERS_ONLY "$2"; then
+            if grep -q '"mode":"GENERATE_CASES"' "$2"; then
+                grep -q '"generatorSource"' "$2"
+                grep -q '"generatorInput"' "$2"
+                if grep -q 'broken-generator' "$2"; then
+                    echo '{"schemaVersion":1,"mode":"GENERATE_CASES","stage":"GENERATOR","status":"FAILED",
+                          "detail":"sensitive-diagnostic","languages":[]}' > "$4/result.json"
+                    echo private-log > "$4/report.txt"
+                    exit 1
+                fi
+                echo '{"schemaVersion":1,"mode":"GENERATE_CASES","stage":"EXPORT","status":"SUCCEEDED","testDataDigest":"%1$s",
+                      "testcaseCount":2,"languages":[{"languageId":"cpp","status":"NOT_RUN","verdict":"RAN"}]}' > "$4/result.json"
+            elif grep -q ANSWERS_ONLY "$2"; then
                 echo '{"schemaVersion":1,"mode":"ANSWERS_ONLY","stage":"EXPORT","status":"SUCCEEDED","testDataDigest":"%1$s",
                       "testcaseCount":2,"languages":[{"languageId":"cpp","status":"NOT_RUN","verdict":"RAN"}]}' > "$4/result.json"
             else
@@ -62,6 +72,7 @@ abstract class TaskBrowserHttpTest extends BrowserHttpTest {
                 echo '{"schemaVersion":1,"stage":"EXPORT","status":"SUCCEEDED","testDataDigest":"%2$s",
                       "testcaseCount":2,"languages":[{"languageId":"cpp","status":"PASSED","verdict":"AC"}]}' > "$4/result.json"
             fi
+            cp "$(dirname "$0")/candidate.zip" "$4/testdata.zip"
             echo fixture > "$4/report.txt"
             """.formatted(DIGEST, VERIFIED_DIGEST));
         Files.setPosixFilePermissions(binary, PosixFilePermissions.fromString("rwx------"));

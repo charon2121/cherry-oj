@@ -13,6 +13,7 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -136,10 +137,28 @@ public final class Tools {
             if (!field.choices().isEmpty()) property.set("enum", json.valueToTree(field.choices()));
             required.add(field.name());
         }
-        var entry = new Entry(
+        register(
                 new Tool(name, label, group, description, approval),
+                parameters,
                 available,
-                new AgentModel.Function(name, description, parameters),
+                execution,
+                baseline,
+                handler);
+    }
+
+    /** 嵌套参数从契约生成，向模型提供和在服务端校验的必须是同一个 schema。 */
+    public void register(
+            Tool tool,
+            JsonNode parameters,
+            BooleanSupplier available,
+            Execution execution,
+            Function<Input, String> baseline,
+            Function<Input, Outcome> handler) {
+        var name = tool.name();
+        var entry = new Entry(
+                tool,
+                available,
+                new AgentModel.Function(name, tool.description(), parameters),
                 schemas.getSchema(parameters),
                 execution,
                 baseline,
@@ -181,6 +200,8 @@ public final class Tools {
             "problem_update",
             "problem_update_public",
             "problem_revert",
+            "testdata_edit",
+            "testdata_generate",
             "code_run",
             "authoring_build");
 
@@ -214,7 +235,10 @@ public final class Tools {
 
     public Input parse(Entry entry, Scope scope, String arguments) {
         try {
-            var args = json.readTree(arguments);
+            var args = json.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .readTree(arguments);
             if (args != null && entry.schema().validate(args).isEmpty()) return new Input(scope, args, null);
         } catch (JacksonException ignored) {
             /* 不向外暴露解析器中的参数原文。 */

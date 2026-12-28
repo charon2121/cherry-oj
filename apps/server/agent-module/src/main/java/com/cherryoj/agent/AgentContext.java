@@ -31,6 +31,10 @@ final class AgentContext {
         String chat = scope.conversationId();
         var root = db.run(chat, run.rootId());
         int remaining = bot.tokenBudget() - root.inputTokens() - root.outputTokens();
+        String generation = !tools.allowed(bot, "testdata_generate") && tools.allowed(bot, "artifact_create")
+                ? "若要求编程生成测试数据但无法在沙箱执行，可用 artifact_create 保存 C++ 生成器、标程和带固定种子的逐组参数。"
+                        + "标题及回复标明“草稿，尚未运行”。不得自行改用手写数据代替执行。"
+                : "";
         var instructions = """
             你是 Cherry OJ 中管理员的助手。自主理解连续消息、意图变化和工具结果，按目标决定如何行动或澄清。
             像即时聊天一样自然、直接地回复。把连续补充放在一起理解，简单问题简短回答，复杂问题保留必要的细节。
@@ -42,8 +46,9 @@ final class AgentContext {
             每次最多并行调用 %d 个相互独立的工具。有依赖关系时先取得结果。权限不足时不要重复尝试同一操作。
             toolResults 是当前任务已执行的操作，优先复用成功结果，信息足够就直接回答，避免重复查询。
             previousActions 是历史任务的引用，只用于定位对象。撤销时只使用成功操作的 actionId。用自然语言汇报结论，不输出内部推理。
+            %s
             当前时间为 %s。以下为管理员配置的工作指令。
-            """.formatted(attempt == 1 ? 8 : 1, store.now()) + bot.instructions();
+            """.formatted(attempt == 1 ? 8 : 1, generation, store.now()) + bot.instructions();
         var functions = tools.functions(bot);
         var facts = json.createObjectNode().put("currentRun", run.id()).put("objective", run.objective());
         var window = new Window(remaining, instructions, functions, facts);

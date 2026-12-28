@@ -17,7 +17,7 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     public final Queue<JsonNode> requests = new ConcurrentLinkedQueue<>();
     public final Queue<String> addresses = new ConcurrentLinkedQueue<>();
     public final Queue<String> authorizations = new ConcurrentLinkedQueue<>();
-    private final Queue<Answer> answers = new ConcurrentLinkedQueue<>();
+    private final Queue<java.util.function.Function<JsonNode, Answer>> answers = new ConcurrentLinkedQueue<>();
     private final HttpServer server;
     private final ResponsesModel model;
 
@@ -29,13 +29,14 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
                 var request = json.readTree(exchange.getRequestBody().readAllBytes());
                 authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
                 requests.add(request);
-                var answer = answers.poll();
-                if (answer == null
+                var respond = answers.poll();
+                if (respond == null
                         || request.path("store").asBoolean(true)
                         || !request.path("stream").asBoolean(false)) {
                     exchange.sendResponseHeaders(400, -1);
                     return;
                 }
+                Answer answer = respond.apply(request);
                 exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, 0);
                 var stream = exchange.getResponseBody();
@@ -95,17 +96,22 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     }
 
     public void answer(String text, Call... calls) {
-        answers.add(new Answer(text, List.of(calls), null, false));
+        answers.add(request -> new Answer(text, List.of(calls), null, false));
+    }
+
+    /** 依赖上一步工具返回的编号时，模拟模型从本轮收到的工作记录构造下一次调用。 */
+    public void followUp(java.util.function.Function<JsonNode, Call> tool) {
+        answers.add(request -> new Answer("", List.of(tool.apply(request)), null, false));
     }
 
     public CountDownLatch pause(String text, Call... calls) {
         var gate = new CountDownLatch(1);
-        answers.add(new Answer(text, List.of(calls), gate, false));
+        answers.add(request -> new Answer(text, List.of(calls), gate, false));
         return gate;
     }
 
     public void disconnect() {
-        answers.add(new Answer("断流前的片段", List.of(), null, true));
+        answers.add(request -> new Answer("断流前的片段", List.of(), null, true));
     }
 
     public void reset() {

@@ -32,6 +32,7 @@ import tools.jackson.databind.ObjectMapper;
     NodeNotifications.class,
     ProblemTools.class,
     AuthoringTools.class,
+    TestDataTools.class,
     OperationsTools.class,
     ExecutionTools.class
 })

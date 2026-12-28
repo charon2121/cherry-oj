@@ -4,10 +4,12 @@ import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.*;
 
+import com.cherryoj.agent.AgentDtos.Tool;
 import com.cherryoj.agent.AgentEvents;
 import com.cherryoj.agent.Tools;
 import com.cherryoj.contract.States.*;
 import com.cherryoj.problem.application.AuthoringService;
+import java.util.function.BooleanSupplier;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.*;
 import tools.jackson.databind.node.ObjectNode;
@@ -21,16 +23,35 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
 
     @Override
     public void register(Tools tools) {
+        BooleanSupplier canBuild =
+                () -> events.sandboxEnabled() && jobs.capabilities().build();
+        tools.register(
+                new Tool(
+                        "testdata_generate",
+                        "用程序生成测试数据",
+                        GROUP,
+                        "为在用私有题编写并运行两个程序。generatorSource 是独立 C++ 生成器，逐组从 stdin 读 generatorInput 参数"
+                                + "（固定种子和规模，禁用时钟随机数），只向 stdout 写一份测试输入。referenceSource 是题目已配置语言 languageId 的标程，"
+                                + "读取生成输入并输出预期答案，CORE 题只提供核心代码。limits 是标程的单点限制。"
+                                + "按顺序提供 1–64 组唯一名称和参数。每份源码、参数、生成的输入和输出各不超过 64 KiB。"
+                                + "任务结束会自动通知，无需轮询。成功仅生成候选，未独立验题。需写入时用返回的 jobId 和 testDataDigest "
+                                + "申请追加或整套替换，禁止通过手写测试点绕过审批。",
+                        true),
+                TestDataTools.schemas(json).required("testdata_generate"),
+                canBuild,
+                ATOMIC,
+                i -> reviewBuild(i, generatePlan(i)),
+                i -> build(i, generatePlan(i)));
         tools.addWhen(
-                () -> events.sandboxEnabled() && jobs.capabilities().build(),
+                canBuild,
                 "authoring_build",
                 "生成答案或独立验题",
                 GROUP,
                 "在受信沙箱中运行私有题 BUILD。仅生成答案不代表独立验证。任务完成会自动返回本轮，请勿轮询。",
                 true,
                 ATOMIC,
-                this::reviewBuild,
-                this::build,
+                i -> reviewBuild(i, existingPlan(i)),
+                i -> build(i, existingPlan(i)),
                 PROBLEM,
                 field(
                         "input",
@@ -70,34 +91,51 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 PROBLEM,
                 JOB,
                 field("testDataDigest", "候选的 64 位小写指纹", 64),
-                choice("mode", "APPEND 追加，REPLACE 整套替换，UPDATE_OUTPUTS 仅更新匹配的输出", ApplyMode.values()));
+                choice("mode", "APPEND 追加，REPLACE 整套替换，UPDATE_OUTPUTS 仅用于 ANSWERS_ONLY 的同名同输入数据", ApplyMode.values()));
     }
 
-    private ObjectNode request(Input i, long version) {
+    private ObjectNode generatePlan(Input i) {
+        var plan = (ObjectNode) i.args().deepCopy();
+        plan.remove("problemId");
+        return plan.put("mode", BuildMode.GENERATE_CASES.name());
+    }
+
+    /** 旧工具的嵌套 JSON 不能获得新模式的执行授权。 */
+    private JsonNode existingPlan(Input i) {
         try {
-            var plan = json.readTree(i.text("input"));
+            var plan = json.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .readTree(i.text("input"));
             if (plan == null || !plan.isObject()) throw invalid("构建计划需要 JSON 对象。");
-            var body = json.createObjectNode().put("kind", JobKind.BUILD.name()).put("rowVersion", version);
-            body.set("input", plan);
-            return body;
+            if (plan.has("mode")
+                    && !BuildMode.ANSWERS_ONLY.name().equals(plan.path("mode").stringValue(null)))
+                throw invalid("此工具仅可生成已有输入的答案或执行完整验题。");
+            return plan;
         } catch (JacksonException e) {
             throw invalid("构建计划不是有效的 JSON。");
         }
     }
 
-    private String reviewBuild(Input i) {
+    private ObjectNode request(JsonNode plan, long version) {
+        var body = json.createObjectNode().put("kind", JobKind.BUILD.name()).put("rowVersion", version);
+        body.set("input", plan);
+        return body;
+    }
+
+    private String reviewBuild(Input i, JsonNode plan) {
         if (!events.sandboxEnabled()) throw invalid("此环境未授权 Agent 使用隔离沙箱。");
         var p = problems.draft(i);
-        var digest = jobs.reviewBuild(p.id(), request(i, p.rowVersion()));
+        var digest = jobs.reviewBuild(p.id(), request(plan, p.rowVersion()));
         return json.writeValueAsString(problems.baseline(p).put("buildDigest", digest));
     }
 
-    private Outcome build(Input i) {
+    private Outcome build(Input i, JsonNode plan) {
         var frozen = json.readTree(i.baseline());
         String problem = i.text("problemId");
         var job = jobs.create(
                 problem,
-                request(i, frozen.required("rowVersion").asLong()),
+                request(plan, frozen.required("rowVersion").asLong()),
                 i.owner(),
                 frozen.required("buildDigest").asString());
         return BuildResult.from(problem, job);
@@ -134,8 +172,8 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 || !i.text("testDataDigest")
                         .equals(detail.buildResult().path("testDataDigest").stringValue(null)))
             throw conflict("候选不可用或已经应用，请核对任务。");
-        if (ApplyMode.valueOf(i.text("mode")) == ApplyMode.UPDATE_OUTPUTS && job.mode() == null)
-            throw invalid("只有生成答案的任务可以仅更新输出。");
+        if (ApplyMode.valueOf(i.text("mode")) == ApplyMode.UPDATE_OUTPUTS
+                && !BuildMode.ANSWERS_ONLY.name().equals(job.mode())) throw invalid("只有生成答案的任务可以仅更新输出。");
         return json.writeValueAsString(problems.baseline(p)
                 .put("attempt", job.attempt())
                 .put("currentCount", p.testData() == null ? 0 : p.testData().testcaseCount())
