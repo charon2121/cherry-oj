@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 
+from dev_build import JUDGE_COMPOSE
 from runtime_config import LOCAL_NODE, PORTS, ROOT, RuntimeConfig, load_config
 from server_config import SERVER_KEYS
 
@@ -68,7 +69,8 @@ def main() -> int:
     if service == "judge":
         # 旧的独立 Compose 入口允许根 .env，选择环境 JSON 后不混用部署设置。
         options = ["--env-file", os.devnull] if config.selected else []
-        command = ["docker", "compose", *options, *(args or ["up", "-d", "--build", "--wait"])]
+        command = ["docker", "compose", *options, "--project-directory", ".", "-f", JUDGE_COMPOSE,
+                   *(args or ["up", "-d", "--build", "--wait"])]
         os.chdir(ROOT)
     elif service == "server":
         command = ["java", "-jar", "cherry-server/target/cherry-server-0.0.1-SNAPSHOT.jar", *args]

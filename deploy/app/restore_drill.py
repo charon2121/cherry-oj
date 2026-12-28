@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from dev import Development, settings, snapshot
+from dev_build import JUDGE_COMPOSE, MONOLITH_COMPOSE
 from dev_examples import PROBLEMS, Admin, admin_session, create_examples
 
 SOURCE = '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b<<"\\n";}'
@@ -78,7 +79,7 @@ def isolated(root: Path, image: str, archive: Path | None = None, expected: str 
     home = root / ".local/dev"
     home.mkdir(parents=True)
     (root / "scripts").mkdir()
-    for name in ("compose.yaml", "compose.monolith.yaml", "scripts/dev-nginx.conf"):
+    for name in (JUDGE_COMPOSE, MONOLITH_COMPOSE, "scripts/dev-nginx.conf"):
         shutil.copyfile(ROOT / name, root / name)
     release = None
     if archive is not None or expected is not None:

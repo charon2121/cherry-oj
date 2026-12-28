@@ -68,7 +68,9 @@ class DevelopmentTest(unittest.TestCase):
             stack.compose("config", "--services")
         command = run.call_args.args[0]
         overlays = [command[i + 1] for i, arg in enumerate(command) if arg == "-f"]
-        self.assertEqual(overlays, ["compose.yaml", "compose.monolith.yaml"])
+        self.assertEqual(overlays, ["scripts/compose.judge.yaml", "scripts/compose.monolith.yaml"])
+        self.assertEqual(command[command.index("--project-directory") + 1], ".")
+        self.assertEqual(run.call_args.kwargs["cwd"], stack.root)
 
     def test_only_authoring_credentials_reach_server_start_and_are_never_saved(self) -> None:
         credentials = dict(zip(dev.AUTHORING_ENV, ("proposal-model", "isolated-proposal-key")))

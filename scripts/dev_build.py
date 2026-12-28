@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 
+JUDGE_COMPOSE = "scripts/compose.judge.yaml"
+MONOLITH_COMPOSE = "scripts/compose.monolith.yaml"
 INPUTS = (
     "scripts/dev.Dockerfile", "scripts/dev-nginx.conf", "ports.env", "contracts/*.json",
     "apps/server/mvnw", "apps/server/.mvn/wrapper/maven-wrapper.properties",
@@ -22,7 +24,7 @@ INPUTS = (
 def sources(root: Path, target: Path | None = None) -> str:
     # 只把应用构建所需的文件交给 Docker，包含未提交代码。两份 Compose 配置也参与更新判断。
     digest = hashlib.sha256()
-    for pattern in (*INPUTS, "compose.yaml", "compose.monolith.yaml"):
+    for pattern in (*INPUTS, JUDGE_COMPOSE, MONOLITH_COMPOSE):
         for path in sorted(root.glob(pattern)):
             if (not path.is_file() or path.name.startswith((".env", "application-local."))
                     or path.name.endswith(("_test.go", ".DS_Store"))):

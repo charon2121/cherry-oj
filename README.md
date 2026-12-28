@@ -15,9 +15,19 @@
   <img src="./.github/readme/chat-light.png" width="100%" alt="在 AI 助手对话中委托一道 C++ 加法题，核对三组样例后保存为私有题，点击「打开题目」进入工作台。">
 </picture>
 
+## 从本地源码启动
+
+在仓库根目录运行，Docker 会从当前工作区构建前端、后端和判题程序。首次构建需要联网，宿主机只需 Docker 和 Compose。
+
+```sh
+docker compose up -d --wait
+```
+
+新工作区默认访问 [Cherry OJ](http://cherry-local.localhost:5174/)。[查看登录地址、初始密码和启停方法](./docs/local-development.md#从本地源码启动)。本地判题仅限可信代码。
+
 ## Docker 一键安装
 
-需要支持 `oci://` 的 [Docker Compose 插件](./deploy/docker/README.md#安装前检查)。
+不下载源码时可使用独立的预构建发行版，需要支持 `oci://` 的 [Docker Compose 插件](./deploy/docker/README.md#安装前检查)。
 
 ```sh
 docker compose -p cherry-oj -f oci://ghcr.io/charon2121/cherry-oj:latest up -d --wait

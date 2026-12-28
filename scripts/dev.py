@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 from uuid import UUID
 
-from dev_build import compile_apps, sources
+from dev_build import JUDGE_COMPOSE, MONOLITH_COMPOSE, compile_apps, sources
 from runtime_config import LOCAL_NODE, RuntimeConfig, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +91,7 @@ def check(origin: str, peer: tuple[str, str] | None = None) -> None:
 
 class Development:
     database = "cherry_server"
-    overlay = "compose.monolith.yaml"
+    overlay = MONOLITH_COMPOSE
 
     def __init__(self, config: dict[str, str], *, root: Path | None = None) -> None:
         name = config["COMPOSE_PROJECT_NAME"]
@@ -133,7 +133,7 @@ class Development:
 
     def compose(self, *args: str, data: str | None = None, capture: bool = False) -> str:
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
-               "-f", "compose.yaml", "-f", self.overlay, *args]
+               "--project-directory", ".", "-f", JUDGE_COMPOSE, "-f", self.overlay, *args]
         # judge 与 server 共用网络，启动 judge 时 Compose 也会重新核对 server 的环境。
         env = self.env | self.authoring if args[0] == "up" and {"server", "judge"} & set(args) else self.env
         return subprocess.run(cmd, cwd=self.root, env=env, check=True, text=True, input=data,

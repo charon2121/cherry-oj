@@ -1,13 +1,47 @@
 # 本地开发指南
 
-在仓库根目录执行下列命令。[快速试用](#启停与示例题)会启动完整网站。只调试判题接口时，见[单独启动判题节点](#用-docker-compose-启动开发判题节点)。
+在仓库根目录使用 [Compose](../compose.yaml) 启动完整网站。需要环境 JSON、示例题或浏览器验收时，使用[开发脚本工作区](#启停与示例题)。只调试判题接口时，见[单独启动判题节点](#用-docker-compose-启动开发判题节点)。
 
 > [!WARNING]
-> 两种方式都使用没有沙箱隔离的 devhost，只能运行可信代码。接收不可信提交前，请在原生 Linux 上[安装隔离的判题节点](../deploy/sandbox-linux/install/README.md)，通过后端私网接入。
+> 本地环境均使用没有沙箱隔离的 devhost，只能运行可信代码。接收不可信提交前，请在原生 Linux 上[安装隔离的判题节点](../deploy/sandbox-linux/install/README.md)，通过后端私网接入。
+
+## 从本地源码启动
+
+使用本机 Docker Desktop，或支持 BuildKit、`additional_contexts` 和 `pull_policy: build` 的 Docker Engine 与 Compose 插件。首次构建需要联网，无需在宿主机安装 Python、Java、Go、Node.js 或准备配置文件。
+
+```sh
+docker compose up -d --wait
+```
+
+默认打开 [Cherry OJ](http://cherry-local.localhost:5174/)。请用站点的实际地址登录，浏览器按主机名区分 Cookie。新站账号为 `admin`，首次登录后修改密码。下列第二条命令会显示初始密码，请勿分享输出。
+
+```sh
+docker compose exec -T server printenv CHERRY_WEB_ORIGIN
+docker compose exec -T server cat /state/admin-password
+```
+
+| 操作 | 命令 |
+| --- | --- |
+| 修改源码后更新、停机后启动 | `docker compose up -d --wait` |
+| 查看状态 | `docker compose ps -a` |
+| 查看应用日志 | `docker compose logs -f server judge web` |
+| 停止并保留数据 | `docker compose down` |
+
+Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭据和存储，正常结束为 `Exited (0)`。Web、单体、判题、MySQL、Redis 和 RabbitMQ 共六个服务常驻。仅 Web 绑定本机回环地址。
+
+默认项目名是 `cherry-local`。如需改端口，在根目录的本机 `.env` 中设置 `DEV_PORT=15174` 后重新启动。默认来源随项目名和端口变化。已切换的工作区若指定了 `DEV_ORIGIN`，请同步修改其中的端口，保留原主机名。不要把密码或模型密钥放进 `.env`。
+
+**不要运行 `docker compose down -v`。** 这会删除包括数据库、测试数据、模型主密钥及上传文件在内的数据卷。备份时停机并一起保存本项目的所有卷，尤其是 `mysql-data`、`assets` 和 `state`。更换项目名会选择另一组卷。
+
+### 已有开发脚本工作区
+
+根 Compose、开发脚本和预构建发行版使用各自的卷。已有脚本工作区须先停写、备份并迁移，直接运行根 Compose 不会导入旧数据。两个工作区默认都使用 5174，不能同时占用该端口。
+
+如果切换时保留了原工作区和快照，回退前先执行 `docker compose down`，再运行 `python3 scripts/dev.py start`。恢复使用新环境时，先运行 `python3 scripts/dev.py stop`，再执行根 Compose 启动命令。两套环境的后续写入不会自动同步。
 
 ## 启停与示例题
 
-准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 24。
+以下命令和 macOS 双击入口只管理开发脚本工作区。准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 24。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -23,7 +57,7 @@
 
 ## 服务与构建
 
-开发命令组合 `compose.yaml` 和 `compose.monolith.yaml`，启动 Web（Nginx）、Java 单体、Go 判题节点、MySQL 8.4、Redis 和 RabbitMQ 4.2。
+开发脚本组合 [判题配置](../scripts/compose.judge.yaml) 和 [单体配置](../scripts/compose.monolith.yaml)，启动 Web（Nginx）、Java 单体、Go 判题节点、MySQL 8.4、Redis 和 RabbitMQ 4.2。
 首次自动建库并创建管理员。启动时检查判题节点注册、题库响应和各任务队列的订阅。
 
 再次启动时沿用原有配置、地址与数据卷。源码未变时复用构建结果，已运行时检查就绪状态。
@@ -32,7 +66,7 @@
 
 ## 调整运行配置
 
-默认启动无需准备文件。需要改参数时，复制一次[本地示例](../config/local.example.json)，以后只编辑 `.local/runtime.json`。
+以下 JSON 由开发脚本读取。根 Compose 直接使用 Compose 文件里的环境配置。脚本模式需要改参数时，复制一次[本地示例](../config/local.example.json)，以后只编辑 `.local/runtime.json`。
 
 ```bash
 mkdir -p .local
@@ -71,8 +105,7 @@ python3 scripts/dev.py up
 
 ## 用 Docker Compose 启动开发判题节点
 
-单独使用仓库根目录的 `compose.yaml` 只启动开发用的 judge，需 Docker Engine 或 Docker Desktop 与 Compose v2。
-完整联调用 `python3 scripts/dev.py up`。单独启动时，按[Java 服务开发说明](../apps/server/README.md#单独运行模块化单体)配置数据库、会话、队列与节点，再按 [Web 开发说明](../apps/web/README.md)启动前端。
+独立判题使用 [scripts/compose.judge.yaml](../scripts/compose.judge.yaml)。单独启动时，按[Java 服务开发说明](../apps/server/README.md#单独运行模块化单体)配置数据库、会话、队列与节点，再按 [Web 开发说明](../apps/web/README.md)启动前端。
 
 judge 按[测试数据协议](./protocols/testdata.md)读取测试数据。每次判题请求带一个测试数据目录的地址。
 Compose 把 `CHERRY_TEST_DATA_ROOT` 指定的宿主机目录**按同一个绝对路径**只读挂进 judge 容器，所以题目上记的
@@ -81,8 +114,7 @@ Compose 把 `CHERRY_TEST_DATA_ROOT` 指定的宿主机目录**按同一个绝对
 ```bash
 export CHERRY_TEST_DATA_ROOT=$HOME/cherry-oj-testdata   # cherry-server 将测试数据写入仓库外的绝对路径
 mkdir -p "$CHERRY_TEST_DATA_ROOT"
-docker compose build
-docker compose up -d --wait
+docker compose --project-directory . -f scripts/compose.judge.yaml up -d --build --wait
 ```
 
 默认运行配置如下。
@@ -125,14 +157,14 @@ curl -sS -X POST http://127.0.0.1:5051/judge \
 查看状态和日志。
 
 ```bash
-docker compose ps
-docker compose logs -f judge
+docker compose --project-directory . -f scripts/compose.judge.yaml ps
+docker compose --project-directory . -f scripts/compose.judge.yaml logs -f judge
 ```
 
 停止服务。
 
 ```bash
-docker compose down
+docker compose --project-directory . -f scripts/compose.judge.yaml down
 ```
 
 ### 开发判题节点参数

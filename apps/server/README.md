@@ -1,7 +1,7 @@
 # Java 后端
 
 后端只有一个可执行入口 `cherry-server`。日常开发从仓库根目录运行
-[开发命令](../../docs/local-development.md#启停与示例题)。业务模块、共享库和依赖用途见[工具链](./TOOLCHAIN.md)。
+[开发命令](../../docs/local-development.md#从本地源码启动)。业务模块、共享库和依赖用途见[工具链](./TOOLCHAIN.md)。
 
 ## 先完成一次全量构建
 

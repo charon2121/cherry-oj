@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import socket
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +18,47 @@ from runtime_config import RuntimeConfig
 
 
 RUNNING = "web\nserver\njudge\nmysql\nrabbit\nsessions\n"
+
+
+@unittest.skipUnless(shutil.which("docker"), "需要 Docker Compose 插件")
+class LocalComposeTest(unittest.TestCase):
+    def config(self, **values: str) -> dict:
+        if subprocess.run(["docker", "compose", "version"], capture_output=True, timeout=15).returncode:
+            self.skipTest("未安装 Docker Compose")
+        # 不引入本机 .env 或用户其他工程的 COMPOSE_FILE、卷名与地址。
+        env = {key: os.environ[key] for key in ("HOME", "PATH") if key in os.environ}
+        data = subprocess.check_output(
+            ["docker", "compose", "--env-file", os.devnull, "config", "--format", "json"],
+            cwd=dev.ROOT, env=env | values, timeout=30,
+        )
+        return json.loads(data)["services"]
+
+    def test_root_starts_from_source_without_snapshot_or_host_credentials(self) -> None:
+        services = self.config()
+        self.assertEqual(set(services), set(RUNNING.split()) | {"setup"})
+        for name in ("web", "server", "judge"):
+            self.assertIn("build", services[name])
+            self.assertEqual(services[name]["pull_policy"], "build")
+        for name, service in services.items():
+            self.assertTrue(all(mount["type"] == "volume" for mount in service.get("volumes", [])))
+            if name != "web":
+                self.assertFalse(service.get("ports"))
+        self.assertEqual(services["setup"]["image"], services["server"]["image"])
+        self.assertEqual(services["setup"]["network_mode"], "none")
+        self.assertEqual(services["judge"]["network_mode"], "service:server")
+        self.assertEqual(services["server"]["environment"]["CHERRY_AGENT_SANDBOX_ENABLED"], "false")
+        self.assertEqual(services["server"]["environment"]["CHERRY_WEB_ORIGIN"], "http://cherry-local.localhost:5174")
+        port, = services["web"]["ports"]
+        self.assertEqual((port["host_ip"], str(port["published"])), ("127.0.0.1", "5174"))
+
+    def test_isolated_site_and_existing_browser_origin(self) -> None:
+        site = self.config(COMPOSE_PROJECT_NAME="cherry-trial", DEV_PORT="15174")
+        self.assertEqual(site["server"]["environment"]["CHERRY_WEB_ORIGIN"], "http://cherry-trial.localhost:15174")
+        self.assertEqual(str(site["web"]["ports"][0]["published"]), "15174")
+        origin = "http://cherry-dev-1234567890.localhost:5174"
+        existing = self.config(DEV_ORIGIN=origin, CHERRY_OJ_JUDGE_NODE_ID="cherry-dev-1234567890")
+        self.assertEqual(existing["server"]["environment"]["CHERRY_WEB_ORIGIN"], origin)
+        self.assertEqual(existing["judge"]["environment"]["CHERRY_OJ_JUDGE_NODE_ID"], "cherry-dev-1234567890")
 
 
 class DockerLaunchTest(unittest.TestCase):
@@ -48,6 +92,17 @@ class DockerLaunchTest(unittest.TestCase):
         (self.source.parent / "link.ts").symlink_to(self.root / "password")
         with self.assertRaisesRegex(ValueError, "符号链接"):
             sources(self.root)
+
+    def test_only_development_compose_files_affect_the_snapshot(self) -> None:
+        before = sources(self.root)
+        (self.root / "compose.yaml").write_text("standalone")
+        self.assertEqual(sources(self.root), before)
+        (self.root / "scripts").mkdir()
+        for name in ("compose.judge.yaml", "compose.monolith.yaml"):
+            (self.root / "scripts" / name).write_text("development")
+            current = sources(self.root)
+            self.assertNotEqual(current, before)
+            before = current
 
     def test_rejects_remote_docker_without_contacting_engine(self) -> None:
         with patch("dev.shutil.which", return_value="docker"), \

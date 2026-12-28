@@ -150,7 +150,7 @@
 | 6 | [服务资源组](deploy/sandbox-linux/systemd/cherry-sandbox.slice)没有整机总内存保护值。单任务限额、派发名额不能代替主机容量测量与[监控](docs/logging.md)。 |
 | 7 | 节点切换中断停在 `switching` 时需要人工核查。应用与数据恢复演练没有覆盖这个场景。 |
 
-[开发 Compose](compose.yaml) 使用 `devhost`，只适合可信代码。此前的容器化构想没有原生隔离等效性证据，不能作为不可信代码的部署指引。
+[开发 Compose](scripts/compose.judge.yaml) 使用 `devhost`，只适合可信代码。此前的容器化构想没有原生隔离等效性证据，不能作为不可信代码的部署指引。
 
 ### Java 编码规范
 

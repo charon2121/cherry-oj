@@ -1,4 +1,4 @@
-# 单体开发与切换演练共用，只需叠加根 compose.yaml。
+# 供开发脚本和隔离演练叠加 scripts/compose.judge.yaml，项目目录为仓库根。
 services:
   mysql:
     image: mysql:8.4

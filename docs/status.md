@@ -120,7 +120,7 @@ Linux 出题器按 amd64 构建。安装目录中 145 个文件的 SHA-256 与�
 | `internal/config` | ✅ YAML + 环境变量 |
 | judge：`contract`、`testcase`、`language`、`checker`、`client`、`flow` | ✅ `testcase` 按请求里的 `testDataLocation` 读[协议](./protocols/testdata.md)目录（本地路径与 HTTP 都实测过） |
 | judge：`api`、`cmd/judge` | ✅ `POST /judge`，执行层在进程内；可带 CORE 的用户文件（`solutionSource`），文件名按 `contracts/languages.json` 的 `files`；benchmark 的 `core-add` 在本机 judge 镜像（devhost）上 7 项全过（2026-10-17） |
-| Docker 开发环境 | ✅ 根 Compose 可单独启动 judge，[开发命令](./local-development.md#启停与示例题)默认叠加 Web、Java 单体、MySQL、Redis 和 RabbitMQ。devhost 仅执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
+| Docker 开发环境 | ✅ [根 Compose](./local-development.md#从本地源码启动) 在容器内构建当前源码并启动整站。独立判题和脚本验收使用各自的配置。devhost 仅执行可信的联调代码。实际用户提交由原生 Linux 节点上的 sandbox 隔离。 |
 | `apps/server` | ✅ 单体提供认证、题库、异步判题和管理业务，支持 CORE 驱动与用户行号换算。验证入口见[后端说明](../apps/server/README.md)。 |
 | 公开题更新测试数据 | ✅ 在线保存与 ZIP 替换都需确认直接限制，数据与新限制同步生效。隔离五服务和 Compose Judge 已验证更换前后排队提交仍按各自指纹执行。[协议实测](./protocols/testdata.md#8-实测记录) |
 | 单体 + judge 全链路 | [隔离栈](../scripts/e2e.py)覆盖判题、RabbitMQ 恢复、节点离线、进程中断与排队期间数据切换。故障只在临时环境中注入。 |

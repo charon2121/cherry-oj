@@ -1,6 +1,6 @@
-.git
-.DS_Store
-config.yaml
-coverage.out
+**
+!go.mod
+!go.sum
+!**/*.go
 **/*_test.go
 **/testdata

@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import dev
+import dev_services
 import runtime_config
 from dev_services import environment
 from runtime_config import JUDGE_ENV, PORTS, ROOT, SCHEMA, RuntimeConfig, load_config
@@ -147,13 +148,27 @@ class RuntimeConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 environment("judge", config, source | {key: "conflict"})
 
+    def test_standalone_judge_down_targets_only_the_judge_project(self) -> None:
+        for selected in (True, False):
+            config = RuntimeConfig({}, {}, {}, selected=selected)
+            with self.subTest(selected=selected), patch("sys.argv", ["dev_services.py", "judge", "down"]), \
+                    patch.dict(os.environ, {"CHERRY_TEST_DATA_ROOT": "/assets"}, clear=True), \
+                    patch.object(dev_services, "load_config", return_value=config), \
+                    patch("os.chdir") as chdir, patch("os.execvpe") as execute:
+                dev_services.main()
+                chdir.assert_called_once_with(ROOT)
+                options = ["--env-file", os.devnull] if selected else []
+                self.assertEqual(execute.call_args.args[1], [
+                    "docker", "compose", *options, "--project-directory", ".", "-f", "scripts/compose.judge.yaml", "down",
+                ])
+
     def test_every_managed_key_has_a_consumer(self) -> None:
         self.assertEqual(set(JUDGE_ENV), set(SCHEMA["properties"]["judge"]["properties"]))
         catalog = json.loads((ROOT / "contracts/languages.json").read_text())["languages"]
         allowed = SCHEMA["properties"]["judge"]["properties"]["languages"]["items"]["enum"]
         self.assertLessEqual(set(allowed), set(catalog))
-        overlay = (ROOT / "compose.monolith.yaml").read_text()
-        compose = (ROOT / "compose.yaml").read_text()
+        overlay = (ROOT / "scripts/compose.monolith.yaml").read_text()
+        compose = (ROOT / "scripts/compose.judge.yaml").read_text()
         for key in set(SERVER_KEYS) - set(PORTS):
             self.assertIn(f"\n      {key}:\n", overlay)
         for name in JUDGE_ENV.values():
@@ -172,6 +187,10 @@ class RuntimeConfigTest(unittest.TestCase):
             services = json.loads(stack.compose("config", "--format", "json", capture=True))["services"]
         server = services["server"]["environment"]
         judge = services["judge"]["environment"]
+        self.assertEqual(Path(services["judge"]["build"]["context"]), ROOT / "apps/judge-engine")
+        self.assertIn(str(ROOT / ".local/dev/monolith/server.jar"), [
+            volume["source"] for volume in services["server"]["volumes"] if volume["type"] == "bind"
+        ])
         self.assertEqual(server["CHERRY_CUSTOM_RUN_ENABLED"], "false")
         self.assertEqual(server["CHERRY_JUDGE_TIMEOUT"], "4m")
         self.assertIsNone(server.get("CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE"))
