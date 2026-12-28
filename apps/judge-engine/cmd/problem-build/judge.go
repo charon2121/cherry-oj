@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"cherry-oj/judge-engine/internal/contract"
 )
@@ -79,6 +80,9 @@ func (j judgeClient) trial(ctx context.Context, languageID string, limits contra
 	}
 	if len(data) > maxResponseBytes {
 		return result, fmt.Errorf("试运行响应超过 %d 字节", maxResponseBytes)
+	}
+	if !utf8.Valid(data) {
+		return result, fmt.Errorf("试运行响应不是有效 UTF-8")
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return result, fmt.Errorf("解析试运行响应：%w", err)

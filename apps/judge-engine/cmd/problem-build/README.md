@@ -36,6 +36,13 @@ sh cmd/problem-build/testdata/range-sum/run.sh \
 
 ## 管理工作台
 
+任务入口 `-job` 读取[冻结输入](../../../../contracts/problem-authoring.schema.json)。省略 `mode` 时执行完整验题。两种生成模式只导出候选，成功时标程结果为 `RAN`，独立验题状态为 `NOT_RUN`。
+
+- `ANSWERS_ONLY` 直接把每组 `input` 交给标程。
+- `GENERATE_CASES` 先用 C++ 生成器逐组读取 `generatorInput`，再将生成的输入原样交给选定语言的标程。生成器每点使用 1 秒 CPU、3 秒墙钟和 256 MiB 内存。标程使用冻结的运行限制。需要 C++ 和标程语言的工具链清单。
+
+生成模式保留空输入、空输出和换行。任何一组生成或运行失败、输出截断、文本无效或超过 64 KiB 时，整次任务不导出候选。应用前仍须管理员核对确认。
+
 cherry-server 可调用同一二进制运行后台验题。先构建目标平台的 `problem-build`，将下列配置注入 cherry-server。
 
 | 配置 | 取值 |

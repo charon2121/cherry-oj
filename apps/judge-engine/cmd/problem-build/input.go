@@ -213,7 +213,7 @@ type languageBuild struct {
 }
 
 type buildInput struct {
-	answersOnly                                       bool
+	mode                                              string // 空值表示完整验题
 	toolLimits                                        contract.JudgeLimits
 	statement, manifest, generator, validator, oracle sourceFile
 	cases                                             []buildCase

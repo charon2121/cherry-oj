@@ -38,58 +38,26 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 	answer := input.languages[answerIndex]
 	tools := languageBuild{id: "cpp", limits: input.toolLimits}
 
-	recipes := make([]contract.TestcaseSpec, 0, len(input.cases))
-	for _, c := range input.cases {
-		recipes = append(recipes, contract.TestcaseSpec{Name: c.name, Input: c.recipe.text})
-	}
-	if input.answersOnly {
-		if err := report.mark("ANSWERS"); err != nil {
-			return err
-		}
-		result, err := run("生成答案", answer, answer.reference, recipes)
-		if err != nil {
-			return err
-		}
-		outputs, err := report.fullOutputs("生成答案", result, recipes)
-		if err != nil {
-			return err
-		}
-		for i := range recipes {
-			recipes[i].Expected = &outputs[i]
-		}
-		report.specs = recipes
-		report.results = append(report.results, languageResult{LanguageID: answer.id, Status: "NOT_RUN", Verdict: contract.VerdictRAN, ToolchainDigest: answer.manifest.sha256, MaxCPUNs: result.CPUNs, MaxMemoryBytes: result.MemoryBytes})
-		return exportData(ctx, report, output)
-	}
-	if err := report.mark("GENERATOR"); err != nil {
-		return err
-	}
-	generated, err := run("生成输入", tools, program{source: input.generator}, recipes)
-	if err != nil {
-		return err
-	}
-	generatedInputs, err := report.fullOutputs("生成输入", generated, recipes)
-	if err != nil {
-		return err
-	}
 	specs := make([]contract.TestcaseSpec, 0, len(input.cases))
-	for i, c := range input.cases {
-		text := generatedInputs[i]
-		if c.sample != nil && c.sample.text != text {
-			report.evidence = fmt.Sprintf("生成的输入=%q\n已确认的样例输入=%q\n", text, c.sample.text)
-			return fmt.Errorf("样例核对：测试点 %q 的输入与公开样例不一致", c.name)
+	for _, c := range input.cases {
+		specs = append(specs, contract.TestcaseSpec{Name: c.name, Input: c.recipe.text})
+	}
+	if input.mode != answersOnlyMode {
+		if err := report.generateInputs(run, tools, specs); err != nil {
+			return err
 		}
-		specs = append(specs, contract.TestcaseSpec{Name: c.name, Input: text})
 	}
-	if err := report.mark("VALIDATOR"); err != nil {
-		return err
-	}
-	validated, err := run("校验输入", tools, program{source: input.validator}, specs)
-	if err != nil {
-		return err
-	}
-	if err := report.requireVerdict("校验输入", validated, specs, contract.VerdictRAN); err != nil {
-		return err
+	if input.mode == "" {
+		if err := report.mark("VALIDATOR"); err != nil {
+			return err
+		}
+		validated, err := run("校验输入", tools, program{source: input.validator}, specs)
+		if err != nil {
+			return err
+		}
+		if err := report.requireVerdict("校验输入", validated, specs, contract.VerdictRAN); err != nil {
+			return err
+		}
 	}
 	if err := report.mark("ANSWERS"); err != nil {
 		return err
@@ -101,6 +69,17 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 	answers, err := report.fullOutputs("生成答案", reference, specs)
 	if err != nil {
 		return err
+	}
+	if input.mode == answersOnlyMode || input.mode == generateCasesMode {
+		for i := range specs {
+			specs[i].Expected = &answers[i]
+		}
+		report.specs = specs
+		report.results = append(report.results, languageResult{
+			LanguageID: answer.id, Status: "NOT_RUN", Verdict: contract.VerdictRAN,
+			ToolchainDigest: answer.manifest.sha256, MaxCPUNs: reference.CPUNs, MaxMemoryBytes: reference.MemoryBytes,
+		})
+		return exportData(ctx, report, output)
 	}
 
 	oracleSpecs := make([]contract.TestcaseSpec, 0, len(specs))
@@ -165,6 +144,28 @@ func build(ctx context.Context, judge judgeClient, report *buildReport, output s
 		return err
 	}
 	return exportData(ctx, report, output)
+}
+
+func (r *buildReport) generateInputs(run runTrial, tools languageBuild, specs []contract.TestcaseSpec) error {
+	if err := r.mark("GENERATOR"); err != nil {
+		return err
+	}
+	generated, err := run("生成输入", tools, program{source: r.input.generator}, specs)
+	if err != nil {
+		return err
+	}
+	inputs, err := r.fullOutputs("生成输入", generated, specs)
+	if err != nil {
+		return err
+	}
+	for i, c := range r.input.cases {
+		if c.sample != nil && c.sample.text != inputs[i] {
+			r.evidence = fmt.Sprintf("生成的输入=%q\n已确认的样例输入=%q\n", inputs[i], c.sample.text)
+			return fmt.Errorf("样例核对：测试点 %q 的输入与公开样例不一致", c.name)
+		}
+		specs[i].Input = inputs[i]
+	}
+	return nil
 }
 
 func exportData(ctx context.Context, report *buildReport, output string) error {

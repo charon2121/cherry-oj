@@ -34,18 +34,19 @@ type trialRecord struct {
 
 func writeReport(dir string, report buildReport) error {
 	var out strings.Builder
-	if report.input.answersOnly {
-		if report.failure == "" {
-			fmt.Fprintf(&out, "标程已生成候选答案，未独立验题\n数据指纹=%s\n", report.digest)
-		} else {
-			fmt.Fprintf(&out, "生成答案失败\n失败原因=%q\n%s", report.failure, report.evidence)
-		}
-	} else if report.failure == "" {
-		fmt.Fprintf(&out, "验题通过\n数据指纹=%s\n", report.digest)
-	} else {
-		fmt.Fprintf(&out, "验题失败\n失败原因=%q\n%s", report.failure, report.evidence)
+	success, failure := "验题通过", "验题失败"
+	switch report.input.mode {
+	case answersOnlyMode:
+		success, failure = "标程已生成候选答案，未独立验题", "生成答案失败"
+	case generateCasesMode:
+		success, failure = "已生成候选输入和答案，未独立验题", "生成测试数据失败"
 	}
-	if !report.input.answersOnly {
+	if report.failure == "" {
+		fmt.Fprintf(&out, "%s\n数据指纹=%s\n", success, report.digest)
+	} else {
+		fmt.Fprintf(&out, "%s\n失败原因=%q\n%s", failure, report.failure, report.evidence)
+	}
+	if report.input.mode != answersOnlyMode {
 		limits := report.input.toolLimits
 		fmt.Fprintf(&out, "\nC++ 出题工具每点上限 cpuNs=%d clockNs=%d memoryBytes=%d\n", limits.CPUNs, limits.ClockNs, limits.MemoryBytes)
 		for _, file := range []struct {
@@ -56,12 +57,15 @@ func writeReport(dir string, report buildReport) error {
 			{"生成器", report.input.generator}, {"校验器", report.input.validator},
 			{"独立核对解", report.input.oracle},
 		} {
+			if file.file.sha256 == "" {
+				continue
+			}
 			fmt.Fprintf(&out, "%s %q sha256=%s\n", file.label, file.file.path, file.file.sha256)
 		}
 	}
 	fmt.Fprintln(&out, "\n测试点（上传及判题顺序）")
 	for i, c := range report.input.cases {
-		if report.input.answersOnly {
+		if report.input.mode == answersOnlyMode {
 			fmt.Fprintf(&out, "%d. %s 输入=%q\n", i+1, c.name, c.recipe.text)
 			if i < len(report.specs) {
 				fmt.Fprintf(&out, "   候选输出=%q\n", *report.specs[i].Expected)

@@ -125,10 +125,7 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 			report.results = append(report.results, languageResult{LanguageID: target.id, Status: "NOT_RUN", ToolchainDigest: target.manifest.sha256})
 		}
 	}
-	result := runnerResult{runnerProgress: runnerProgress{1, report.stage}, Status: "FAILED", Languages: report.results}
-	if report.input.answersOnly {
-		result.Mode = answersOnlyMode
-	}
+	result := runnerResult{runnerProgress: runnerProgress{1, report.stage}, Mode: report.input.mode, Status: "FAILED", Languages: report.results}
 	if err == nil {
 		result.Status, result.TestDataDigest, result.TestcaseCount = "SUCCEEDED", report.digest, len(report.specs)
 	} else {
@@ -149,30 +146,54 @@ func runJob(ctx context.Context, args []string, stderr io.Writer) error {
 
 func decodeJob(text, root string) (buildInput, error) {
 	var header struct {
-		Mode json.RawMessage `json:"mode"`
+		Mode string `json:"mode"`
 	}
 	if err := json.Unmarshal([]byte(text), &header); err != nil {
 		return buildInput{}, err
 	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.DisallowUnknownFields()
-	if header.Mode != nil {
+	switch header.Mode {
+	case answersOnlyMode:
 		var answer runnerAnswerInput
 		if err := decoder.Decode(&answer); err != nil {
-			return buildInput{}, err
+			return buildInput{mode: header.Mode}, err
 		}
 		return answer.prepare(root)
+	case generateCasesMode:
+		var generate runnerGenerateInput
+		if err := decoder.Decode(&generate); err != nil {
+			return buildInput{mode: header.Mode}, err
+		}
+		return generate.prepare(root)
+	case "":
+		// 完整验题禁止提供 mode，包括空串和 null。严格解码会拒绝它们。
+		var wire runnerInput
+		if err := decoder.Decode(&wire); err != nil {
+			return buildInput{}, err
+		}
+		return wire.prepare(root)
+	default:
+		return buildInput{}, errors.New("未知的构建模式")
 	}
-	var wire runnerInput
-	if err := decoder.Decode(&wire); err != nil {
-		return buildInput{}, err
+}
+
+func (input *buildInput) setGenerator(root, source string) error {
+	if !validSource(source) || strings.TrimSpace(source) == "" {
+		return errors.New("生成器为空或超过源码大小上限")
 	}
-	return wire.prepare(root)
+	manifest, err := fingerprintFile(filepath.Join(root, "cpp", "manifest.json"))
+	if err != nil {
+		return fmt.Errorf("C++ 出题工具链不可用：%w", err)
+	}
+	input.toolLimits = contract.JudgeLimits{CPUNs: 1_000_000_000, ClockNs: 3_000_000_000, MemoryBytes: 256 << 20}
+	input.generator = snapshotSource("生成器", source)
+	input.manifest = manifest
+	return nil
 }
 
 func (wire runnerInput) prepare(root string) (buildInput, error) {
 	input := buildInput{
-		toolLimits:     contract.JudgeLimits{CPUNs: 1_000_000_000, ClockNs: 3_000_000_000, MemoryBytes: 256 << 20},
 		statement:      sourceFile{path: "题面快照", sha256: wire.StatementDigest},
 		answerLanguage: wire.AnswerLanguage,
 	}
@@ -180,11 +201,14 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		len(wire.Cases) < 1 || len(wire.Cases) > maxBuildCases || len(wire.Languages) < 1 || len(wire.Languages) > maxBuildLanguages {
 		return input, errors.New("构建输入版本、题面指纹、测试点或语言数量无效")
 	}
+	if err := input.setGenerator(root, wire.GeneratorSource); err != nil {
+		return input, err
+	}
 	for _, item := range []struct {
 		name, text string
 		target     *sourceFile
 	}{
-		{"生成器", wire.GeneratorSource, &input.generator}, {"校验器", wire.ValidatorSource, &input.validator},
+		{"校验器", wire.ValidatorSource, &input.validator},
 		{"独立核对解", wire.OracleSource, &input.oracle},
 	} {
 		if !validSource(item.text) {
@@ -192,11 +216,6 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		}
 		*item.target = snapshotSource(item.name, item.text)
 	}
-	manifest, err := fingerprintFile(filepath.Join(root, "cpp", "manifest.json"))
-	if err != nil {
-		return input, fmt.Errorf("C++ 出题工具链不可用：%w", err)
-	}
-	input.manifest = manifest
 	seenCases := map[string]bool{}
 	var samples, oracle bool
 	for _, item := range wire.Cases {
@@ -240,6 +259,7 @@ func (wire runnerInput) prepare(root string) (buildInput, error) {
 		}
 		seenLanguages[id], core = true, &coreMode
 		target := languageBuild{id: id, limits: item.Limits, manifest: input.manifest}
+		var err error
 		if id != "cpp" {
 			target.manifest, err = fingerprintFile(filepath.Join(root, id, "manifest.json"))
 			if err != nil {
