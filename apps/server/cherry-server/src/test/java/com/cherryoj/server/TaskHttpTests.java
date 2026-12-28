@@ -69,7 +69,7 @@ class TaskHttpTests extends TaskBrowserHttpTest {
     @Transactional
     void expiredLeaseCanOnlyScheduleOneRetryAndDeadlineClosesBothRecords(
             @Autowired SubmissionRecords submissions, @Autowired EventJudge judge, @Autowired TaskOutbox events) {
-        // 整个测试回滚，模拟过期的事件不会出现在 binlog 中。
+        // 整个测试回滚，模拟过期的事件不会触发异步投递。
         var accepted = Instant.now().minusSeconds(1);
         var at = LocalDateTime.ofInstant(accepted, ZoneOffset.UTC);
         var id = UUID.randomUUID().toString();

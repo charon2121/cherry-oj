@@ -1,21 +1,16 @@
 package com.cherryoj.messaging;
 
-import com.github.shyiko.mysql.binlog.BinaryLogClient;
 import com.rabbitmq.client.ConnectionFactory;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.JdbcTemplate;
 
-/** 建立变更流后才核对积压。正常工作只接收回调，没有领取循环。 */
+/** 先接收事务完成通知，再核对积压。所有发布和改期都在同一个控制线程执行。 */
 public final class TaskDelivery implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(TaskDelivery.class);
-    private final JdbcTemplate jdbc;
     private final TaskOutbox outbox;
-    private final Supplier<BinaryLogClient> clients;
     private final ConnectionFactory factory;
     private final Map<TaskMessage.Kind, TaskHandler> handlers = new EnumMap<>(TaskMessage.Kind.class);
     private final ScheduledThreadPoolExecutor control = new ScheduledThreadPoolExecutor(
@@ -23,11 +18,11 @@ public final class TaskDelivery implements AutoCloseable {
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(
             2, Thread.ofPlatform().name("tasks-expiry-", 0).factory());
     private final Map<UUID, ScheduledFuture<?>> alarms = new ConcurrentHashMap<>();
+    private final Map<UUID, ScheduledFuture<?>> pending = new HashMap<>();
     private volatile boolean closed;
     private volatile Session current;
 
     private final class Session {
-        OutboxStream stream;
         volatile RabbitTasks broker;
 
         void disconnect() {
@@ -42,24 +37,11 @@ public final class TaskDelivery implements AutoCloseable {
 
         void stop() {
             if (broker != null) broker.close();
-            if (stream != null)
-                try {
-                    stream.close();
-                } catch (Exception failure) {
-                    LOG.warn("tasks.stream.close.failed");
-                }
         }
     }
 
-    public TaskDelivery(
-            JdbcTemplate jdbc,
-            TaskOutbox outbox,
-            Supplier<BinaryLogClient> clients,
-            ConnectionFactory factory,
-            List<TaskHandler> workers) {
-        this.jdbc = jdbc;
+    public TaskDelivery(TaskOutbox outbox, ConnectionFactory factory, List<TaskHandler> workers) {
         this.outbox = outbox;
-        this.clients = clients;
         this.factory = factory;
         for (var worker : workers) {
             if (worker.concurrency() < 1 || handlers.put(worker.kind(), worker) != null)
@@ -68,6 +50,7 @@ public final class TaskDelivery implements AutoCloseable {
         if (handlers.size() != TaskMessage.Kind.values().length)
             throw new IllegalArgumentException("Missing task handler");
         timers.setRemoveOnCancelPolicy(true);
+        control.setRemoveOnCancelPolicy(true);
         control.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
     }
 
@@ -77,68 +60,73 @@ public final class TaskDelivery implements AutoCloseable {
     }
 
     public void start() {
-        var valid = jdbc.queryForObject("""
-            SELECT @@log_bin AND @@binlog_format='ROW' AND @@binlog_row_image='FULL'
-            AND NOT @@binlog_transaction_compression
-            """, Boolean.class);
-        if (!Boolean.TRUE.equals(valid))
-            throw new IllegalStateException("Task delivery requires uncompressed ROW/FULL binlog");
+        outbox.onReady(this::signal, id -> {
+            if (!closed) timers.schedule(() -> signal(id), 2, TimeUnit.SECONDS);
+        });
         control.execute(this::connect);
+    }
+
+    private void signal(UUID id) {
+        if (!closed) control.execute(() -> notifyEvent(id, false));
     }
 
     private void connect() {
         if (closed) return;
         var session = new Session();
         current = session;
-        try {
-            session.stream = new OutboxStream(
-                    clients.get(), jdbc, id -> control.execute(() -> notifyEvent(id, false)), session::disconnect);
-            // 队列暂不可用时也要恢复截止定时器，后续新任务继续由 binlog 唤醒。
-            outbox.recover(id -> control.execute(() -> notifyEvent(id, false)));
-            control.execute(() -> connectBroker(session));
-        } catch (Exception failure) {
-            LOG.warn("tasks.stream.failed type={}", failure.getClass().getSimpleName());
-            session.disconnect();
-        }
+        connectBroker(session, true);
     }
 
-    private void connectBroker(Session session) {
+    private void connectBroker(Session session, boolean first) {
         if (closed || session != current) return;
         try {
             session.broker = new RabbitTasks(factory, handlers.values(), this::deliver, session::disconnect);
         } catch (Exception error) {
             LOG.warn("tasks.broker.failed type={}", error.getClass().getSimpleName());
-            if (!closed) control.schedule(() -> connectBroker(session), 2, TimeUnit.SECONDS);
-            return;
+            if (!closed) control.schedule(() -> connectBroker(session, false), 2, TimeUnit.SECONDS);
+            // 首次离线也要恢复业务期限。后续连接失败只重连，不反复查库。
+            if (!first) return;
         }
         try {
-            outbox.recover(id -> control.execute(() -> notifyEvent(id, true)));
-            LOG.info("tasks.subscribed");
+            outbox.recover().forEach(id -> control.execute(() -> notifyEvent(id, true)));
+            if (session.broker != null) LOG.info("tasks.subscribed");
         } catch (RuntimeException failure) {
+            LOG.warn("tasks.recovery.failed type={}", failure.getClass().getSimpleName());
             session.disconnect();
         }
     }
 
+    private void schedule(UUID id, boolean recovering, long delayMillis) {
+        pending.put(id, control.schedule(() -> notifyEvent(id, recovering), delayMillis, TimeUnit.MILLISECONDS));
+    }
+
     private void notifyEvent(UUID id, boolean recovering) {
+        // 改期、重连与旧定时器可能同时到达。按最新记录为每个事件只保留一次发布安排。
+        var previous = pending.remove(id);
+        if (previous != null) previous.cancel(false);
         var session = current;
         if (closed || session == null) return;
         try {
             var entry = outbox.find(id);
+            // 提交结果未知、最终回滚时可能没有记录。
             if (entry == null || entry.settled()) return;
             watch(entry.message());
             if (session.broker == null || (entry.published() && !recovering)) return;
             long delay = delay(entry.due());
             if (delay > 0) {
-                control.schedule(() -> notifyEvent(id, recovering), delay, TimeUnit.MILLISECONDS);
+                schedule(id, recovering, delay);
                 return;
             }
             if (session.broker.publish(entry.message())) outbox.confirmed(entry);
             else {
                 LOG.warn("tasks.returned kind={}", entry.message().kind());
-                control.schedule(() -> notifyEvent(id, true), 2, TimeUnit.SECONDS);
+                schedule(id, true, 2000);
             }
         } catch (Exception error) {
-            LOG.warn("tasks.publish.failed type={}", error.getClass().getSimpleName());
+            LOG.warn(
+                    "tasks.publish.failed eventId={} type={}",
+                    id,
+                    error.getClass().getSimpleName());
             session.disconnect();
         }
     }
@@ -149,7 +137,12 @@ public final class TaskDelivery implements AutoCloseable {
             LOG.warn("tasks.unknown kind={}", message.kind());
             return;
         }
-        if (entry.settled() || Instant.now().isBefore(entry.due())) return;
+        if (entry.settled()) return;
+        if (Instant.now().isBefore(entry.due())) {
+            // 改期或时钟回拨后消息可能早到。重新核对到期安排，避免 ACK 后无人唤醒。
+            control.execute(() -> notifyEvent(message.eventId(), true));
+            return;
+        }
         handler.handle(message, () -> watch(message));
         watch(message);
     }

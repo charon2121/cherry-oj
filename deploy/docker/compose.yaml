@@ -82,9 +82,6 @@ services:
       CHERRY_AGENT_KEY_FILE: /state/agent.key
       CHERRY_SERVER_FILES_ROOT: /state/files
       CHERRY_AGENT_SANDBOX_ENABLED: "false"
-      CHERRY_SERVER_BINLOG_HOST: mysql
-      CHERRY_SERVER_BINLOG_USER: cherry_stream
-      CHERRY_SERVER_BINLOG_ID: 41729
       CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
       CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
       CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds

@@ -25,13 +25,12 @@
 |---|---|
 | `CHERRY_SERVER_TASKS_ENABLED` | 默认 `false`。设为 `true` 才启用正式提交、任务发布与消费。离线管理员初始化不会连接队列 |
 | `CHERRY_SERVER_RABBIT_URI` | 任务专用 RabbitMQ URI。使用独立的 vhost 和有权声明交换机、队列、绑定以及发布、订阅的账号。凭据通过运行环境注入 |
-| `CHERRY_SERVER_BINLOG_HOST`、`CHERRY_SERVER_BINLOG_PORT` | 与 JDBC 业务库相同的 MySQL 主库。端口默认 3306。要求启用未压缩的 ROW / FULL binlog |
-| `CHERRY_SERVER_BINLOG_USER`、`CHERRY_SERVER_BINLOG_PASSWORD` | 复制连接专用账号和密码，需要读取当前日志位置与接收复制事件的权限。普通 JDBC 账号无需复制权限 |
-| `CHERRY_SERVER_BINLOG_ID` | 复制客户端的唯一编号，取 1–4294967295，不能与其他实例或数据库复制节点重复 |
 | `CHERRY_SERVER_AUTHORING_BINARY`、`CHERRY_SERVER_AUTHORING_JUDGE_URL`、`CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT`、`CHERRY_SERVER_AUTHORING_WORK_ROOT` | 可选。提供 problem-build 可执行文件绝对路径、判题地址、工具链和隔离工作目录的绝对路径后开放构建 |
 | `CHERRY_SERVER_AUTHORING_OPENAI_MODEL`、`CHERRY_SERVER_AUTHORING_OPENAI_API_KEY` | 可选。只有两者都提供时才开放模型提案 |
 
-复制流可能包含源码、凭据和隐藏测试数据，仅在受信任的私有网络内运行。使用临时环境时不要复用已有的账号、队列或工作目录。
+同一套业务库和队列由一个 `cherry-server` 实例运行。投递使用业务库的 JDBC 连接，需连接可写主库。
+应用无需数据库复制权限。升级时从服务环境移除旧的复制连接参数。停用旧版后，先核对备份、复制和回退流程是否仍使用原账号，
+再撤销仅供旧版投递使用的权限。使用临时环境时不要复用已有的账号、队列或工作目录。
 检查 `tasks.subscribed` 确认订阅建立。数据库或队列断开时已受理的事件由业务库保留，重连后重新核对。HTTP 就绪探针只检查数据库和 Redis。
 
 浏览器仍按 Web 契约发送 `CHERRY_SESSION`。同一主机的不同端口可共用 Cookie，联调时请用独立浏览器配置或不同主机名。
@@ -59,7 +58,7 @@ V10 自动将数据库中已有的个人连接设为默认模型，保留原密�
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_TASKS_ENABLED` | 需为 `true` 并按上表配好 binlog 与 RabbitMQ。任务服务会订阅 `agent.v1`，即使模型尚未开启 |
+| `CHERRY_SERVER_TASKS_ENABLED` | 需为 `true` 并按[异步任务配置](#独立单体的异步任务)接入 RabbitMQ。任务服务会订阅 `agent.v1`，即使模型尚未开启 |
 | `CHERRY_AGENT_KEY_FILE` | 仅指定用于加密的主密钥文件路径。默认 `./data/cherry-server/private/agent.key`，首次保存时自动创建。一键开发使用单体专用卷 `agent-keys` 下的 `/var/lib/cherry-agent/agent.key` |
 | `CHERRY_AGENT_SANDBOX_ENABLED` | 默认 `false`。仅在所有可达执行路径都经过原生 Linux sandbox 时开启。包括自测、标定和 problem-build 调用的节点。构建还须按上表配置出题器。禁止在本地直接执行模式开启 |
 

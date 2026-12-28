@@ -116,6 +116,15 @@ class DockerLaunchTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "private-files"):
                 self.stack.require_storage()
 
+    def test_database_setup_only_grants_access_to_the_application_schema(self) -> None:
+        with patch.object(self.stack, "compose"), patch.object(self.stack, "sql") as sql:
+            self.stack.prepare_storage()
+        sql.assert_called_once()
+        statements = [part.strip() for part in sql.call_args.args[0].split(";")]
+        self.assertEqual(sum(s.startswith("CREATE USER") for s in statements), 1)
+        self.assertEqual([s for s in statements if s.startswith("GRANT")],
+                         ["GRANT ALL ON cherry_server.* TO 'cherry_server'@'%'"])
+
     def test_port_change_retries_only_with_the_same_workspace_binding(self) -> None:
         stack = self.stack
         with patch.object(stack, "compose", side_effect=["running", "127.0.0.1:15200"]), \

@@ -21,7 +21,7 @@
 从 `apps/server` 执行以下命令可以在临时 MySQL 与 RabbitMQ 中发送、消费并核对测试通知。需要 Docker。
 
 ```sh
-./mvnw -pl cherry-server -am -Dtest=TaskMessageTests,TaskDeliveryTests,RabbitDeliveryTests -Dsurefire.failIfNoSpecifiedTests=false clean verify
+./mvnw -pl cherry-server -am -Dtest=TaskMessageTests,TaskOutboxTests,TaskDeliveryTests,RabbitDeliveryTests -Dsurefire.failIfNoSpecifiedTests=false clean verify
 ```
 
 ## 任务与路由
@@ -49,8 +49,10 @@
 
 ## 发布与恢复
 
-1. 业务记录、任务与待投递事件在[同一事务](../database-design.md#记录与事务)内提交。事务回滚不产生通知。
-   发布方从 binlog 提交事件提取编号，按主键读取待发送记录。启动与重连按[恢复规则](../database-design.md#无轮询交付)核对积压。
+1. 新建或改期时，业务记录、任务与待投递事件在[同一事务](../database-design.md#记录与事务)内提交。改期沿用原事件编号。
+   Spring 事务完成后，提交成功或结果未知时将事件编号交给异步发布方，明确回滚则不发送。发布方按编号从主库核实已提交的状态，
+   只发送已到期且仍需投递的通知。回调或调度失败必须恢复投递。启动和连接恢复时按[恢复规则](../database-design.md#无轮询交付)
+   核对未结清事件，重建到期安排。正常运行不周期扫表。
 2. 先处理退回，再判断发布确认。RabbitMQ 对[无法路由的 mandatory 消息](https://www.rabbitmq.com/docs/4.2/confirms)可以先退回再确认。
    只有收到正向确认且没有退回才能标记已发布。退回、拒绝、超时或连接中断保留未确认记录，按事件重试并报告异常。
 3. 消费者按事件编号、任务编号、类型和尝试号查证业务记录，锁内复核当前状态。只有取得执行权才能调用外部执行器。
@@ -66,8 +68,15 @@
 
 ## 实测记录
 
+2026-12-28，在关闭二进制日志的临时 MySQL 8.4 和 RabbitMQ 4.2 中，验证了提交、回滚、提交应答丢失、
+回调失败后的重试、改期、消息早到和消费中断后的重投。另一次独立演练在数据库提交后、事务完成回调前强制结束写入进程。
+此时 RabbitMQ 队列为空。新进程启动后按原事件编号恢复，合成出题任务只执行一次，尝试号仍为 1，最终没有未结清通知。
+验证范围为单实例重启，不涵盖多个发布实例间的故障接管。
+
+以下 2026-12-24 至 2026-12-26 的记录来自采用 MySQL binlog 通知的旧版发布方。
+
 2026-12-24，macOS Docker Desktop 的临时 MySQL 8.4 与 RabbitMQ 4.2 单节点验证了两条路由、
-事务回滚、binlog 提交通知、离线积压恢复、发布确认与退回、未确认投递重发、重复通知的条件写入和出题取消。
+事务回滚、提交通知、离线积压恢复、发布确认与退回、未确认投递重发、重复通知的条件写入和出题取消。
 单次定时器验证了租约过期后的延迟重试、旧租约回写被拒绝和截止后拒绝迟到的结果。
 另一次并发实测将 12 个判题任务分别投递 8 次，8 个订阅者共接收 96 条通知，落库 12 条已完成尝试，每个提交只更新一次结果。
 业务处理用测试记录模拟。未切换开发环境，未验证多节点故障转移。

@@ -2,20 +2,27 @@ package com.cherryoj.messaging;
 
 import static com.cherryoj.messaging.TaskMessage.*;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.github.shyiko.mysql.binlog.BinaryLogClient;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Delivery;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
@@ -25,7 +32,8 @@ import org.testcontainers.mysql.MySQLContainer;
 @Testcontainers
 class TaskDeliveryTests {
     @Container
-    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4").withDatabaseName("business");
+    static final MySQLContainer MYSQL =
+            new MySQLContainer("mysql:8.4").withDatabaseName("business").withCommand("--skip-log-bin");
 
     @Container
     static final RabbitBroker RABBIT = new RabbitBroker();
@@ -36,6 +44,7 @@ class TaskDeliveryTests {
     @BeforeAll
     static void initialize() throws Exception {
         db = new TaskDatabase(MYSQL);
+        assertEquals(0, db.count("SELECT @@log_bin"));
         try (var connection = RABBIT.connect();
                 var channel = connection.createChannel()) {
             channel.exchangeDeclare(EXCHANGE, TRANSPORT.required("exchangeType").asString(), true);
@@ -59,13 +68,12 @@ class TaskDeliveryTests {
     @Test
     void committedRowsDrivePushAndDuplicatePublishHasOneEffect() throws Exception {
         var rolledBack = task(Kind.JUDGE);
-        // MySQL 在行事件中省略 BINARY(16) 的尾零。两条路由的编号都必须原样到达。
+        // 两条路由的编号都必须原样到达，包括 BINARY(16) 的尾零。
         var judge = new TaskMessage(
                 1, UUID.fromString("019c026a-d017-7711-a31b-09d419767b00"), Kind.JUDGE, UUID.randomUUID(), 1);
         var build = new TaskMessage(
                 1, UUID.fromString("019c026a-db1d-799b-8703-eb4112ad0000"), Kind.AUTHORING, UUID.randomUUID(), 1);
-        try (var stream = new TaskChangeStream(MYSQL, db.jdbc);
-                var connection = RABBIT.connect();
+        try (var connection = RABBIT.connect();
                 var publisher = connection.createChannel();
                 var consumer = connection.createChannel()) {
             var judges = subscribe(consumer, Kind.JUDGE);
@@ -89,15 +97,6 @@ class TaskDeliveryTests {
                 db.accept(judge);
                 db.accept(build);
             });
-            assertEquals(judge.eventId(), stream.nextCommit());
-            assertEquals(build.eventId(), stream.nextCommit());
-
-            // 改期走 UPDATE，重新读取同一编号。
-            db.jdbc.update(
-                    "UPDATE task_outbox SET available_at=UTC_TIMESTAMP(6) WHERE event_id=UUID_TO_BIN(?)",
-                    judge.eventId().toString());
-            assertEquals(judge.eventId(), stream.nextCommit());
-
             publish(publisher, db.notification(build.eventId()));
             db.published(build.eventId());
             var job = receive(jobs, build);
@@ -138,50 +137,91 @@ class TaskDeliveryTests {
     }
 
     @Test
-    void failedCommitCallbackRequestsRecoveryWithoutLosingTheNotification() throws Exception {
-        var pending = task(Kind.JUDGE);
-        var recovery = new CountDownLatch(1);
-        var client = new BinaryLogClient(MYSQL.getHost(), MYSQL.getMappedPort(3306), "root", MYSQL.getPassword());
-        try (var stream = new OutboxStream(
-                client,
-                db.jdbc,
-                id -> {
-                    throw new IllegalStateException("failed callback");
-                },
-                recovery::countDown)) {
-            db.tx.executeWithoutResult(status -> db.accept(pending));
-            assertTrue(recovery.await(10, SECONDS));
-            assertEquals(pending, db.notification(pending.eventId()));
-            assertTrue(db.recoverUnconfirmed().contains(pending.eventId()));
-        } finally {
-            db.settle(pending);
+    void failedConsumerTransactionRedeliversSameAttempt() throws Exception {
+        var pending = task(Kind.AGENT);
+        var deliveries = new AtomicInteger();
+        var completed = new CompletableFuture<TaskMessage>();
+        try (var delivery = delivery(message -> {
+            db.tx.executeWithoutResult(status -> {
+                db.settle(message);
+                if (deliveries.incrementAndGet() == 1) throw new IllegalStateException("consumer transaction aborted");
+            });
+            completed.complete(message);
+        })) {
+            delivery.start();
+            await().until(delivery::subscribed);
+            db.tx.executeWithoutResult(status -> db.enqueue(pending, 0));
+            assertEquals(pending, completed.get(15, SECONDS));
+            assertEquals(2, deliveries.get());
+            assertTrue(db.outbox.find(pending.eventId()).settled());
         }
     }
 
     @Test
-    void reconnectRecoversOfflineCommitAndListensBeforeReadingTheBacklog() throws Exception {
-        var offline = task(Kind.JUDGE);
-        var concurrent = task(Kind.JUDGE);
-        db.tx.executeWithoutResult(status -> db.accept(offline));
-        try (var stream = new TaskChangeStream(MYSQL, db.jdbc);
-                var connection = RABBIT.connect();
-                var publisher = connection.createChannel();
-                var consumer = connection.createChannel()) {
-            var judges = subscribe(consumer, Kind.JUDGE);
-            db.tx.executeWithoutResult(status -> db.accept(concurrent));
-            var backlog = db.recoverUnconfirmed();
-            assertEquals(2, backlog.size());
-            assertTrue(backlog.contains(offline.eventId()));
-            assertTrue(backlog.contains(concurrent.eventId()));
-            assertEquals(concurrent.eventId(), stream.nextCommit());
-            for (var message : List.of(offline, concurrent)) {
-                publish(publisher, db.notification(message.eventId()));
-                db.published(message.eventId());
-                var delivery = receive(judges, message);
-                assertTrue(db.finishJudge(message, db.startJudge(message)));
-                consumer.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
-            }
+    void restartRecoversDeferredAndOfflineTasksAlongsideFreshCommits() throws Exception {
+        var delayed = task(Kind.AGENT);
+        var offline = task(Kind.AGENT);
+        var concurrent = task(Kind.AGENT);
+        var deferred = new CompletableFuture<Instant>();
+        try (var first = delivery(message -> {
+            var due = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(2).withNano(0);
+            db.tx.executeWithoutResult(
+                    status -> db.outbox.defer(message.kind(), message.taskId().toString(), message.attemptNo(), due));
+            deferred.complete(due.toInstant(ZoneOffset.UTC));
+        })) {
+            first.start();
+            await().until(first::subscribed);
+            db.tx.executeWithoutResult(status -> db.enqueue(delayed, 0));
+            deferred.get(10, SECONDS);
+        }
+
+        // 模拟写入已提交，发布器来不及接收回调。新发布器需要同时恢复积压和原编号的到期安排。
+        db.tx.executeWithoutResult(status -> db.enqueue(offline, 0));
+        assertEquals(Set.of(offline.eventId(), delayed.eventId()), Set.copyOf(db.recoverUnconfirmed()));
+        var receipts = new ConcurrentHashMap<TaskMessage, Instant>();
+        try (var replacement = recordingDelivery(receipts)) {
+            replacement.start();
+            db.tx.executeWithoutResult(status -> db.enqueue(concurrent, 0));
+            await().until(() -> receipts.keySet().containsAll(List.of(offline, concurrent, delayed)));
+            assertEquals(Set.of(offline, concurrent, delayed), receipts.keySet());
+            assertFalse(receipts.get(delayed).isBefore(deferred.join()));
             assertTrue(db.recoverUnconfirmed().isEmpty());
+        }
+    }
+
+    @Test
+    void earlyDeliveryOfConfirmedMessageRestoresItsWakeup() throws Exception {
+        var warmup = task(Kind.AGENT);
+        var early = task(Kind.AGENT);
+        var marker = task(Kind.AGENT);
+        var receipts = new ConcurrentHashMap<TaskMessage, Instant>();
+        try (var connection = RABBIT.connect();
+                var publisher = connection.createChannel();
+                var delivery = recordingDelivery(receipts)) {
+            delivery.start();
+            db.tx.executeWithoutResult(status -> db.enqueue(warmup, 0));
+            await().until(() -> receipts.containsKey(warmup));
+
+            // 启动恢复结束后直接设置时钟回拨后的状态。事件已确认，当前发布器没有它的定时器。
+            var due = LocalDateTime.now(ZoneOffset.UTC).plusSeconds(3).withNano(0);
+            db.jdbc.update(
+                    """
+                INSERT INTO task_outbox(event_id,kind,task_id,attempt_no,available_at,published_at)
+                VALUES(UUID_TO_BIN(?),?,UUID_TO_BIN(?),?,?,UTC_TIMESTAMP(6))
+                """,
+                    early.eventId().toString(),
+                    early.kind().name(),
+                    early.taskId().toString(),
+                    early.attemptNo(),
+                    due);
+            publish(publisher, early);
+            // 同一队列只有一个预取 1 的订阅者，后一条能先处理，证明早到的通知已在到期前被确认。
+            db.tx.executeWithoutResult(status -> db.enqueue(marker, 0));
+            await().until(() -> receipts.containsKey(marker));
+            assertTrue(receipts.get(marker).isBefore(due.toInstant(ZoneOffset.UTC)));
+            await().until(() -> receipts.containsKey(early));
+            assertFalse(receipts.get(early).isBefore(due.toInstant(ZoneOffset.UTC)));
+            assertTrue(db.outbox.find(early.eventId()).settled());
         }
     }
 
@@ -191,13 +231,12 @@ class TaskDeliveryTests {
         String id = first.taskId().toString();
         var retry = new TaskMessage(1, UUID.randomUUID(), Kind.JUDGE, first.taskId(), 2);
         try (var timers = Executors.newSingleThreadScheduledExecutor();
-                var stream = new TaskChangeStream(MYSQL, db.jdbc);
                 var connection = RABBIT.connect();
                 var publisher = connection.createChannel();
                 var consumer = connection.createChannel()) {
             var judges = subscribe(consumer, Kind.JUDGE);
             db.tx.executeWithoutResult(status -> db.accept(first));
-            publish(publisher, db.notification(stream.nextCommit()));
+            publish(publisher, db.notification(first.eventId()));
             db.published(first.eventId());
             var original = receive(judges, first);
             var oldLease = db.startJudge(first);
@@ -209,8 +248,8 @@ class TaskDeliveryTests {
                     .get(10, SECONDS);
             consumer.basicAck(original.getEnvelope().getDeliveryTag(), false);
 
-            var event = stream.nextCommit();
-            assertEquals(retry.eventId(), event);
+            var event = retry.eventId();
+            assertEquals(List.of(event), db.recoverUnconfirmed());
             long delay = db.jdbc.queryForObject("""
                 SELECT TIMESTAMPDIFF(MICROSECOND,UTC_TIMESTAMP(6),available_at) FROM task_outbox WHERE event_id=UUID_TO_BIN(?)
                 """, Long.class, event.toString());
@@ -230,6 +269,41 @@ class TaskDeliveryTests {
             assertFalse(db.finishJudge(retry, lease));
             consumer.basicAck(second.getEnvelope().getDeliveryTag(), false);
         }
+    }
+
+    private record Worker(Kind kind, Consumer<TaskMessage> receive) implements TaskHandler {
+        @Override
+        public int concurrency() {
+            return 1;
+        }
+
+        @Override
+        public void handle(TaskMessage message, Runnable claimed) {
+            receive.accept(message);
+        }
+
+        @Override
+        public Instant recover(TaskMessage message) {
+            return null;
+        }
+    }
+
+    private TaskDelivery recordingDelivery(Map<TaskMessage, Instant> receipts) {
+        return delivery(message -> {
+            var received = Instant.now();
+            db.tx.executeWithoutResult(status -> db.settle(message));
+            receipts.putIfAbsent(message, received);
+        });
+    }
+
+    private TaskDelivery delivery(Consumer<TaskMessage> receive) {
+        return new TaskDelivery(
+                db.outbox,
+                RABBIT.factory(),
+                List.of(
+                        new Worker(Kind.JUDGE, receive),
+                        new Worker(Kind.AUTHORING, receive),
+                        new Worker(Kind.AGENT, receive)));
     }
 
     private void publish(Channel channel, TaskMessage message) throws Exception {

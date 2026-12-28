@@ -102,11 +102,6 @@ class RealPackageTransferIntegrationTests {
         return SpringApplication.run(
                 CherryServer.class,
                 "--cherry.tasks.enabled=true",
-                "--cherry.tasks.mysql-host=" + db.getHost(),
-                "--cherry.tasks.mysql-port=" + db.getMappedPort(3306),
-                "--cherry.tasks.replication-user=root",
-                "--cherry.tasks.replication-password=" + db.getPassword(),
-                "--cherry.tasks.server-id=13579",
                 "--cherry.tasks.rabbit-uri=" + broker.uri(),
                 "--spring.profiles.active=test",
                 "--server.port=0",

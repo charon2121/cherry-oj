@@ -21,7 +21,7 @@ ENTRY_ONLY = (
 )
 RETIRED = (
     "kafka-clients-", "spring-kafka-", "identity-token-support-", "identity-resource-support-", "messaging-support-",
-    "http-support-", "logging-support-", "persistence-support-", "limits-module-",
+    "http-support-", "logging-support-", "persistence-support-", "limits-module-", "mysql-binlog-connector-",
 )
 
 
@@ -43,9 +43,9 @@ class ServerModulesTest(unittest.TestCase):
                 jars = {Path(p).name for p in path.read_text(encoding="utf-8").strip().split(os.pathsep) if p}
                 self.assertTrue(jars, f"{path} 为空")
                 self.assertFalse(jars & private, f"{module.name} 依赖了其他模块实现：{jars & private}")
-                forbidden = ENTRY_ONLY
+                forbidden = ENTRY_ONLY + RETIRED
                 if module.name != "task-support":
-                    forbidden += ("amqp-client-", "mysql-binlog-connector-")
+                    forbidden += ("amqp-client-",)
                 self.assertEqual(sorted(j for j in jars if j.startswith(forbidden)), [])
                 if module.name in ("submission-module", "judging-module"):
                     self.assertIn(common.name, jars)

@@ -3,6 +3,10 @@ package com.cherryoj.messaging;
 import static com.cherryoj.messaging.TaskMessage.Kind;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.cherryoj.id.UuidV7;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
@@ -16,11 +20,13 @@ import org.testcontainers.mysql.MySQLContainer;
 final class TaskDatabase {
     final JdbcTemplate jdbc;
     final TransactionTemplate tx;
+    final TaskOutbox outbox;
 
     TaskDatabase(MySQLContainer mysql) {
         var source = new DriverManagerDataSource(mysql.getJdbcUrl(), "root", mysql.getPassword());
         jdbc = new JdbcTemplate(source);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        outbox = new TaskOutbox(jdbc, new UuidV7(Clock.systemUTC(), new SecureRandom()), tx.getTransactionManager());
         Flyway.configure().dataSource(source).load().migrate();
         assertEquals(38, count("""
                 SELECT COUNT(*) FROM information_schema.tables
@@ -70,16 +76,10 @@ final class TaskDatabase {
     }
 
     void enqueue(TaskMessage message, long delayMicros) {
-        jdbc.update(
-                """
-            INSERT INTO task_outbox(event_id,kind,task_id,attempt_no,available_at)
-            VALUES(UUID_TO_BIN(?),?,UUID_TO_BIN(?),?,UTC_TIMESTAMP(6)+INTERVAL ? MICROSECOND)
-            """,
-                message.eventId().toString(),
-                message.kind().name(),
-                message.taskId().toString(),
-                message.attemptNo(),
-                delayMicros);
+        var due =
+                jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)+INTERVAL ? MICROSECOND", LocalDateTime.class, delayMicros);
+        outbox.enqueue(
+                message.eventId().toString(), message.kind(), message.taskId().toString(), message.attemptNo(), due);
     }
 
     List<UUID> recoverUnconfirmed() {

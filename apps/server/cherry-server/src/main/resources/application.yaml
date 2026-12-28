@@ -68,11 +68,6 @@ cherry:
     messaging-enabled: "${cherry.tasks.enabled}"
   tasks:
     rabbit-uri: "${CHERRY_SERVER_RABBIT_URI:}"
-    mysql-host: "${CHERRY_SERVER_BINLOG_HOST:}"
-    mysql-port: "${CHERRY_SERVER_BINLOG_PORT:3306}"
-    replication-user: "${CHERRY_SERVER_BINLOG_USER:}"
-    replication-password: "${CHERRY_SERVER_BINLOG_PASSWORD:}"
-    server-id: "${CHERRY_SERVER_BINLOG_ID:0}"
     enabled: "${CHERRY_SERVER_TASKS_ENABLED:false}"
   custom-run:
     enabled: "${CHERRY_CUSTOM_RUN_ENABLED:true}"

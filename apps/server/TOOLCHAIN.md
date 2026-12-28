@@ -116,13 +116,12 @@ Spring Boot Starter 和 MyBatis Starter 集中在应用入口。业务模块无�
 
 `cherry-server` 的[任务通知测试](../../docs/protocols/task-messages.md)用 Testcontainers 启动
 `rabbitmq:4.2-alpine` 和 MySQL 8.4。测试使用随机主机端口和容器内账号，由 Flyway 直接执行单体的数据库迁移。
-`com.rabbitmq:amqp-client` 用于确认、退回和订阅推送，`io.debezium:mysql-binlog-connector-java`
-用于从临时库未压缩的 ROW / FULL 日志读取已提交的事件编号。
+Spring 事务同步机制负责提交和回滚通知，`com.rabbitmq:amqp-client` 用于确认、退回和订阅推送。
 
 从聚合目录可单独运行任务通知测试。
 
 ```sh
-./mvnw -pl cherry-server -am -Dtest=RabbitDeliveryTests,TaskMessageTests,TaskDeliveryTests -Dsurefire.failIfNoSpecifiedTests=false clean verify
+./mvnw -pl cherry-server -am -Dtest=TaskMessageTests,TaskOutboxTests,TaskDeliveryTests,RabbitDeliveryTests -Dsurefire.failIfNoSpecifiedTests=false clean verify
 ```
 
 ### Spotless Maven Plugin 与 Palantir Java Format

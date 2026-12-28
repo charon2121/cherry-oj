@@ -80,7 +80,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 
 Java 任务在 MySQL 8.4 上执行集成测试，核对各模块的运行类路径和最终打包的模块内容。
 业务模块只能依赖公共库和各自需要的外部库。Web 入口与 [Flyway 迁移](./database-design.md#模块化单体的目标库)
-归应用模块，RabbitMQ 与 binlog 客户端归任务模块。CI 还检查重复打包、迁移内容、私有配置和已移除的依赖。
+归应用模块，RabbitMQ 客户端归任务模块。CI 还检查重复打包、迁移内容、私有配置和已移除的依赖。
 
 Go 的依赖检查并入 `go`，契约与文档检查合并为 `checks`。Go 任务仍打印 g++、Python、Java
 版本，方便核对依赖工具链的测试是否跳过。Java 中的 MySQL、Redis、RabbitMQ 测试通过

@@ -5,7 +5,6 @@ import com.cherryoj.judging.formal.EventJudge;
 import com.cherryoj.judging.formal.FormalAttemptRunner;
 import com.cherryoj.messaging.*;
 import com.cherryoj.problem.config.AuthoringProperties;
-import com.github.shyiko.mysql.binlog.BinaryLogClient;
 import com.rabbitmq.client.ConnectionFactory;
 import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,6 +14,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "cherry.tasks.enabled", havingValue = "true")
@@ -29,27 +29,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 })
 class TaskAssembly {
     @ConfigurationProperties("cherry.tasks")
-    record Settings(
-            String rabbitUri,
-            String mysqlHost,
-            int mysqlPort,
-            String replicationUser,
-            String replicationPassword,
-            long serverId) {
+    record Settings(String rabbitUri) {
         Settings {
-            if (rabbitUri == null
-                    || rabbitUri.isBlank()
-                    || mysqlHost == null
-                    || mysqlHost.isBlank()
-                    || mysqlPort < 1
-                    || mysqlPort > 65535
-                    || replicationUser == null
-                    || replicationUser.isBlank()
-                    || replicationPassword == null
-                    || replicationPassword.isBlank()
-                    || serverId < 1
-                    || serverId > 4294967295L)
-                throw new IllegalArgumentException("Task delivery configuration required");
+            if (rabbitUri == null || rabbitUri.isBlank())
+                throw new IllegalArgumentException("Task delivery requires a RabbitMQ URI");
         }
 
         @Override
@@ -59,12 +42,12 @@ class TaskAssembly {
     }
 
     @Bean
-    TaskOutbox outbox(JdbcTemplate jdbc, UuidV7 ids) {
-        return new TaskOutbox(jdbc, ids);
+    TaskOutbox outbox(JdbcTemplate jdbc, UuidV7 ids, PlatformTransactionManager transactions) {
+        return new TaskOutbox(jdbc, ids, transactions);
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
-    TaskDelivery delivery(Settings settings, JdbcTemplate jdbc, TaskOutbox outbox, List<TaskHandler> handlers) {
+    TaskDelivery delivery(Settings settings, TaskOutbox outbox, List<TaskHandler> handlers) {
         var factory = new ConnectionFactory();
         try {
             factory.setUri(settings.rabbitUri());
@@ -75,19 +58,6 @@ class TaskAssembly {
         factory.setConnectionTimeout(5000);
         factory.setChannelRpcTimeout(5000);
         factory.setRequestedHeartbeat(15);
-        return new TaskDelivery(
-                jdbc,
-                outbox,
-                () -> {
-                    var client = new BinaryLogClient(
-                            settings.mysqlHost(),
-                            settings.mysqlPort(),
-                            settings.replicationUser(),
-                            settings.replicationPassword());
-                    client.setServerId(settings.serverId());
-                    return client;
-                },
-                factory,
-                handlers);
+        return new TaskDelivery(outbox, factory, handlers);
     }
 }

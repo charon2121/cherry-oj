@@ -45,11 +45,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @SpringBootTest(
         classes = com.cherryoj.server.CherryServer.class,
-        properties = {
-            "cherry.tasks.enabled=true", "cherry.tasks.rabbit-uri=amqp://localhost",
-            "cherry.tasks.mysql-host=localhost", "cherry.tasks.replication-user=test",
-            "cherry.tasks.replication-password=test", "cherry.tasks.server-id=1234"
-        })
+        properties = {"cherry.tasks.enabled=true", "cherry.tasks.rabbit-uri=amqp://localhost"})
 @org.springframework.test.annotation.DirtiesContext
 @ActiveProfiles("dev")
 @Testcontainers(disabledWithoutDocker = true)

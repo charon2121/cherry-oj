@@ -24,6 +24,10 @@ public final class RabbitBroker extends GenericContainer<RabbitBroker> {
     }
 
     Connection connect() throws Exception {
+        return factory().newConnection();
+    }
+
+    ConnectionFactory factory() {
         var factory = new ConnectionFactory();
         factory.setHost(getHost());
         factory.setPort(getMappedPort(5672));
@@ -32,6 +36,6 @@ public final class RabbitBroker extends GenericContainer<RabbitBroker> {
         factory.setAutomaticRecoveryEnabled(false);
         factory.setConnectionTimeout(5000);
         factory.setChannelRpcTimeout(5000);
-        return factory.newConnection();
+        return factory;
     }
 }

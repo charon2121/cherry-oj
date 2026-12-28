@@ -81,10 +81,6 @@ services:
       # 开发节点不提供原生 Linux sandbox，禁止把模型生成的程序送入开发执行器。
       CHERRY_AGENT_SANDBOX_ENABLED: "false"
       CHERRY_SERVER_RABBIT_URI: amqp://cherry:${MONOLITH_RABBIT_PASSWORD:?}@rabbit:5672
-      CHERRY_SERVER_BINLOG_HOST: mysql
-      CHERRY_SERVER_BINLOG_USER: cherry_stream
-      CHERRY_SERVER_BINLOG_PASSWORD: ${MONOLITH_STREAM_PASSWORD:?}
-      CHERRY_SERVER_BINLOG_ID: 41729
       CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
       CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
       CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds

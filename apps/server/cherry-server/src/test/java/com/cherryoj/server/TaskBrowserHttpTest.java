@@ -38,11 +38,6 @@ abstract class TaskBrowserHttpTest extends BrowserHttpTest {
     static void settings(DynamicPropertyRegistry properties) throws IOException {
         properties.add("cherry.tasks.enabled", () -> true);
         properties.add("cherry.custom-run.enabled", () -> true);
-        properties.add("cherry.tasks.mysql-host", MYSQL::getHost);
-        properties.add("cherry.tasks.mysql-port", () -> MYSQL.getMappedPort(3306));
-        properties.add("cherry.tasks.replication-user", () -> "root");
-        properties.add("cherry.tasks.replication-password", MYSQL::getPassword);
-        properties.add("cherry.tasks.server-id", () -> 14228);
         properties.add(
                 "cherry.tasks.rabbit-uri",
                 () -> "amqp://cherry:" + SECRET + "@" + BROKER.getHost() + ":" + BROKER.getMappedPort(5672));

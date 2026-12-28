@@ -13,7 +13,7 @@
 当前代码的单体 V12 库包含 37 张业务表与一张任务 Outbox 表。新开发工作区和当前测试机已使用单体和 RabbitMQ，具体部署版本见[测试环境记录](#当前测试环境)。
 
 [异步任务开关](../apps/server/CONFIGURATION.md#独立单体的异步任务)在独立 JAR 中默认关闭，开发命令和当前测试机显式开启。关闭时已有提交与出题记录仍可查询。
-开启后，正式提交、出题任务和助手步骤与各自的通知在同一事务落库，经 MySQL binlog 触发发布，由 RabbitMQ 推送。
+开启后，正式提交、出题任务和助手步骤与各自的通知在同一事务落库。Spring 事务完成回调唤醒异步发布方，由 RabbitMQ 推送。
 判题通过任务编号读取冻结输入。启动和断线恢复时核对积压，重试与租约到期按任务安排，正常运行时无需轮询任务表。
 
 - [`AgentHttpTests`](../apps/server/cherry-server/src/test/java/com/cherryoj/server/AgentHttpTests.java)

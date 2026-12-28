@@ -38,10 +38,6 @@ import tools.jackson.databind.ObjectMapper;
         properties = {
             "cherry.tasks.enabled=true",
             "cherry.tasks.rabbit-uri=amqp://localhost",
-            "cherry.tasks.mysql-host=localhost",
-            "cherry.tasks.replication-user=test",
-            "cherry.tasks.replication-password=test",
-            "cherry.tasks.server-id=1234",
             "cherry.problem.test-data.recovery-enabled=false"
         })
 @Testcontainers

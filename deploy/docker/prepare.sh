@@ -18,7 +18,7 @@ if [ ! -f /state/initialized ]; then
     chown 10001:10001 /state /assets
     chmod 700 /state
     chmod 755 /assets
-    for key in root db stream node rabbit; do
+    for key in root db node rabbit; do
         secret "$key"
     done
     secret admin-password Aa7-
@@ -29,7 +29,7 @@ if [ ! -f /assets/.initialized ] || { [ -f /state/bootstrapped ] && [ ! -d /data
     echo '缺少题目数据或数据库，请恢复配套的数据卷。' >&2
     exit 1
 fi
-for key in root db stream node rabbit admin-password; do
+for key in root db node rabbit admin-password; do
     test -s "/state/$key" || { echo "请恢复 state 卷中的 $key 文件。" >&2; exit 1; }
 done
 
@@ -39,8 +39,6 @@ cat > /mysql-init/accounts.sql <<SQL
 CREATE DATABASE cherry_server;
 CREATE USER 'cherry_server'@'%' IDENTIFIED BY '$(cat /state/db)';
 GRANT ALL ON cherry_server.* TO 'cherry_server'@'%';
-CREATE USER 'cherry_stream'@'%' IDENTIFIED BY '$(cat /state/stream)';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cherry_stream'@'%';
 SQL
 chmod 0444 /mysql-init/accounts.sql
 install -m 0444 /state/rabbit /queue-auth/password

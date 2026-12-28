@@ -52,6 +52,8 @@ class DevelopmentTest(unittest.TestCase):
             self.assertEqual(stack.database, "cherry_server")
             self.assertEqual(stack.config["DEV_PORT"], "15812")
             self.assertEqual({key for key in config if key.startswith("DB_")}, {"DB_ROOT_PASSWORD"})
+            self.assertEqual({key for key in config if key.startswith("MONOLITH_")},
+                             {"MONOLITH_DB_PASSWORD", "MONOLITH_RABBIT_PASSWORD", "MONOLITH_NODE_TOKEN"})
             self.assertTrue({"DEV_CLUSTER", "CHERRY_JUDGE_CONTROL_TOKEN", "JUDGE_CONTROL_PLANE_URL",
                              "JUDGE_ADVERTISE_URL"}.isdisjoint(config))
         with self.assertRaisesRegex(ValueError, "旧工作区"):
@@ -59,7 +61,8 @@ class DevelopmentTest(unittest.TestCase):
 
     def test_monolith_compose_does_not_load_the_five_service_overlay(self) -> None:
         config = dev.settings(5174, None)
-        stack = dev.workspace({**config, "DEV_CLUSTER": "legacy", "DB_PROBLEM_PASSWORD": "unused"})
+        stack = dev.workspace({**config, "DEV_CLUSTER": "legacy", "DB_PROBLEM_PASSWORD": "unused",
+                               "MONOLITH_STREAM_PASSWORD": "unused"})
         self.assertEqual(stack.env, dev.workspace(config).env)
         with patch("dev.subprocess.run") as run:
             stack.compose("config", "--services")

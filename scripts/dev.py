@@ -27,8 +27,7 @@ from runtime_config import LOCAL_NODE, RuntimeConfig, load_config
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / ".local/dev"
 SETTINGS = HOME / "settings.json"
-MONOLITH_SECRETS = ("MONOLITH_NODE_TOKEN", "MONOLITH_DB_PASSWORD", "MONOLITH_STREAM_PASSWORD",
-                    "MONOLITH_RABBIT_PASSWORD")
+MONOLITH_SECRETS = ("MONOLITH_NODE_TOKEN", "MONOLITH_DB_PASSWORD", "MONOLITH_RABBIT_PASSWORD")
 AUTHORING_ENV = ("CHERRY_SERVER_AUTHORING_OPENAI_MODEL", "CHERRY_SERVER_AUTHORING_OPENAI_API_KEY")
 SNAPSHOT_FILES = ("judge", "problem-build", "server.jar", "nginx.conf", "web/index.html",
                   "toolchains/cpp/manifest.json")
@@ -200,9 +199,7 @@ class Development:
         (self.home / "private-files-initialized").touch()
         self.sql(f"""CREATE DATABASE IF NOT EXISTS cherry_server;
             CREATE USER IF NOT EXISTS 'cherry_server'@'%' IDENTIFIED BY '{self.config["MONOLITH_DB_PASSWORD"]}';
-            GRANT ALL ON cherry_server.* TO 'cherry_server'@'%';
-            CREATE USER IF NOT EXISTS 'cherry_stream'@'%' IDENTIFIED BY '{self.config["MONOLITH_STREAM_PASSWORD"]}';
-            GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cherry_stream'@'%';""")
+            GRANT ALL ON cherry_server.* TO 'cherry_server'@'%';""")
 
     def require_storage(self) -> None:
         # 空库与旧题目文件混用会让清理任务误判文件已无引用。已初始化的环境不能自动补空卷。

@@ -28,8 +28,8 @@ python3 scripts/check-config-artifacts.py
 自测同步调用节点，不写入正式提交。管理端可以查看节点状态。
 
 正式提交、自动构建、模型提案和 [AI 助手](../../docs/protocols/agent.md)的执行步骤使用 [RabbitMQ 任务通知](../../docs/protocols/task-messages.md)。
-默认关闭投递，仍可查看已有记录。配置独立的 MySQL 复制连接和 RabbitMQ 后再开启
-`CHERRY_SERVER_TASKS_ENABLED`。构建和模型能力还分别需要配置执行器和模型凭据。
+默认关闭投递，仍可查看已有记录。按[异步任务配置](./CONFIGURATION.md#独立单体的异步任务)接入 RabbitMQ 后再开启
+`CHERRY_SERVER_TASKS_ENABLED`。任务模块复用业务库的 JDBC 连接。构建和模型能力还分别需要配置执行器和模型凭据。
 同一业务库只能配套同一组队列和测试数据目录，不能与其他环境混用。
 助手默认没有模型连接。已有单体库通过 V7 增加个人连接表，管理员在[后台设置模型](./CONFIGURATION.md#ai-助手)即可使用。
 升级前请确认[数据库迁移](../../docs/database-design.md#模块化单体的目标库)范围。V9 会清除旧 Bot 及其关联数据，保留管理员的模型连接。V8 起上传文件需要独立的持久目录。

@@ -22,7 +22,7 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 | submission-module | 源码、冻结输入、幂等请求、历史与题目进度 |
 | judging-module | 节点租约、容量、限制推导、标定、就绪、判题任务与尝试 |
 | agent-module | 管理员的模型目录、默认连接与 Bot 绑定，会话和执行步骤，模型上下文、工具授权、执行模式、题目范围、预算、审批、产物、记忆与触发器 |
-| task-support | 任务 Outbox、binlog 订阅、路由确认、消费及恢复定时器 |
+| task-support | 任务 Outbox、Spring 事务完成通知、路由确认、消费及恢复定时器 |
 | common | 跨模块共享的契约、失败类型、JSON、文本校验、UUIDv7 和响应限长读取，无业务表 |
 | cherry-server | 浏览器与节点 HTTP 入口、身份检查、请求日志、Flyway 迁移、配置装配、跨模块协调及事务 |
 
@@ -52,7 +52,8 @@ JDK 21、Spring Boot 4.1、Spring MVC、Spring Security 与 Spring Session Redis
 ## 7. 任务通知与可靠交付
 
 [任务消息](./protocols/task-messages.md)只传版本、事件编号、种类、任务编号及尝试号。
-MySQL 提交触发 binlog 通知，按事件编号读取并使用 mandatory 和发布确认。消费者收到推送后复核持久状态，
+Spring 事务完成回调将事件编号交给异步发布方，按[恢复规则](./database-design.md#无轮询交付)核实主库状态。
+发布时使用 mandatory 和发布确认。消费者收到推送后复核持久状态，
 只在结果或后续安排落库后确认。启动、重连时核对积压，按任务到期时间恢复，禁止周期扫表领取任务。
 
 ## 8. 提交判题可靠性模型
