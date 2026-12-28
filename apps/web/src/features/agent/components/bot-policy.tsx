@@ -7,7 +7,7 @@ type Policy = Pick<AgentBot, 'autonomy' | 'scope' | 'tools'>;
 const modes = {
   ADVISOR: ['顾问', '查询、分析和生成对话草稿，不能写入业务。'],
   COPILOT: ['协作', '查询可直接执行，写入和运行前由你审批。'],
-  AUTONOMOUS: ['自主', '授权内自动处理。应用测试数据、标定和停止其他任务仍需审批。'],
+  AUTONOMOUS: ['自主', '授权内自动处理。应用程序生成的候选数据、标定和停止其他任务仍需审批。'],
 } satisfies Record<AgentBot['autonomy'], [string, string]>;
 
 const publicTools = ['problem_update_public', 'problem_revert'];
@@ -53,6 +53,11 @@ export function BotPolicy({
         {modes[value.autonomy][1]}
         {value.autonomy !== 'ADVISOR' && !canEdit && ' 未开放公开题面编辑。'}
       </Typography>
+      {value.autonomy === 'AUTONOMOUS' && value.tools.includes('testdata_edit') && (
+        <Typography type="body-sm" className="text-warning-soft-foreground">
+          私有题测试点会直接保存，包括删除和整套替换。数据变更后需重新确认运行限制。
+        </Typography>
+      )}
       {value.autonomy !== 'ADVISOR' && names.includes('problem_update_public') && (
         <div className="grid gap-2">
           <Switch

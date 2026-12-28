@@ -66,6 +66,28 @@ const statuses: Record<AuthoringJob['status'], string> = {
   FAILED: '失败',
   CANCELLED: '已取消',
 };
+const generationLabels = {
+  ANSWERS_ONLY: {
+    name: '标程生成答案',
+    ready: '候选答案已生成 · 尚未应用',
+    result: '仅运行了标准程序，未独立验题。',
+    failure: '生成答案失败，请检查标程、输入和运行报告。',
+    stale: '题目已修改，请重新生成候选答案。',
+    apply: '应用标程生成的答案',
+  },
+  GENERATE_CASES: {
+    name: '程序生成测试数据',
+    ready: '候选数据已生成 · 尚未应用',
+    result: '已运行生成器和标程，未独立验题。',
+    failure: '生成测试数据失败，请检查生成器、参数、标程和运行报告。',
+    stale: '题目已修改，请重新生成候选数据。',
+    apply: '应用程序生成的测试数据',
+  },
+};
+function taskName(job: AuthoringJob) {
+  if (job.mode) return generationLabels[job.mode].name;
+  return job.kind === 'BUILD' ? '完整验题' : 'AI 提案';
+}
 const stages: Record<AuthoringJob['stage'], string> = {
   QUEUED: '等待执行',
   MODEL: '生成提案',
@@ -79,7 +101,7 @@ const stages: Record<AuthoringJob['stage'], string> = {
   COMPLETE: '完成',
 };
 const errorMessages: Record<NonNullable<AuthoringJobDetail['errorCode']>, string> = {
-  AUTHORING_RUNNER_UNAVAILABLE: '验题执行器或产物暂不可用。',
+  AUTHORING_RUNNER_UNAVAILABLE: '构建执行器或产物暂不可用。',
   AUTHORING_BUILD_FAILED: '验题失败，请检查报告。',
   AUTHORING_MODEL_UNAVAILABLE: '模型服务暂不可用。',
   AUTHORING_MODEL_INVALID_RESULT: '提案中的构建计划格式无效，可修订后重试。',
@@ -180,14 +202,16 @@ export function ProblemAuthoringDialog({
     mode: ApplyMode;
   }>();
   const key = [...problemKeys.adminProblem(problem.id), 'authoring'] as const;
-  const visibleJobs = inline
-    ? jobs.data?.items.filter((item) => item.mode === 'ANSWERS_ONLY')
-    : jobs.data?.items;
   const buildDisabled = jobs.data?.capabilities?.build === false;
   const aiDisabled = jobs.data?.capabilities?.ai === false;
   const updateDigest = answerDraft?.updateDigest;
   const inputExpired = !!updateDigest && updateDigest !== problem.testData?.digest;
-  const selection = !inline || selected?.mode === 'ANSWERS_ONLY' ? selected : undefined;
+  // 从测试点更新输出时，不能选用重新生成了输入的任务。
+  const updatingSelected = inline && !!updateDigest;
+  const visible = (item: AuthoringJob) =>
+    !inline || (updatingSelected ? item.mode === 'ANSWERS_ONLY' : item.mode !== undefined);
+  const visibleJobs = jobs.data?.items.filter(visible);
+  const selection = selected && visible(selected) ? selected : undefined;
   const id = selection?.id ?? visibleJobs?.[0]?.id;
   const detail = useQuery({
     queryKey: [...key, id],
@@ -200,7 +224,7 @@ export function ProblemAuthoringDialog({
   const job = detail.data?.job;
   const proposal = detail.data?.proposal;
   const result = detail.data?.buildResult;
-  const answersOnly = job?.mode === 'ANSWERS_ONLY' || result?.mode === 'ANSWERS_ONLY';
+  const generation = job?.mode && generationLabels[job.mode];
   const isDraft = problem.visibility === 'PRIVATE' && problem.status === 'ACTIVE';
   const disabledReason = isDraft ? blockedReason : '只有在用的私有题目可以构建或生成提案。';
   const retryDisabled = job?.kind === 'BUILD' ? buildDisabled : aiDisabled;
@@ -280,9 +304,8 @@ export function ProblemAuthoringDialog({
     (item) => item.expectedOrdinal === null,
   ).length;
   // 整套比对会把未选择的测试点列为仅原数据包含。更新输出时忽略它们和顺序差异。
-  const updatingSelected = inline && !!updateDigest;
   const compatibleOutputs = !!(
-    answersOnly &&
+    job?.mode === 'ANSWERS_ONLY' &&
     existingCount &&
     candidateCount &&
     candidateCount <= existingCount &&
@@ -568,7 +591,7 @@ export function ProblemAuthoringDialog({
           </div>
         )}
         <Tabs.ListContainer className={inline ? 'max-w-full' : 'w-full'}>
-          <Tabs.List aria-label={inline ? '标程生成与记录' : '出题工作台'}>
+          <Tabs.List aria-label={inline ? '生成与记录' : '出题工作台'}>
             {!inline && jobTab}
             {!inline && (
               <Tabs.Tab id="materials" className="w-auto">
@@ -898,7 +921,7 @@ export function ProblemAuthoringDialog({
             <RequestState
               size="inline"
               variant="empty"
-              title={inline ? '还没有标程生成记录。' : '还没有出题任务。'}
+              title={inline ? '还没有生成记录。' : '还没有出题任务。'}
               action={
                 isDraft && !inline ? (
                   <div className="flex flex-wrap gap-2">
@@ -949,7 +972,7 @@ export function ProblemAuthoringDialog({
               }}
               items={visibleJobs.map((item) => ({
                 value: item.id,
-                label: `${item.mode === 'ANSWERS_ONLY' ? '标程生成答案' : item.kind === 'BUILD' ? '完整验题' : 'AI 提案'} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
+                label: `${taskName(item)} · ${statuses[item.status]} · ${new Date(item.createdAt).toLocaleString()}`,
               }))}
             />
           ) : null}
@@ -967,14 +990,13 @@ export function ProblemAuthoringDialog({
             <>
               <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
                 <p role="status" className="min-w-0 text-sm font-medium">
+                  {singleResult && job.mode === 'GENERATE_CASES' && `${taskName(job)} · `}
                   {job.kind === 'BUILD' && job.status === 'SUCCEEDED'
                     ? job.appliedAt
                       ? appliesToCurrentData
                         ? '测试数据已应用'
                         : '已应用过这份候选，当前整套数据与候选不同'
-                      : answersOnly
-                        ? '候选答案已生成 · 尚未应用'
-                        : '验题完成 · 测试数据尚未应用'
+                      : (generation?.ready ?? '验题完成 · 测试数据尚未应用')
                     : statuses[job.status]}
                   {job.stage !== 'QUEUED' && job.stage !== 'COMPLETE'
                     ? ` · ${stages[job.stage]}`
@@ -987,9 +1009,9 @@ export function ProblemAuthoringDialog({
                     {new Date(job.createdAt).toLocaleString()}
                   </time>
                 )}
-                {answersOnly && result?.status === 'SUCCEEDED' && (
+                {generation && result?.status === 'SUCCEEDED' && (
                   <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
-                    仅运行了标准程序，未独立验题。
+                    {generation.result}
                   </Typography>
                 )}
               </div>
@@ -1003,16 +1025,14 @@ export function ProblemAuthoringDialog({
               )}
               {detail.data?.errorCode ? (
                 <Typography type="body-sm" className="text-danger-soft-foreground min-w-0">
-                  {answersOnly && detail.data.errorCode === 'AUTHORING_BUILD_FAILED'
-                    ? '生成答案失败，请检查标程、输入和运行报告。'
+                  {generation && detail.data.errorCode === 'AUTHORING_BUILD_FAILED'
+                    ? generation.failure
                     : errorMessages[detail.data.errorCode]}
                 </Typography>
               ) : null}
               {stale && job.appliedAt === null ? (
                 <Typography type="body-sm" color="muted" className="min-w-0">
-                  {answersOnly
-                    ? '题目已修改，请重新生成候选答案。'
-                    : '题目已保存新修改，应用前请重新验题。'}
+                  {generation?.stale ?? '题目已保存新修改，应用前请重新验题。'}
                 </Typography>
               ) : null}
               {result ? (
@@ -1041,7 +1061,7 @@ export function ProblemAuthoringDialog({
                   <ul className="grid min-w-0 gap-2">
                     {problem.allowedLanguages
                       .filter(
-                        (l) => !answersOnly || result.languages.some((r) => r.languageId === l.id),
+                        (l) => !generation || result.languages.some((r) => r.languageId === l.id),
                       )
                       .map((language) => {
                         const measured = result.languages.find(
@@ -1055,7 +1075,7 @@ export function ProblemAuthoringDialog({
                           <li key={language.id} className="grid gap-1">
                             <Typography type="body-sm" className="min-w-0">
                               {language.displayName} ·{' '}
-                              {answersOnly
+                              {generation
                                 ? measured?.verdict === 'RAN'
                                   ? '标程运行完成'
                                   : '未完成生成'
@@ -1277,7 +1297,7 @@ export function ProblemAuthoringDialog({
                   <Button
                     variant="outline"
                     onPress={() =>
-                      onCalibrate(answersOnly ? result?.languages[0]?.languageId : undefined)
+                      onCalibrate(generation ? result?.languages[0]?.languageId : undefined)
                     }
                     size="lg"
                   >
@@ -1352,16 +1372,14 @@ export function ProblemAuthoringDialog({
             : confirmed === 'apply'
               ? reviewed?.baseline
                 ? applyLabel
-                : answersOnly
-                  ? '应用标程生成的答案'
-                  : '应用验题产物'
+                : (generation?.apply ?? '应用验题产物')
               : '采用 AI 提案'
         }
         description={
           confirmed === 'discard'
             ? '将重新载入当前题目已保存的标程、生成方案和限额建议。'
             : confirmed === 'apply'
-              ? (answersOnly ? '候选答案未经独立验题。' : '') + applyImpact
+              ? (generation ? '候选数据未经独立验题。' : '') + applyImpact
               : '将替换当前草稿的题面、样例、语言配置和本次构建计划。'
         }
         confirmLabel={

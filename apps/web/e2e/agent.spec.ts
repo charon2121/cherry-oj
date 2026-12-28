@@ -14,6 +14,7 @@ import type {
   AgentDetail,
   AgentMemory,
   AgentMessageRequest,
+  AgentTestDataGenerateArguments,
   AgentTriggerRequest,
 } from '../src/generated/api/types.gen.js';
 import { themeStorageKey } from '../src/lib/theme/preferences.js';
@@ -824,7 +825,7 @@ test('@core 应用前在审批框按组核对候选，只向助手提交所见�
   const reload = dialog.getByRole('button', { name: '重新核对数据' });
   await expect(reload).toBeVisible();
   await expect(dialog.getByText('追加 · 2 组候选')).toBeVisible();
-  await expect(dialog.getByText(/仅生成答案，未独立验题/)).toBeVisible();
+  await expect(dialog.getByText(/候选数据未独立验题/)).toBeVisible();
   await dialog.getByRole('button', { name: '题目版本与数据指纹' }).click();
   await expect(dialog.getByText(testDataDigest, { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '题目版本与数据指纹' }).click();
@@ -2251,3 +2252,431 @@ for (const size of sizes) {
     expect(api.decisions).toHaveLength(0);
   });
 }
+
+const testDataTools: AgentConfig['tools'] = [
+  ...config.tools,
+  {
+    name: 'testdata_list',
+    label: '查看私有题测试点',
+    group: '测试数据',
+    description: '列出测试点名称。',
+    approval: false,
+  },
+  {
+    name: 'testdata_edit',
+    label: '编写私有题测试点',
+    group: '测试数据',
+    description: '使用 baseDigest 签名。',
+    approval: true,
+  },
+  {
+    name: 'testdata_generate',
+    label: '用程序生成测试数据',
+    group: '测试数据',
+    description: '使用 generatorSource 和 referenceSource。',
+    approval: true,
+  },
+  {
+    name: 'testdata_apply',
+    label: '应用候选数据',
+    group: '测试数据',
+    description: '从构建任务应用。',
+    approval: true,
+  },
+];
+
+test('测试点授权由管理员明确勾选，顾问只读，自主模式可以直接保存，候选仍需审批', async ({
+  page,
+}, info) => {
+  const state = await mockAdmin(page, {
+    bots: [],
+    chats: [],
+    connection: { tools: testDataTools },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  await editor.getByRole('textbox', { name: '名称' }).fill('数据助手');
+  await editor.getByRole('button', { name: /测试数据/ }).click();
+  const list = editor.getByRole('checkbox', { name: /查看私有题测试点/ });
+  const edit = editor.getByRole('checkbox', { name: /编写私有题测试点/ });
+  const generate = editor.getByRole('checkbox', { name: /用程序生成测试数据/ });
+  await expect(generate).not.toBeChecked();
+  await expect(generate).toHaveAccessibleName(/需审批.*当前环境不能运行/);
+  await expect(editor).not.toContainText('generatorSource');
+  await expect(list).not.toBeChecked();
+  await expect(edit).not.toBeChecked();
+  await expect(edit).toHaveAccessibleName(/需审批/);
+  await editor.getByRole('radio', { name: '顾问' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(generate).toHaveCount(0);
+  await list.press('Space');
+  await editor.getByRole('radio', { name: '自主' }).click();
+  await expect(edit).not.toHaveAccessibleName(/需审批/);
+  await expect(generate).not.toHaveAccessibleName(/需审批/);
+  await expect(editor.getByRole('checkbox', { name: /应用候选数据/ })).toHaveAccessibleName(
+    /需审批/,
+  );
+  await edit.press('Space');
+  await expect(editor.getByText(/包括删除和整套替换/)).toBeVisible();
+  await expect(editor.getByText(/无需标程/)).toBeVisible();
+  await expect(editor).not.toContainText('baseDigest');
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('direct-settings.png') });
+  await editor.getByRole('radio', { name: '顾问' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(editor).not.toContainText('直接保存');
+  await expect(editor).not.toContainText('直接填写');
+  await editor.getByRole('radio', { name: '自主' }).click();
+  await expect(edit).toBeChecked();
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(state.bots[0]?.tools).toEqual(['catalog_statistics', 'testdata_list', 'testdata_edit']);
+});
+
+test('程序生成独立授权，不自动开放候选应用或其他构建工具', async ({ page }) => {
+  const state = await mockAdmin(page, {
+    bots: [],
+    chats: [],
+    connection: { tools: testDataTools, sandboxEnabled: true },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  await editor.getByRole('textbox', { name: '名称' }).fill('程序助手');
+  await editor.getByRole('button', { name: /测试数据/ }).click();
+  const generate = editor.getByRole('checkbox', { name: /用程序生成测试数据/ });
+  await expect(generate).not.toBeChecked();
+  await expect(generate).toHaveAccessibleName(/需审批.*应用需另行审批/);
+  await generate.press('Space');
+  await editor.getByRole('radio', { name: '自主' }).click();
+  await expect(generate).toBeChecked();
+  await expect(generate).not.toHaveAccessibleName(/需审批/);
+  await expect(editor.getByRole('checkbox', { name: /应用候选数据/ })).not.toBeChecked();
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(state.bots[0]?.tools).toEqual(['catalog_statistics', 'testdata_generate']);
+});
+
+for (const scenario of ['协作审批', '自主历史', '基线冲突', '未启用沙箱'] as const) {
+  test(`程序生成测试数据 · ${scenario}`, async ({ page }, info) => {
+    const detail = openConversation(bot.id);
+    const action = proposal(detail);
+    const problemId = randomUUID();
+    const auto = scenario === '自主历史';
+    const narrow = scenario === '协作审批';
+    Object.assign(action, { tool: 'testdata_generate', summary: '用程序生成测试数据', problemId });
+    if (auto) {
+      detail.conversation.needsApproval = false;
+      reply(detail, '已生成 2 组候选。');
+      Object.assign(action, {
+        status: 'SUCCEEDED',
+        summary: '测试数据已生成，未独立验题',
+        digest: null,
+        jobId: randomUUID(),
+      });
+    }
+    const state = await mockAdmin(page, {
+      bots: [
+        {
+          ...bot,
+          tools: ['testdata_generate', 'artifact_create'],
+          autonomy: auto ? 'AUTONOMOUS' : 'COPILOT',
+        },
+      ],
+      chats: [detail],
+      connection: {
+        tools: [
+          ...testDataTools,
+          {
+            name: 'artifact_create',
+            label: '保存对话产物',
+            group: '产物',
+            description: '保存草稿。',
+            approval: false,
+          },
+        ],
+        sandboxEnabled: scenario !== '未启用沙箱',
+      },
+    });
+    const plan: AgentTestDataGenerateArguments = {
+      problemId,
+      languageId: 'cpp',
+      generatorSource: `#include <iostream>
+
+int main() {
+    int n = 1;
+    std::cin >> n;
+    std::cout << n << ' ' << -n << '\\n';
+}
+`,
+      referenceSource: `#include <iostream>
+
+int main() {
+    int a, b;
+    std::cin >> a >> b;
+    std::cout << a + b << '\\n';
+}
+`,
+      limits: { cpuNs: 1_000_000_000, clockNs: 3_000_000_000, memoryBytes: 268_435_456 },
+      cases: [
+        { name: '02-edge', generatorInput: ' 42\r\n' },
+        { name: '01', generatorInput: '' },
+      ],
+    };
+    await page.route('**/actions/' + action.id, (route) =>
+      respond(route, {
+        action,
+        arguments: JSON.stringify(plan),
+        baseline: JSON.stringify({
+          problemId: scenario === '基线冲突' ? randomUUID() : problemId,
+          rowVersion: 7,
+          testDataDigest: null,
+          buildDigest: 'b'.repeat(64),
+        }),
+        result: auto ? 'status=SUCCEEDED stage=COMPLETE testcaseCount=2' : null,
+      }),
+    );
+    if (narrow) await page.setViewportSize({ width: 320, height: 620 });
+    if (auto)
+      await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
+    await page.goto('/admin/agent');
+    if (narrow) await page.getByRole('link', { name: /算法题助手/ }).click();
+    if (auto) {
+      await page.getByRole('button', { name: /对话详情/ }).click();
+      await page.getByRole('button', { name: /用程序生成测试数据 · 已完成/ }).click();
+    } else await page.getByRole('button', { name: '核对并审批' }).click();
+    const dialog = page.getByRole('dialog', { name: '用程序生成测试数据' });
+    const approve = dialog.getByRole('button', { name: '批准生成' });
+    if (scenario === '基线冲突' || scenario === '未启用沙箱') {
+      if (scenario === '基线冲突') {
+        await expect(dialog).toContainText('无法核对生成方案');
+        await expect(dialog).not.toContainText('std::cin');
+      } else await expect(dialog).toContainText('可让助手先保存程序草稿');
+      await expect(approve).toBeDisabled();
+      await dialog.getByRole('button', { name: '拒绝' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(state.decisions).toEqual([{ approve: false, digest: action.digest }]);
+      return;
+    }
+    await expect(dialog).toContainText('CPU 1000 ms · 墙钟 3000 ms · 内存 256 MiB');
+    await expect(dialog.getByLabel('C++ 生成器源码')).toHaveJSProperty(
+      'textContent',
+      plan.generatorSource,
+    );
+    await expect(dialog.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+      'href',
+      '/admin/problems/' + problemId + (auto ? '?panel=authoring' : '?panel=test-data'),
+    );
+    await page.screenshot({ animations: 'disabled', path: info.outputPath('generator.png') });
+    await dialog.getByRole('tab', { name: '生成器' }).press('ArrowRight');
+    await expect(dialog.getByLabel('cpp 标程源码')).toHaveJSProperty(
+      'textContent',
+      plan.referenceSource,
+    );
+    await dialog.getByRole('tab', { name: '标程' }).press('ArrowRight');
+    await expect(dialog.getByLabel('02-edge 参数')).toHaveJSProperty('textContent', ' 42\r\n');
+    await expect(dialog.getByLabel('01 参数')).toHaveText('空参数');
+    await noOverflow(page);
+    expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(dialog).toContainText('未独立验题');
+    if (auto) {
+      await expect(dialog).toContainText('自动执行');
+      await expect(approve).toHaveCount(0);
+      expect(state.decisions).toEqual([]);
+    } else {
+      await expect(dialog).toContainText('写入私有题需另行审批');
+      await page.setViewportSize({ width: 1366, height: 900 });
+      await expect(dialog.getByRole('tab', { name: /参数/, selected: true })).toBeVisible();
+      await page.screenshot({ animations: 'disabled', path: info.outputPath('parameters.png') });
+      await dialog.getByRole('tab', { name: '生成器' }).click();
+      await expect(dialog.getByLabel('C++ 生成器源码')).toBeVisible();
+      await page.screenshot({
+        animations: 'disabled',
+        path: info.outputPath('generator-desktop.png'),
+      });
+      await approve.click();
+      await expect(dialog).toHaveCount(0);
+      expect(state.decisions).toEqual([{ approve: true, digest: action.digest }]);
+    }
+  });
+}
+
+for (const replace of [false, true]) {
+  test(
+    replace
+      ? '窄屏整套替换测试点冲突时保留拒绝，禁止再次批准'
+      : '@core 逐点核对手写测试点，区分保留与空文件，批准只发摘要',
+    async ({ page }, info) => {
+      const detail = openConversation(bot.id);
+      const action = proposal(detail);
+      const problemId = randomUUID();
+      Object.assign(action, { tool: 'testdata_edit', summary: '编写私有题测试点', problemId });
+      const state = await mockAdmin(page, {
+        chats: [detail],
+        connection: { tools: testDataTools },
+      });
+      const add = { op: 'ADD', name: 'edge', input: '-2 42\n', output: '40\n' };
+      const changes = replace
+        ? [add]
+        : [
+            add,
+            { op: 'UPDATE', name: 'zero', input: null, output: '' },
+            { op: 'DELETE', name: 'old', input: null, output: null },
+          ];
+      await page.route('**/actions/' + action.id, (route) =>
+        respond(route, {
+          action,
+          result: null,
+          baseline: JSON.stringify({
+            rowVersion: 7,
+            currentCount: 3,
+            testcaseCount: replace ? 1 : 3,
+          }),
+          arguments: JSON.stringify({
+            problemId,
+            baseDigest: 'c'.repeat(64),
+            mode: replace ? 'REPLACE' : 'PATCH',
+            changes,
+          }),
+        }),
+      );
+      if (replace) await page.setViewportSize({ width: 320, height: 620 });
+      else await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
+      const reads: string[] = [];
+      page.on('request', (request) => {
+        if (request.url().includes('/api/admin/problems/' + problemId)) reads.push(request.url());
+      });
+      await page.goto('/admin/agent');
+      if (replace) await page.getByRole('link', { name: /算法题助手/ }).click();
+      await page.getByRole('button', { name: '核对并审批' }).click();
+      const dialog = page.getByRole('dialog', { name: '编写私有题测试点' });
+      await expect(dialog.getByText(/未独立验题/)).toBeVisible();
+      await expect(dialog).toContainText('数据变更后需重新确认运行限制');
+      await expect(dialog.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+        'href',
+        '/admin/problems/' + problemId + '?panel=test-data',
+      );
+      await expect(dialog.getByLabel('edge.in 原文')).toHaveJSProperty('textContent', '-2 42\n');
+      await expect(dialog.getByLabel('edge.out 原文')).toHaveJSProperty('textContent', '40\n');
+      await noOverflow(page);
+      await page.screenshot({
+        animations: 'disabled',
+        path: info.outputPath(replace ? 'direct-replace.png' : 'direct-patch.png'),
+      });
+      if (replace) {
+        await expect(dialog).toContainText('整套替换 · 3 组 → 1 组');
+        state.nextConflict = true;
+        const approve = dialog.getByRole('button', { name: '批准整套替换' });
+        await approve.click();
+        await expect(approve).toBeDisabled();
+        await expect(dialog.getByText(/当前版本已变化/)).toBeVisible();
+        await dialog.getByRole('button', { name: '拒绝' }).click();
+      } else {
+        await expect(dialog).toContainText('新增 1、修改 1、删除 1 · 3 组 → 3 组');
+        await dialog.getByRole('option', { name: /edge/ }).press('ArrowDown');
+        await expect(dialog.getByText('保留原输入')).toBeVisible();
+        await expect(dialog.getByText('空文件')).toBeVisible();
+        await dialog.getByRole('option', { name: /old/ }).click();
+        await expect(dialog.getByText(/移除这组测试点/)).toBeVisible();
+        await dialog.getByRole('button', { name: '批准执行' }).click();
+      }
+      await expect(dialog).toHaveCount(0);
+      expect(state.decisions[0]).toEqual({ approve: true, digest: action.digest });
+      expect(action.approved).toBe(!replace);
+      expect(reads).toEqual([]);
+    },
+  );
+}
+
+test('查看自动保存测试点与清单历史，按原顺序展示，不重复加载原文件', async ({ page }, info) => {
+  const detail = openConversation(bot.id);
+  const action = proposal(detail);
+  const problemId = randomUUID();
+  detail.conversation.needsApproval = false;
+  reply(detail, '已保存。');
+  Object.assign(action, {
+    tool: 'testdata_edit',
+    summary: '已保存 1 组测试点',
+    status: 'SUCCEEDED',
+    digest: null,
+    problemId,
+  });
+  const read = { ...action, id: randomUUID(), tool: 'testdata_list', summary: '共 1 组测试点' };
+  detail.actions.unshift(read);
+  await mockAdmin(page, { chats: [detail], connection: { tools: testDataTools } });
+  const testDataDigest = 'b'.repeat(64);
+  await page.route('**/actions/' + action.id, (route) =>
+    respond(route, {
+      action,
+      arguments: JSON.stringify({
+        problemId,
+        baseDigest: 'NONE',
+        mode: 'PATCH',
+        changes: [{ name: 'pair', op: 'ADD', input: '2 3', output: '5' }],
+      }),
+      baseline: JSON.stringify({ currentCount: 0, testcaseCount: 1, rowVersion: 3 }),
+      result: JSON.stringify({ testDataDigest, testcaseCount: 1, changed: true, verified: false }),
+    }),
+  );
+  await page.route('**/actions/' + read.id, (route) =>
+    respond(route, {
+      action: read,
+      arguments: JSON.stringify({ problemId, page: 1 }),
+      baseline: null,
+      result: JSON.stringify({ page: 1, testDataDigest, testcaseCount: 1, names: ['pair'] }),
+    }),
+  );
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /对话详情/ }).click();
+  await page.getByRole('button', { name: /工具调用 · 2/ }).click();
+  await page.getByRole('button', { name: /编写私有题测试点 · 已完成/ }).click();
+  const record = page.getByRole('dialog', { name: '编写私有题测试点' });
+  await expect(record).toContainText('自动执行');
+  await expect(record).toContainText('已保存。未独立验题');
+  await expect(record.getByLabel('pair.out 原文')).toHaveText('5');
+  await expect(record.getByRole('button', { name: /批准/ })).toHaveCount(0);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('direct-saved.png') });
+  await record.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: /查看私有题测试点 · 已完成/ }).click();
+  const directory = page.getByRole('dialog', { name: '查看私有题测试点' });
+  await expect(directory).toContainText('共 1 组 · 第 1 页');
+  await expect(directory.getByRole('listitem')).toHaveText('pair');
+  await expect(directory.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+    'href',
+    /panel=test-data/,
+  );
+});
+
+test('任务详情不展示无法核对的测试点原始参数，仍允许拒绝', async ({ page }) => {
+  const detail = openConversation(bot.id);
+  const action = proposal(detail);
+  const problemId = randomUUID();
+  Object.assign(action, { tool: 'testdata_edit', summary: '编写私有题测试点', problemId });
+  const state = await mockAdmin(page, { chats: [detail], connection: { tools: testDataTools } });
+  await page.route('**/actions/' + action.id, (route) =>
+    respond(route, {
+      action,
+      result: null,
+      baseline: JSON.stringify({ currentCount: 0, testcaseCount: 1, rowVersion: 1 }),
+      arguments: JSON.stringify({
+        problemId: randomUUID(),
+        baseDigest: 'NONE',
+        mode: 'PATCH',
+        changes: [{ op: 'ADD', name: 'edge', input: '其他题目内容', output: '不应展示' }],
+      }),
+    }),
+  );
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: /对话详情/ }).click();
+  await page
+    .getByRole('tabpanel', { name: '任务' })
+    .getByRole('button', { name: '核对并审批' })
+    .click();
+  const record = page.getByRole('dialog', { name: '编写私有题测试点' });
+  await expect(record.getByText(/无法批准/)).toBeVisible();
+  await expect(record.getByRole('button', { name: '批准执行' })).toBeDisabled();
+  await expect(record).not.toContainText('其他题目内容');
+  await record.getByRole('button', { name: '拒绝' }).click();
+  await expect(record).toHaveCount(0);
+  expect(state.decisions).toEqual([{ approve: false, digest: action.digest }]);
+});

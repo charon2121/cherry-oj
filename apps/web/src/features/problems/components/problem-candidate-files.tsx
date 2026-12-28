@@ -9,7 +9,7 @@ import type { useAuthoringCandidate } from '../hooks/use-authoring-candidate';
 import { utf8Size } from '../lib/test-data-draft';
 import { formatBytes } from './problem-workbench-dialogs';
 
-function CandidateFile({
+export function CandidateFile({
   name,
   content,
   output = false,

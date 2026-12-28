@@ -23,6 +23,7 @@ import type { AgentBot, AgentBotRequest, AgentConfig } from '@/generated/api';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { agentApi, agentQueries } from '../api/agent-api';
+import { isDirectTool } from '../api/test-data';
 import { isActive } from '../run-state';
 import { AvatarPicker } from './avatar-picker';
 import { BotMark } from './bot-mark';
@@ -61,7 +62,9 @@ export function BotEditor({
     instructions: initial?.instructions ?? '',
     tools:
       initial?.tools ??
-      config.tools.filter((t) => !t.approval && !t.name.startsWith('memory_')).map((t) => t.name),
+      config.tools
+        .filter((t) => !t.approval && !t.name.startsWith('memory_') && !isDirectTool(t.name))
+        .map((t) => t.name),
     memoryEnabled: initial?.memoryEnabled ?? false,
     maxSteps: initial?.maxSteps ?? 12,
     tokenBudget: initial?.tokenBudget ?? 100000,
@@ -265,14 +268,17 @@ export function BotEditor({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <Typography type="h6">工具授权</Typography>
                         <Typography type="body-sm" color="muted">
-                          隔离执行{config.sandboxEnabled ? '已启用' : '未启用'}
+                          程序隔离执行{config.sandboxEnabled ? '已启用' : '未启用'}
                         </Typography>
                       </div>
                       <Typography type="body-sm" color="muted">
-                        勾选的是授权上限。实际执行还受工作模式、题目范围和运行环境限制。
+                        {selected.some((tool) => tool.name === 'testdata_edit')
+                          ? '私有题可直接填写测试点，无需标程或隔离执行。'
+                          : '实际执行还受工作模式、题目范围和运行环境限制。'}
                       </Typography>
                       <ToolPermissions
                         autonomy={value.autonomy}
+                        sandboxEnabled={config.sandboxEnabled}
                         tools={selected}
                         selected={value.tools}
                         change={(tools) => update({ tools })}

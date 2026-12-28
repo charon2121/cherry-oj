@@ -1,3 +1,5 @@
+import { Button, Disclosure } from '@heroui/react';
+
 export const labels = new Map(
   Object.entries({
     codeMode: '代码模式',
@@ -68,6 +70,7 @@ export const modes = new Map(
     REPLACE: '整套替换',
     UPDATE_OUTPUTS: '只更新同名测试点的输出',
     ANSWERS_ONLY: '只生成答案',
+    GENERATE_CASES: '程序生成测试数据',
   }),
 );
 
@@ -90,6 +93,24 @@ export function TextBlock({ text }: { text: string }) {
     <pre className="bg-default text-default-foreground min-w-0 overflow-auto rounded-xl p-3 text-sm leading-6 wrap-anywhere whitespace-pre-wrap">
       {text}
     </pre>
+  );
+}
+
+export function DataVersions({ values }: { values: Record<string, unknown> }) {
+  return (
+    <Disclosure>
+      <Disclosure.Heading>
+        <Button slot="trigger" variant="ghost" className="w-full justify-between">
+          {values.rowVersion === undefined ? '题目编号与数据指纹' : '题目版本与数据指纹'}
+          <Disclosure.Indicator />
+        </Button>
+      </Disclosure.Heading>
+      <Disclosure.Content>
+        <Disclosure.Body>
+          <Fields values={values} />
+        </Disclosure.Body>
+      </Disclosure.Content>
+    </Disclosure>
   );
 }
 

@@ -149,6 +149,23 @@ test('an admin can recover a package under another slug and review its rebuilt f
   await page.route('**' + base + '/publish-check', (route) =>
     success(route, { ready: false, checks: [], languages: [] }),
   );
+  await page.route('**' + base + '/limits', (route) =>
+    success(route, {
+      languages: [
+        {
+          languageId: 'cpp',
+          limitSource: null,
+          cpuNs: null,
+          memoryBytes: null,
+          clockNs: null,
+          calibrationId: null,
+          cpuCapped: false,
+          memoryCapped: false,
+          unavailableReason: 'NO_CALIBRATION',
+        },
+      ],
+    }),
+  );
   await page.route('**' + base + '/package/materials', (route) => {
     if (route.request().method() === 'PUT') {
       expect(route.request().postDataJSON()).toMatchObject({

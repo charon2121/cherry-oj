@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { languageIdSchema as languageId } from '@/features/languages/language';
 import type {
   AnswerPlan,
+  GeneratePlan,
   ProblemAuthoringApplyRequest,
   ProblemAuthoringProposalRequest,
 } from '@/generated/api';
 import { authoringLimits } from '@/generated/authoring-limits';
 import {
+  buildModeValues,
   buildStageValues,
   buildStatusValues,
   jobErrorValues,
@@ -20,6 +22,7 @@ import { requestJson } from '@/lib/api/api-client';
 import { withCsrf } from '@/lib/api/csrf';
 import { utf8Size } from '@/lib/source-size';
 
+import { testcaseNamePattern } from '../lib/test-data-draft';
 import { testDataSchema } from './problems-api';
 
 const id = z.string().uuid();
@@ -35,6 +38,21 @@ const limits = z.strictObject({
   clockNs: z.number().int().min(1).max(authoringLimits.clockNs),
   memoryBytes: z.number().int().min(1).max(authoringLimits.memoryBytes),
 });
+
+export const generatePlanSchema = z.strictObject({
+  mode: z.literal('GENERATE_CASES'),
+  languageId,
+  limits,
+  generatorSource: source,
+  referenceSource: source,
+  cases: z
+    .array(
+      z.strictObject({ name: z.string().regex(testcaseNamePattern), generatorInput: trialText }),
+    )
+    .min(1)
+    .max(authoringLimits.buildCases)
+    .refine((cases) => new Set(cases.map((point) => point.name)).size === cases.length),
+}) satisfies z.ZodType<GeneratePlan>;
 
 // 编辑器允许空源码和未完成的测试点。提交及服务端响应仍使用完整约束。
 function planSchema(mode: 'editing' | 'materials' | 'build') {
@@ -96,18 +114,21 @@ export const editablePlanSchema = planSchema('editing');
 export const materialPlanSchema = planSchema('materials');
 
 const stage = z.enum(buildStageValues);
-const summary = z.object({
-  id,
-  kind: z.enum(jobKindValues),
-  mode: z.literal('ANSWERS_ONLY').optional(),
-  status: z.enum(jobStatusValues),
-  stage: z.enum(jobStageValues),
-  rowVersion: z.number().int(),
-  attempt: z.number().int(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  appliedAt: z.string().nullable(),
-});
+const buildMode = z.enum(buildModeValues).optional();
+const summary = z
+  .object({
+    id,
+    kind: z.enum(jobKindValues),
+    mode: buildMode,
+    status: z.enum(jobStatusValues),
+    stage: z.enum(jobStageValues),
+    rowVersion: z.number().int(),
+    attempt: z.number().int(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    appliedAt: z.string().nullable(),
+  })
+  .refine((job) => job.kind === 'BUILD' || job.mode === undefined);
 
 const proposal = z.object({
   title: z.string(),
@@ -133,36 +154,53 @@ const proposal = z.object({
   input: authoringPlanSchema,
 });
 
-export const authoringDetailSchema = z.object({
-  job: summary,
-  buildResult: z
-    .object({
-      schemaVersion: z.literal(1),
-      mode: z.literal('ANSWERS_ONLY').optional(),
-      status: z.enum(buildStatusValues),
-      stage,
-      testDataDigest: digest.optional(),
-      testcaseCount: z.number().int().optional(),
-      languages: z.array(
-        z.object({
-          languageId,
-          status: z.enum(languageResultStatusValues),
-          verdict: z.string().optional(),
-          starterVerdict: z.string().optional(),
-          toolchainDigest: digest.optional(),
-          maxCpuNs: z.number().int().optional(),
-          maxMemoryBytes: z.number().int().optional(),
-          detail: z.string().optional(),
-        }),
-      ),
-      detail: z.string().optional(),
-    })
-    .nullable(),
-  proposal: proposal.nullable(),
-  errorCode: z.enum(jobErrorValues).nullable(),
-  reportAvailable: z.boolean(),
-  appliedTestDataDigest: digest.optional(),
-});
+export const authoringDetailSchema = z
+  .object({
+    job: summary,
+    buildResult: z
+      .object({
+        schemaVersion: z.literal(1),
+        mode: buildMode,
+        status: z.enum(buildStatusValues),
+        stage,
+        testDataDigest: digest.optional(),
+        testcaseCount: z.int().nonnegative().max(authoringLimits.buildCases).optional(),
+        languages: z.array(
+          z.object({
+            languageId,
+            status: z.enum(languageResultStatusValues),
+            verdict: z.string().optional(),
+            starterVerdict: z.string().optional(),
+            toolchainDigest: digest.optional(),
+            maxCpuNs: z.number().int().optional(),
+            maxMemoryBytes: z.number().int().optional(),
+            detail: z.string().optional(),
+          }),
+        ),
+        detail: z.string().optional(),
+      })
+      .nullable(),
+    proposal: proposal.nullable(),
+    errorCode: z.enum(jobErrorValues).nullable(),
+    reportAvailable: z.boolean(),
+    appliedTestDataDigest: digest.optional(),
+  })
+  .refine(({ job, buildResult }) => {
+    if (job.kind !== 'BUILD') return !buildResult;
+    if (!buildResult) return job.status !== 'SUCCEEDED';
+    if (buildResult.mode !== job.mode) return false;
+    if (buildResult.status !== 'SUCCEEDED') return job.status !== 'SUCCEEDED';
+    // 缺少模式且仍携带 RAN 的候选，不能显示成已通过独立验题。
+    const { languages, testDataDigest, testcaseCount } = buildResult;
+    if (!testDataDigest || !testcaseCount || !languages.length) return false;
+    if (job.mode)
+      return (
+        languages.length === 1 &&
+        languages[0]?.status === 'NOT_RUN' &&
+        languages[0].verdict === 'RAN'
+      );
+    return languages.every((item) => item.status === 'PASSED' && item.verdict === 'AC');
+  });
 
 export type AuthoringPlan = z.infer<typeof authoringPlanSchema>;
 export type AuthoringProposal = z.infer<typeof proposal>;
@@ -173,7 +211,7 @@ export type CreateAuthoringJob =
   | {
       kind: 'BUILD';
       rowVersion: number;
-      input: AuthoringPlan | AnswerPlan;
+      input: AuthoringPlan | AnswerPlan | GeneratePlan;
     };
 
 const jobsPath = (problemId: string) =>

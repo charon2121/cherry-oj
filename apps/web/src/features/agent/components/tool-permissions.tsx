@@ -3,13 +3,34 @@ import { ShieldCheck } from 'lucide-react';
 
 import type { AgentBot, AgentTool } from '@/generated/api';
 
+import { generationAvailable } from '../api/test-data';
+
+// 工具目录还包含给模型的传参规则。授权时只展示可访问的数据和操作。
+function scope(tool: AgentTool, sandboxEnabled: boolean, selected: string[]) {
+  if (tool.name === 'testdata_list')
+    return '查看测试点名称、顺序、总数和数据指纹，不读取文件内容。';
+  if (tool.name === 'testdata_edit') return '新增、修改、删除或整套替换，不执行程序或验题。';
+  if (tool.name === 'testdata_generate') {
+    if (!generationAvailable(sandboxEnabled, tool))
+      return selected.includes('artifact_create')
+        ? '当前环境不能运行。可通过「保存对话产物」起草生成器、标程和参数。'
+        : '当前环境不能运行。授权「保存对话产物」后可起草生成器、标程和参数。';
+    return '为私有题运行 C++ 生成器和标程。只生成候选，应用需另行审批。';
+  }
+  if (tool.name === 'artifact_create' && !sandboxEnabled)
+    return '保存草稿、程序和报告。可起草生成器与标程，当前环境不能运行。';
+  return tool.description;
+}
+
 export function ToolPermissions({
   autonomy,
+  sandboxEnabled,
   tools,
   selected,
   change,
 }: {
   autonomy: AgentBot['autonomy'];
+  sandboxEnabled: boolean;
   tools: AgentTool[];
   selected: string[];
   change: (next: string[]) => void;
@@ -85,7 +106,7 @@ export function ToolPermissions({
                             )}
                         </span>
                         <span className="text-muted text-xs font-normal wrap-anywhere">
-                          {item.description}
+                          {scope(item, sandboxEnabled, selected)}
                         </span>
                       </span>
                     </Checkbox.Content>

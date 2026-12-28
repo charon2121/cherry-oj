@@ -17,10 +17,18 @@ import { ApiError } from '@/lib/api/api-client';
 import { apiErrorMessage } from '@/lib/api/api-error-message';
 
 import { agentApi, agentQueries } from '../api/agent-api';
+import {
+  generationAvailable,
+  generationReview,
+  isDirectTool,
+  testDataReview,
+} from '../api/test-data';
 import { referenceHint } from '../artifact-reference';
 import { refreshChat } from '../hooks/use-chat';
-import { Fields, modes, parseObject, TextBlock } from './operation-fields';
+import { GenerationReview } from './generation-review';
+import { DataVersions, Fields, modes, parseObject, TextBlock } from './operation-fields';
 import { StatementEdit } from './statement-edit';
+import { DirectTestData } from './test-data-review';
 import { actionLabels } from './tool-history';
 
 export type ReviewTarget = { type: 'action'; id: string } | { type: 'artifact'; id: string };
@@ -48,7 +56,9 @@ const candidateSpec = z.object({
 function ProblemLink({ action }: { action: AgentAction }) {
   if (!action.problemId) return null;
   const panel =
-    action.tool === 'testdata_apply'
+    action.tool === 'testdata_apply' ||
+    (action.tool === 'testdata_generate' && !action.jobId) ||
+    isDirectTool(action.tool)
       ? 'test-data'
       : action.jobId
         ? 'authoring'
@@ -115,6 +125,22 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
     (action.tool === 'problem_update' || action.tool === 'problem_update_public');
   const baseline = data?.baseline ? parseObject(data.baseline) : undefined;
   const result = data?.result ? parseObject(data.result) : undefined;
+  const direct = (action && isDirectTool(action.tool)) || (active && isDirectTool(active.tool));
+  const generating = action?.tool === 'testdata_generate' || active?.tool === 'testdata_generate';
+  const matches =
+    action &&
+    action.id === id &&
+    action.tool === active?.tool &&
+    action.problemId === active.problemId;
+  const plan =
+    generating && matches ? generationReview(action.problemId, args, baseline) : undefined;
+  const review = direct && matches ? testDataReview(action, args, baseline, result) : undefined;
+  const generationBlocked =
+    !generationAvailable(config.sandboxEnabled, tool) ||
+    bot.autonomy === 'ADVISOR' ||
+    !bot.tools.includes('testdata_generate');
+  const replacing =
+    review?.kind === 'edit' && review.request.mode === 'REPLACE' && review.data.currentCount > 0;
   // 原文通过已有管理接口直接读到审批框，决策请求始终只传摘要和选择。
   const applying = !!pending && action?.tool === 'testdata_apply';
   const targetData =
@@ -167,7 +193,7 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
               </Typography>
               <ProblemLink action={action} />
             </div>
-            {pending && (
+            {pending && !direct && !generating && (
               <StatusAlert
                 variant="warning"
                 title={
@@ -178,7 +204,7 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
               >
                 {targetData ? (
                   <>
-                    {targetData.verified ? '已通过独立验题。' : '仅生成答案，未独立验题。'}
+                    {targetData.verified ? '已通过独立验题。' : '候选数据未独立验题。'}
                     {targetData.previous > 0 &&
                       (targetData.mode === 'REPLACE'
                         ? `将替换当前全部 ${targetData.previous} 组数据。`
@@ -195,14 +221,16 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 自动执行
               </Typography>
             )}
-            {data.edit && <StatementEdit actionId={action.id} bot={bot} edit={data.edit} />}
+            {!direct && !generating && data.edit && (
+              <StatementEdit actionId={action.id} bot={bot} edit={data.edit} />
+            )}
             {action.decidedAt && (
               <Typography type="body-sm" color="muted">
                 {new Date(action.decidedAt).toLocaleString()} ·{' '}
                 {action.approved ? '人工批准' : '已拒绝'}
               </Typography>
             )}
-            {action.status !== 'PENDING' && (
+            {action.status !== 'PENDING' && !(review && action.status === 'SUCCEEDED') && (
               <Typography type="body-sm">{action.summary}</Typography>
             )}
             {failedEdit && (
@@ -210,7 +238,7 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 请核对题目范围和当前权限，也可以先让助手只生成修订建议。
               </Typography>
             )}
-            {data.result && (
+            {!direct && data.result && (
               <Disclosure>
                 <Disclosure.Heading>
                   <Button size="sm" slot="trigger" variant="secondary">
@@ -240,29 +268,35 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
               ) : (
                 <ErrorNotice message="无法核对当前候选，请拒绝并重新生成操作。" />
               ))}
-            {targetData && baseline ? (
-              <Disclosure>
-                <Disclosure.Heading>
-                  <Button slot="trigger" variant="ghost" className="w-full justify-between">
-                    题目版本与数据指纹
-                    <Disclosure.Indicator />
-                  </Button>
-                </Disclosure.Heading>
-                <Disclosure.Content>
-                  <Disclosure.Body>
-                    <Fields
-                      values={{
-                        problemId: targetData.problemId,
-                        rowVersion: baseline.rowVersion,
-                        jobId: targetData.jobId,
-                        attempt: baseline.attempt,
-                        当前数据指纹: baseline.testDataDigest ?? '尚无数据',
-                        候选数据指纹: targetData.testDataDigest,
-                      }}
-                    />
-                  </Disclosure.Body>
-                </Disclosure.Content>
-              </Disclosure>
+            {generating ? (
+              plan ? (
+                <GenerationReview
+                  key={action.id}
+                  plan={plan}
+                  pending={!!pending && !generationBlocked}
+                />
+              ) : (
+                <ErrorNotice message="无法核对生成方案与题目版本。请让助手重新生成方案。" />
+              )
+            ) : direct ? (
+              review ? (
+                <DirectTestData key={action.id} review={review} />
+              ) : pending ? (
+                <ErrorNotice message="测试点变更与操作记录不符，无法批准。请拒绝并重新生成操作。" />
+              ) : action.status === 'SUCCEEDED' ? (
+                <ErrorNotice message="无法核对这次操作的测试点明细。" />
+              ) : null
+            ) : targetData && baseline ? (
+              <DataVersions
+                values={{
+                  problemId: targetData.problemId,
+                  rowVersion: baseline.rowVersion,
+                  jobId: targetData.jobId,
+                  attempt: baseline.attempt,
+                  当前数据指纹: baseline.testDataDigest ?? '尚无数据',
+                  候选数据指纹: targetData.testDataDigest,
+                }}
+              />
             ) : (
               <>
                 {data.baseline && (
@@ -284,6 +318,12 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
         )}
       </Modal.Body>
       <Modal.Footer className="flex-wrap gap-2">
+        {pending && generating && generationBlocked && (
+          <Typography type="body-sm" role="status" className="w-full">
+            当前环境或 Bot 权限不允许运行生成方案。
+            {bot.tools.includes('artifact_create') && '可让助手先保存程序草稿。'}
+          </Typography>
+        )}
         {pending && !config.enabled && (
           <Typography type="body-sm" role="status" className="w-full">
             {config.tasksEnabled
@@ -342,6 +382,7 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
             </Button>
             <Button
               size="sm"
+              variant={replacing ? 'danger' : 'primary'}
               isPending={decide.isPending && decide.variables.approve}
               isDisabled={
                 !config.enabled ||
@@ -351,12 +392,15 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 detail.isError ||
                 detail.isFetching ||
                 !args ||
+                action.tool !== active.tool ||
+                (generating && (generationBlocked || !plan || data?.result !== null)) ||
+                (direct && (review?.kind !== 'edit' || data?.result !== null)) ||
                 (applying && !preview.pair)
               }
               onPress={() => decide.mutate({ approve: true, digest: action.digest! })}
             >
               <ShieldCheck aria-hidden className="hidden sm:block" />
-              批准执行
+              {generating ? '批准生成' : replacing ? '批准整套替换' : '批准执行'}
             </Button>
           </>
         )}

@@ -2001,11 +2001,18 @@ function privateProblem(names: string[], hash: string) {
   });
 }
 
-for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
-  test(`reviewing a candidate with existing files confirms ${mode} and uses the resulting collection`, async ({
+for (const [source, mode] of [
+  ['ANSWERS_ONLY', 'APPEND'],
+  ['ANSWERS_ONLY', 'REPLACE'],
+  ['ANSWERS_ONLY', 'UPDATE_OUTPUTS'],
+  ['GENERATE_CASES', 'APPEND'],
+  ['GENERATE_CASES', 'REPLACE'],
+] as const) {
+  test(`reviewing a candidate with existing files confirms ${mode} for ${source} and uses the resulting collection`, async ({
     page,
   }) => {
     const update = mode === 'UPDATE_OUTPUTS';
+    const generated = source === 'GENERATE_CASES';
     const state = {
       problem: privateProblem(update ? ['untouched', 'manual'] : ['manual'], digest),
       requests: [],
@@ -2016,7 +2023,7 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
     const job = {
       id: '5f16b8c1-9c31-4d46-a2aa-9ba02cf65773',
       kind: 'BUILD',
-      mode: 'ANSWERS_ONLY',
+      mode: source,
       status: 'SUCCEEDED',
       stage: 'COMPLETE',
       rowVersion: 4,
@@ -2030,7 +2037,7 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
     const applications: unknown[] = [];
     await mockBackend(page, state);
     await page.route(jobs, (route) =>
-      success(route, { items: [job], capabilities: { build: false, ai: false } }),
+      success(route, { items: [job], capabilities: { build: generated, ai: false } }),
     );
     await page.route(path, (route) =>
       success(route, {
@@ -2041,7 +2048,7 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
         reportAvailable: true,
         buildResult: {
           schemaVersion: 1,
-          mode: 'ANSWERS_ONLY',
+          mode: source,
           status: 'SUCCEEDED',
           stage: 'EXPORT',
           testDataDigest: candidate,
@@ -2077,7 +2084,7 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
                 name: 'manual',
                 expectedOrdinal: update ? 2 : 1,
                 actualOrdinal: 1,
-                inputChanged: !update,
+                inputChanged: !update && !generated,
                 outputChanged: true,
               },
               ...(update
@@ -2113,6 +2120,14 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
       return success(route, state.problem.testData);
     });
     await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+    if (generated) {
+      await openDataTool(page, '用标程生成答案');
+      const history = page.getByRole('region', { name: '标程生成答案', exact: true });
+      await history.getByRole('tab', { name: '任务记录' }).click();
+      await expect(history).toContainText('程序生成测试数据');
+      await expect(history).toContainText('已运行生成器和标程，未独立验题');
+      await history.getByRole('button', { name: '返回测试数据' }).click();
+    }
     await page.getByRole('button', { name: '更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: /^自动出题/ }).click();
     const tool = page.getByRole('dialog', { name: '自动出题' });
@@ -2121,6 +2136,13 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
     await expect(preview.getByLabel((append ? 'generated' : 'manual') + '.out 原文')).toHaveText(
       '5',
     );
+    if (generated) {
+      await expect(tool).toContainText('程序生成测试数据');
+      await expect(tool).toContainText('候选数据已生成 · 尚未应用');
+      await expect(tool).toContainText('标程运行完成');
+      await expect(tool).not.toContainText(/验题通过|验题完成|候选答案/);
+      await expect(tool.getByRole('button', { name: /更新输出/ })).toHaveCount(0);
+    }
     if (update) {
       await expect(tool.getByText('manual.out 已变化', { exact: false })).toBeVisible();
       await expect(tool.getByText(/仅原数据包含|顺序 2 → 1/)).toHaveCount(0);
@@ -2158,6 +2180,7 @@ for (const mode of ['APPEND', 'REPLACE', 'UPDATE_OUTPUTS'] as const) {
       expect(applications).toEqual([]);
     }
     await trigger.click();
+    if (generated) await expect(confirm).toContainText('候选数据未经独立验题');
     await expect(confirm).toContainText(
       append
         ? '保留现有 1 组，在末尾追加 1 组，共 2 组'
