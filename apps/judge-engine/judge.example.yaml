@@ -115,6 +115,8 @@ execution:
   store:
     root: ./data/sandbox-blobs
     maxBlobBytes: 67108864
+    # YAML 用整数字节。Compose 的 JUDGE_STORE_SIZE 同时设置 tmpfs 和
+    # CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES，支持正整数字节或小写 k、m、g（1024 进位）。
     maxTotalBytes: 536870912
     maxEntries: 4096
     retention: 1h

@@ -49,7 +49,7 @@ type Store struct {
 	Root string `yaml:"root"`
 	// MaxBlobBytes：单个 blob 的上限。/dev/shm 是内存盘，没有上限一次大上传就能撑爆 RAM。
 	MaxBlobBytes  int64           `yaml:"maxBlobBytes"`
-	MaxTotalBytes int64           `yaml:"maxTotalBytes"`
+	MaxTotalBytes int64           `yaml:"maxTotalBytes" env:"bytes"`
 	MaxEntries    int             `yaml:"maxEntries"`
 	Retention     config.Duration `yaml:"retention"`
 }

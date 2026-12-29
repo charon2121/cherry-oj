@@ -15,7 +15,7 @@ import (
 //
 //	judge.testdata.workRoot   → CHERRY_OJ_JUDGE_TESTDATA_WORK_ROOT
 //	judge.compile.cpuNs       → CHERRY_OJ_JUDGE_COMPILE_CPU_NS
-//	sandbox.store.maxBlobBytes → CHERRY_OJ_SANDBOX_STORE_MAX_BLOB_BYTES
+//	execution.store.maxTotalBytes → CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES
 //
 // 名字是**算出来的**，不是手写一张映射表——加一个配置项不用记得同步改两处。
 func applyEnv(cfg any) error {
@@ -45,14 +45,14 @@ func walk(v reflect.Value, prefix string) error {
 		if !ok {
 			continue
 		}
-		if err := setScalar(fv, raw); err != nil {
+		if err := setScalar(fv, raw, field.Tag.Get("env")); err != nil {
 			return fmt.Errorf("environment variable %s=%q: %w", name, raw, err)
 		}
 	}
 	return nil
 }
 
-func setScalar(fv reflect.Value, raw string) error {
+func setScalar(fv reflect.Value, raw, format string) error {
 	// Duration 单独处理：接受 "60s" 这种人类写法
 	if fv.Type() == reflect.TypeOf(Duration(0)) {
 		d, err := time.ParseDuration(raw)
@@ -89,8 +89,11 @@ func setScalar(fv reflect.Value, raw string) error {
 		}
 		fv.SetBool(b)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(raw, 10, 64)
+		n, err := parseEnvInt(raw, format)
 		if err != nil {
+			if format == "bytes" {
+				return fmt.Errorf("expected positive bytes with optional k, m or g suffix: %w", err)
+			}
 			return fmt.Errorf("should be an integer: %w", err)
 		}
 		if fv.OverflowInt(n) {
@@ -101,6 +104,34 @@ func setScalar(fv reflect.Value, raw string) error {
 		return fmt.Errorf("unsupported field type %s", fv.Kind())
 	}
 	return nil
+}
+
+// 只有标记 env:"bytes" 的容量与 Compose tmpfs 共用写法，YAML 仍按整数字节解析。
+func parseEnvInt(raw, format string) (int64, error) {
+	if format != "bytes" {
+		return strconv.ParseInt(raw, 10, 64)
+	}
+	if raw == "" || raw[0] < '1' || raw[0] > '9' {
+		return 0, strconv.ErrSyntax
+	}
+	shift := 0
+	switch raw[len(raw)-1] {
+	case 'k':
+		shift = 10
+	case 'm':
+		shift = 20
+	case 'g':
+		shift = 30
+	}
+	if shift != 0 {
+		raw = raw[:len(raw)-1]
+	}
+	// 解析时就为单位换算和符号位留足空间，避免移位后溢出。
+	n, err := strconv.ParseUint(raw, 10, 63-shift)
+	if err != nil {
+		return 0, err
+	}
+	return int64(n) << shift, nil
 }
 
 // camelToUpperSnake 把 yaml 里的 camelCase 键名变成环境变量片段。

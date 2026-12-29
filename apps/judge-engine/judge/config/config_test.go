@@ -3,6 +3,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,62 @@ func TestLoadDuration(t *testing.T) {
 	}
 	if cfg.Judge.Node.HeartbeatInterval.Std() != 30*time.Second {
 		t.Errorf("heartbeatInterval=%s want 30s", cfg.Judge.Node.HeartbeatInterval)
+	}
+}
+
+func TestStoreCapacitySharesTmpfsSize(t *testing.T) {
+	path := writeYAML(t, "execution:\n  store:\n    maxTotalBytes: 134217728\n")
+	cfg, err := Load(path)
+	if err != nil || cfg.Execution.Store.MaxTotalBytes != 128<<20 {
+		t.Fatalf("YAML capacity = %d, error = %v", cfg.Execution.Store.MaxTotalBytes, err)
+	}
+	for _, tt := range []struct {
+		value string
+		want  int64
+	}{
+		{"268435456", 256 << 20},
+		{"65536k", 64 << 20},
+		{"256m", 256 << 20},
+		{"1g", 1 << 30},
+		{"8589934591g", 8589934591 << 30},
+		{"9223372036854775807", math.MaxInt64},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES", tt.value)
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Execution.Store.MaxTotalBytes; got != tt.want {
+				t.Errorf("store capacity = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStoreCapacityRejectsInvalidOrOverflowingSizes(t *testing.T) {
+	for _, raw := range []string{"", "0", "-64m", "+64m", "064m", "63m", "64M", "64mb", "64.5m", "64 m",
+		"9223372036854775808", "9007199254740992k", "8796093022208m", "8589934592g", "17179869185g"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES", raw)
+			if _, err := Load(""); err == nil {
+				t.Errorf("unexpectedly accepted store capacity %q", raw)
+			}
+		})
+	}
+}
+
+func TestTmpfsUnitsApplyOnlyToStoreCapacityEnv(t *testing.T) {
+	if _, err := Load(writeYAML(t, "execution:\n  store:\n    maxTotalBytes: 256m\n")); err == nil {
+		t.Fatal("YAML must still use integer bytes")
+	}
+	for _, key := range []string{"CHERRY_OJ_EXECUTION_STORE_MAX_BLOB_BYTES", "CHERRY_OJ_JUDGE_TESTDATA_MAX_TOTAL_BYTES"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "64m")
+			if _, err := Load(""); err == nil {
+				t.Errorf("%s unexpectedly accepted a size suffix", key)
+			}
+		})
 	}
 }
 
