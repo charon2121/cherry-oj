@@ -22,7 +22,7 @@ from pathlib import Path
 from uuid import UUID
 
 from dev_build import JUDGE_COMPOSE, MONOLITH_COMPOSE, compile_apps, sources
-from runtime_config import LOCAL_NODE, RuntimeConfig, load_config
+from runtime_config import RuntimeConfig, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = ROOT / ".local/dev"
@@ -42,7 +42,7 @@ def settings(port: int, image: str | None) -> dict[str, str]:
         "DEV_USER": f"{os.getuid()}:{os.getgid()}", "DB_ROOT_PASSWORD": secrets.token_urlsafe(32),
         "DEV_JUDGE_IMAGE": image or f"cherry-oj-judge:{name}",
         "CHERRY_TEST_DATA_ROOT": "/assets",
-        "JUDGE_NODE_ID": name, **LOCAL_NODE,
+        "JUDGE_NODE_ID": name,
     }
     return {**common, "DEV_BACKEND": "monolith", **{name: secrets.token_urlsafe(32) for name in MONOLITH_SECRETS}}
 
@@ -105,12 +105,12 @@ class Development:
         self.overrides: dict[str, str] = {}
         self.root = root or ROOT
         self.home = root / ".local/dev" if root else HOME
-        # 不读取根目录部署 .env，不继承宿主机其他项目的卷名、端口或凭据。
+        # Compose 只通过 configure 接收审核过的覆盖项，不继承宿主机其他项目的卷名、端口或凭据。
         self.docker_env = {k: v for k, v in os.environ.items()
                            if k in ("PATH", "HOME", "TMPDIR", "LANG") or k.startswith("DOCKER_")}
         # 已切换过来的工作区可能仍保存原有凭据。只向容器传入当前使用的参数。
         keys = ("COMPOSE_PROJECT_NAME", "DEV_PORT", "DEV_ORIGIN", "DEV_USER", "DEV_JUDGE_IMAGE",
-                "CHERRY_TEST_DATA_ROOT", "JUDGE_NODE_ID", "JUDGE_HEARTBEAT_INTERVAL", "JUDGE_NODE_LANGUAGES",
+                "CHERRY_TEST_DATA_ROOT", "JUDGE_NODE_ID",
                 "DB_ROOT_PASSWORD", *MONOLITH_SECRETS)
         self.env = self.docker_env | {k: config[k] for k in keys}
 
@@ -459,17 +459,14 @@ def main() -> int:
                         help="up 用 Docker 构建并启动，init 用本机工具链初始化，start 只启动原快照")
     parser.add_argument("--publish", action="store_true", help="公开本次新建的示例，保留已有题的可见性")
     parser.add_argument("--open", action="store_true", help="macOS 上自动启动 Docker Desktop，就绪后打开浏览器")
-    parser.add_argument("--port", type=int, help="首次初始化时指定 Web 端口，默认取 ports.env")
-    parser.add_argument("--config", type=Path, help="本地环境 JSON，默认读取 .local/runtime.json")
+    parser.add_argument("--port", type=int, help="首次初始化时指定 Web 端口，默认 5174")
+    parser.add_argument("--config", type=Path, help="环境文件，默认读取根目录 .env")
     parser.add_argument("--judge-image", help="使用已有的可信本地判题镜像")
     parser.add_argument("--built", action="store_true", help="使用已经构建的 JAR、Web 和判题镜像")
     parser.add_argument("--two-admins", action="store_true", help="仅限全新 init，使用临时管理员运行浏览器回归")
     args = parser.parse_args()
     # 从本次命令的继承环境取出，避免模型密钥进入 Maven、npm、Go 构建或浏览器测试进程。
     launching = args.command in ("up", "init", "start")
-    for key in tuple(os.environ):
-        if key.startswith("CHERRY_AGENT_"):
-            os.environ.pop(key)
     authoring = {key: os.environ.pop(key, "").strip() for key in AUTHORING_ENV}
     if not launching or not any(authoring.values()):
         authoring = {}
@@ -477,12 +474,16 @@ def main() -> int:
         parser.error(f"请同时配置 {AUTHORING_ENV[0]} 与 {AUTHORING_ENV[1]}，或将二者都留空")
     if args.config and not launching:
         parser.error("--config 只适用于 up、init 或 start")
-    # 停止与排障仍按工作区身份操作。即使编辑中的 JSON 有误也能停止原来的服务。
+    # 停止与排障仍按工作区身份操作。即使编辑中的 .env 有误也能停止原来的服务。
     runtime = load_config(args.config) if launching else None
+    # 先读取受支持的并发参数，再清除助手环境，避免将旧的连接信息传给子进程。
+    for key in tuple(os.environ):
+        if key.startswith("CHERRY_AGENT_"):
+            os.environ.pop(key)
     ports = runtime.local_ports() if runtime else {}
-    desired = runtime.server.get("CHERRY_WEB_PORT") if runtime else None
+    desired = runtime.server.get("DEV_PORT") if runtime else None
     if desired and args.port is not None and str(args.port) != desired:
-        parser.error("--port 与环境配置中的 CHERRY_WEB_PORT 冲突")
+        parser.error("--port 与环境配置中的 DEV_PORT 冲突")
     if args.command != "examples" and args.publish:
         parser.error("--publish 只适用于 examples")
     if args.command != "init" and (args.built or args.two_admins):
@@ -510,7 +511,7 @@ def main() -> int:
                 parser.error("此工作区尚未初始化，请先运行 python3 scripts/dev.py up")
             if any(item.name != "lock" for item in HOME.iterdir()):
                 parser.error("已有本地文件但缺少 settings.json，请先恢复原配置，避免切换到空数据库")
-            config = settings(int(ports["CHERRY_WEB_PORT"]) if args.port is None else args.port, args.judge_image)
+            config = settings(int(ports["DEV_PORT"]) if args.port is None else args.port, args.judge_image)
             require_free_port(int(config["DEV_PORT"]))
             SETTINGS.write_text(json.dumps(config))
         else:

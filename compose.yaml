@@ -1,4 +1,5 @@
 # 在仓库根目录执行 docker compose up -d --wait。仅供本机运行可信代码。
+# 本地覆盖项见 .env.example。只向服务传入需要的值，凭据由 setup 单独分发。
 name: cherry-local
 services:
   setup:
@@ -8,6 +9,10 @@ services:
     network_mode: none
     user: "0:0"
     entrypoint: ["sh", "/prepare.sh"]
+    environment:
+      DEV_PORT: ${DEV_PORT:-5174}
+      DEV_ORIGIN: &web-origin ${DEV_ORIGIN:-http://${COMPOSE_PROJECT_NAME}.localhost:${DEV_PORT:-5174}}
+      JUDGE_PORT: ${JUDGE_PORT:-5051}
     volumes:
       - state:/state
       - assets:/assets
@@ -28,9 +33,9 @@ services:
       - mysql-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "grep -qx mysqld /proc/1/comm && mysqladmin ping --silent -h 127.0.0.1"]
-      interval: 3s
-      timeout: 4s
-      retries: 40
+      interval: ${MYSQL_HEALTH_INTERVAL:-3s}
+      timeout: ${MYSQL_HEALTH_TIMEOUT:-4s}
+      retries: ${MYSQL_HEALTH_RETRIES:-40}
 
   rabbit:
     image: rabbitmq:4.2-alpine
@@ -50,17 +55,18 @@ services:
       - rabbit-data:/var/lib/rabbitmq
       - queue-auth:/queue-auth:ro
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
-      interval: 5s
-      timeout: 6s
-      retries: 20
+      # 冷启动时诊断工具先于服务运行会以 root 创建 cookie，导致服务账号无法读取。
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && exec docker-entrypoint.sh rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: ${RABBIT_HEALTH_INTERVAL:-5s}
+      timeout: ${RABBIT_HEALTH_TIMEOUT:-6s}
+      retries: ${RABBIT_HEALTH_RETRIES:-20}
 
   sessions:
     image: redis:7-alpine
     volumes: [session-data:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
+      interval: ${SESSIONS_HEALTH_INTERVAL:-3s}
 
   server:
     image: ${COMPOSE_PROJECT_NAME}-server:local
@@ -75,15 +81,36 @@ services:
       mysql: {condition: service_healthy}
       rabbit: {condition: service_healthy}
       sessions: {condition: service_healthy}
-    stop_grace_period: 30s
+    stop_grace_period: ${SERVER_STOP_GRACE_PERIOD:-30s}
     volumes:
       - assets:/assets
       - state:/state
     environment:
+      JVM_PROCESSORS: ${JVM_PROCESSORS:-2}
+      JVM_MAX_HEAP: ${JVM_MAX_HEAP:-512m}
+      # 只转交允许修改的业务参数，未配置时沿用 Spring 默认值。
+      CHERRY_SUBMISSION_ACCEPTING:
+      CHERRY_FORMAL_PARALLELISM:
+      CHERRY_AUTHORING_PARALLELISM:
+      CHERRY_AGENT_PARALLELISM:
+      CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:
+      CHERRY_CUSTOM_RUN_ENABLED:
+      CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:
+      CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET:
+      CHERRY_JUDGE_NODE_LEASE_DURATION:
+      CHERRY_JUDGE_TIMEOUT:
+      CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE:
+      CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE:
+      CHERRY_TEST_DATA_MAX_REQUEST_SIZE:
+      CHERRY_TEST_DATA_MAX_EXPANDED_SIZE:
+      CHERRY_TEST_DATA_MAX_ENTRY_SIZE:
+      CHERRY_TEST_DATA_MAX_FILES:
+      CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO:
+      CHERRY_PROBLEM_PACKAGE_MAX_SIZE:
       CHERRY_SERVER_TEST_DATA_ROOT: /assets
       SERVER_ADDRESS: 0.0.0.0
       SERVER_PORT: 8080
-      CHERRY_WEB_ORIGIN: ${DEV_ORIGIN:-http://${COMPOSE_PROJECT_NAME}.localhost:${DEV_PORT:-5174}}
+      CHERRY_WEB_ORIGIN: *web-origin
       CHERRY_SERVER_DB_URL: jdbc:mysql://mysql/cherry_server?serverTimezone=UTC
       CHERRY_SERVER_DB_USERNAME: cherry_server
       CHERRY_REDIS_HOST: sessions
@@ -95,12 +122,12 @@ services:
       CHERRY_SERVER_AUTHORING_BINARY: /opt/problem-build
       CHERRY_SERVER_AUTHORING_TOOLCHAIN_ROOT: /opt/toolchains
       CHERRY_SERVER_AUTHORING_WORK_ROOT: /tmp/builds
-      CHERRY_SERVER_AUTHORING_JUDGE_URL: http://127.0.0.1:5051
+      CHERRY_SERVER_AUTHORING_JUDGE_URL: &judge-url http://127.0.0.1:${JUDGE_PORT:-5051}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
-      interval: 3s
-      timeout: 4s
-      retries: 40
+      interval: ${SERVER_HEALTH_INTERVAL:-3s}
+      timeout: ${SERVER_HEALTH_TIMEOUT:-4s}
+      retries: ${SERVER_HEALTH_RETRIES:-40}
 
   # devhost 只运行本机可信代码，判题接口与管理端口均不发布。
   judge:
@@ -123,38 +150,40 @@ services:
         export CHERRY_OJ_JUDGE_NODE_CONTROL_TOKEN
         exec /usr/local/bin/judge
     environment:
+      CHERRY_OJ_LOGGING_LEVEL: ${ENGINE_LOG_LEVEL:-INFO}
       CHERRY_OJ_LOGGING_PATH: /var/log/cherry-oj
-      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:5051
+      CHERRY_OJ_JUDGE_HTTP_ADDR: 127.0.0.1:${JUDGE_PORT:-5051}
       CHERRY_OJ_EXECUTION_BACKEND: devhost
       CHERRY_OJ_EXECUTION_ALLOW_UNSAFE_BACKEND: "true"
-      CHERRY_OJ_EXECUTION_PARALLELISM: 2
-      CHERRY_OJ_EXECUTION_QUEUE_SIZE: 8
+      CHERRY_OJ_EXECUTION_PARALLELISM: ${JUDGE_PARALLELISM:-2}
+      CHERRY_OJ_EXECUTION_QUEUE_SIZE: ${JUDGE_QUEUE_SIZE:-8}
       CHERRY_OJ_EXECUTION_STORE_ROOT: /var/lib/cherry-oj/store
+      CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES: ${JUDGE_STORE_SIZE:-256m}
       CHERRY_OJ_EXECUTION_STORE_MAX_BLOB_BYTES: 67108864
       CHERRY_OJ_JUDGE_TESTDATA_WORK_ROOT: /var/lib/cherry-oj/testdata
       CHERRY_OJ_JUDGE_NODE_ENABLED: "true"
-      CHERRY_OJ_JUDGE_NODE_LANGUAGES: cpp,c,java
+      CHERRY_OJ_JUDGE_NODE_LANGUAGES: ${CHERRY_OJ_JUDGE_NODE_LANGUAGES:-cpp,c,java}
       CHERRY_OJ_JUDGE_NODE_ID: ${CHERRY_OJ_JUDGE_NODE_ID:-${COMPOSE_PROJECT_NAME}}
       CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: http://127.0.0.1:8080
-      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: http://127.0.0.1:5051
-      CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL: 3s
+      CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: *judge-url
+      CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL: ${CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL:-3s}
     volumes:
       - assets:/assets:ro
       - judge-auth:/judge-auth:ro
       - engine-logs:/var/log/cherry-oj
       - judge-testdata:/var/lib/cherry-oj/testdata
     tmpfs:
-      - /var/lib/cherry-oj/store:rw,nosuid,nodev,noexec,size=256m,mode=0700,uid=10001,gid=10001
-      - /tmp:rw,nosuid,nodev,exec,size=1g,mode=1777
-    cpus: 3
-    mem_limit: 2560m
-    pids_limit: 640
+      - /var/lib/cherry-oj/store:rw,nosuid,nodev,noexec,size=${JUDGE_STORE_SIZE:-256m},mode=0700,uid=10001,gid=10001
+      - /tmp:rw,nosuid,nodev,exec,size=${JUDGE_WORKSPACE_SIZE:-1g},mode=1777
+    cpus: ${JUDGE_CPUS:-3}
+    mem_limit: ${JUDGE_MEMORY_LIMIT:-2560m}
+    pids_limit: ${JUDGE_PIDS_LIMIT:-640}
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5051/version"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    stop_grace_period: 15s
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${JUDGE_PORT:-5051}/version"]
+      interval: ${JUDGE_HEALTH_INTERVAL:-5s}
+      timeout: ${JUDGE_HEALTH_TIMEOUT:-3s}
+      retries: ${JUDGE_HEALTH_RETRIES:-12}
+    stop_grace_period: ${JUDGE_STOP_GRACE_PERIOD:-15s}
 
   web:
     pull_policy: build
@@ -167,8 +196,8 @@ services:
     ports: ["127.0.0.1:${DEV_PORT:-5174}:80"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/problems"]
-      interval: 3s
-      retries: 10
+      interval: ${WEB_HEALTH_INTERVAL:-3s}
+      retries: ${WEB_HEALTH_RETRIES:-10}
 
 volumes:
   state:

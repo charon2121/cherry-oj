@@ -132,7 +132,7 @@ HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria �
 
 ### `vite`
 
-开发时按 `ports.env` 的端口启动、提供快速刷新并代理 `/api`；构建时把源码、样式和资源打包进 `dist/`。配置入口是 `vite.config.ts`。它不承担生产服务端业务。
+开发时按[统一配置](../../docs/protocols/runtime-config.md)中的 `DEV_PORT` 启动，提供快速刷新并将 `/api` 代理到本机的 `CHERRY_SERVER_PORT`。两个端口的缺省值来自 `contracts/runtime-config.schema.json`。`vite.config.ts` 仅在开发服务启动时读取这两个值，关闭向客户端自动注入环境变量。构建、预览和测试无需本机 `.env`，生产构建只把源码、样式和资源打包进 `dist/`。
 
 生产构建先按 `$initial` 归组入口的静态依赖，再拆分编辑器模块。这样首屏使用的预加载代码不会把 Monaco 带入题库。
 升级编辑器或调整分包后，运行 `npm run build` 检查分包大小，再运行 `npm run test:e2e -- e2e/problem-workspace.spec.ts`

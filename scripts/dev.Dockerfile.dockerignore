@@ -3,7 +3,6 @@
 !scripts/dev-nginx.conf
 !deploy/docker/prepare.sh
 !deploy/docker/start.sh
-!ports.env
 !contracts/*.json
 !apps/server/mvnw
 !apps/server/.mvn/wrapper/maven-wrapper.properties

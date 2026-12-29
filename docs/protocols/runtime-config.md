@@ -1,79 +1,70 @@
-# 环境配置 v1
+# 环境配置 v2
 
-每个环境维护一份非敏感 JSON。开发启动器和原生节点渲染器负责将它转换为各进程已有的输入。
-[字段、类型与取值上限](../../contracts/runtime-config.schema.json)以契约为准，节点容量引用[注册协议](../../contracts/judge-node.schema.json)。
-应用和判题进程不需要直接访问这份文件。
+一个环境维护一份非敏感 `.env`，修改后重新启动相应服务。本地参照[根目录示例](../../.env.example)，原生 Linux 参照[多节点示例](../../config/linux.env.example)。两者分开保存。
+[字段契约](../../contracts/runtime-config.schema.json)描述解析后的类型、映射和上限，节点容量引用[注册协议](../../contracts/judge-node.schema.json)。文件中无需填写版本号。
 
 ```bash
-python3 scripts/runtime_config.py check --config config/local.example.json
-python3 scripts/runtime_config.py show --config config/linux.example.json
+docker compose up -d --wait
+# 可选的离线检查与非敏感预览
+python3 scripts/runtime_config.py check
+python3 scripts/runtime_config.py show --config config/linux.env.example
 ```
 
-## 读取与失败处理
+## 读取与校验
 
-- 使用 UTF-8，根对象必填整数 `version`，当前仅支持 `1`。`server`、`judge`、`nodes` 都是可省略的对象。
-  空的 `nodes` 表示本地开发，含节点时为原生环境。两者不能混用。
-- 显式 `--config` 优先于 `CHERRY_CONFIG`，未指定时检查仓库下的 `.local/runtime.json`。缺省文件不存在时使用原开发默认值。
-  显式路径不可读、JSON 语法错误、重复键、未知字段、空值、类型不符或越界均返回非零退出码。先修正文件再重试。
-- `check` 对整份配置做静态检查，包含未选中的节点。成功退出 0。`show` 输出允许分发的参数和分开开发的端口或各台原生节点的合并值。
-  两者都不访问在线服务，不打印凭据，也不能证明端口空闲、镜像可用或节点在线。
-- `up`、`init` 和 `start` 在启动前校验。文件损坏时仍可执行 `stop` 或 `status`。直接运行裸 Compose、JAR、Go 二进制或 Vite 会沿用各自的配置入口。
+- UTF-8，每行一个 `KEY=值`，键名大写。允许空行、整行注释、等号左右的空白、一对单或双引号及空白后的 `#` 注释。省略表示沿用默认值。不要留空、重复写键、执行命令或跨行。只有整栈的 `DEV_ORIGIN` 可使用前面定义的 `${DEV_PORT}` 或 `${DEV_PORT:-5174}`，这种写法不要加单引号。
+- 根 Compose 默认读取根目录 `.env`，不依赖宿主机 Python。Compose 的终端同名变量优先，指定另一文件用 `docker compose --env-file 路径 up -d --wait`，需先清除终端里冲突的变量。预构建 Compose 使用相同变量，默认站点为 `cherry-oj.localhost:17050`，默认节点为 `judge-local-1`。
+- 开发脚本与检查命令按 `--config`、`CHERRY_CONFIG`、仓库根 `.env` 的顺序选择一个文件。显式选择时只读该文件和默认值。自动选择本地环境时，允许的同名终端变量优先。缺省文件不存在时仍能启动。凭据、工具链和基础设施连接另行提供。
+- `check` 检查整份配置，包含未选中的节点。显式文件不可读、重复或未知键、空值、混用环境、语法和边界错误均失败。原生环境不继承本地终端的开发参数。`show` 只展示已识别的配置、开发端口或合并后的各节点参数，不检查在线状态。直接运行 Compose 时由 Compose 和服务校验各自收到的值，未知键可能被忽略，建议发布前执行 `check`。
+- 开发脚本的 `up`、`init`、`start` 先校验配置。`stop`、`status` 按工作区记录操作，文件损坏时仍可执行。原有账号、数据卷、任务和模型连接独立于环境文件。
 
-## 本地开发
+## 本地映射
 
-参考[本地示例](../../config/local.example.json)。在仓库根执行 `python3 scripts/dev.py up` 启动开发脚本工作区。
-配置变更通过再次启动生效。启动器比较上一次成功应用的非敏感参数，只有参数变化时复用程序制品，由 Compose 更新受影响的容器。
-撤回业务参数后再次启动，恢复程序默认值。原有工作区名称、数据库、队列、文件卷与凭据继续使用。
-
-| 配置 | 生效范围 |
+| 配置 | 联动范围 |
 |---|---|
-| `server.CHERRY_WEB_PORT` | 初次默认来自 `ports.env`。一键启动直接派生 Web 绑定及浏览器来源。变更已存在工作区的端口请执行 `up`，就绪后记住新端口。省略时保留这个端口。首次 `--port` 与配置不得冲突 |
-| `server.CHERRY_SERVER_PORT` | 分开运行时，Java 监听、Vite 代理、Go 回连共享该宿主端口。整栈内部 Java 固定使用 8080，不向宿主发布 |
-| `server` 下其他字段 | 按原变量名注入 Spring。支持自测开关、并发与预算、会话期限、登录 IP 限流、节点租约、判题超时、上传、解压和题包上限。省略时由 [application.yaml](../../apps/server/cherry-server/src/main/resources/application.yaml) 提供默认值 |
-| `judge.port` | 整栈的 Go 监听、回访地址、健康检查、出题构建器共用同一端口。独立 Compose 将该宿主端口映射到容器内的 5051，同时更新回访地址 |
-| `judge.parallelism`、`queueSize` | 分别映射至 `SANDBOX_PARALLELISM`、`SANDBOX_QUEUE_SIZE`，Go 按实际容量注册。它们与 Java 自测并发上限分别生效 |
-| `judge.heartbeatInterval`、`languages` | 设置节点心跳间隔与开发语言。默认 3s、cpp/c/java。Go 按设置间隔和租约三分之一中较短者续租，启动时实测工具链 |
-| `judge.cpus`、`memoryBytes`、`pidsLimit`、`logLevel` | 开发判题容器的 CPU、总内存字节数、进程数及 Go 日志级别。容器配额不改变单次执行的硬上限 |
+| `DEV_PORT` | 根 Compose 的 Web 发布和 Spring 登录来源，默认 5174。分开启动时 Vite 与 Spring 共用 `http://cherry.localhost` 加此端口。开发脚本工作区首次初始化不能与 `--port` 冲突，变更后用 `up` 应用，省略时保留已记住的端口 |
+| `CHERRY_SERVER_PORT` | 分开开发时 Java 监听、Vite 代理、Go 回连，默认 9080。整栈内部 Java 只用 8080 |
+| `JUDGE_PORT` | 整栈 Go 监听、注册回访、健康检查和出题构建器，默认 5051。分开开发映射到容器内的 5051，回访与构建器使用同一宿主端口 |
+| `JVM_PROCESSORS`、`JVM_MAX_HEAP` | 只生成 JVM 的处理器数量和最大堆两个选项。Docker 默认 2 和 512m。直接分开运行和原生部署仅应用显式值 |
+| Spring 业务变量 | [示例](../../.env.example)中登录、自测、接收提交、消费并发、上传、题包、超时与租约按原名传给单体。省略时沿用 [Spring 默认值](../../apps/server/cherry-server/src/main/resources/application.yaml) |
+| `CHERRY_FORMAL_PARALLELISM`、`CHERRY_AUTHORING_PARALLELISM`、`CHERRY_AGENT_PARALLELISM` | 正式提交、出题、助手的消费并发。与自测上限和节点容量分别生效。`CHERRY_SUBMISSION_ACCEPTING=false` 仅暂停新提交，任务系统未启用时不能通过此项开启 |
+| `JUDGE_PARALLELISM`、`JUDGE_QUEUE_SIZE` | 执行与排队容量，Go 按实际值注册。本地默认 2、8 |
+| `CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL`、`CHERRY_OJ_JUDGE_NODE_LANGUAGES` | 本地默认 3s 和 cpp,c,java。节点启动时核对工具链，按心跳和租约三分之一中较短者续租 |
+| `JUDGE_CPUS`、`JUDGE_MEMORY_LIMIT`、`JUDGE_PIDS_LIMIT`、`ENGINE_LOG_LEVEL` | 判题容器 CPU、总内存、进程数和 Go 日志级别。不会改变单次执行的硬上限 |
+| `JUDGE_STORE_SIZE`、`JUDGE_WORKSPACE_SIZE` | 前者同时用于 Docker 临时盘与 Go 的 `CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES`，最少 64 MiB。后者为编译和运行工作区。Docker 容量用字节数或正整数加 k、m、g，按 1024 进位。Go 文件配置仍用整数字节 |
+| `*_HEALTH_*`、`*_STOP_GRACE_PERIOD` | 每个容器独立使用相应健康检查和停机参数，详见示例 |
 
-三个开发端口须互异，`judge.port` 也不能占用容器内的 8080。时间用正整数加 `s`、`m` 或 `h`，名称带 `SECONDS` 的字段直接填整数秒。
-Spring 文件容量用正整数加 `B`、`KB`、`MB` 或 `GB`，按 1024 进位。请求上限须大于归档上限，单文件上限不得超过展开上限。
-调低这些值可能使已有数据无法再次导入或编辑。文件容量与时长换算后再核对契约中的 `x-maxBytes` 和 `x-maxSeconds`。
-配置不允许修改存储位置、判题结论规则、受信路径或沙箱模式。
+三个开发端口须互异且在 1024–65535 之间，判题端口另须避开 8080。时长用正整数加 s、m 或 h，名称带 SECONDS 的字段直接填整数秒。
+Spring 容量用正整数加 B、KB、MB 或 GB，按 1024 进位。请求上限须大于 ZIP 上限，单文件不得超过展开上限。调低上限可能使已有数据无法再次导入或编辑。
+开发 Nginx 的 128 MiB、660 秒上限分别覆盖题包与最长请求。浏览器只使用同源 `/api`，开发服务器仅取两个端口，构建产物不包含环境文件。
 
-分开启动时，在同一终端使用 `scripts/dev-server.sh`、`scripts/dev-judge.sh`、`scripts/dev-web.sh`。
-设置一次 `CHERRY_SERVER_NODE_TOKEN` 和 `CHERRY_SERVER_TEST_DATA_ROOT` 即可供两端使用。
-如同时设置旧的 `CHERRY_JUDGE_CONTROL_TOKEN` 或 `CHERRY_TEST_DATA_ROOT`，对应值须一致。
-仍须按[单体配置说明](../../apps/server/CONFIGURATION.md)准备基础设施、启用节点。开发节点只执行可信代码。
-选择 JSON 后，脚本忽略根 `.env` 和旧判题地址等覆盖，强制关闭开发环境的助手程序执行能力。
-未选择 JSON 时，分开启动保留原有环境变量及独立 Compose 的 `.env` 用法。
+整栈的项目名、来源和节点编号可为迁移保留。独立判题容器的 `JUDGE_NODE_ID`、`JUDGE_TESTDATA_VOLUME` 不传给整栈。开发脚本工作区单独管理身份、地址、卷和凭据。
+分开启动时在同一终端使用 `scripts/dev-server.sh`、`scripts/dev-judge.sh`、`scripts/dev-web.sh`。只需提供一次 `CHERRY_SERVER_NODE_TOKEN` 和 `CHERRY_SERVER_TEST_DATA_ROOT`。
+如同时设置 `CHERRY_JUDGE_CONTROL_TOKEN` 或 `CHERRY_TEST_DATA_ROOT`，对应值须一致。按[单体配置说明](../../apps/server/CONFIGURATION.md)准备基础设施并启用节点。开发节点只执行可信代码，助手的程序执行能力保持关闭。
 
 ## 原生 Linux
 
-参考[多节点示例](../../config/linux.example.json)。可以从同一文件导出应用参数、生成各判题机的审核材料。
-
 ```bash
-python3 scripts/runtime_config.py server-env --config config/linux.example.json
-python3 deploy/sandbox-linux/install/render.py --config config/linux.example.json \
+python3 scripts/runtime_config.py server-env --config config/linux.env.example
+python3 deploy/sandbox-linux/install/render.py --config config/linux.env.example \
   --node-id judge-a --release "$RELEASE" --output "$REVIEW_DIR" --toolchain "cpp=$CPP_MANIFEST_SHA256"
 ```
 
-- `server-env` 只输出经验证的 Spring 非敏感覆盖项，每行一个 `KEY=VALUE`，可供应用的环境文件使用。
-  与现有基础设施、密钥配置分开管理。命令不会改写应用系统文件或重启服务。应用发布的固定端口见[发布协议](./app-release.md)。
-- `nodes` 用注册编号索引。节点可覆盖 `judge` 的并发、队列及心跳，未提供时依次取环境值、原生默认值 1、4、10s。
-  `controlUrl` 是节点访问单体的回环地址，`advertiseUrl` 是单体回访该节点的回环地址。只允许 HTTP(S)、显式 127.0.0.1 和 1–65535 的端口。
-  控制端口须避开判题监听端口 15051，回访端口在同一控制面内唯一且须避开应用的 18084 和 18080。
-  跨机器时先按[安装说明](../../deploy/sandbox-linux/install/README.md)配置隧道。
-- 生成审核材料时必须显式提供 `--config` 和 `--node-id`，不可混用旧参数。发布编号与真实工具链清单摘要仍随发布提供。
-  Linux 只按安装的工具链声明语言。配置文件不随应用发布，不复制到判题机。安装器仍核查权限、路径和摘要。
-  更改并发涉及账号与沙箱数量，需要重装。其他变更也须重新渲染并审核，按安装或升级流程生效。
+- `server-env` 仅输出校验过的 Spring 变量，显式配置 JVM 时另以 `JDK_JAVA_OPTIONS` 输出固定选项。供应用环境文件使用，不会改写系统文件或重启服务。发布固定端口见[发布协议](./app-release.md)。
+- 以 `NATIVE_NODE_1_ID`、`NATIVE_NODE_2_ID` 等正整数序号分组，ID 必填且唯一。每组可设置 `CONTROL_URL`、`ADVERTISE_URL`、`PARALLELISM`、`QUEUE_SIZE` 和 `HEARTBEAT_INTERVAL` 后缀。并发、队列、心跳依次取本节点、共享判题参数、原生默认值 1、4、10s。日志级别共用 `ENGINE_LOG_LEVEL`。
+- 控制地址供节点访问单体，回访地址供单体访问节点。只接受带端口的 HTTP(S) 回环地址 127.0.0.1，端口 1–65535。控制端口须避开监听端口 15051。回访端口在同一控制面内唯一，避开应用的 18084 和 18080。跨机器时先按[安装说明](../../deploy/sandbox-linux/install/README.md)配置隧道。
+- 渲染时同时指定 `--config` 和 `--node-id`。发布编号与真实工具链摘要随发布提供。Go 并发、C 的 `box_count` 和对应账号数量来自同一个值。C 继续读取受信的 `executor.conf`。并发变更需要重装，其他变更也须重新渲染和审核。环境文件不复制到判题机，安装器继续核对权限、路径与摘要。
+
+## 从 v1 迁移
+
+原 JSON 与独立端口表退出启动流程。已使用旧配置的环境，将 server 下的变量原名移到环境文件，原 Web 端口改为 `DEV_PORT`。
+judge 下的参数按上表映射，语言列表用逗号连接，原节点编号写入对应的 `NATIVE_NODE_序号_ID`。先核对 `show` 输出再切换，旧文件不会被自动删除。
 
 ## 凭据边界
 
-工作区私有状态由启动器管理。数据库、队列、控制令牌及模型凭据不能出现在环境 JSON 中。
-一键启动为 Java 与 Go 分发同一控制令牌。自动出题提案的模型及密钥成对从终端注入单体。
-[AI 助手的个人模型连接](./agent.md#个人模型连接)通过后台保存，密钥加密入库。仅单体挂载独立的主密钥卷。
-原生安装使用与控制面一致的私有令牌文件，升级复用已装令牌。
-部署检查或分享配置请用 `show`，直接导出容器配置可能包含凭据。
+数据库、队列、节点令牌与模型密钥不进入环境文件。根 Compose 在首次启动时生成并持久化凭据，为 Java 和 Go 分发同一控制令牌。
+自动出题提案的模型与密钥按开发脚本要求成对从终端注入。[AI 助手的个人模型连接](./agent.md#个人模型连接)通过后台保存，密钥加密入库。
+原生安装单独使用私有令牌文件，升级复用已装令牌。直接导出容器配置可能包含凭据，分享前请使用 `show` 并复核输出。
 
 ## 实测记录
 

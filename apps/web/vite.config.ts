@@ -1,24 +1,65 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath, URL } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// 端口的唯一来源是仓库根目录的 ports.env；同名环境变量优先。
-function readPorts(): Record<string, string> {
-  const ports: Record<string, string> = {};
-  const file = fileURLToPath(new URL('../../ports.env', import.meta.url));
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const match = /^\s*(CHERRY_\w+)\s*=\s*(\d+)\s*$/.exec(line);
-    if (match?.[1] && match[2]) ports[match[1]] = process.env[match[1]] ?? match[2];
+import schema from '../../contracts/runtime-config.schema.json' with { type: 'json' };
+
+type PortName = 'DEV_PORT' | 'CHERRY_SERVER_PORT';
+
+// 只读取分开开发需要的两个端口，不展开表达式，也不把根目录配置交给 Vite 注入客户端。
+function readPorts(file: string) {
+  const ports: Partial<Record<PortName, string>> = {};
+  const content = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
+  for (const line of content.split(/\r?\n/)) {
+    const key = /^\s*(\w+)\b/.exec(line)?.[1];
+    if (key?.startsWith('NATIVE_NODE_')) throw new Error('原生节点配置不能用于本地 Web 开发');
+    if (key !== 'DEV_PORT' && key !== 'CHERRY_SERVER_PORT') continue;
+    const match = /^\s*\w+\s*=\s*(["']?)(\d+)\1(?:\s+#.*)?\s*$/.exec(line);
+    if (!match?.[2] || key in ports) throw new Error(`${key} 端口格式错误或重复`);
+    ports[key] = match[2];
   }
   return ports;
 }
-const ports = readPorts();
+
+function portOverrides(env: NodeJS.ProcessEnv, defaultFile: string) {
+  if (env.CHERRY_CONFIG !== undefined) return readPorts(env.CHERRY_CONFIG);
+  // dev-web.sh 已验证并注入两个端口，不能再混入根目录的开发配置。
+  const { DEV_PORT, CHERRY_SERVER_PORT } = env;
+  if (DEV_PORT !== undefined && CHERRY_SERVER_PORT !== undefined)
+    return { DEV_PORT, CHERRY_SERVER_PORT };
+  const ports = lstatSync(defaultFile, { throwIfNoEntry: false }) ? readPorts(defaultFile) : {};
+  return {
+    DEV_PORT: DEV_PORT ?? ports.DEV_PORT,
+    CHERRY_SERVER_PORT: CHERRY_SERVER_PORT ?? ports.CHERRY_SERVER_PORT,
+  };
+}
+
+export function developmentServer(env: NodeJS.ProcessEnv, defaultFile: string) {
+  const ports = portOverrides(env, defaultFile);
+  function port(key: PortName) {
+    const value = ports[key];
+    if (value === undefined) return schema.properties.server.properties[key].default;
+    const number = Number(value);
+    const { minimum, maximum } = schema.$defs.localPort;
+    if (!/^[1-9]\d*$/.test(value) || number < minimum || number > maximum) {
+      throw new Error(`${key} 必须是 ${minimum}–${maximum} 之间的十进制端口`);
+    }
+    return number;
+  }
+  const web = port('DEV_PORT');
+  const server = port('CHERRY_SERVER_PORT');
+  if (web === server) throw new Error('DEV_PORT 和 CHERRY_SERVER_PORT 不能相同');
+  return {
+    port: web,
+    strictPort: true,
+    proxy: { '/api': { target: `http://127.0.0.1:${server}`, changeOrigin: true } },
+  };
+}
 
 function monacoGroup(name: string, path: string) {
   return { name: 'monaco-' + name, test: new RegExp('/monaco-editor/esm/vs/' + path) };
@@ -26,6 +67,8 @@ function monacoGroup(name: string, path: string) {
 
 // https://vite.dev/config/
 export default defineConfig({
+  envDir: false,
+  envPrefix: [],
   plugins: [
     {
       name: 'cherry-refresh-dependencies',
@@ -43,15 +86,18 @@ export default defineConfig({
     },
     {
       name: 'cherry-local-origin',
+      config(_, { command, mode, isPreview }) {
+        if (command !== 'serve' || isPreview || mode === 'test' || process.env.VITEST) return;
+        const file = resolve(import.meta.dirname, '../../.env');
+        return { server: developmentServer(process.env, file) };
+      },
       configureServer(server) {
-        const trustedOrigin = process.env.CHERRY_WEB_ORIGIN;
         server.middlewares.use((request, response, next) => {
           const path = request.url ?? '/';
           const port = request.socket.localPort;
           const origin = `http://cherry.localhost:${port}`;
           if (
             !port ||
-            (trustedOrigin && trustedOrigin !== origin) ||
             request.method !== 'GET' ||
             !request.headers.accept?.includes('text/html') ||
             !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '') ||
@@ -108,16 +154,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
-  },
-  server: {
-    port: Number(ports.CHERRY_WEB_PORT),
-    proxy: {
-      '/api': {
-        target: `http://127.0.0.1:${ports.CHERRY_SERVER_PORT}`,
-        changeOrigin: true,
-      },
+      '@': resolve(import.meta.dirname, 'src'),
     },
   },
   test: {
@@ -127,7 +164,7 @@ export default defineConfig({
     environmentOptions: {
       jsdom: { url: 'http://localhost/' },
     },
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'vite.config.test.ts'],
     setupFiles: ['./src/test/setup.ts'],
   },
 });

@@ -31,11 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {
-            "cherry.browser.login-rate-limit-per-minute=5",
-            "cherry.browser.origin=http://cherry.localhost:5173",
-            "server.servlet.session.cookie.secure=false"
-        })
+        properties = {"cherry.browser.login-rate-limit-per-minute=5", "server.servlet.session.cookie.secure=false"})
 abstract class BrowserHttpTest {
     @TempDir
     static Path storage;

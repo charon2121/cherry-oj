@@ -62,7 +62,7 @@ public class SubmissionService {
             ObjectMapper json,
             PlatformTransactionManager manager,
             @Value("${cherry.submission.accepting:false}") boolean accepting,
-            @Value("${cherry.submission.messaging-enabled:false}") boolean messaging,
+            @Value("${cherry.tasks.enabled:false}") boolean messaging,
             SubmissionDispatch dispatch) {
         this.dispatch = dispatch;
         this.ids = ids;

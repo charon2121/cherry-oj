@@ -18,8 +18,8 @@ import dev
 
 class DevelopmentTest(unittest.TestCase):
     def setUp(self) -> None:
-        # 用户自己的 .local/runtime.json 和模型配置不参与开发脚本测试。
-        runtime = patch("dev.load_config", return_value=dev.RuntimeConfig({}, {}, {}, selected=False))
+        # 用户自己的 .env 和模型配置不参与开发脚本测试。
+        runtime = patch("dev.load_config", return_value=dev.RuntimeConfig({}, {}, {}))
         runtime.start()
         self.addCleanup(runtime.stop)
         environment = patch.dict(os.environ)

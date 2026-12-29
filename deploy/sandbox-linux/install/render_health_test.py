@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,14 +26,15 @@ class ConfigRenderTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.output = self.root / 'review'
-        self.config = self.root / 'environment.json'
-        self.control = 'http://127.0.0.1:18084'
-        self.advertise = 'http://127.0.0.1:15051'
-        self.config.write_text(json.dumps({
-            'version': 1, 'server': {},
-            'judge': {'parallelism': 2, 'heartbeatInterval': '6s', 'queueSize': 7},
-            'nodes': {'alpha': {'controlUrl': self.control, 'advertiseUrl': self.advertise, 'parallelism': 3}},
-        }))
+        self.config = self.root / '.env'
+        self.control = 'http://127.0.0.1:28084'
+        self.advertise = 'http://127.0.0.1:25051'
+        self.config.write_text(
+            'JUDGE_PARALLELISM=2\nJUDGE_QUEUE_SIZE=7\nCHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL=6s\n'
+            'ENGINE_LOG_LEVEL=WARN\nNATIVE_NODE_1_ID=alpha\nNATIVE_NODE_1_PARALLELISM=3\n'
+            f'NATIVE_NODE_1_CONTROL_URL={self.control}\nNATIVE_NODE_1_ADVERTISE_URL={self.advertise}\n'
+            'NATIVE_NODE_2_ID=beta-1.local\nNATIVE_NODE_2_QUEUE_SIZE=9\nNATIVE_NODE_2_HEARTBEAT_INTERVAL=4s\n',
+            encoding='utf-8')
 
     def run_render(self, *args: str, node_id: str = 'alpha') -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, '-EsB', str(Path(__file__).resolve().with_name('render.py')),
@@ -51,6 +53,7 @@ class ConfigRenderTests(unittest.TestCase):
         judge_path = self.output / 'judge.json'
         self.assertEqual(judge_path.stat().st_mode & 0o777, 0o600)
         judge = json.loads(judge_path.read_text())
+        self.assertEqual(judge['logging'], {'path': str(layout.JUDGE_DATA / 'logs'), 'level': 'WARN'})
         execution = judge['execution']
         self.assertEqual((execution['backend'], execution['parallelism'], execution['queueSize']), ('linux', 3, 7))
         self.assertEqual(judge['judge']['httpAddr'], '127.0.0.1:15051')
@@ -59,6 +62,33 @@ class ConfigRenderTests(unittest.TestCase):
             'deploymentManifest': str(layout.ETC / 'deployment.json'), 'heartbeatInterval': '6s',
             'controlToken': 'REPLACE_FROM_PRIVATE_TOKEN_FILE',
         })
+
+    def test_selected_node_inherits_capacity_and_overrides_queue_and_heartbeat(self) -> None:
+        result = self.run_render('--config', str(self.config), node_id='beta-1.local')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        judge = json.loads((self.output / 'judge.json').read_text())
+        self.assertEqual(judge['logging']['level'], 'WARN')
+        self.assertEqual(judge['execution']['queueSize'], 9)
+        self.assertEqual(judge['execution']['parallelism'], 2)
+        self.assertIn('box_count=2', (self.output / 'executor.conf').read_text().splitlines())
+        self.assertEqual(node.read_plan(self.output)['accounts'], layout.accounts(2))
+        selected = judge['judge']['node']
+        self.assertEqual(selected['id'], 'beta-1.local')
+        self.assertEqual(selected['heartbeatInterval'], '4s')
+        self.assertEqual(selected['controlPlaneURL'], 'http://127.0.0.1:18084')
+        self.assertEqual(selected['advertiseURL'], 'http://127.0.0.1:15051')
+
+    def test_native_file_does_not_inherit_development_shell_settings(self) -> None:
+        self.config.write_text('NATIVE_NODE_1_ID=alpha\n', encoding='utf-8')
+        with patch.dict(os.environ, JUDGE_PARALLELISM='2', JUDGE_QUEUE_SIZE='8', ENGINE_LOG_LEVEL='DEBUG',
+                        CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL='3s', CHERRY_OJ_JUDGE_NODE_LANGUAGES='cpp'):
+            result = self.run_render('--config', str(self.config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        judge = json.loads((self.output / 'judge.json').read_text())
+        self.assertEqual((judge['execution']['parallelism'], judge['execution']['queueSize']), (1, 4))
+        self.assertEqual(judge['judge']['node']['heartbeatInterval'], '10s')
+        self.assertNotIn('languages', judge['judge']['node'])
+        self.assertNotIn('level', judge['logging'])
 
     def test_mixed_sources_unknown_node_and_incomplete_flags_leave_no_review(self) -> None:
         config = ('--config', str(self.config))
@@ -73,14 +103,13 @@ class ConfigRenderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertFalse(self.output.exists())
 
-    def test_node_cannot_weaken_isolation_or_supply_a_token(self) -> None:
-        config = json.loads(self.config.read_text())
-        alpha = config['nodes']['alpha']
-        for field, value in (('backend', 'devhost'), ('controlUrl', 'http://example.org'),
-                             ('controlToken', 'test-only-sensitive-value')):
+    def test_invalid_settings_or_credentials_leave_no_review(self) -> None:
+        for field, value in (('NATIVE_NODE_1_BACKEND', 'devhost'),
+                             ('NATIVE_NODE_1_CONTROL_URL', 'http://example.org'),
+                             ('NATIVE_NODE_1_CONTROL_TOKEN', 'test-only-sensitive-value'),
+                             ('ENGINE_LOG_LEVEL', 'VERBOSE')):
             with self.subTest(field=field):
-                config['nodes']['alpha'] = {**alpha, field: value}
-                self.config.write_text(json.dumps(config))
+                self.config.write_text(f'NATIVE_NODE_1_ID=alpha\n{field}={value}\n', encoding='utf-8')
                 result = self.run_render('--config', str(self.config))
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertNotIn('test-only-sensitive-value', result.stderr + result.stdout)
@@ -92,6 +121,7 @@ class ConfigRenderTests(unittest.TestCase):
         judge = json.loads((self.output / 'judge.json').read_text())
         self.assertEqual((judge['execution']['parallelism'], judge['execution']['queueSize']), (1, 4))
         self.assertNotIn('heartbeatInterval', judge['judge']['node'])
+        self.assertNotIn('level', judge['logging'])
 
 
 class ReadinessAndDeploymentTests(unittest.TestCase):

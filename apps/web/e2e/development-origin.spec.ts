@@ -7,6 +7,7 @@ test('development page aliases redirect to the configured web origin with the sa
   request,
 }, testInfo) => {
   const vite = await createServer({
+    mode: 'test',
     cacheDir: testInfo.outputPath('vite-cache'),
     server: { host: '127.0.0.1', port: 0, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
@@ -42,6 +43,7 @@ test('the development app mounts before and after a dependency change', async ({
 }, testInfo) => {
   // 与常驻开发服务器隔离，但保留真实的依赖发现、预打包和浏览器模块加载。
   const vite = await createServer({
+    mode: 'test',
     cacheDir: testInfo.outputPath('vite-cache'),
     server: { host: '127.0.0.1', port: 0, ws: false, watch: null },
   });

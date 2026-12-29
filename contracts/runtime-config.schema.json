@@ -1,33 +1,48 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cherry-oj/contracts/runtime-config.schema.json",
-  "title": "Cherry OJ 环境配置 v1",
-  "description": "非敏感配置。nodes 为空用于本地开发，非空用于原生 Linux。共享值映射、跨字段校验和凭据边界见 docs/protocols/runtime-config.md。",
+  "title": "Cherry OJ 环境配置 v2",
+  "description": "非敏感 .env 经解析后的类型。server 和 runtime 直接使用键名，judge 和 NATIVE_NODE_<序号>_* 使用下表映射。version 由解析器提供。空节点用于本地开发，非空用于原生 Linux。凭据边界见 docs/protocols/runtime-config.md。",
+  "x-judgeEnv": {
+    "parallelism": "JUDGE_PARALLELISM", "queueSize": "JUDGE_QUEUE_SIZE",
+    "heartbeatInterval": "CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL", "languages": "CHERRY_OJ_JUDGE_NODE_LANGUAGES",
+    "port": "JUDGE_PORT", "logLevel": "ENGINE_LOG_LEVEL", "cpus": "JUDGE_CPUS",
+    "memoryBytes": "JUDGE_MEMORY_LIMIT", "pidsLimit": "JUDGE_PIDS_LIMIT",
+    "storeBytes": "JUDGE_STORE_SIZE", "workspaceBytes": "JUDGE_WORKSPACE_SIZE"
+  },
+  "x-nodeEnv": {
+    "ID": "id", "CONTROL_URL": "controlUrl", "ADVERTISE_URL": "advertiseUrl",
+    "PARALLELISM": "parallelism", "QUEUE_SIZE": "queueSize", "HEARTBEAT_INTERVAL": "heartbeatInterval"
+  },
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
   "properties": {
-    "version": {"const": 1},
+    "version": {"const": 2},
     "server": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "CHERRY_WEB_PORT": {"$ref": "#/$defs/localPort"},
-        "CHERRY_SERVER_PORT": {"$ref": "#/$defs/localPort"},
-        "CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS": {"type": "integer", "minimum": 86400, "maximum": 7776000},
-        "CHERRY_CUSTOM_RUN_ENABLED": {"type": "boolean"},
-        "CHERRY_CUSTOM_RUN_MAX_CONCURRENCY": {"type": "integer", "minimum": 1, "maximum": 64},
-        "CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET": {"$ref": "#/$defs/duration", "x-maxSeconds": 180},
-        "CHERRY_JUDGE_NODE_LEASE_DURATION": {"$ref": "#/$defs/duration", "x-maxSeconds": 300},
-        "CHERRY_JUDGE_TIMEOUT": {"$ref": "#/$defs/duration", "x-maxSeconds": 600},
-        "CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE": {"type": "integer", "minimum": 10, "maximum": 2147483647},
-        "CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 104857600},
-        "CHERRY_TEST_DATA_MAX_REQUEST_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 105906176},
-        "CHERRY_TEST_DATA_MAX_EXPANDED_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 1073741824},
-        "CHERRY_TEST_DATA_MAX_ENTRY_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 67108864},
-        "CHERRY_TEST_DATA_MAX_FILES": {"type": "integer", "minimum": 2, "maximum": 2000},
-        "CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO": {"type": "integer", "minimum": 2, "maximum": 100},
-        "CHERRY_PROBLEM_PACKAGE_MAX_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 134217728}
+        "DEV_PORT": {"$ref": "#/$defs/localPort", "default": 5174},
+        "CHERRY_SERVER_PORT": {"$ref": "#/$defs/localPort", "default": 9080},
+        "CHERRY_SUBMISSION_ACCEPTING": {"type": "boolean", "description": "任务启用时可暂停新提交。", "x-spring-property": "cherry.submission.accepting"},
+        "CHERRY_FORMAL_PARALLELISM": {"type": "integer", "minimum": 1, "maximum": 32, "default": 2, "x-spring-property": "cherry.formal.parallelism"},
+        "CHERRY_AUTHORING_PARALLELISM": {"type": "integer", "minimum": 1, "maximum": 32, "default": 1, "x-spring-property": "cherry.tasks.authoring-parallelism"},
+        "CHERRY_AGENT_PARALLELISM": {"type": "integer", "minimum": 1, "maximum": 32, "default": 4, "x-spring-property": "cherry.tasks.agent-parallelism"},
+        "CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS": {"type": "integer", "minimum": 86400, "maximum": 7776000, "x-spring-property": "cherry.auth.session-absolute-timeout-seconds"},
+        "CHERRY_CUSTOM_RUN_ENABLED": {"type": "boolean", "x-spring-property": "cherry.custom-run.enabled"},
+        "CHERRY_CUSTOM_RUN_MAX_CONCURRENCY": {"type": "integer", "minimum": 1, "maximum": 64, "x-spring-property": "cherry.custom-run.max-concurrency"},
+        "CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET": {"$ref": "#/$defs/duration", "x-maxSeconds": 180, "x-spring-property": "cherry.custom-run.max-execution-budget"},
+        "CHERRY_JUDGE_NODE_LEASE_DURATION": {"$ref": "#/$defs/duration", "x-maxSeconds": 300, "x-spring-property": "cherry.judging.node.lease-duration"},
+        "CHERRY_JUDGE_TIMEOUT": {"$ref": "#/$defs/duration", "x-maxSeconds": 600, "x-spring-property": "cherry.judging.judge-timeout"},
+        "CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE": {"type": "integer", "minimum": 10, "maximum": 2147483647, "x-spring-property": "cherry.browser.login-ip-rate-limit-per-minute"},
+        "CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 104857600, "x-spring-property": "cherry.problem.test-data.max-archive-size"},
+        "CHERRY_TEST_DATA_MAX_REQUEST_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 105906176, "x-spring-property": "spring.servlet.multipart.max-request-size"},
+        "CHERRY_TEST_DATA_MAX_EXPANDED_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 1073741824, "x-spring-property": "cherry.problem.test-data.max-expanded-size"},
+        "CHERRY_TEST_DATA_MAX_ENTRY_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 67108864, "x-spring-property": "cherry.problem.test-data.max-entry-size"},
+        "CHERRY_TEST_DATA_MAX_FILES": {"type": "integer", "minimum": 2, "maximum": 2000, "x-spring-property": "cherry.problem.test-data.max-files"},
+        "CHERRY_TEST_DATA_MAX_COMPRESSION_RATIO": {"type": "integer", "minimum": 2, "maximum": 100, "x-spring-property": "cherry.problem.test-data.max-compression-ratio"},
+        "CHERRY_PROBLEM_PACKAGE_MAX_SIZE": {"$ref": "#/$defs/size", "x-maxBytes": 134217728, "x-spring-property": "cherry.problem.package.max-size"}
       }
     },
     "judge": {
@@ -37,12 +52,31 @@
         "parallelism": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/parallelism"},
         "queueSize": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/queueSize"},
         "heartbeatInterval": {"$ref": "#/$defs/heartbeat"},
-        "port": {"$ref": "#/$defs/localPort"},
+        "port": {"$ref": "#/$defs/localPort", "default": 5051},
         "languages": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["cpp", "c", "java"]}, "description": "开发镜像中已安装的目录语言。原生节点只从发布清单识别语言。"},
         "cpus": {"type": "number", "minimum": 0.01, "maximum": 256, "multipleOf": 0.01},
         "memoryBytes": {"type": "integer", "minimum": 6291456, "maximum": 9223372036854775807},
+        "storeBytes": {"type": "integer", "minimum": 67108864, "maximum": 9223372036854775807},
+        "workspaceBytes": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
         "pidsLimit": {"type": "integer", "minimum": 1, "maximum": 2147483647},
         "logLevel": {"enum": ["DEBUG", "INFO", "WARN", "ERROR"]}
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "JVM_PROCESSORS": {"type": "integer", "minimum": 1, "maximum": 256},
+        "JVM_MAX_HEAP": {"type": "string", "pattern": "^[1-9][0-9]{0,8}[mg]$"},
+        "COMPOSE_PROJECT_NAME": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+        "DEV_ORIGIN": {"type": "string", "pattern": "^http://[a-z0-9.-]+[.]localhost:[0-9]{4,5}$"},
+        "CHERRY_OJ_JUDGE_NODE_ID": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/nodeId"},
+        "JUDGE_NODE_ID": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/nodeId"},
+        "JUDGE_TESTDATA_VOLUME": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]+$"}
+      },
+      "patternProperties": {
+        "^((MYSQL|RABBIT|SERVER|JUDGE)_HEALTH_(INTERVAL|TIMEOUT)|(SESSIONS|WEB)_HEALTH_INTERVAL|(SERVER|JUDGE)_STOP_GRACE_PERIOD)$": {"$ref": "#/$defs/duration"},
+        "^(MYSQL|RABBIT|SERVER|JUDGE|WEB)_HEALTH_RETRIES$": {"type": "integer", "minimum": 1, "maximum": 2147483647}
       }
     },
     "nodes": {
@@ -63,8 +97,9 @@
   },
   "if": {"required": ["nodes"], "properties": {"nodes": {"minProperties": 1}}},
   "then": {"properties": {
-    "server": {"propertyNames": {"not": {"enum": ["CHERRY_WEB_PORT", "CHERRY_SERVER_PORT"]}}},
-    "judge": {"propertyNames": {"enum": ["parallelism", "queueSize", "heartbeatInterval"]}}
+    "server": {"propertyNames": {"not": {"enum": ["DEV_PORT", "CHERRY_SERVER_PORT"]}}},
+    "runtime": {"propertyNames": {"enum": ["JVM_PROCESSORS", "JVM_MAX_HEAP"]}},
+    "judge": {"propertyNames": {"enum": ["parallelism", "queueSize", "heartbeatInterval", "logLevel"]}}
   }},
   "$defs": {
     "localPort": {"type": "integer", "minimum": 1024, "maximum": 65535},

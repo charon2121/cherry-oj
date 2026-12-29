@@ -8,17 +8,17 @@ import com.cherryoj.problem.application.AuthoringAttempts;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 
-record AuthoringTasks(TaskOutbox outbox, ObjectProvider<AuthoringAttempts> jobs, ObjectProvider<AgentRuntime> agents)
+record AuthoringTasks(
+        TaskOutbox outbox,
+        ObjectProvider<AuthoringAttempts> jobs,
+        ObjectProvider<AgentRuntime> agents,
+        @Value("${cherry.tasks.authoring-parallelism}") int concurrency)
         implements TaskHandler, AuthoringAttempts.Events {
     @Override
     public TaskMessage.Kind kind() {
         return AUTHORING;
-    }
-
-    @Override
-    public int concurrency() {
-        return 1;
     }
 
     @Override

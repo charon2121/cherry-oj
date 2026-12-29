@@ -31,7 +31,7 @@ LANGUAGE = re.compile(r'[a-z][a-z0-9-]{0,31}')
 
 def render(output: Path, release: str, node_id: str, control_url: str, advertise_url: str,
            toolchains: dict[str, str], parallelism: int = 1, *, queue_size: int = 4,
-           heartbeat_interval: str | None = None) -> None:
+           heartbeat_interval: str | None = None, log_level: str | None = None) -> None:
     """toolchains：语言编号 → 该语言 rootfs 清单（manifest.json）的 SHA256，每门语言一棵独立的 rootfs。"""
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}', release):
         raise ValueError('invalid release')
@@ -78,6 +78,8 @@ def render(output: Path, release: str, node_id: str, control_url: str, advertise
                                   maxEntries=128, retention='1h')))
     if heartbeat_interval is not None:
         judge['judge']['node']['heartbeatInterval'] = heartbeat_interval
+    if log_level is not None:
+        judge['logging']['level'] = log_level
     write_json(output/'judge-start.json', start)
     write_json(output/'judge.json', judge, 0o600)
     write_json(output/'plan.json', dict(version=1, release=release, nodeID=node_id, parallelism=parallelism,
@@ -111,7 +113,8 @@ def render_from_config(config: Path, output: Path, release: str, node_id: str, t
 
     node = load_config(config).node(node_id)
     render(output, release, node_id, node['controlUrl'], node['advertiseUrl'], toolchains,
-           parallelism=node['parallelism'], queue_size=node['queueSize'], heartbeat_interval=node['heartbeatInterval'])
+           parallelism=node['parallelism'], queue_size=node['queueSize'],
+           heartbeat_interval=node['heartbeatInterval'], log_level=node.get('logLevel'))
 
 
 def main() -> int:
@@ -119,7 +122,7 @@ def main() -> int:
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--release', required=True)
     parser.add_argument('--node-id', required=True)
-    parser.add_argument('--config', type=Path, help='从环境 JSON 的 nodes 中选择 --node-id 指定的节点')
+    parser.add_argument('--config', type=Path, help='从 .env 中按 --node-id 匹配 NATIVE_NODE_<序号>_ID')
     parser.add_argument('--control-url')
     parser.add_argument('--advertise-url')
     parser.add_argument('--toolchain', action='append', required=True, metavar='LANGUAGE=SHA256',

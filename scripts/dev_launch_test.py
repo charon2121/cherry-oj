@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -14,7 +15,8 @@ from unittest.mock import MagicMock, call, patch
 
 import dev
 from dev_build import sources
-from runtime_config import RuntimeConfig
+from runtime_config import PORTS, ROOT, RuntimeConfig, load_config
+from server_config import SERVER_KEYS
 
 
 RUNNING = "web\nserver\njudge\nmysql\nrabbit\nsessions\n"
@@ -22,14 +24,20 @@ RUNNING = "web\nserver\njudge\nmysql\nrabbit\nsessions\n"
 
 @unittest.skipUnless(shutil.which("docker"), "需要 Docker Compose 插件")
 class LocalComposeTest(unittest.TestCase):
-    def config(self, **values: str) -> dict:
+    def setUp(self) -> None:
         if subprocess.run(["docker", "compose", "version"], capture_output=True, timeout=15).returncode:
             self.skipTest("未安装 Docker Compose")
-        # 不引入本机 .env 或用户其他工程的 COMPOSE_FILE、卷名与地址。
+        # 让 Compose 自动发现 .env，同时隔离本机的站点身份和独立判题配置。
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        shutil.copyfile(dev.ROOT / "compose.yaml", self.root / "compose.yaml")
+
+    def config(self, **values: str) -> dict:
         env = {key: os.environ[key] for key in ("HOME", "PATH") if key in os.environ}
         data = subprocess.check_output(
-            ["docker", "compose", "--env-file", os.devnull, "config", "--format", "json"],
-            cwd=dev.ROOT, env=env | values, timeout=30,
+            ["docker", "compose", "config", "--format", "json"],
+            cwd=self.root, env=env | values, timeout=30,
         )
         return json.loads(data)["services"]
 
@@ -51,6 +59,44 @@ class LocalComposeTest(unittest.TestCase):
         port, = services["web"]["ports"]
         self.assertEqual((port["host_ip"], str(port["published"])), ("127.0.0.1", "5174"))
 
+    def test_example_matches_no_file_and_keeps_project_defaults_dynamic(self) -> None:
+        defaults = self.config()
+        shutil.copyfile(dev.ROOT / ".env.example", self.root / ".env")
+        self.assertEqual(self.config(), defaults)
+        self.assertEqual(self.config(DEV_PORT="", JUDGE_PARALLELISM="", JUDGE_MEMORY_LIMIT=""), defaults)
+        site = self.config(COMPOSE_PROJECT_NAME="cherry-trial", DEV_PORT="15174")
+        self.assertEqual(site["judge"]["environment"]["CHERRY_OJ_JUDGE_NODE_ID"], "cherry-trial")
+        self.assertEqual(site["server"]["environment"]["CHERRY_WEB_ORIGIN"], "http://cherry-trial.localhost:15174")
+
+    def test_local_overrides_are_scoped_to_their_services(self) -> None:
+        (self.root / ".env").write_text(
+            "DEV_PORT=15175\nDEV_ORIGIN=http://existing.localhost:${DEV_PORT}\n"
+            "JUDGE_PARALLELISM=3\nJUDGE_QUEUE_SIZE=12\nCHERRY_OJ_JUDGE_NODE_LANGUAGES=cpp,java\n"
+            "CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL=5s\nJUDGE_CPUS=2.5\nJUDGE_MEMORY_LIMIT=3g\n"
+            "JUDGE_PIDS_LIMIT=800\nJUDGE_STORE_SIZE=384m\nJUDGE_WORKSPACE_SIZE=2g\n"
+            "SERVER_HEALTH_RETRIES=50\nJUDGE_STOP_GRACE_PERIOD=25s\n"
+            "CHERRY_AGENT_SANDBOX_ENABLED=true\nUNRELATED=ignore\n", encoding="utf-8",
+        )
+        services = self.config()
+        self.assertEqual(str(services["web"]["ports"][0]["published"]), "15175")
+        server = services["server"]
+        self.assertEqual(server["environment"]["CHERRY_WEB_ORIGIN"], "http://existing.localhost:15175")
+        self.assertEqual(server["environment"]["CHERRY_AGENT_SANDBOX_ENABLED"], "false")
+        self.assertEqual(server["healthcheck"]["retries"], 50)
+        judge = services["judge"]
+        self.assertEqual(judge["environment"]["CHERRY_OJ_EXECUTION_PARALLELISM"], "3")
+        self.assertEqual(judge["environment"]["CHERRY_OJ_EXECUTION_QUEUE_SIZE"], "12")
+        self.assertEqual(judge["environment"]["CHERRY_OJ_JUDGE_NODE_LANGUAGES"], "cpp,java")
+        self.assertEqual(judge["environment"]["CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL"], "5s")
+        self.assertEqual(float(judge["cpus"]), 2.5)
+        self.assertEqual(int(judge["mem_limit"]), 3 * 1024**3)
+        self.assertEqual(judge["pids_limit"], 800)
+        self.assertIn("noexec,size=384m", judge["tmpfs"][0])
+        self.assertIn(",exec,size=2g", judge["tmpfs"][1])
+        self.assertEqual(judge["stop_grace_period"], "25s")
+        for service in services.values():
+            self.assertNotIn("UNRELATED", service.get("environment", {}))
+
     def test_isolated_site_and_existing_browser_origin(self) -> None:
         site = self.config(COMPOSE_PROJECT_NAME="cherry-trial", DEV_PORT="15174")
         self.assertEqual(site["server"]["environment"]["CHERRY_WEB_ORIGIN"], "http://cherry-trial.localhost:15174")
@@ -59,6 +105,50 @@ class LocalComposeTest(unittest.TestCase):
         existing = self.config(DEV_ORIGIN=origin, CHERRY_OJ_JUDGE_NODE_ID="cherry-dev-1234567890")
         self.assertEqual(existing["server"]["environment"]["CHERRY_WEB_ORIGIN"], origin)
         self.assertEqual(existing["judge"]["environment"]["CHERRY_OJ_JUDGE_NODE_ID"], "cherry-dev-1234567890")
+
+    def test_source_and_prebuilt_use_the_same_scoped_settings(self) -> None:
+        example = (ROOT / ".env.example").read_text()
+        business = set(SERVER_KEYS) - set(PORTS)
+        overrides = {
+            name: value for name, value in re.findall(r"^# (CHERRY_\w+)=(\S+)$", example, re.M) if name in business
+        }
+        self.assertEqual(set(overrides), business)
+        overrides.update(CHERRY_CUSTOM_RUN_ENABLED="false", CHERRY_SUBMISSION_ACCEPTING="false",
+                         CHERRY_AGENT_PARALLELISM="3", CHERRY_TEST_DATA_MAX_ARCHIVE_SIZE="12MB")
+        settings = {
+            **overrides, "COMPOSE_PROJECT_NAME": "isolated", "DEV_PORT": "16121", "JUDGE_PORT": "5201",
+            "CHERRY_OJ_JUDGE_NODE_ID": "temp-node", "ENGINE_LOG_LEVEL": "DEBUG",
+            "JUDGE_STORE_SIZE": "384m", "JUDGE_PARALLELISM": "3", "JVM_MAX_HEAP": "768m",
+            "JVM_PROCESSORS": "3", "JUDGE_HEALTH_INTERVAL": "8s", "WEB_HEALTH_RETRIES": "15",
+        }
+        path = self.root / ".env"
+        path.write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
+        self.assertEqual(load_config(path).spring(), overrides)
+        source = self.config()
+        shutil.copyfile(ROOT / "deploy/docker/compose.yaml", self.root / "compose.yaml")
+        release = self.config()
+        for services in (source, release):
+            server = services["server"]["environment"]
+            judge = services["judge"]["environment"]
+            self.assertEqual({key: server[key] for key in business}, overrides)
+            self.assertEqual(server["CHERRY_WEB_ORIGIN"], "http://isolated.localhost:16121")
+            self.assertEqual(server["JVM_MAX_HEAP"], "768m")
+            self.assertEqual(server["JVM_PROCESSORS"], "3")
+            self.assertEqual(server["CHERRY_SERVER_AUTHORING_JUDGE_URL"], "http://127.0.0.1:5201")
+            self.assertEqual(judge["CHERRY_OJ_JUDGE_HTTP_ADDR"], "127.0.0.1:5201")
+            self.assertEqual(judge["CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL"], server["CHERRY_SERVER_AUTHORING_JUDGE_URL"])
+            self.assertEqual(judge["CHERRY_OJ_LOGGING_LEVEL"], "DEBUG")
+            self.assertEqual(judge["CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES"], "384m")
+            self.assertIn("size=384m", services["judge"]["tmpfs"][0])
+            self.assertIn("http://127.0.0.1:5201/version", services["judge"]["healthcheck"]["test"])
+            self.assertIn(".erlang.cookie", services["rabbit"]["healthcheck"]["test"][1])
+            for name, service in services.items():
+                if name != "server":
+                    self.assertTrue(business.isdisjoint(service.get("environment", {})))
+        for name in source:
+            for key in ("environment", "healthcheck", "ports", "tmpfs", "mem_limit", "cpus", "pids_limit"):
+                with self.subTest(service=name, key=key):
+                    self.assertEqual(source[name].get(key), release[name].get(key))
 
 
 class DockerLaunchTest(unittest.TestCase):

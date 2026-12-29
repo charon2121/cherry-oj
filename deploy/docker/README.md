@@ -2,6 +2,13 @@
 
 使用 Linux 容器（amd64 或 arm64），请留出本机端口 `17050`。[安装命令](../../README.md#docker-一键安装)直接拉取预构建镜像，无需下载源码。
 
+本目录的 [Compose 模板](./compose.yaml) 与源码版共用[环境变量名称](../../.env.example)。使用包含环境配置 v2 的发行版时，在独立目录的 `.env` 里只写需要覆盖的项。默认端口为 `17050`，复制整个源码示例会把它改为 `5174`。请保留现有的项目名和数据卷。
+重新启动后用下面的命令查看实际登录地址，使用 SSH 转发时同步调整本地和远端端口。
+
+```sh
+docker compose -p cherry-oj -f oci://ghcr.io/charon2121/cherry-oj:latest exec -T server printenv CHERRY_WEB_ORIGIN
+```
+
 本地版仅供个人运行可信代码。Web 仅绑定 `127.0.0.1`，判题使用无沙箱隔离的 devhost。不要通过反向代理、公共隧道或改端口绑定对外开放。接收其他人的提交前请[部署隔离判题节点](../sandbox-linux/install/README.md)。
 
 ## 安装前检查

@@ -105,12 +105,7 @@ def exercise(stack: Development) -> None:
 
     def restart(*, accepting: bool) -> None:
         dc("stop", "web", "judge", "server")
-        compose = stack.root / stack.overlay
-        original = (ROOT / stack.overlay).read_text()
-        marker = "      CHERRY_SERVER_TASKS_ENABLED:"
-        require(original.count(marker) == 1, "找不到单体任务配置")
-        compose.write_text(original if accepting else original.replace(
-            marker, '      CHERRY_SUBMISSION_ACCEPTING: "false"\n' + marker))
+        stack.env["CHERRY_SUBMISSION_ACCEPTING"] = "true" if accepting else "false"
         stack.start()
 
     def request(path: str, method: str = "GET", body: Any = None, content_type: str = "application/json", expect: int = 200, extra_headers: dict[str, str] | None = None) -> Any:

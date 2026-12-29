@@ -11,7 +11,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties = "cherry.custom-run.enabled=false")
+@TestPropertySource(
+        properties = {
+            "CHERRY_CUSTOM_RUN_ENABLED=false",
+            "CHERRY_SUBMISSION_ACCEPTING=true",
+            "CHERRY_WEB_ORIGIN=http://test.localhost:8517"
+        })
 class AccountHttpTests extends BrowserHttpTest {
     @Test
     void disabledExecutionPreservesHistoryAndRejectsNewWork() throws Exception {
@@ -52,7 +57,7 @@ class AccountHttpTests extends BrowserHttpTest {
 
     @Test
     void onlyConfiguredOriginCanPreflightAnAdminWrite() throws Exception {
-        String origin = "http://cherry.localhost:5173";
+        String origin = "http://test.localhost:8517";
         var allowed = preflight(origin);
         assertThat(allowed.statusCode()).isEqualTo(200);
         assertThat(allowed.headers().firstValue("Access-Control-Allow-Origin")).hasValue(origin);

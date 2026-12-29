@@ -156,16 +156,16 @@ class UpgradeTests(NodeTestCase):
     def test_upgrade_and_rollback_only_need_review_materials_and_installed_token(self) -> None:
         previous = (self.etc / 'judge.json').read_bytes()
         review, source = self.release('v2')
-        config = self.root / 'runtime.json'
-        config.write_text(json.dumps({
-            'version': 1, 'server': {}, 'judge': {'parallelism': 2, 'queueSize': 7, 'heartbeatInterval': '6s'},
-            'nodes': {'node-1': {'controlUrl': 'http://127.0.0.1:18084', 'advertiseUrl': 'http://127.0.0.1:15051'}},
-        }))
+        config = self.root / '.env'
+        config.write_text(
+            'JUDGE_PARALLELISM=2\nJUDGE_QUEUE_SIZE=7\nCHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL=6s\n'
+            'ENGINE_LOG_LEVEL=ERROR\nNATIVE_NODE_1_ID=node-1\n', encoding='utf-8')
         rendered = self.root / 'from-config'
         render_from_config(config, rendered, 'v2', 'node-1', node.read_plan(review)['toolchains'])
         config.unlink()
         manage.upgrade(rendered, source)
         judge = json.loads((self.etc / 'judge.json').read_text())
+        self.assertEqual(judge['logging']['level'], 'ERROR')
         self.assertEqual(judge['execution']['queueSize'], 7)
         self.assertEqual(judge['judge']['node']['heartbeatInterval'], '6s')
         self.assertEqual(judge['judge']['node']['controlToken'], TOKEN)

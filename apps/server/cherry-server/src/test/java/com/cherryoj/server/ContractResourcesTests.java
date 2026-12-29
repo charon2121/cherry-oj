@@ -15,6 +15,7 @@ class ContractResourcesTests {
                 "execution-profile.schema.json",
                 "languages.json",
                 "problem-package.schema.json",
+                "runtime-config.schema.json",
                 "task-message.schema.json"
             })
     void assembledClasspathContainsOneUnmodifiedCopyOfEachContract(String name) throws IOException {

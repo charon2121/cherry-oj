@@ -10,7 +10,7 @@ from pathlib import Path
 JUDGE_COMPOSE = "scripts/compose.judge.yaml"
 MONOLITH_COMPOSE = "scripts/compose.monolith.yaml"
 INPUTS = (
-    "scripts/dev.Dockerfile", "scripts/dev-nginx.conf", "ports.env", "contracts/*.json",
+    "scripts/dev.Dockerfile", "scripts/dev-nginx.conf", "contracts/*.json",
     "apps/server/mvnw", "apps/server/.mvn/wrapper/maven-wrapper.properties",
     "apps/server/pom.xml", "apps/server/*/pom.xml", "apps/server/*/src/main/**/*",
     "apps/web/package*.json", "apps/web/tsconfig*.json", "apps/web/vite.config.ts",

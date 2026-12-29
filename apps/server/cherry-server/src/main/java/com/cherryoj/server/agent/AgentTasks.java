@@ -4,16 +4,14 @@ import com.cherryoj.agent.AgentRuntime;
 import com.cherryoj.messaging.*;
 import java.time.Instant;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 
-record AgentTasks(ObjectProvider<AgentRuntime> runtime) implements TaskHandler {
+record AgentTasks(
+        ObjectProvider<AgentRuntime> runtime,
+        @Value("${cherry.tasks.agent-parallelism}") int concurrency) implements TaskHandler {
     @Override
     public TaskMessage.Kind kind() {
         return TaskMessage.Kind.AGENT;
-    }
-
-    @Override
-    public int concurrency() {
-        return 4;
     }
 
     @Override

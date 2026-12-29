@@ -48,8 +48,11 @@ class ServerConfigTest(unittest.TestCase):
 
     def test_integer_ranges_match_host_and_spring_constraints(self) -> None:
         for key, low, high in (
-            ("CHERRY_WEB_PORT", 1024, 65535),
+            ("DEV_PORT", 1024, 65535),
             ("CHERRY_SERVER_PORT", 1024, 65535),
+            ("CHERRY_FORMAL_PARALLELISM", 1, 32),
+            ("CHERRY_AUTHORING_PARALLELISM", 1, 32),
+            ("CHERRY_AGENT_PARALLELISM", 1, 32),
             ("CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS", 86_400, 7_776_000),
             ("CHERRY_CUSTOM_RUN_MAX_CONCURRENCY", 1, 64),
             ("CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE", 10, 2_147_483_647),

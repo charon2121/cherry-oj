@@ -4,6 +4,7 @@ import com.cherryoj.account.AccountModule;
 import com.cherryoj.json.StrictJson;
 import com.cherryoj.server.agent.AgentAssembly;
 import com.cherryoj.server.config.PersistenceConfiguration;
+import com.cherryoj.server.config.RuntimeSettings;
 import com.cherryoj.server.files.FileAssembly;
 import com.cherryoj.server.problems.ProblemAssembly;
 import com.cherryoj.server.submissions.SubmissionAssembly;
@@ -22,6 +23,7 @@ import org.springframework.context.annotation.Import;
 @SpringBootConfiguration
 @EnableAutoConfiguration(exclude = UserDetailsServiceAutoConfiguration.class)
 @Import({
+    RuntimeSettings.class,
     PersistenceConfiguration.class,
     AccountModule.class,
     FileAssembly.class,

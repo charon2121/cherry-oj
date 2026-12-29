@@ -9,6 +9,8 @@ import com.cherryoj.contract.judging.ExecutionProfile.JudgeLimits;
 import com.cherryoj.contract.judging.FormalResult;
 import com.cherryoj.contract.judging.ProblemJudgeSnapshot;
 import com.cherryoj.id.UuidV7;
+import com.cherryoj.messaging.TaskHandler;
+import com.cherryoj.messaging.TaskMessage;
 import com.cherryoj.submission.api.SubmissionDtos.*;
 import com.cherryoj.submission.api.SubmissionException;
 import com.cherryoj.submission.integration.SubmissionPrerequisites;
@@ -37,6 +39,10 @@ import tools.jackson.databind.ObjectMapper;
         classes = com.cherryoj.server.CherryServer.class,
         properties = {
             "cherry.tasks.enabled=true",
+            "CHERRY_SUBMISSION_ACCEPTING=false",
+            "CHERRY_FORMAL_PARALLELISM=3",
+            "CHERRY_AUTHORING_PARALLELISM=2",
+            "CHERRY_AGENT_PARALLELISM=5",
             "cherry.tasks.rabbit-uri=amqp://localhost",
             "cherry.problem.test-data.recovery-enabled=false"
         })
@@ -109,6 +115,23 @@ class SubmissionPersistenceTests {
 
     Create request(String source) {
         return new Create(problem, "cpp", source);
+    }
+
+    @Test
+    void pauseLeavesExistingSubmissionsAndIndependentWorkersAvailable(@Autowired List<TaskHandler> handlers) {
+        var slots = new EnumMap<TaskMessage.Kind, Integer>(TaskMessage.Kind.class);
+        for (var handler : handlers) slots.put(handler.kind(), handler.concurrency());
+        assertEquals(
+                Map.of(TaskMessage.Kind.JUDGE, 3, TaskMessage.Kind.AUTHORING, 2, TaskMessage.Kind.AGENT, 5), slots);
+        String key = UUID.randomUUID().toString();
+        var body = request("source");
+        var accepted = service.create(user, key, body);
+        assertEquals(accepted.view(), readService.create(user, key, body).view());
+        assertEquals(accepted.view(), readService.request(user, key));
+        var paused = assertThrows(
+                SubmissionException.class,
+                () -> readService.create(user, UUID.randomUUID().toString(), body));
+        assertEquals("SUBMISSIONS_PAUSED", paused.code());
     }
 
     @Test

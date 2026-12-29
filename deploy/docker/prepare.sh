@@ -3,6 +3,26 @@
 set -eu
 umask 077
 
+# 直接用 Compose 时也先核对关联端口，再初始化数据卷。
+check_port() {
+    case "$2" in
+        ''|0*|*[!0-9]*) ;;
+        *) if [ "${#2}" -le 5 ] && [ "$2" -ge 1024 ] && [ "$2" -le 65535 ]; then return; fi ;;
+    esac
+    echo "$1 须为 1024 至 65535 的端口。" >&2
+    exit 1
+}
+check_port DEV_PORT "$DEV_PORT"
+check_port JUDGE_PORT "$JUDGE_PORT"
+if [ "$JUDGE_PORT" = 8080 ] || [ "$JUDGE_PORT" = "$DEV_PORT" ]; then
+    echo 'JUDGE_PORT 不能与 Web 端口或容器内的 Java 端口 8080 相同。' >&2
+    exit 1
+fi
+if ! printf '%s\n' "$DEV_ORIGIN" | grep -Eq "^http://[a-z0-9.-]+[.]localhost:$DEV_PORT$"; then
+    echo 'DEV_ORIGIN 须为 .localhost 本机站点且端口与 DEV_PORT 一致。' >&2
+    exit 1
+fi
+
 secret() {
     value=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
     [ "${#value}" = 48 ] || exit 1

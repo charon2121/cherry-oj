@@ -7,17 +7,25 @@ import json
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from typing import Any
 
 
 def main() -> int:
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
-    headers = {"Host": "cherry-oj.localhost:17050", "Origin": "http://cherry-oj.localhost:17050"}
+    origin = subprocess.check_output(["docker", "compose", "exec", "-T", "server", "printenv", "CHERRY_WEB_ORIGIN"],
+                                     text=True, timeout=15).strip()
+    site = urllib.parse.urlsplit(origin)
+    binding = subprocess.check_output(["docker", "compose", "port", "web", "80"], text=True, timeout=15).strip()
+    if site.scheme != "http" or not site.hostname or not site.hostname.endswith(".localhost") or (
+            binding != f"127.0.0.1:{site.port}"):
+        raise RuntimeError("Web 端口或登录来源与本机站点不符")
+    headers = {"Host": site.netloc, "Origin": origin}
 
     def request(path: str, data: dict[str, str] | None = None) -> dict[str, Any]:
         body = json.dumps(data).encode() if data else None
-        req = urllib.request.Request("http://127.0.0.1:17050/api/" + path, body, headers)
+        req = urllib.request.Request(f"http://127.0.0.1:{site.port}/api/" + path, body, headers)
         with client.open(req, timeout=15) as response:
             return json.load(response)["data"]
 

@@ -47,7 +47,7 @@ def _size_bytes(key: str, value: object) -> int:
 
 def validate_server(raw: object) -> dict[str, str]:
     if not isinstance(raw, dict):
-        raise ValueError("server 须为 JSON 对象")
+        raise ValueError("server 须为键值映射")
     # 未覆盖的容量沿用 application.yaml 的上限，仅参与关联校验，不向进程另写一套默认值。
     sizes = {key: field["x-maxBytes"] for key, field in _FIELDS.items() if "x-maxBytes" in field}
     env: dict[str, str] = {}

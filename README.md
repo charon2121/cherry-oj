@@ -24,6 +24,8 @@ docker compose up -d --wait
 ```
 
 新工作区默认访问 [Cherry OJ](http://cherry-local.localhost:5174/)。[查看登录地址、初始密码和启停方法](./docs/local-development.md#从本地源码启动)。本地判题仅限可信代码。
+无需预先创建 `.env`。Web、Java、Go 和 Docker 共用根目录的 [环境变量示例](./.env.example)，可按需[调整端口、登录、上传、并发和资源](./docs/local-development.md#调整根-compose-配置)。
+原生 Linux 部署使用[独立环境文件](./config/linux.env.example)，由同一份配置生成 Go 节点和 C 沙箱的安装参数。
 
 ## Docker 一键安装
 

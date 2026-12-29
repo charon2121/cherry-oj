@@ -10,8 +10,7 @@ FROM node:26-bookworm-slim AS web
 WORKDIR /src/apps/web
 COPY apps/web/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY ports.env /src/
-COPY contracts/languages.json /src/contracts/
+COPY contracts/languages.json contracts/runtime-config.schema.json /src/contracts/
 COPY apps/web/ ./
 RUN npm run build
 

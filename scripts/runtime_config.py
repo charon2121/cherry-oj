@@ -8,74 +8,68 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from server_config import SCHEMA, duration_seconds, validate_integer, validate_server
+from env_file import DEFAULT_PORTS, JUDGE_ENV, JUDGE_FIELDS, JUDGE_PORT, PORTS, parse_env, read_env, runtime_spec
+from server_config import SCHEMA, SERVER_KEYS, duration_seconds, validate_integer, validate_server
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_FILE = ROOT / ".local/runtime.json"
+DEFAULT_FILE = ROOT / ".env"
 CONTRACTS = ROOT / "contracts"
 REGISTRATION = json.loads((CONTRACTS / "judge-node.schema.json").read_text(encoding="utf-8"))[
     "$defs"]["Registration"]["properties"]
-PORTS = ("CHERRY_WEB_PORT", "CHERRY_SERVER_PORT")
-LOCAL_NODE = {"JUDGE_NODE_LANGUAGES": "cpp,c,java", "JUDGE_HEARTBEAT_INTERVAL": "3s"}
-JUDGE_ENV = {
-    "parallelism": "SANDBOX_PARALLELISM", "queueSize": "SANDBOX_QUEUE_SIZE",
-    "heartbeatInterval": "JUDGE_HEARTBEAT_INTERVAL", "languages": "JUDGE_NODE_LANGUAGES",
-    "logLevel": "ENGINE_LOG_LEVEL", "cpus": "JUDGE_CPUS", "memoryBytes": "JUDGE_MEMORY_LIMIT",
-    "pidsLimit": "JUDGE_PIDS_LIMIT", "port": "JUDGE_PORT",
-}
+JVM_KEYS = {"JVM_PROCESSORS", "JVM_MAX_HEAP"}
+STANDALONE_KEYS = {"JUDGE_NODE_ID", "JUDGE_TESTDATA_VOLUME"}
+IDENTITY_KEYS = STANDALONE_KEYS | {"COMPOSE_PROJECT_NAME", "DEV_ORIGIN", "CHERRY_OJ_JUDGE_NODE_ID"}
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("环境配置含重复字段")
-    return result
+def _capacity(values: dict[str, Any], node: str | None = None) -> None:
+    def label(key: str) -> str:
+        return f"原生节点 {node} 的 {key}" if node else JUDGE_ENV[key]
 
-
-def _object(raw: object, fields: dict[str, Any], name: str) -> dict[str, Any]:
-    if not isinstance(raw, dict) or raw.keys() - fields.keys():
-        raise ValueError(f"{name} 须为只含允许字段的对象，请核对拼写，密钥须单独注入")
-    return raw
-
-
-def _capacity(values: dict[str, Any]) -> None:
     for key in ("parallelism", "queueSize"):
         if key in values:
-            validate_integer(key, values[key], REGISTRATION[key])
+            validate_integer(label(key), values[key], REGISTRATION[key])
     if "heartbeatInterval" in values:
-        if duration_seconds(values["heartbeatInterval"]) > SCHEMA["$defs"]["heartbeat"]["x-maxSeconds"]:
-            raise ValueError("heartbeatInterval 不能超过 60s")
+        limit = SCHEMA["$defs"]["heartbeat"]["x-maxSeconds"]
+        key = label("heartbeatInterval")
+        try:
+            seconds = duration_seconds(values["heartbeatInterval"])
+        except ValueError as error:
+            raise ValueError(f"{key} {error}") from None
+        if seconds > limit:
+            raise ValueError(f"{key} 不能超过 {limit}s")
 
 
-def _local_judge(values: dict[str, Any]) -> None:
+def _judge_settings(values: dict[str, Any]) -> None:
     fields = SCHEMA["properties"]["judge"]["properties"]
-    for key in ("memoryBytes", "pidsLimit"):
+    for key in ("memoryBytes", "pidsLimit", "storeBytes", "workspaceBytes"):
         if key in values:
-            validate_integer(key, values[key], fields[key])
+            validate_integer(JUDGE_ENV[key], values[key], fields[key])
+    if values.get("storeBytes", 256 << 20) > values.get("memoryBytes", 2560 << 20):
+        raise ValueError("JUDGE_STORE_SIZE 不得超过 JUDGE_MEMORY_LIMIT")
     if "port" in values:
-        validate_integer("judge.port", values["port"], SCHEMA["$defs"]["localPort"])
+        validate_integer("JUDGE_PORT", values["port"], SCHEMA["$defs"]["localPort"])
         if values["port"] == 8080:
-            raise ValueError("judge.port 与开发容器内的 Java 端口 8080 冲突")
+            raise ValueError("JUDGE_PORT 与开发容器内的 Java 端口 8080 冲突")
     if "cpus" in values:
         cpus = values["cpus"]
         spec = fields["cpus"]
         if (type(cpus) not in (int, float) or not spec["minimum"] <= cpus <= spec["maximum"]
                 or round(cpus, 2) != cpus):
-            raise ValueError("judge.cpus 须为 0.01 至 256 之间的数，最多两位小数")
+            raise ValueError("JUDGE_CPUS 须为 0.01 至 256 之间的数，最多两位小数")
     if "logLevel" in values and values["logLevel"] not in fields["logLevel"]["enum"]:
-        raise ValueError("judge.logLevel 无效")
+        raise ValueError("ENGINE_LOG_LEVEL 无效")
     if "languages" in values:
         languages = values["languages"]
         catalog = fields["languages"]["items"]["enum"]
         if (not isinstance(languages, list) or not languages
                 or any(not isinstance(lang, str) or lang not in catalog for lang in languages)
                 or len(set(languages)) != len(languages)):
-            raise ValueError("judge.languages 只能选择开发镜像中的语言（" + "、".join(catalog) + "），不可重复或为空")
+            raise ValueError("CHERRY_OJ_JUDGE_NODE_LANGUAGES 只能选择开发镜像中的语言（" + "、".join(catalog) + "），不可重复或为空")
 
 
 def _nodes(nodes: dict[str, Any], judge: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -88,8 +82,8 @@ def _nodes(nodes: dict[str, Any], judge: dict[str, Any]) -> dict[str, dict[str, 
     for name, raw in nodes.items():
         if not re.fullmatch(REGISTRATION["nodeId"]["pattern"], name):
             raise ValueError("nodes 中的节点编号不符合注册协议")
-        item = base | _object(raw, fields, "nodes 下的节点")
-        _capacity(item)
+        item = base | raw
+        _capacity(item, name)
         for key in ("controlUrl", "advertiseUrl"):
             url = item[key]
             if (not isinstance(url, str) or not re.fullmatch(SCHEMA["$defs"]["loopback"]["pattern"], url)
@@ -105,27 +99,16 @@ def _nodes(nodes: dict[str, Any], judge: dict[str, Any]) -> dict[str, dict[str, 
     return result
 
 
-def default_ports() -> dict[str, str]:
-    ports = {}
-    for line in (ROOT / "ports.env").read_text().splitlines():
-        key, _, value = line.partition("=")
-        if key not in PORTS:
-            continue
-        if key in ports or not re.fullmatch(r"[1-9][0-9]{3,4}", value):
-            raise ValueError(f"ports.env 的 {key} 端口错误或重复")
-        validate_integer(key, int(value), SCHEMA["$defs"]["localPort"])
-        ports[key] = value
-    if set(ports) != set(PORTS):
-        raise ValueError("ports.env 缺少本地 Web 或单体端口")
-    return ports
-
-
 @dataclass(frozen=True)
 class RuntimeConfig:
     server: dict[str, str]
     judge: dict[str, Any]
     nodes: dict[str, dict[str, Any]]
-    selected: bool = True
+    runtime: dict[str, str] = field(default_factory=dict)
+
+    def jvm_options(self) -> list[str]:
+        flags = {"JVM_PROCESSORS": "-XX:ActiveProcessorCount=", "JVM_MAX_HEAP": "-Xmx"}
+        return [prefix + self.runtime[key] for key, prefix in flags.items() if key in self.runtime]
 
     def node(self, node_id: str) -> dict[str, Any]:
         if node_id not in self.nodes:
@@ -138,52 +121,47 @@ class RuntimeConfig:
     def local_ports(self) -> dict[str, str]:
         if self.nodes:
             raise ValueError("含原生节点的配置不能用于启动本地开发环境")
-        return default_ports() | {key: self.server[key] for key in PORTS if key in self.server}
+        return DEFAULT_PORTS | {key: self.server[key] for key in PORTS if key in self.server}
 
     def compose(self) -> dict[str, str]:
         if self.nodes:
             raise ValueError("不能将原生节点配置传给开发容器")
+        overrides = {key: val for key, val in self.runtime.items() if key not in IDENTITY_KEYS}
+        return overrides | self.judge_env()
+
+    def judge_env(self) -> dict[str, str]:
         return {JUDGE_ENV[key]: ",".join(value) if key == "languages" else str(value)
                 for key, value in self.judge.items()}
 
     def preview(self) -> dict[str, Any]:
+        preview = {"server": self.spring(), "runtime": self.runtime}
         if self.nodes:
-            return {"server": self.spring(), "nodes": self.nodes}
-        return {"server": self.spring(), "splitPorts": self.local_ports(),
-                "judge": LOCAL_NODE | self.compose(), "agentSandbox": False}
+            return preview | {"nodes": self.nodes}
+        return preview | {"splitPorts": self.local_ports(), "judge": self.judge_env(), "agentSandbox": False}
 
 
 def load_config(path: Path | None = None) -> RuntimeConfig:
     if path is None and "CHERRY_CONFIG" in os.environ:
         path = Path(os.environ["CHERRY_CONFIG"])
-    if path is None and not DEFAULT_FILE.exists() and not DEFAULT_FILE.is_symlink():
-        default_ports()
-        return RuntimeConfig({}, {}, {}, selected=False)
     src = path or DEFAULT_FILE
-    try:
-        raw = json.loads(src.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    except json.JSONDecodeError as error:
-        raise ValueError(f"环境配置 JSON 格式错误，第 {error.lineno} 行第 {error.colno} 列") from None
-    except (RecursionError, UnicodeError):
-        raise ValueError("环境配置须为有效的 UTF-8 JSON") from None
-    fields = SCHEMA["properties"]
-    raw = _object(raw, fields, "环境配置")
-    if type(raw.get("version")) is not int or raw["version"] != fields["version"]["const"]:
-        raise ValueError("环境配置 version 必须为整数 1")
-    server = validate_server(raw.get("server", {}))
-    judge = _object(raw.get("judge", {}), fields["judge"]["properties"], "judge")
-    nodes = raw.get("nodes", {})
-    if not isinstance(nodes, dict):
-        raise ValueError("nodes 须为按节点编号索引的对象")
+    selected = path is not None or src.exists() or src.is_symlink()
+    inherited_port = os.environ.get("DEV_PORT") if path is None else None
+    values = read_env(src, inherited_port) if selected else {}
+    # 显式指定的环境是封闭的，原生部署也不继承开发终端的参数。
+    if path is None and not any(key.startswith("NATIVE_NODE_") for key in values):
+        values.update({key: val for key, val in os.environ.items()
+                       if key in SERVER_KEYS or key in JUDGE_FIELDS or runtime_spec(key)})
+    raw, judge, nodes, runtime = parse_env(values, REGISTRATION["nodeId"]["pattern"])
+    server = validate_server(raw)
     _capacity(judge)
+    _judge_settings(judge)
     if nodes:
         allowed = SCHEMA["then"]["properties"]["judge"]["propertyNames"]["enum"]
-        if any(key in server for key in PORTS) or judge.keys() - set(allowed):
+        if any(key in server for key in PORTS) or judge.keys() - set(allowed) or runtime.keys() - JVM_KEYS:
             raise ValueError("原生配置不接受开发端口、语言和容器参数，语言由工具链决定")
-        return RuntimeConfig(server, judge, _nodes(nodes, judge))
-    _local_judge(judge)
-    config = RuntimeConfig(server, judge, {})
-    if len({*config.local_ports().values(), str(judge.get("port", 5051))}) != 3:
+        return RuntimeConfig(server, judge, _nodes(nodes, judge), runtime=runtime)
+    config = RuntimeConfig(server, judge, {}, runtime=runtime)
+    if len({*config.local_ports().values(), str(judge.get("port", JUDGE_PORT))}) != 3:
         raise ValueError("本地 Web、单体与判题端口不能重复")
     return config
 
@@ -191,7 +169,7 @@ def load_config(path: Path | None = None) -> RuntimeConfig:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "show", "server-env"))
-    parser.add_argument("--config", type=Path, help="非敏感配置文件，默认读取 .local/runtime.json")
+    parser.add_argument("--config", type=Path, help="非敏感配置文件，默认读取根目录 .env")
     args = parser.parse_args()
     config = load_config(args.config)
     if args.action == "show":
@@ -201,6 +179,8 @@ def main() -> int:
             parser.error("仅原生部署配置可导出服务端环境变量")
         for key, value in sorted(config.spring().items()):
             print(f"{key}={value}")
+        if options := config.jvm_options():
+            print('JDK_JAVA_OPTIONS="' + " ".join(options) + '"')
     else:
         target = f"{len(config.nodes)} 台原生节点" if config.nodes else "本地开发"
         print(f"环境配置检查通过（{target}）")

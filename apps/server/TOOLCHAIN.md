@@ -79,6 +79,7 @@ Spring Boot Starter 和 MyBatis Starter 集中在应用入口。业务模块无�
 | `common` | `execution-profile.schema.json`、`languages.json` | 提交与判题校验限制推导依据，判题和出题读取同一份语言目录 |
 | `problem-module` | `problem-package.schema.json` | 题包导入导出校验 |
 | `task-support` | `task-message.schema.json` | 任务路由、报文解析与校验 |
+| `cherry-server` | `runtime-config.schema.json` | 启动前校验环境配置 v2 的 Spring 生效值 |
 
 父 POM 管理 `json-schema-validator` 的版本。直接调用校验库的四个模块各自声明依赖。
 `common` 的契约校验需要该库，提交与判题模块通过它获得运行依赖。

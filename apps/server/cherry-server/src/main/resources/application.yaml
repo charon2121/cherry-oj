@@ -64,18 +64,19 @@ cherry:
     judging:
       request-timeout: "${cherry.judging.judge-timeout}"
   submission:
-    accepting: "${cherry.tasks.enabled}"
-    messaging-enabled: "${cherry.tasks.enabled}"
+    accepting: "${CHERRY_SUBMISSION_ACCEPTING:${cherry.tasks.enabled}}"
   tasks:
     rabbit-uri: "${CHERRY_SERVER_RABBIT_URI:}"
     enabled: "${CHERRY_SERVER_TASKS_ENABLED:false}"
+    authoring-parallelism: "${CHERRY_AUTHORING_PARALLELISM:1}"
+    agent-parallelism: "${CHERRY_AGENT_PARALLELISM:4}"
   custom-run:
     enabled: "${CHERRY_CUSTOM_RUN_ENABLED:true}"
     max-execution-budget: "${CHERRY_CUSTOM_RUN_MAX_EXECUTION_BUDGET:180s}"
     max-concurrency: "${CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:1}"
   formal:
     enabled: "${cherry.tasks.enabled}"
-    parallelism: 2
+    parallelism: "${CHERRY_FORMAL_PARALLELISM:2}"
     max-attempts: 3
     lease-duration: 30s
     compile-budget: 30s
@@ -91,7 +92,7 @@ cherry:
       lease-duration: "${CHERRY_JUDGE_NODE_LEASE_DURATION:35s}"
       control-token: "${CHERRY_SERVER_NODE_TOKEN:}"
   browser:
-    origin: "${CHERRY_WEB_ORIGIN:http://cherry.localhost:5173}"
+    origin: "${CHERRY_WEB_ORIGIN:http://cherry.localhost:5174}"
     trusted-proxies: "${CHERRY_GATEWAY_TRUSTED_PROXIES:}"
     login-ip-rate-limit-per-minute: "${CHERRY_GATEWAY_LOGIN_IP_RATE_LIMIT_PER_MINUTE:120}"
     login-rate-limit-per-minute: 10

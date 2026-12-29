@@ -9,9 +9,9 @@ services:
     volumes: [mysql-data:/var/lib/mysql]
     healthcheck:
       test: ["CMD-SHELL", "grep -qx mysqld /proc/1/comm && MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot -e 'SELECT 1'"]
-      interval: 3s
-      timeout: 4s
-      retries: 40
+      interval: ${MYSQL_HEALTH_INTERVAL:-3s}
+      timeout: ${MYSQL_HEALTH_TIMEOUT:-4s}
+      retries: ${MYSQL_HEALTH_RETRIES:-40}
 
   rabbit:
     image: rabbitmq:4.2-alpine
@@ -22,24 +22,25 @@ services:
       RABBITMQ_DEFAULT_USER: cherry
       RABBITMQ_DEFAULT_PASS: ${MONOLITH_RABBIT_PASSWORD:?}
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
-      interval: 5s
-      timeout: 6s
-      retries: 20
+      # 冷启动时诊断工具先于服务运行会以 root 创建 cookie，导致服务账号无法读取。
+      test: ["CMD-SHELL", "test -s /var/lib/rabbitmq/.erlang.cookie && exec docker-entrypoint.sh rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: ${RABBIT_HEALTH_INTERVAL:-5s}
+      timeout: ${RABBIT_HEALTH_TIMEOUT:-6s}
+      retries: ${RABBIT_HEALTH_RETRIES:-20}
   sessions:
     image: redis:7-alpine
     volumes: [session-data:/data]
     networks: [backend]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 3s
+      interval: ${SESSIONS_HEALTH_INTERVAL:-3s}
   server:
     image: eclipse-temurin:21.0.13_9-jdk-noble
     user: "${DEV_USER:?}"
     networks: [backend]
     working_dir: /tmp
-    entrypoint: ["java", "-XX:ActiveProcessorCount=2", "-Xmx512m", "-jar", "/app.jar"]
-    stop_grace_period: 30s
+    entrypoint: ["java", "-XX:ActiveProcessorCount=${JVM_PROCESSORS:-2}", "-Xmx${JVM_MAX_HEAP:-512m}", "-jar", "/app.jar"]
+    stop_grace_period: ${SERVER_STOP_GRACE_PERIOD:-30s}
     volumes:
       - ./.local/dev/monolith/server.jar:/app.jar:ro
       - ./.local/dev/monolith/problem-build:/opt/problem-build:ro
@@ -60,6 +61,10 @@ services:
       CHERRY_SERVER_NODE_TOKEN: ${MONOLITH_NODE_TOKEN:?}
       CHERRY_SERVER_TASKS_ENABLED: "true"
       # 环境配置中未设置的键不传入容器，沿用 Spring 的默认值。
+      CHERRY_SUBMISSION_ACCEPTING:
+      CHERRY_FORMAL_PARALLELISM:
+      CHERRY_AUTHORING_PARALLELISM:
+      CHERRY_AGENT_PARALLELISM:
       CHERRY_AUTH_SESSION_ABSOLUTE_TIMEOUT_SECONDS:
       CHERRY_CUSTOM_RUN_ENABLED:
       CHERRY_CUSTOM_RUN_MAX_CONCURRENCY:
@@ -87,9 +92,9 @@ services:
       CHERRY_SERVER_AUTHORING_JUDGE_URL: &judge-url http://127.0.0.1:${JUDGE_PORT:-5051}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/readiness"]
-      interval: 3s
-      timeout: 4s
-      retries: 30
+      interval: ${SERVER_HEALTH_INTERVAL:-3s}
+      timeout: ${SERVER_HEALTH_TIMEOUT:-4s}
+      retries: ${SERVER_HEALTH_RETRIES:-40}
   judge:
     image: ${DEV_JUDGE_IMAGE:?}
     restart: "no"
@@ -114,8 +119,8 @@ services:
     ports: ["127.0.0.1:${DEV_PORT:?}:80"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
-      interval: 3s
-      retries: 10
+      interval: ${WEB_HEALTH_INTERVAL:-3s}
+      retries: ${WEB_HEALTH_RETRIES:-10}
     volumes:
       - ./.local/dev/monolith/web:/usr/share/nginx/html:ro
       - ./.local/dev/monolith/nginx.conf:/etc/nginx/conf.d/default.conf:ro

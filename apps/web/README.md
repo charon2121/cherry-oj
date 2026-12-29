@@ -33,10 +33,11 @@ npm ci
 npm run dev
 ```
 
-浏览器打开 `http://cherry.localhost:5174`（`*.localhost` 由浏览器直接解析到本机）。使用默认开发来源配置时，从 `localhost` 或 `127.0.0.1` 打开前端页面也会自动跳转到同端口的 `cherry.localhost`，并保留页面路径和查询参数。登录等有状态请求使用单体 Web 入口信任的来源。浏览器按主机名隔离 Cookie，使用独立主机名可以避免 `localhost` 上其他项目的 Cookie 累积过大，导致服务器返回 431。端口和下面的代理目标都读自仓库根目录的 `ports.env`。Vite 会在文件保存后刷新页面。
+默认打开 `http://cherry.localhost:5174`。从 `localhost` 或 `127.0.0.1` 打开页面会自动跳到同端口的 `cherry.localhost`，保留路径和查询参数。独立主机名使登录请求的来源与后端一致，也避免其他项目的 Cookie 累积导致 431。
 
-前端访问 `/api` 时，开发服务器将请求转发到单体端口（`CHERRY_SERVER_PORT`，默认 9080）。只查看静态页面不需要启动后端，需要真实接口时再启动 cherry-server。
-使用[统一环境配置](../../docs/protocols/runtime-config.md)时，从仓库根目录运行 `scripts/dev-web.sh`，脚本会为 Vite 注入与后端一致的端口。直接执行 `npm run dev` 仍使用环境变量或 `ports.env`。
+直接运行 `npm run dev` 或从仓库根目录运行 `scripts/dev-web.sh`，都使用[统一环境配置](../../docs/protocols/runtime-config.md)。仓库根目录的 `.env` 可省略。分开开发时 Vite 只取两个端口，`DEV_PORT` 决定网页端口，`CHERRY_SERVER_PORT` 决定 `/api` 代理目标，默认是 `127.0.0.1:9080`。整栈的 `DEV_ORIGIN` 不影响分开开发。
+
+直接启动时，同名终端变量优先于根目录 `.env`。若用 `CHERRY_CONFIG` 指定其他文件，建议使用绝对路径，此时只读取指定文件，缺省项使用[契约默认值](../../contracts/runtime-config.schema.json)。脚本启动时由脚本注入已校验的端口。修改端口后重启开发服务，端口被占用时 Vite 会报错，避免切换到后端不信任的来源。
 
 运行 `npm run dev` 期间，`apps/web/package-lock.json` 变化会触发 Vite 自动重启并重新预打包依赖。如果重装依赖后浏览器仍报告 `504 Outdated Optimize Dep`，可在依赖安装完成后停止当前开发服务，运行 `npm run dev -- --force` 重建缓存。
 
@@ -95,7 +96,7 @@ npm run build
 npm run preview
 ```
 
-- `dev`：启动开发服务器，端口来自 `ports.env`（当前为 5174）。
+- `dev`：启动开发服务器，默认端口 5174。
 - `build`：先做 TypeScript 构建检查，再生成可部署的 `dist/`。
 - `preview`：在本地预览 `dist/`，用于确认生产构建结果，不替代正式部署。
 
@@ -166,7 +167,7 @@ npm run test:e2e
 
 ### 页面能打开，但 `/api` 请求失败
 
-确认 cherry-server 已在 `ports.env` 的单体端口启动。Vite 只负责转发请求，不会替你启动后端，也不会伪造真实业务数据。
+确认 cherry-server 和 Vite 的 `CHERRY_SERVER_PORT` 一致，默认是 9080。若指定了 `CHERRY_CONFIG`，两个进程应选用同一份本地开发配置。含 `NATIVE_NODE_` 的原生节点配置不能用于本地 Web 开发。
 
 ### 新路由没有出现
 

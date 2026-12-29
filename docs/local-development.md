@@ -1,6 +1,6 @@
 # 本地开发指南
 
-在仓库根目录使用 [Compose](../compose.yaml) 启动完整网站。需要环境 JSON、示例题或浏览器验收时，使用[开发脚本工作区](#启停与示例题)。只调试判题接口时，见[单独启动判题节点](#用-docker-compose-启动开发判题节点)。
+在仓库根目录使用 [Compose](../compose.yaml) 启动完整网站。需要示例题或浏览器验收时，使用[开发脚本工作区](#启停与示例题)。只调试判题接口时，见[单独启动判题节点](#用-docker-compose-启动开发判题节点)。
 
 > [!WARNING]
 > 本地环境均使用没有沙箱隔离的 devhost，只能运行可信代码。接收不可信提交前，请在原生 Linux 上[安装隔离的判题节点](../deploy/sandbox-linux/install/README.md)，通过后端私网接入。
@@ -29,7 +29,25 @@ docker compose exec -T server cat /state/admin-password
 
 Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭据和存储，正常结束为 `Exited (0)`。Web、单体、判题、MySQL、Redis 和 RabbitMQ 共六个服务常驻。仅 Web 绑定本机回环地址。
 
-默认项目名是 `cherry-local`。如需改端口，在根目录的本机 `.env` 中设置 `DEV_PORT=15174` 后重新启动。默认来源随项目名和端口变化。已切换的工作区若指定了 `DEV_ORIGIN`，请同步修改其中的端口，保留原主机名。不要把密码或模型密钥放进 `.env`。
+### 调整根 Compose 配置
+
+根目录的 `.env` 只需写想覆盖的项。省略的项使用各服务默认值，恢复默认时请删除或注释整行，终端里已导出的同名变量优先。首次配置可执行 `cp -n .env.example .env`。已有文件请保留，尤其是迁移时写入的站点和节点编号。
+
+例如，以下三行可将 Web 改到 15174 端口，同时调整判题并发和队列容量。
+
+```dotenv
+DEV_PORT=15174
+JUDGE_PARALLELISM=3
+JUDGE_QUEUE_SIZE=12
+```
+
+保存后执行 `docker compose config --quiet` 检查解析，再用 `docker compose up -d --wait` 应用。Compose 检查文件能否解析，应用启动时会继续检查业务参数。有 Python 时可先运行 `python3 scripts/runtime_config.py check`，它还会拦截未知键、重复配置、混用环境和超限值。
+
+- **站点和节点**默认随项目名 `cherry-local` 派生。迁移后如需保留旧主机名，把 `DEV_PORT` 写在 `DEV_ORIGIN=http://原主机名:${DEV_PORT:-5174}` 前面，并保留 `CHERRY_OJ_JUDGE_NODE_ID`。
+- **账号与任务**可调整登录有效期、登录频率、自测和三类任务的消费并发。设置 `CHERRY_SUBMISSION_ACCEPTING=false` 暂停接收新提交，已入队的任务继续执行。Spring 可选项已在[示例](../.env.example)中注明默认值，去掉行首的 `#` 即可覆盖。
+- **测试数据**可调低 ZIP、展开、单文件、文件数、压缩比和题包上限。上传请求还包含表单开销，须大于 ZIP 上限。
+- **判题资源**包括语言、心跳、并发、队列、CPU、内存、进程数和临时存储。临时文件也占用容器内存。配额不会改变单次执行上限。健康检查和停机宽限时间可按需调整，完整变量见 `.env.example`。
+- **本机边界**保持不变。服务间的地址、卷挂载和 devhost 执行模式由 Compose 管理。不要把密码、令牌或模型密钥放进 `.env`。
 
 **不要运行 `docker compose down -v`。** 这会删除包括数据库、测试数据、模型主密钥及上传文件在内的数据卷。备份时停机并一起保存本项目的所有卷，尤其是 `mysql-data`、`assets` 和 `state`。更换项目名会选择另一组卷。
 
@@ -51,7 +69,7 @@ Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭�
 | `python3 scripts/dev.py stop` | 停止服务，保留账号、题目、文件和提交记录 |
 
 - macOS 可运行 `python3 scripts/dev.py up --open` 自动启动 Docker Desktop 和应用，服务就绪后打开浏览器。
-- Web 默认使用 `ports.env` 中的 `5174`。端口已被占用时，首次启动可用 `python3 scripts/dev.py up --port 15174`。
+- Web 端口由 `DEV_PORT` 指定，默认 5174。未设置时也可以用 `python3 scripts/dev.py up --port 15174` 初始化。
 - 初始管理员为 `admin`，密码在 `.local/dev/admin-password`。请勿分享或提交 `.local/dev`。
 - 新库没有题目。首次创建时用 `python3 scripts/dev.py examples --publish` 可在通过公开检查后直接公开。重跑会跳过同标识的题目，已有草稿需手动公开。
 
@@ -66,23 +84,18 @@ Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭�
 
 ## 调整运行配置
 
-以下 JSON 由开发脚本读取。根 Compose 直接使用 Compose 文件里的环境配置。脚本模式需要改参数时，复制一次[本地示例](../config/local.example.json)，以后只编辑 `.local/runtime.json`。
+开发脚本与根 Compose 共用一份 `.env`。旧版 JSON 中启用过的覆盖项需按[映射表](./protocols/runtime-config.md)移到环境文件。不要覆盖已有的站点和卷名。
 
 ```bash
-mkdir -p .local
-cp -n config/local.example.json .local/runtime.json
 python3 scripts/runtime_config.py check
 python3 scripts/runtime_config.py show
 python3 scripts/dev.py up
 ```
 
-将 `server.CHERRY_CUSTOM_RUN_ENABLED` 设为 `false` 可关闭自测，将 `judge.parallelism` 设为 `4` 可让 Go 节点同时执行 4 个任务。
-保存后重新启动，仅运行参数变化时会复用构建结果和数据卷。要换 Web 端口，在 `server` 里填写 `CHERRY_WEB_PORT`，成功后工作区会记住新地址。
-开发脚本忽略根目录 `.env`，用 `python3 scripts/dev.py up --config 环境文件.json` 可单次选用其他配置。以命令输出的地址为准。
+仅参数变化时复用构建结果和数据卷。改变 `DEV_PORT` 后用 `up` 应用，成功后工作区会记住新地址。脚本工作区有独立身份，不继承根 Compose 的项目名、站点、节点编号和卷名。
+用 `python3 scripts/dev.py up --config .local/trial.env` 可以只选用指定的环境文件。分开开发的 `scripts/dev-server.sh`、`scripts/dev-judge.sh` 和 `scripts/dev-web.sh` 也接受同一个 `--config`，也可以在终端一次设置 `CHERRY_CONFIG` 为绝对路径。
 
-分开开发时使用 `scripts/dev-server.sh`、`scripts/dev-judge.sh` 和 `scripts/dev-web.sh`，三者读取同一份文件。
-原生 Linux 判题机从[多节点示例](../config/linux.example.json)开始，按节点生成安装审核材料。
-详见[环境配置规则与完整字段](./protocols/runtime-config.md)。**口令、节点控制令牌和模型密钥都不写进环境 JSON。**
+原生 Linux 判题机从[多节点示例](../config/linux.env.example)开始，按节点生成安装审核材料。**口令、节点令牌和模型密钥始终单独提供。**
 
 ## 连接模型
 
@@ -114,7 +127,7 @@ Compose 把 `CHERRY_TEST_DATA_ROOT` 指定的宿主机目录**按同一个绝对
 ```bash
 export CHERRY_TEST_DATA_ROOT=$HOME/cherry-oj-testdata   # cherry-server 将测试数据写入仓库外的绝对路径
 mkdir -p "$CHERRY_TEST_DATA_ROOT"
-docker compose --project-directory . -f scripts/compose.judge.yaml up -d --build --wait
+docker compose -p cherry-oj-engine --project-directory . -f scripts/compose.judge.yaml up -d --build --wait
 ```
 
 默认运行配置如下。
@@ -134,7 +147,7 @@ printf '100 -7\n' > "$CHERRY_TEST_DATA_ROOT/a-plus-b/2.in"; printf '93\n' > "$CH
 python3 scripts/testdata_pack.py "$CHERRY_TEST_DATA_ROOT/a-plus-b"
 ```
 
-发送一个 A+B 判题请求。
+发送一个 A+B 判题请求。若修改过 `JUDGE_PORT`，把以下地址的 5051 换成实际端口。
 
 ```bash
 curl -sS -X POST http://127.0.0.1:5051/judge \
@@ -151,40 +164,26 @@ curl -sS -X POST http://127.0.0.1:5051/judge \
 
 期望返回 `"verdict":"AC"`，`testcaseResults` 中两个测试点全部为 AC，并带有 `testDataDigest`（这份数据的指纹）。
 
-和本地 Java 服务联调时改用 `scripts/dev-judge.sh`，按环境配置中的 `CHERRY_SERVER_PORT` 向 cherry-server 注册，端口默认取自 `ports.env`。
+和本地 Java 服务联调时改用 `scripts/dev-judge.sh`，按环境配置中的 `CHERRY_SERVER_PORT` 向 cherry-server 注册，默认端口为 9080。
 额外参数原样交给 `docker compose`（如 `scripts/dev-judge.sh down`）。
 
 查看状态和日志。
 
 ```bash
-docker compose --project-directory . -f scripts/compose.judge.yaml ps
-docker compose --project-directory . -f scripts/compose.judge.yaml logs -f judge
+docker compose -p cherry-oj-engine --project-directory . -f scripts/compose.judge.yaml ps
+docker compose -p cherry-oj-engine --project-directory . -f scripts/compose.judge.yaml logs -f judge
 ```
 
 停止服务。
 
 ```bash
-docker compose --project-directory . -f scripts/compose.judge.yaml down
+docker compose -p cherry-oj-engine --project-directory . -f scripts/compose.judge.yaml down
 ```
 
 ### 开发判题节点参数
 
-直接运行根 Compose 时可用环境变量或项目根目录的 `.env`。使用环境 JSON 的开发脚本请参考[配置映射](./protocols/runtime-config.md)。
-
-| 变量 | 默认值 | 用途 |
-|---|---:|---|
-| `CHERRY_TEST_DATA_ROOT` | 无，必须设置 | 宿主机上存放测试数据的绝对路径，按同一路径只读挂载给 judge |
-| `JUDGE_BIND_ADDRESS` | `127.0.0.1` | judge 的宿主机监听地址 |
-| `JUDGE_PORT` | `5051` | judge 的宿主机端口 |
-| `JUDGE_CPUS` | `3.0` | judge 容器 CPU 配额（含执行层运行的用户程序） |
-| `JUDGE_MEMORY_LIMIT` | `2560m` | judge 容器总内存上限 |
-| `JUDGE_PIDS_LIMIT` | `640` | judge 容器进程数上限 |
-| `SANDBOX_PARALLELISM` | `2` | 执行层同时执行的命令数 |
-| `SANDBOX_QUEUE_SIZE` | `8` | Go 节点执行队列容量 |
-| `SANDBOX_MAX_BLOB_BYTES` | `67108864` | 执行层 store 单个 blob 上限 |
-| `SANDBOX_STORE_SIZE` | `256m` | blob store tmpfs 大小 |
-| `SANDBOX_WORKSPACE_SIZE` | `1g` | 编译和运行工作区 tmpfs 大小 |
-| `ENGINE_LOG_LEVEL` | `INFO` | judge 的 JSON 日志级别 |
+独立节点沿用[根目录配置](../.env.example)里的判题端口、资源、日志、心跳、语言、并发和队列。上面的独立 Compose 命令另需从终端设置 `CHERRY_TEST_DATA_ROOT`，提供与 Java 相同的绝对路径。使用 `scripts/dev-judge.sh` 时可只提供 `CHERRY_SERVER_TEST_DATA_ROOT`。节点仅发布到 `127.0.0.1`，单个临时文件仍限 64 MiB。
+`JUDGE_NODE_ID` 和 `JUDGE_TESTDATA_VOLUME` 只选择独立判题容器的身份与卷，根 Compose 使用自己的节点和数据卷。
 
 标准答案只由判题编排读取，执行层与用户程序接触不到它。
 

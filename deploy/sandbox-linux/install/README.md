@@ -26,7 +26,7 @@
 
 ## 控制面地址
 
-`controlUrl` 是 judge 注册与心跳要访问的 cherry-server，`advertiseUrl` 是控制面回访 judge 的地址。
+`NATIVE_NODE_1_CONTROL_URL` 是第一个节点注册与心跳要访问的 cherry-server 地址，`NATIVE_NODE_1_ADVERTISE_URL` 是控制面回访该节点的地址。
 节点只在回环上监听；控制面不在同一台机器上时，用 SSH 隧道把两个回环端口接起来，例如：
 
 ```sh
@@ -47,37 +47,36 @@ sh deploy/sandbox-linux/build-release.sh /absolute/path/to/RELEASE_DIR
 python3 deploy/sandbox-linux/rootfs/toolchains.py build --release RELEASE_DIR --packages PACKAGES_DIR --work WORK_DIR
 ```
 
-在环境 JSON 中按节点 ID 声明原生节点。下例中 `alpha` 用自己的并发数 3，继承 `judge` 的队列大小 7 和心跳间隔 6 秒。
-三个参数的优先级依次为节点显式值、环境的 `judge` 显式值、原生默认值。两个地址默认使用下例中的回环端点。多台节点要各自填写不同的 `advertiseUrl`，与回访隧道端口对应。
-控制令牌单独在安装时提供，禁止写入环境 JSON。
+每套原生环境使用一份独立的 [`.env` 配置](../../../config/linux.env.example)，可放在 `.local/linux.env`，与本地 Compose 配置分开。控制令牌单独在安装时提供，禁止写入 `.env`。
 
-```json
-{
-  "version": 1,
-  "server": {},
-  "judge": { "parallelism": 2, "queueSize": 7, "heartbeatInterval": "6s" },
-  "nodes": {
-    "alpha": {
-      "controlUrl": "http://127.0.0.1:18084",
-      "advertiseUrl": "http://127.0.0.1:15051",
-      "parallelism": 3
-    }
-  }
-}
+```dotenv
+JUDGE_PARALLELISM=2
+JUDGE_QUEUE_SIZE=7
+CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL=6s
+ENGINE_LOG_LEVEL=INFO
+
+NATIVE_NODE_1_ID=judge-a
+NATIVE_NODE_1_CONTROL_URL=http://127.0.0.1:18084
+NATIVE_NODE_1_ADVERTISE_URL=http://127.0.0.1:15051
+NATIVE_NODE_1_PARALLELISM=3
 ```
 
-在源码仓库预览所有节点的生效参数，再为每台机器单独生成一个新的审核目录。核对 `plan.json` 中的账号、并发和工具链，检查 `judge.json` 中的地址、队列、心跳和占位令牌。
-安装、升级和回滚从审核材料读取节点配置，不需要把环境 JSON 或仓库的 `scripts/` 目录放到节点上。
+本例中 `judge-a` 用自己的并发数 3，继承共享队列大小 7 和心跳间隔 6 秒。每个节点可用 `NATIVE_NODE_<序号>_` 加 `PARALLELISM`、`QUEUE_SIZE` 或 `HEARTBEAT_INTERVAL` 覆盖共享值，均省略时使用原生默认值。Go 日志级别由全部节点共享，默认 `INFO`。
+
+两个地址默认使用上面的回环端点。增加节点时填写 `NATIVE_NODE_2_ID`、`NATIVE_NODE_2_ADVERTISE_URL` 等，回访端口须各不相同且与隧道对应。`--node-id` 填实际编号，如 `judge-a`。
+
+在源码仓库预览所有节点的生效参数，再为每台机器单独生成一个新的审核目录。核对 `plan.json` 中的账号、并发和工具链，检查 `judge.json` 中的地址、队列、心跳、日志级别和占位令牌。确认 `executor.conf` 的 `box_count` 与 Go 的 `parallelism` 一致。
+安装、升级和回滚从审核材料读取节点配置，无需向节点复制 `.env` 或仓库的 `scripts/` 目录。
 
 ```sh
-python3 scripts/runtime_config.py show --config ENVIRONMENT.json
+python3 scripts/runtime_config.py show --config .local/linux.env
 python3 deploy/sandbox-linux/install/render.py \
-  --output REVIEW_DIR --release RELEASE_NAME --config ENVIRONMENT.json --node-id alpha \
+  --output REVIEW_DIR --release RELEASE_NAME --config .local/linux.env --node-id judge-a \
   $(python3 deploy/sandbox-linux/rootfs/toolchains.py digests --release RELEASE_DIR | sed 's/^/--toolchain=/')
 ```
 
-原命令行模式仍可用。将 `--config ENVIRONMENT.json` 换成 `--control-url http://127.0.0.1:18084 --advertise-url http://127.0.0.1:15051 --parallelism 3`。
-此模式可省略 `--parallelism`，队列与心跳沿用原生默认值。两种模式不可混用。修改环境 JSON 后须重新生成材料并走安装或升级流程，已安装的节点更改并发需要重装。
+原命令行模式仍可用。将 `--config .local/linux.env` 换成 `--control-url http://127.0.0.1:18084 --advertise-url http://127.0.0.1:15051 --parallelism 3`。
+此模式可省略 `--parallelism`，队列、心跳与日志级别沿用原生默认值。两种模式不可混用。修改配置后须重新生成材料并走安装或升级流程，已安装的节点更改并发需要重装。
 
 release-source需要bin/judge、libexec/sandbox（执行器）与 toolchains/<语言>/（rootfs/、manifest.json、packages.lock.json），toolchains/ 下的语言必须正是审核计划列出的那几门。构建脚本构建二进制（执行器需要gcc与libseccomp-dev）；安装器把执行器单独设为setuid-root，其余文件一律清除setuid位；rootfs按../rootfs/README.md从锁定包解包，源包许可证保留。先验证原始包摘要与manifest一致，不在安装时重新生成摘要接受偏差。
 
