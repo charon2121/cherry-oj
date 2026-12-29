@@ -71,8 +71,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.5",
+    "@eslint/js": "^10.0.1",
     "@hey-api/openapi-ts": "0.99.0",
+    "@htmlacademy/eslint-plugin-jsx-a11y": "6.11.0",
     "@playwright/test": "^1.62.1",
     "@storybook/addon-a11y": "^10.5.9",
     "@storybook/addon-docs": "^10.5.10",
@@ -88,9 +89,8 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.4",
     "axe-core": "^4.13.0",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-simple-import-sort": "^14.0.0",
     "globals": "^16.5.0",

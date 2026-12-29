@@ -61,7 +61,7 @@ feature 的内部文件；跨 feature 协作通过路由、共享 API 模型或�
 | Vitest / Playwright | 运行时行为与用户链路 |
 
 ESLint 用 Flat Config，启用 `@eslint/js`、typescript-eslint 的类型感知推荐规则、
-`eslint-plugin-react-hooks`、`eslint-plugin-jsx-a11y`、`eslint-plugin-simple-import-sort`
+`eslint-plugin-react-hooks`、`@htmlacademy/eslint-plugin-jsx-a11y`、`eslint-plugin-simple-import-sort`
 和 `eslint-config-prettier`；**不启用与 Prettier 冲突的排版规则**。
 
 Prettier 基线：`semi: true`、`singleQuote: true`、`trailingComma: 'all'`、`printWidth: 100`、

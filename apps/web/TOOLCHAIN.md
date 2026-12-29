@@ -184,9 +184,9 @@ HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria �
 
 检查 Hook 调用位置和依赖，避免 Hook 顺序变化或闭包读取旧数据等 React 问题。
 
-### `eslint-plugin-jsx-a11y`
+### `@htmlacademy/eslint-plugin-jsx-a11y`
 
-检查 JSX 中常见的可访问性错误，例如缺少标签、错误的交互元素和键盘支持。它是自动检查，不替代人工可用性验收。
+检查 JSX 中常见的可访问性错误，例如图片缺少替代文本或交互元素缺少键盘操作。原插件 6.10.2 的依赖声明只支持到 ESLint 9。项目锁定 HTML Academy 维护的兼容版 6.11.0，沿用 `jsx-a11y` 规则名和推荐配置。后续升级要复核规则覆盖和现有行内指令。人工键盘和读屏验收仍需单独进行。
 
 ### `eslint-plugin-simple-import-sort`
 

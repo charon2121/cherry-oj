@@ -1557,7 +1557,7 @@ function SaveStatus({
   titleInvalid: boolean;
   lastSavedAt: Date | undefined;
 }) {
-  let content: ReactNode = '';
+  let content: ReactNode;
   if (isSaving) content = subject + '正在保存…';
   else if (onErrorClick)
     content = (

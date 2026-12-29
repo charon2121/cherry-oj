@@ -34,7 +34,7 @@ export function UsernameField({
       id="username"
       name="username"
       autoComplete={purpose === 'login' ? 'username' : 'off'}
-      // eslint-disable-next-line jsx-a11y/no-autofocus -- 主动打开新建账号弹窗时直接输入用户名。
+      // 主动打开新建账号弹窗时直接输入用户名。
       autoFocus={purpose === 'create'}
       fullWidth
       isRequired
