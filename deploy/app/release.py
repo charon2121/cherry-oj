@@ -101,15 +101,19 @@ def package(source_sha: str, inputs: dict[str, Path], output: Path) -> dict[str,
     return result
 
 
+def check_build_toolchain() -> None:
+    java = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True, timeout=15)
+    node = subprocess.check_output(['node', '--version'], text=True, timeout=15)
+    if 'version "21.' not in java or not node.startswith('v26.'):
+        raise ValueError('构建需要 Java 21 与 Node 26')
+
+
 def build(repo: Path, ref: str, output: Path, arch: str = 'amd64') -> dict[str, str | int]:
     output.mkdir(mode=0o700)
     work = output / 'source'
     sha = snapshot(repo, ref, work)
     before = source_files(work)
-    java = subprocess.check_output(['java', '-version'], stderr=subprocess.STDOUT, text=True, timeout=15)
-    node = subprocess.check_output(['node', '--version'], text=True, timeout=15)
-    if 'version "21.' not in java or not node.startswith('v24.'):
-        raise ValueError('构建需要 Java 21 与 Node 24')
+    check_build_toolchain()
     steps = (
         ('Java 检查与打包', ['./mvnw', '-B', 'clean', 'verify'], work / 'apps/server', 'java.log'),
         ('Web 安装锁定依赖', ['npm', 'ci'], work / 'apps/web', 'npm-ci.log'),

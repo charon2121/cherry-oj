@@ -2,7 +2,7 @@
 
 仅管理符合[应用发布协议 v2](../../docs/protocols/app-release.md)的单体安装。
 [现有测试机](../../docs/status.md#当前测试环境)来自独立安装，不能直接用本工具升级或回滚。
-构建需要 Python 3.11+、Git、Java 21、Go、Node 24 和 Docker。
+构建需要 Python 3.11+、Git、Java 21、Go、Node 26 和 Docker。
 
 ## 构建与核验
 

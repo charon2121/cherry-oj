@@ -24,7 +24,8 @@ Bot 设置提供顾问、协作和自主三种模式，已有 Bot 保留协作�
 
 ## 先把页面跑起来
 
-需要 Node.js 24.x 和 npm 11 或更高版本，具体范围以 `package.json` 的 `engines` 为准。
+CI、Docker 和发布构建统一使用 Node.js 26。本地 Web 开发和测试也支持 Node.js 24.15.0 及以上的 24.x 版本。两者均需 npm 11 或更高版本。
+项目的 `.npmrc` 和锁文件使用 npm 官方源，避免镜像缺包或 npm 12 拒绝跨源下载。无需修改本机全局配置。
 
 ```bash
 cd apps/web
@@ -161,7 +162,7 @@ npm run test:e2e
 
 ### `npm ci` 提示 Node 版本不兼容
 
-先运行 `node --version` 和 `npm --version`，确认 Node 为 24.x、npm 不低于 11。不要用 `--force` 绕过版本约束，否则本地结果可能与 CI 不一致。
+运行 `node --version` 和 `npm --version`，核对 [Web 工具版本](./package.json)和报错中的依赖要求。当前锁定的 jsdom 在 Node.js 24 上需要 24.15.0 或更高的 24.x 版本。使用 Node.js 26 时可以直接运行 `npm run check`，无需设置 `NODE_OPTIONS` 或指定存储文件。
 
 ### 页面能打开，但 `/api` 请求失败
 

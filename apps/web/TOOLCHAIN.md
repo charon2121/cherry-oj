@@ -217,6 +217,7 @@ HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria �
 ### `jsdom`
 
 在 Node 中模拟浏览器 DOM，让组件测试不必每次启动真实浏览器。它适合组件行为，不等同于真实浏览器验收。
+Vitest 在测试进程中关闭 Node 自带的 Web Storage，让 jsdom 为每个测试环境提供独立的 `localStorage` 和 `sessionStorage`。这样 Node.js 24 和 26 下的测试都能使用浏览器存储 API，无需共享磁盘文件。
 
 ### `@testing-library/react`
 

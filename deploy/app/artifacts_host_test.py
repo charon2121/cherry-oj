@@ -18,10 +18,19 @@ import artifacts
 import host
 from fixtures import MYSQL, PORTS, TempDirTestCase, bundle, installed
 from host import Host, Mysql
-from release import package, snapshot
+from release import check_build_toolchain, package, snapshot
 
 
 class ArtifactsAndHostTests(TempDirTestCase):
+    def test_release_requires_java_21_and_node_26(self) -> None:
+        java = 'openjdk version "21.0.9"'
+        with patch.object(subprocess, 'check_output', side_effect=[java, 'v26.3.0\n']):
+            check_build_toolchain()
+        for versions in ((java, 'v24.24.0'), (java, 'v27.0.0'), ('openjdk version "25.0.1"', 'v26.3.0')):
+            with self.subTest(versions=versions), patch.object(subprocess, 'check_output', side_effect=versions):
+                with self.assertRaisesRegex(ValueError, 'Java 21 与 Node 26'):
+                    check_build_toolchain()
+
     def test_v2_bundle_tree_and_manifest_validation(self) -> None:
         archive, expected, name = bundle(self.root)
         manifest = artifacts.unpack(archive, expected, self.root / 'release')

@@ -41,7 +41,7 @@ Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭�
 
 ## 启停与示例题
 
-以下命令只管理开发脚本工作区。准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 24。
+以下命令只管理开发脚本工作区。准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 26。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -93,10 +93,10 @@ python3 scripts/dev.py up
 
 ## 本机工具链与浏览器验收
 
-- 使用本机工具链时，准备 Python 3.10+、JDK 21、[Go](../apps/judge-engine/go.mod)、Node.js 24、npm 和 Docker。
+- 使用本机工具链时，准备 Python 3.10+、JDK 21、[Go](../apps/judge-engine/go.mod)、Node.js 26、npm 和 Docker。仅开发和测试 Web 时也可以使用 [Node.js 24](../apps/web/README.md#先把页面跑起来)。
   `python3 scripts/dev.py init` 在本机构建，更新前先执行 `python3 scripts/dev.py stop`。`python3 scripts/dev.py start` 只启动原有快照，源码更新后建议改用 `up`。
   已有可信的本地判题镜像时可在首次 `init` 或 `up` 加 `--judge-image 镜像名`。同时已有 Maven 和 Web 制品时可在 `init` 加 `--built`，单体仍从当前源码编译两个 Go 程序。
-- 浏览器验收另需本机 Node.js 24 和 npm。从 `apps/web` 运行 `npm ci` 和 `npx playwright install --only-shell chromium`，再回到根目录执行
+- 浏览器验收使用本机 Node.js 26 和 npm。从 `apps/web` 运行 `npm ci` 和 `npx playwright install --only-shell chromium`，再回到根目录执行
   `python3 scripts/dev.py check`。每次都会在这个工作区新建普通账号和公开题，并保留一次正式提交。
   `check` 和 `examples` 使用本机密码文件，若手动改过管理员密码，需同步更新该文件。
 - 仅在全新的一次性工作区，可预装 Chromium 后运行 `python3 scripts/dev.py init --two-admins`。

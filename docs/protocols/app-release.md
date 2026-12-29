@@ -26,7 +26,7 @@ python3 deploy/app/manage.py rollback \
 
 ## 1. 参与方与产物
 
-构建工具从指定 Git 提交生成独立源码副本，使用项目既有 Java 21、Go（按 go.mod）、Node 24 构建与检查入口，
+构建工具从指定 Git 提交生成独立源码副本，使用项目既有 Java 21、Go（按 go.mod）、Node 26 构建与检查入口，
 不复用工作区的 JAR、dist、node_modules 或未提交配置；依赖下载缓存可以复用。
 编译、测试或构建后源码一致性检查失败时，不发布成功产物。
 产物通过文件复制交给 Linux 运维工具，再由 systemd 与 Nginx 消费。

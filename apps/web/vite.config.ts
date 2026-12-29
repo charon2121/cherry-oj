@@ -122,6 +122,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Node 26 的同名全局属性会阻止 Vitest 注入 jsdom 的 localStorage 和 sessionStorage。
+    execArgv: ['--no-experimental-webstorage'],
     environmentOptions: {
       jsdom: { url: 'http://localhost/' },
     },
