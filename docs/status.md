@@ -4,7 +4,7 @@
 隔离栈、原生节点和浏览器的验证范围见各自的记录。
 
 规范怎么写见 [`coding-standards/README.md`](./coding-standards/README.md)，架构为什么这样分见
-[`architecture.md`](./architecture.md)。本次复核的历史问题与剩余风险分列在[代码质量](../CODE_AUDIT.md)、[系统设计](../DESIGN_AUDIT.md)和[产品体验](../PRODUCT_AUDIT.md)三份审计中。
+[`architecture.md`](./architecture.md)。本次复核的历史问题与剩余风险分列在[代码质量](../audits/code-quality.md)、[系统设计](../audits/system-design.md)和[产品体验](../audits/product-experience.md)三份审计中。
 
 ## 模块化单体的独立运行范围
 
@@ -64,7 +64,7 @@ A+B 的 AC、WA、CE 和数据指纹符合预期。区间求和的六组数据�
 ### 上一次应用更新
 
 2026-12-26，独立安装的单体、Web 和 Linux 出题器已原地更新。后端包含 [Outbox 事件编号修复](https://github.com/charon2121/cherry-oj/commit/27bc9511)，
-Web 包含[本轮浏览器修复](../todo/2026-12-25-browser.md)。使用工作区构建，未生成 v2 发布回执。切换前备份了业务库、测试文件和原程序。
+Web 包含[本轮浏览器修复](../audits/browser-2026-12-25.md)。使用工作区构建，未生成 v2 发布回执。切换前备份了业务库、测试文件和原程序。
 核对了 145 个文件的摘要和 5 份数据库迁移，业务记录数量与切换前一致，原生判题节点进程未重启。
 升级后回环入口的 ACM、CORE 自测均得到 42，新增一条正式 AC，幂等重放未新增记录。14 条提交的实际数据指纹均匹配冻结输入，
 判题和出题队列均有订阅者且无积压。测试机出题器与本地构建器通过同一原生节点独立重建区间求和的六组数据，ZIP 摘要一致。

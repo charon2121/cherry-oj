@@ -62,7 +62,7 @@
 ## 5. 样式、组件与可访问性
 
 - 条件 class 使用 `@heroui/react` 导出的 `cn()`，class 顺序交给 `prettier-plugin-tailwindcss`。
-- 直接使用 HeroUI v3 组件和主题变量，使用 Tailwind 处理布局。按 [DESIGN.md](../../../DESIGN.md) 配对前景和背景。字段错误使用 `FieldError` 或 `errorMessageVariants`，普通表面上的独立错误文字使用 `text-danger-soft-foreground`。共享编辑器见 `src/components/editors/`。
+- 直接使用 HeroUI v3 组件和主题变量，使用 Tailwind 处理布局。按 [DESIGN.md](../../DESIGN.md) 配对前景和背景。字段错误使用 `FieldError` 或 `errorMessageVariants`，普通表面上的独立错误文字使用 `text-danger-soft-foreground`。共享编辑器见 `src/components/editors/`。
 - 优先选择组件自带的尺寸和语义变体，使用 `onPress` 处理按钮动作。共享视觉设置放在主题中，**不在调用处复制长 class 串**。
 - `style` 只用于必须运行时计算的连续值，静态视觉规则放 Tailwind / CSS。
 - 优先语义化 HTML：可点击元素用 `button` / `a`，**不拿 `div` 模拟**。

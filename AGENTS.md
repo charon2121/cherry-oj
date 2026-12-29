@@ -1,7 +1,7 @@
 # AGENTS.md
 
 本文件是智能体与人共用的协作入口。仓库内所有 AI 开发、修复、审查和交付任务都从这里开始，委派出去的工作沿用同一规范。
-先读本文件、[产品原则](./PRODUCT.md)与[交互规范](./UX_SPEC.md)，再按任务读取下文对应的资料。
+先读本文件、[产品原则](./docs/product-principles.md)与[交互规范](./docs/UX_SPEC.md)，再按任务读取下文对应的资料。
 
 ## 一、授权边界
 
@@ -12,8 +12,8 @@
    先说明并解决对应问题。只要求文档时只交付文档，不延伸到业务实施。
 3. **不能代替人接受结果。** 技术完成、测试全绿不能写成用户已接受，也不能伪造授权记录。
 4. **尊重已确认设计。** 命名、契约字段和职责边界有讨论依据；改动前查依据，拿不准且影响决定时先澄清。
-5. **按资料的职责判断。** `PRODUCT.md` 用于产品取舍，[PRD](./docs/product.md) 确定业务范围和已批准的具体规则，
-   `UX_SPEC.md` 约束交互。协议与契约定义接口语义。代码、测试和审计说明实际表现，审计建议和历史偏好是否适用以其确认范围为准。
+5. **按资料的职责判断。** `docs/product-principles.md` 用于产品取舍，[PRD](./docs/product.md) 确定业务范围和已批准的具体规则，
+   `docs/UX_SPEC.md` 约束交互。协议与契约定义接口语义。代码、测试和审计说明实际表现，审计建议和历史偏好是否适用以其确认范围为准。
    发现材料冲突时，先定位冲突和影响，按现行确认的边界推进可独立完成的部分。需要改变业务规则或契约时，按本节取得确认。
 
 ## 二、动手之前必须先读
@@ -23,13 +23,13 @@
 | 你要做什么                                 | 先读                                                                                                                      |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | 改动跨进程、跨语言的约定（接口、报文、文件格式） | [`docs/protocols/`](./docs/protocols/README.md) 的总览与对应协议；改动先交用户审核                                 |
-| 改动涉及用户能力、流程、权限或可见信息     | [`PRODUCT.md`](./PRODUCT.md)、[`UX_SPEC.md`](./UX_SPEC.md)、[`docs/product.md`](./docs/product.md) 与关联已确认设计 |
+| 改动涉及用户能力、流程、权限或可见信息     | [`docs/product-principles.md`](./docs/product-principles.md)、[`docs/UX_SPEC.md`](./docs/UX_SPEC.md)、[`docs/product.md`](./docs/product.md) 与关联已确认设计 |
 | 需要知道服务职责、数据所有权、消息与接口边界 | [`docs/architecture.md`](./docs/architecture.md)：拓扑图、模块数据所有权、RabbitMQ 与 HTTP 契约                            |
 | 写 Go（judge / 执行层）                    | [`coding-standards/languages/go.md`](./docs/coding-standards/languages/go.md)                                                       |
 | 写 Java（`apps/server`）                   | [`coding-standards/languages/java.md`](./docs/coding-standards/languages/java.md) + [`coding-standards/frameworks/spring.md`](./docs/coding-standards/frameworks/spring.md) + [`apps/server/TOOLCHAIN.md`](./apps/server/TOOLCHAIN.md) |
 | 写 TypeScript                              | [`coding-standards/languages/typescript.md`](./docs/coding-standards/languages/typescript.md) + [`apps/web/TOOLCHAIN.md`](./apps/web/TOOLCHAIN.md) |
 | 写 Python（`scripts/`、`deploy/`）         | [`coding-standards/languages/python.md`](./docs/coding-standards/languages/python.md)                                               |
-| 动任何 Web UI、组件、样式或主题 | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md)、[Web UI 开发约定](./docs/design-system.md) 和 [DESIGN.md](./DESIGN.md)。按下方索引查 HeroUI v3 文档，交付前核对自检八问。 |
+| 动任何 Web UI、组件、样式或主题 | TypeScript 栏所列资料，**外加** [React 规范](./docs/coding-standards/frameworks/react.md)、[Web UI 开发约定](./docs/design-system.md) 和 [视觉约定](./docs/DESIGN.md)。按下方索引查 HeroUI v3 文档，交付前核对自检八问。 |
 | 写任何代码前                               | [`coding-standards/general.md`](./docs/coding-standards/general.md)：通用编码指令与优先级规则                              |
 | 本项目自己踩出来的跨语言约定               | [`coding-standards/project-conventions.md`](./docs/coding-standards/project-conventions.md)：命名、单位与契约、零值陷阱、错误边界、资源、依赖方向、待办锚点、测试 |
 | 提交、hooks、CI 细节                       | [`docs/git-workflow.md`](./docs/git-workflow.md)                                                  |
@@ -56,7 +56,7 @@
    结合实际流程核对角色、对象与值的来源、切换与返回、取消与失败，以及有草稿或已有数据的情形。
    在当前授权范围内修复已确认问题。涉及其他模块或产品取舍时，列出查到的差异和影响，按授权范围决定后续处理。
 3. **判断规范是否需要更新。** 界面偏好按用户指定的页面、组件或状态适用。
-   已有规范能解释问题时，按该规则修复和复核同类入口。得到确认且会长期影响其他功能的原则，写入相应的 `PRODUCT.md` 或 `UX_SPEC.md`。
+   已有规范能解释问题时，按该规则修复和复核同类入口。得到确认且会长期影响其他功能的原则，写入相应的 `docs/product-principles.md` 或 `docs/UX_SPEC.md`。
    涉及具体业务范围或协议的决定同步更新其真源。证据或确认不足的结论保留为待验证项。
 4. **从用户路径验证。** 用与改动相称的检查验证正常流程、相邻入口和最可能的回归。
    有浏览器能力时，实际走过受影响的交互，按需覆盖键盘、窄屏以及取消、失败和恢复。

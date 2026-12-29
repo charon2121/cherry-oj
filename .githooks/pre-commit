@@ -18,13 +18,14 @@ fail=0
 
 # --diff-filter=ACMR：只看新增/复制/修改/改名，跳过删除的文件
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
-[ -z "$staged" ] && exit 0
+# 删除或移走文档、截图也可能留下断链。
+documentation_files=$(git diff --cached --name-only --no-renames \
+    | grep -E '^(audits/|docs/|(AGENTS|CLAUDE|README)\.md$|scripts/docs_test(_test)?\.py$)' || true)
+[ -z "$staged$documentation_files" ] && exit 0
 
 go_files=$(printf '%s\n' "$staged" | grep "^$ENGINE/.*\.go$" || true)
 json_files=$(printf '%s\n' "$staged" | grep '^contracts/.*\.json$' || true)
 java_files=$(printf '%s\n' "$staged" | grep '^apps/server/.*\.java$' || true)
-documentation_files=$(printf '%s\n' "$staged" \
-    | grep -E '^(docs/|AGENTS\.md$|CLAUDE\.md$|README\.md$|scripts/docs_test(_test)?\.py$)' || true)
 web_format_files=$(printf '%s\n' "$staged" \
     | sed -n "s|^$WEB/||p" \
     | grep -E '\.(cjs|css|js|json|jsx|md|mjs|ts|tsx)$' || true)

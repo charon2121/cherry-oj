@@ -10,12 +10,15 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-LINK_PATTERN = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
+LINK_PATTERN = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 ACTIVE_ENTRYPOINTS = (
     ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
     ROOT / "README.md",
     ROOT / "docs" / "README.md",
+    ROOT / "docs" / "product-principles.md",
+    ROOT / "docs" / "UX_SPEC.md",
+    ROOT / "docs" / "DESIGN.md",
 )
 
 
@@ -37,10 +40,12 @@ def repository_target_is_tracked(target: Path, repository_paths: set[Path]) -> b
 
 def main() -> int:
     repository_paths = tracked_paths()
-    markdowns = sorted({*ACTIVE_ENTRYPOINTS, *(ROOT / "docs").rglob("*.md")})
+    markdowns = set(ACTIVE_ENTRYPOINTS)
+    for directory in ("docs", "audits"):
+        markdowns.update((ROOT / directory).rglob("*.md"))
     errors = [f"缺少文档入口：{p.relative_to(ROOT)}" for p in ACTIVE_ENTRYPOINTS if not p.is_file()]
 
-    for path in markdowns:
+    for path in sorted(markdowns):
         if not path.is_file():
             continue
         for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):

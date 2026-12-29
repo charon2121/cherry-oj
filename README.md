@@ -38,3 +38,5 @@ docker compose -p cherry-oj -f oci://ghcr.io/charon2121/cherry-oj:latest up -d -
   <a href="./deploy/docker/README.md">首次登录与接入 AI</a><br>
   <sub>本地版仅限运行可信代码</sub>
 </p>
+
+[项目文档](./docs/README.md) · [审计与复查](./docs/README.md#审计与复查)

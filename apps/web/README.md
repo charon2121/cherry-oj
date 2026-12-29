@@ -41,7 +41,7 @@ npm run dev
 
 ## 组件和主题
 
-直接从 [HeroUI React v3](https://heroui.com/en/docs/react/getting-started/quick-start) 导入组件和子部件。视觉约定见 [DESIGN.md](../../DESIGN.md)，实现和验收见 [Web UI 开发约定](../../docs/design-system.md)。
+直接从 [HeroUI React v3](https://heroui.com/en/docs/react/getting-started/quick-start) 导入组件和子部件。视觉约定见 [DESIGN.md](../../docs/DESIGN.md)，实现和验收见 [Web UI 开发约定](../../docs/design-system.md)。
 
 `src/styles/globals.css` 依次引入 Tailwind CSS v4 和 `@heroui/styles`。首次访问使用深色模式和 Default 预设。明暗模式与画板设置分别保存在当前浏览器，由 `src/lib/theme/` 负责切换与跨标签页同步。
 
@@ -77,7 +77,7 @@ node ../../.agents/skills/heroui-theming/scripts/list_component_classes.mjs butt
 1. 在 `src/routes/` 新建路由文件，定义页面地址、URL 参数和页面入口。
 2. 把该页面独有的查询、交互和展示放进 `src/features/`；可跨业务复用的基础组件放进 `src/components/`，通用函数放进 `src/lib/`。
 3. 用 TanStack Query 请求 `/api`，明确 loading、empty、error、unauthorized 和 success 状态。
-4. 直接使用 HeroUI 组件和 Tailwind 工具类组织页面。按[排版与布局](../../DESIGN.md#排版与布局)选择 Typography 层级与组件尺寸。
+4. 直接使用 HeroUI 组件和 Tailwind 工具类组织页面。按[排版与布局](../../docs/DESIGN.md#排版与布局)选择 Typography 层级与组件尺寸。
 5. 为组件或交互补 Vitest + Testing Library 测试，需要隔离接口时用 MSW。
 6. 需要让产品经理单独审核组件状态时补 Storybook；关键用户链路补 Playwright。
 7. 提交前运行 `npm run check` 和 `npm run build`。

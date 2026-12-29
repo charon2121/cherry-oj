@@ -6,8 +6,8 @@
 
 2026-12-27，从[指定开发站管理首页](http://cherry-dev-8fa531923b.localhost:5174/admin/)进入「AI 助手」。角色是有权运营题库、维护题面和检查执行结果的管理员。用户要把一部分工作委托给特定助手，离开后回来核对结果，再去题目工作台继续。学生作答、通用聊天、远程计算机均不在本次审计范围。
 
-- **产品规则**见 [PRODUCT](../../PRODUCT.md#L21)、[PRD §9.1](../product.md#L391-L406)、[UX_SPEC](../../UX_SPEC.md#L43-L71)。公开状态、测试数据应用及确定性验证各有独立约束。不能用自然语言承诺替代业务检查。
-- **实现边界**见[架构](../architecture.md)、[数据模型](../data-model.md)、[助手协议](../protocols/agent.md)、[任务消息](../protocols/task-messages.md)、[Web 契约的路径](../../contracts/web-api.openapi.json#L4115)和[数据类型](../../contracts/web-api.openapi.json#L10087)。前端采用 [React 与 TanStack 的页面组织](../frontend.md#L204)、[HeroUI v3 设计系统](../design-system.md)和[项目视觉规范](../../DESIGN.md)。
+- **产品规则**见 [产品原则](../product-principles.md#L21)、[PRD §9.1](../product.md#L391-L406)、[UX_SPEC](../UX_SPEC.md#L43-L71)。公开状态、测试数据应用及确定性验证各有独立约束。不能用自然语言承诺替代业务检查。
+- **实现边界**见[架构](../architecture.md)、[数据模型](../data-model.md)、[助手协议](../protocols/agent.md)、[任务消息](../protocols/task-messages.md)、[Web 契约的路径](../../contracts/web-api.openapi.json#L4115)和[数据类型](../../contracts/web-api.openapi.json#L10087)。前端采用 [React 与 TanStack 的页面组织](../frontend.md#L204)、[HeroUI v3 设计系统](../design-system.md)和[项目视觉规范](../DESIGN.md)。
 - **版本**按工作区当时的源码核对，HEAD 为 `c30dbefe`，已有未提交变更。开发站看到了多模型、模式和公开题面授权，不能据此断言该站部署的每一行与工作区一致。截图反映当时界面，历史回复不能证明生成时的配置或模型版本。[既有测试说明](../status.md#L12-L22)及 [AgentHttpTests](../../apps/server/cherry-server/src/test/java/com/cherryoj/server/AgentHttpTests.java#L522)仅作设计和实现旁证，本次未重跑集成套件。
 - **材料差异**。[早期 MVP 排除 Agent](../product.md#L357)是阶段范围，后续 §9.1 已明确此能力。[审核时的根 README](https://github.com/charon2121/cherry-oj/blob/c30dbefe5aca09773856ce8db88637be604e69c9/README.md#L83-L86)描述所有 Bot 共用模型并在升级后重配，与[现行多连接规则](../product.md#L396-L398)不一致。[现场37](screenshots/37-ada-policy.jpg) 可见「跟随默认」选择。以现行协议和页面为准。状态文档中的「流式」也不能理解成逐字输出。
 

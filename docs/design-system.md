@@ -1,14 +1,14 @@
 # Web UI 开发约定
 
 用户端、认证页和后台统一采用 [HeroUI React v3](https://heroui.com/en/docs/react/getting-started)。
-视觉决策见 [DESIGN.md](../DESIGN.md)，交互依据
-[UX 规范](../UX_SPEC.md)。技术边界见 [前端工程约定](./frontend.md) 和 [Web 工具链](../apps/web/TOOLCHAIN.md)。
+视觉决策见 [DESIGN.md](./DESIGN.md)，交互依据
+[UX 规范](./UX_SPEC.md)。技术边界见 [前端工程约定](./frontend.md) 和 [Web 工具链](../apps/web/TOOLCHAIN.md)。
 
 ## 组件与页面
 
 - 按 [同版文档索引](../AGENTS.md#heroui-v3-文档索引) 查所用组件，直接从 `@heroui/react` 导入。
   用组件公开的子部件组合页面，保留原生语义元素。筛选、分页、提交、取消和草稿恢复由业务层负责。避免再封装一套通用控件、页面模板或样式别名。
-- 排版与尺寸按 [视觉约定](../DESIGN.md#排版与布局) 选取。标题和独立文案优先使用 `Typography`。需要原生节点的编辑器和链接可用 `typographyVariants` 或官方 Tailwind 字号。保留 `Label`、`Modal.Heading`、`FieldError` 等部件自己的语义和样式。避免用任意像素、rem 单独定义字号。
+- 排版与尺寸按 [视觉约定](./DESIGN.md#排版与布局) 选取。标题和独立文案优先使用 `Typography`。需要原生节点的编辑器和链接可用 `typographyVariants` 或官方 Tailwind 字号。保留 `Label`、`Modal.Heading`、`FieldError` 等部件自己的语义和样式。避免用任意像素、rem 单独定义字号。
 - 按钮使用语义变体和 `onPress`，图标按钮提供中文可访问名称。站内导航使用真实路由链接。
   控件优先使用官方 `size` 属性与默认圆角，避免通过 `h-*`、`size-*`、`rounded-*` 或父元素选择器重设控件外观。窄屏优先调整外层排列和换行。编辑器画布、可拖动分栏、全屏浮层等按可用空间布局，保留键盘与触控操作范围。
   表单按字段需要组合 `TextField`、`Label`、`Input`、`TextArea`、`Select` 等，错误信息关联到控件。

@@ -122,7 +122,7 @@ HeroUI v3 提供表单、按钮、菜单、弹窗等组件，基于 React Aria �
 
 ### `@heroui/styles`
 
-提供 HeroUI 的主题变量、Tailwind 映射、组件样式与动画。在 `src/styles/globals.css` 中紧跟 Tailwind CSS v4 导入。项目的视觉选择见 [DESIGN.md](../../DESIGN.md)。
+提供 HeroUI 的主题变量、Tailwind 映射、组件样式与动画。在 `src/styles/globals.css` 中紧跟 Tailwind CSS v4 导入。项目的视觉选择见 [DESIGN.md](../../docs/DESIGN.md)。
 
 ### `cn`
 

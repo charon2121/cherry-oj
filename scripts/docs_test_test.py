@@ -52,6 +52,29 @@ class RepositoryTargetTest(unittest.TestCase):
                 tracked.add(target)
                 self.assertEqual(docs_test.main(), 0)
 
+    def test_audit_images_must_exist_and_be_tracked(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            (root / ".gitignore").touch()
+            report = root / "audits/review.md"
+            report.parent.mkdir()
+            report.write_text("![](evidence/before.png)", encoding="utf-8")
+            image = root / "audits/evidence/before.png"
+            tracked = {report}
+            with (
+                patch.object(docs_test, "ROOT", root),
+                patch.object(docs_test, "ACTIVE_ENTRYPOINTS", ()),
+                patch.object(docs_test, "tracked_paths", return_value=tracked),
+                patch("sys.stdout", new_callable=io.StringIO),
+                patch("sys.stderr", new_callable=io.StringIO),
+            ):
+                self.assertEqual(docs_test.main(), 1)
+                image.parent.mkdir()
+                image.touch()
+                self.assertEqual(docs_test.main(), 1)
+                tracked.add(image)
+                self.assertEqual(docs_test.main(), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
