@@ -13,6 +13,7 @@ public final class TaskDelivery implements AutoCloseable {
     private final TaskOutbox outbox;
     private final ConnectionFactory factory;
     private final Map<TaskMessage.Kind, TaskHandler> handlers = new EnumMap<>(TaskMessage.Kind.class);
+    private final ExecutorService callbacks;
     private final ScheduledThreadPoolExecutor control = new ScheduledThreadPoolExecutor(
             1, Thread.ofPlatform().name("tasks-control").factory());
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(
@@ -49,6 +50,11 @@ public final class TaskDelivery implements AutoCloseable {
         }
         if (handlers.size() != TaskMessage.Kind.values().length)
             throw new IllegalArgumentException("Missing task handler");
+        // Rabbit 客户端默认按 JVM 可用核数分配回调线程。每个订阅者只预取一条，给每个槽位留出线程，
+        // 否则耗时模型调用可能占满共享线程，已投递的判题消息仍要排队。
+        callbacks = Executors.newFixedThreadPool(
+                workers.stream().mapToInt(TaskHandler::concurrency).sum(),
+                Thread.ofPlatform().name("tasks-consumer-", 0).daemon(true).factory());
         timers.setRemoveOnCancelPolicy(true);
         control.setRemoveOnCancelPolicy(true);
         control.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
@@ -80,7 +86,7 @@ public final class TaskDelivery implements AutoCloseable {
     private void connectBroker(Session session, boolean first) {
         if (closed || session != current) return;
         try {
-            session.broker = new RabbitTasks(factory, handlers.values(), this::deliver, session::disconnect);
+            session.broker = new RabbitTasks(factory, callbacks, handlers.values(), this::deliver, session::disconnect);
         } catch (Exception error) {
             LOG.warn("tasks.broker.failed type={}", error.getClass().getSimpleName());
             if (!closed) control.schedule(() -> connectBroker(session, false), 2, TimeUnit.SECONDS);
@@ -184,6 +190,8 @@ public final class TaskDelivery implements AutoCloseable {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             control.shutdownNow();
+        } finally {
+            callbacks.shutdownNow();
         }
     }
 }

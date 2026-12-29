@@ -137,6 +137,44 @@ class TaskDeliveryTests {
     }
 
     @Test
+    void saturatedModelAndAuthoringWorkersLeaveOneCallbackForJudging() throws Exception {
+        var busy = Set.of(task(Kind.AGENT), task(Kind.AGENT), task(Kind.AUTHORING));
+        var judge = task(Kind.JUDGE);
+        var entered = ConcurrentHashMap.<TaskMessage>newKeySet();
+        var finished = ConcurrentHashMap.<TaskMessage>newKeySet();
+        var release = new CompletableFuture<Void>();
+        Consumer<TaskMessage> process = message -> {
+            if (busy.contains(message)) {
+                entered.add(message);
+                release.join();
+            }
+            db.tx.executeWithoutResult(status -> db.settle(message));
+            finished.add(message);
+        };
+        var workers = List.<TaskHandler>of(
+                new Worker(Kind.AGENT, 2, process),
+                new Worker(Kind.AUTHORING, 1, process),
+                new Worker(Kind.JUDGE, 1, process));
+        // 模拟只分到一个回调线程的 JVM。并发配置须真正生效，不能仅增加 AMQP 通道数。
+        try (var limited = Executors.newSingleThreadExecutor()) {
+            var factory = RABBIT.factory();
+            factory.setSharedExecutor(limited);
+            try (var delivery = new TaskDelivery(db.outbox, factory, workers)) {
+                delivery.start();
+                try {
+                    db.tx.executeWithoutResult(status -> busy.forEach(message -> db.enqueue(message, 0)));
+                    await().until(() -> entered.containsAll(busy));
+                    db.tx.executeWithoutResult(status -> db.enqueue(judge, 0));
+                    await().until(() -> finished.contains(judge));
+                } finally {
+                    release.complete(null);
+                }
+                await().until(() -> finished.containsAll(busy));
+            }
+        }
+    }
+
+    @Test
     void failedConsumerTransactionRedeliversSameAttempt() throws Exception {
         var pending = task(Kind.AGENT);
         var deliveries = new AtomicInteger();
@@ -271,12 +309,7 @@ class TaskDeliveryTests {
         }
     }
 
-    private record Worker(Kind kind, Consumer<TaskMessage> receive) implements TaskHandler {
-        @Override
-        public int concurrency() {
-            return 1;
-        }
-
+    private record Worker(Kind kind, int concurrency, Consumer<TaskMessage> receive) implements TaskHandler {
         @Override
         public void handle(TaskMessage message, Runnable claimed) {
             receive.accept(message);
@@ -301,9 +334,9 @@ class TaskDeliveryTests {
                 db.outbox,
                 RABBIT.factory(),
                 List.of(
-                        new Worker(Kind.JUDGE, receive),
-                        new Worker(Kind.AUTHORING, receive),
-                        new Worker(Kind.AGENT, receive)));
+                        new Worker(Kind.JUDGE, 1, receive),
+                        new Worker(Kind.AUTHORING, 1, receive),
+                        new Worker(Kind.AGENT, 1, receive)));
     }
 
     private void publish(Channel channel, TaskMessage message) throws Exception {

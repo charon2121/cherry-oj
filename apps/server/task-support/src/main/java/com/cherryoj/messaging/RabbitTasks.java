@@ -6,6 +6,7 @@ import com.rabbitmq.client.*;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,9 +28,14 @@ final class RabbitTasks implements AutoCloseable {
     private final Channel publisher;
     private final AtomicBoolean returned = new AtomicBoolean();
 
-    RabbitTasks(ConnectionFactory factory, Collection<TaskHandler> handlers, Consumer consumer, Runnable failed)
+    RabbitTasks(
+            ConnectionFactory factory,
+            ExecutorService callbacks,
+            Collection<TaskHandler> handlers,
+            Consumer consumer,
+            Runnable failed)
             throws Exception {
-        connection = factory.newConnection("cherry-tasks");
+        connection = factory.newConnection(callbacks, "cherry-tasks");
         try {
             connection.addShutdownListener(reason -> {
                 if (!reason.isInitiatedByApplication()) failed.run();
