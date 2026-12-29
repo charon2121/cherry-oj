@@ -21,7 +21,7 @@ python3 scripts/runtime_config.py show --config config/linux.example.json
 
 ## 本地开发
 
-参考[本地示例](../../config/local.example.json)。在仓库根执行 `./start.command` 或 `python3 scripts/dev.py up`。
+参考[本地示例](../../config/local.example.json)。在仓库根执行 `python3 scripts/dev.py up` 启动开发脚本工作区。
 配置变更通过再次启动生效。启动器比较上一次成功应用的非敏感参数，只有参数变化时复用程序制品，由 Compose 更新受影响的容器。
 撤回业务参数后再次启动，恢复程序默认值。原有工作区名称、数据库、队列、文件卷与凭据继续使用。
 

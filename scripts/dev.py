@@ -262,7 +262,7 @@ def judge_image(stack: Development) -> tuple[bytes, str]:
 def verify_snapshot(stage: Path) -> None:
     for item in SNAPSHOT_FILES:
         if not (stage / item).is_file():
-            raise RuntimeError(f"缺少 {item}，请重新运行 ./start.command")
+            raise RuntimeError(f"缺少 {item}，请重新运行 python3 scripts/dev.py up")
 
 
 def install_snapshot(stage: Path, current: Path) -> None:
@@ -507,7 +507,7 @@ def main() -> int:
         change_port = False
         if not SETTINGS.exists():
             if args.command not in ("init", "up"):
-                parser.error("此工作区尚未初始化，请先运行 ./start.command")
+                parser.error("此工作区尚未初始化，请先运行 python3 scripts/dev.py up")
             if any(item.name != "lock" for item in HOME.iterdir()):
                 parser.error("已有本地文件但缺少 settings.json，请先恢复原配置，避免切换到空数据库")
             config = settings(int(ports["CHERRY_WEB_PORT"]) if args.port is None else args.port, args.judge_image)

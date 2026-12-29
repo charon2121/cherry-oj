@@ -41,7 +41,7 @@ Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭�
 
 ## 启停与示例题
 
-以下命令和 macOS 双击入口只管理开发脚本工作区。准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 24。
+以下命令只管理开发脚本工作区。准备 Python 3.9+ 和 Docker Desktop，Linux 也可使用 Docker Engine、BuildKit 和支持 `!reset` 的 Compose。请使用本机 Docker 的 Unix 套接字。首次构建需联网，Docker 提供 Java 21、Go 和 Node.js 24。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -50,7 +50,7 @@ Compose 复用 Docker 构建缓存。首次启动由 `setup` 初始化随机凭�
 | `python3 scripts/dev.py examples` | 创建 ACM 和 CORE 两道私有 C++ 示例题 |
 | `python3 scripts/dev.py stop` | 停止服务，保留账号、题目、文件和提交记录 |
 
-- macOS 可双击 [start.command](../start.command) 启动 Docker Desktop 和应用，浏览器会自动打开。双击 [stop.command](../stop.command) 停止。
+- macOS 可运行 `python3 scripts/dev.py up --open` 自动启动 Docker Desktop 和应用，服务就绪后打开浏览器。
 - Web 默认使用 `ports.env` 中的 `5174`。端口已被占用时，首次启动可用 `python3 scripts/dev.py up --port 15174`。
 - 初始管理员为 `admin`，密码在 `.local/dev/admin-password`。请勿分享或提交 `.local/dev`。
 - 新库没有题目。首次创建时用 `python3 scripts/dev.py examples --publish` 可在通过公开检查后直接公开。重跑会跳过同标识的题目，已有草稿需手动公开。
@@ -78,7 +78,7 @@ python3 scripts/dev.py up
 
 将 `server.CHERRY_CUSTOM_RUN_ENABLED` 设为 `false` 可关闭自测，将 `judge.parallelism` 设为 `4` 可让 Go 节点同时执行 4 个任务。
 保存后重新启动，仅运行参数变化时会复用构建结果和数据卷。要换 Web 端口，在 `server` 里填写 `CHERRY_WEB_PORT`，成功后工作区会记住新地址。
-一键模式忽略根目录 `.env`，用 `./start.command --config 环境文件.json` 可单次选用其他配置。以命令输出的地址为准。
+开发脚本忽略根目录 `.env`，用 `python3 scripts/dev.py up --config 环境文件.json` 可单次选用其他配置。以命令输出的地址为准。
 
 分开开发时使用 `scripts/dev-server.sh`、`scripts/dev-judge.sh` 和 `scripts/dev-web.sh`，三者读取同一份文件。
 原生 Linux 判题机从[多节点示例](../config/linux.example.json)开始，按节点生成安装审核材料。
