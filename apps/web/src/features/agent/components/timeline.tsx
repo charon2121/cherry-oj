@@ -1,8 +1,7 @@
 import './timeline.css';
 
-import { Button, buttonVariants, cn, ScrollShadow, Spinner, Typography } from '@heroui/react';
-import { Link } from '@tanstack/react-router';
-import { ArrowUpRight, FileText, Paperclip, ShieldCheck } from 'lucide-react';
+import { Button, cn, ScrollShadow, Spinner, Typography } from '@heroui/react';
+import { FileText, Paperclip, ShieldCheck } from 'lucide-react';
 import { Fragment, memo } from 'react';
 import Markdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -20,8 +19,8 @@ import type {
 } from '@/generated/api';
 
 import type { PendingMessage, useMessages } from '../hooks/use-chat';
-import { assignment } from '../run-state';
 import { BotMark } from './bot-mark';
+import { ProblemReceipt } from './problem-receipt';
 import type { ReviewTarget } from './review';
 
 export const Reply = memo(function Reply({ text }: { text: string }) {
@@ -84,6 +83,16 @@ type Item =
   | { kind: 'problem'; item: AgentAction; problemId: string }
   | { kind: 'artifact'; item: AgentArtifact };
 
+const problemChanges = new Set([
+  'problem_set_languages',
+  'problem_update',
+  'testdata_edit',
+  'testdata_apply',
+  'problem_set_limits',
+  'calibration_run',
+  'problem_check',
+]);
+
 function timeline({ messages, unsent }: ReturnType<typeof useMessages>, state: AgentDetail) {
   const from = messages[0]?.createdAt;
   const inRange = (row: { createdAt: string }) =>
@@ -93,15 +102,22 @@ function timeline({ messages, unsent }: ReturnType<typeof useMessages>, state: A
     ...state.artifacts.filter(inRange).map((item) => ({ kind: 'artifact' as const, item })),
   ];
   // 完整调用记录留在任务详情。这里只插入需要本人处理或可直接打开的内容。
+  const targets = new Set<string>();
+  // 操作按新到旧返回。后续工作重新核对同一题时，旧的公开回执不能压过最新的私有状态。
+  const subjects = new Map(state.runs.map((run) => [run.id, run.workspace?.problemId]));
   for (const item of state.actions) {
     if (item.status === 'PENDING' && inRange(item)) {
       result.push({ kind: 'approval', item });
     } else if (
-      item.tool === 'problem_create' &&
+      (item.tool === 'problem_create' ||
+        item.tool === 'problem_publish' ||
+        (problemChanges.has(item.tool) && subjects.get(item.runId) === item.problemId)) &&
       item.status === 'SUCCEEDED' &&
       item.problemId &&
+      !targets.has(item.problemId) &&
       inRange(item)
     ) {
+      targets.add(item.problemId);
       result.push({ kind: 'problem', item, problemId: item.problemId });
     }
   }
@@ -136,7 +152,10 @@ export function ApprovalRow({
   config: AgentConfig;
   inspect: Inspect;
 }) {
-  const label = config.tools.find((t) => t.name === action.tool)?.label ?? action.tool;
+  const label =
+    action.tool === 'problem_verify_driver'
+      ? action.summary
+      : (config.tools.find((t) => t.name === action.tool)?.label ?? action.tool);
   return (
     <div
       data-pending-operation={action.id}
@@ -237,10 +256,6 @@ function Message({
     !(message.clientMessageId && history.initial.pending.has(message.clientMessageId));
   if (message.role === 'USER') {
     const pending = 'pending' in message ? message.pending : undefined;
-    const relation =
-      'runId' in message && message.clientMessageId
-        ? assignment(history.previousRuns[message.clientMessageId], message.runId)
-        : '';
     return (
       <article
         aria-label="我"
@@ -259,11 +274,6 @@ function Message({
           {attachment && <Attachment item={attachment} inspect={inspect} />}
           {message.text}
         </div>
-        {relation && (
-          <Typography role="status" type="body-sm" color="muted" className="text-right">
-            {relation}
-          </Typography>
-        )}
         {pending?.failure && (
           <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
             <span role="alert" className="text-danger-soft-foreground wrap-anywhere">
@@ -352,7 +362,7 @@ export function Timeline({
   inspect: Inspect;
 }) {
   const rows = timeline(history, state);
-  const available = new Set(state.runs.map((run) => run.id));
+  const available = new Map(state.runs.map((run) => [run.id, run]));
   return (
     <>
       {rows.map((row, index) => {
@@ -362,17 +372,12 @@ export function Timeline({
           );
         if (row.kind === 'problem')
           return (
-            <Link
+            <ProblemReceipt
               key={row.item.id}
-              to="/admin/problems/$problemId"
-              params={{ problemId: row.problemId }}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={buttonVariants({ variant: 'outline', className: 'justify-self-start' })}
-            >
-              打开题目
-              <ArrowUpRight aria-hidden />
-            </Link>
+              problemId={row.problemId}
+              workspace={available.get(row.item.runId)?.workspace}
+              published={row.item.tool === 'problem_publish'}
+            />
           );
         if (row.kind === 'artifact')
           return <ArtifactRow key={row.item.id} item={row.item} inspect={inspect} />;

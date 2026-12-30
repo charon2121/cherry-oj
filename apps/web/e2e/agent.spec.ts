@@ -2,11 +2,13 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { expect, type Page, type Route, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
 import type {
   AgentAction,
   AgentBot,
+  AgentBotCopy,
+  AgentBotEnabled,
   AgentConfig,
   AgentConnection,
   AgentConnectionRequestWritable,
@@ -27,6 +29,7 @@ const csrf = 'csrf-token-that-is-long-enough';
 const base = '/api/admin/agent';
 const bot: AgentBot = {
   id: randomUUID(),
+  enabled: true,
   name: '算法题助手',
   avatar: 'CODE',
   avatarFileId: null,
@@ -335,15 +338,65 @@ async function mockAdmin(
       return respond(route, current);
     }
     if (path === '/bots' && read) return respond(route, { items: bots });
+    const lifecycle = /^\/bots\/([a-f0-9-]+)(?:\/(history|copy|enabled))?$/.exec(path);
+    if (lifecycle && (lifecycle[2] || method === 'DELETE')) {
+      const original = bots.find((b) => b.id === lifecycle[1]);
+      const chat = chats.find((c) => c.conversation.id === original?.conversationId);
+      if (!original || !chat) return problem(route, 404);
+      if (lifecycle[2] === 'copy') {
+        expect(method).toBe('POST');
+        const body = req.postDataJSON() as AgentBotCopy;
+        expect(body).toEqual({ version: original.version, name: expect.any(String) });
+        const fresh = openConversation(randomUUID());
+        const copy = {
+          ...original,
+          id: fresh.conversation.botId,
+          conversationId: fresh.conversation.id,
+          name: body.name,
+          version: 0,
+          enabled: true,
+        };
+        chats.unshift(fresh);
+        bots.unshift(copy);
+        return respond(route, copy);
+      }
+      if (lifecycle[2] === 'enabled') {
+        expect(method).toBe('PUT');
+        const body = req.postDataJSON() as AgentBotEnabled;
+        expect(body).toEqual({ version: original.version, enabled: !original.enabled });
+        original.enabled = body.enabled;
+        original.version++;
+        chat.conversation.revision++;
+        return respond(route, original);
+      }
+      expect(method).toBe('DELETE');
+      expect(url.searchParams.get('version')).toBe(String(original.version));
+      if (url.searchParams.get('revision') !== String(chat.conversation.revision))
+        return problem(route, 409, '聊天已变化，请重新核对。');
+      if (lifecycle[2] === 'history') {
+        const fresh = openConversation(original.id);
+        fresh.triggers = chat.triggers;
+        chats.splice(chats.indexOf(chat), 1, fresh);
+        original.conversationId = fresh.conversation.id;
+        original.version++;
+        return respond(route, original);
+      }
+      bots.splice(bots.indexOf(original), 1);
+      chats.splice(chats.indexOf(chat), 1);
+      return noContent();
+    }
     if (path === '/bots' || /^\/bots\/[a-f0-9-]+$/.test(path)) {
+      expect(req.postDataJSON()).not.toHaveProperty('enabled');
       const item = {
         ...(req.postDataJSON() as AgentBot),
+        enabled: true,
         id: method === 'PUT' ? path.split('/')[2]! : randomUUID(),
         updatedAt: now,
         version: 2,
       };
       const index = bots.findIndex((b) => b.id === item.id);
       if (index >= 0) {
+        item.enabled = bots[index]!.enabled;
         item.conversationId = bots[index]!.conversationId;
         bots[index] = item;
       } else {
@@ -563,7 +616,8 @@ test('@core 从后台创建 Bot，模型运行中可追发、换行、重试同�
   await text.press('Enter');
   await expect.poll(() => state.sent.map((m) => m.text)).toEqual(['先看语言\nC++', '再看提交']);
   await expect(text).toBeFocused();
-  await expect(page.getByText('已补充到原任务')).toHaveCount(2);
+  await expect(page.getByRole('log').getByText(/已补充到|已归入|任务归属/)).toHaveCount(0);
+  await expect(page.getByRole('log').getByText('再看提交', { exact: true })).toHaveCount(1);
   expect(Object.keys(state.sent[0]!).sort()).toEqual(['clientMessageId', 'text']);
   expect(state.sent[0]!.clientMessageId).not.toBe(state.sent[1]!.clientMessageId);
   state.nextError = true;
@@ -845,6 +899,210 @@ test('@core 应用前在审批框按组核对候选，只向助手提交所见�
   expect(state.sent).toEqual([]);
 });
 
+test('@core Bot 右键复制和键盘删除按联系人定位，原草稿和模型保留', async ({ page }, info) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  const input = page.getByRole('textbox', { name: '消息' });
+  await input.fill('留给原联系人的草稿');
+  const original = page.getByRole('link', { name: /算法题助手/ });
+  await original.click({ button: 'right' });
+  await page.screenshot({ path: info.outputPath('contact-menu.png'), animations: 'disabled' });
+  await page.getByRole('menuitem', { name: '复制 Bot' }).click();
+  const name = page.getByRole('textbox', { name: '副本名称' });
+  await expect(name).toHaveValue('算法题助手 副本');
+  await name.fill('几何助手');
+  await page.getByRole('button', { name: '创建副本' }).click();
+  const copy = page.getByRole('link', { name: /几何助手/ });
+  await expect(copy).toHaveAttribute('aria-current', 'page');
+  await expect(input).toHaveValue('');
+  await original.click();
+  await expect(input).toHaveValue('留给原联系人的草稿');
+  await copy.press('Shift+F10');
+  await page.getByRole('menuitem', { name: '删除 Bot' }).click();
+  const confirm = page.getByRole('alertdialog', { name: /^删除「几何助手」/ });
+  await expect(confirm).toContainText('几何助手');
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(copy).toBeVisible();
+  await expect(page.getByRole('button', { name: /的更多操作/ })).toHaveCount(0);
+  await copy.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '删除 Bot' }).click();
+  await confirm.getByRole('button', { name: '确认删除' }).click();
+  await expect(copy).toHaveCount(0);
+  await expect(input).toHaveValue('留给原联系人的草稿');
+  await expect(original).toHaveAttribute('aria-current', 'page');
+  expect(state.bots.map((b) => b.id)).toEqual([bot.id]);
+  expect(state.cleared).toEqual([]);
+  expect(state.sent).toEqual([]);
+  await noOverflow(page);
+});
+
+test('停用 Bot 保留历史和未发草稿，重新启用后刷新仍可聊天', async ({ page }) => {
+  const chat = openConversation(bot.id);
+  ongoing(chat);
+  reply(chat, '收到，已记录。');
+  const state = await mockAdmin(page, { chats: [chat] });
+  await page.goto('/admin/agent');
+  const input = page.getByRole('textbox', { name: '消息' });
+  await input.fill('先保留');
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '停用 Bot' }).click();
+  await page.getByRole('button', { name: '确认停用' }).click();
+  await expect(input).toBeDisabled();
+  await expect(page.getByRole('button', { name: '发送消息' })).toBeDisabled();
+  await expect(page.getByRole('link', { name: /算法题助手/ })).toContainText('已停用');
+  await page.getByRole('button', { name: '启用 Bot' }).click();
+  await page.getByRole('button', { name: '确认启用' }).click();
+  await expect(input).toBeEnabled();
+  await expect(input).toHaveValue('先保留');
+  await input.clear();
+  await page.reload();
+  await expect(input).toBeEnabled();
+  await expect(page.getByText('收到，已记录。', { exact: true }).last()).toBeVisible();
+  expect(state.sent).toEqual([]);
+});
+
+test('清空 Bot 以确认时的聊天版本为准，冲突保留新消息，重试后不混入旧内容', async ({ page }) => {
+  const chat = openConversation(bot.id);
+  ongoing(chat);
+  reply(chat, '这段聊天将清空');
+  const state = await mockAdmin(page, { chats: [chat] });
+  await page.goto('/admin/agent');
+  const open = async () => {
+    await page.getByRole('link', { name: /算法题助手/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '清空聊天记录' }).click();
+  };
+  await open();
+  const dialog = page.getByRole('alertdialog', { name: /^清空/ });
+  const confirm = dialog.getByRole('button', { name: '确认清空' });
+  await expect(confirm).toBeEnabled();
+  reply(chat, '刚刚送达的回复');
+  await expect(confirm).toBeDisabled();
+  await expect(dialog).toContainText(/变化|更新|重新核对/);
+  expect(state.chats[0]?.conversation.id).toBe(chat.conversation.id);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('link', { name: /算法题助手/ })).toContainText('刚刚送达的回复');
+  // 最后一次界面核对与服务端写入之间也可能收到新消息。
+  await page.route(
+    '**/bots/*/history?*',
+    async (route) => {
+      reply(chat, '在提交期间送达');
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await open();
+  await confirm.click();
+  await expect(dialog).toContainText(/变化|更新|重新核对/);
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('link', { name: /算法题助手/ })).toContainText('在提交期间送达');
+  await open();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL('/admin/agent?chat=' + state.bots[0]!.conversationId);
+  expect(state.bots[0]!.conversationId).not.toBe(chat.conversation.id);
+  await expect(page.getByText(/这段聊天将清空|刚刚送达的回复|在提交期间送达/)).toHaveCount(0);
+  await page.getByRole('textbox', { name: '消息' }).fill('新一轮');
+  await page.getByRole('button', { name: '发送消息' }).click();
+  await expect.poll(() => state.chats[0]?.messages.map((m) => m.text)).toEqual(['新一轮']);
+});
+
+test('另一页清空并删除 Bot 时，旧草稿、设置和会话不会再出现在当前页', async ({ page }) => {
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  const input = page.getByRole('textbox', { name: '消息' });
+  await input.fill('旧会话的草稿');
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  const editor = page.getByRole('dialog');
+  await expect(editor).toBeVisible();
+  const fresh = openConversation(bot.id);
+  state.chats.splice(0, 1, fresh);
+  state.bots[0]!.version++;
+  state.bots[0]!.conversationId = fresh.conversation.id;
+  await expect(page).toHaveURL('/admin/agent?chat=' + fresh.conversation.id);
+  await expect(editor).toHaveCount(0);
+  await expect(input).toHaveValue('');
+  state.chats.splice(0, 1);
+  state.bots.splice(0, 1);
+  await expect(page.getByRole('button', { name: '创建 Bot' })).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await expect(page).toHaveURL('/admin/agent');
+  expect(state.sent).toEqual([]);
+});
+
+test('窄屏 Bot 设置删除最后一位联系人后保留创建入口', async ({ page }, info) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript((key) => localStorage.setItem(key, 'light'), themeStorageKey);
+  const state = await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('link', { name: /算法题助手/ }).click();
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  const remove = page.getByRole('dialog').getByRole('button', { name: '删除 Bot' });
+  await remove.scrollIntoViewIfNeeded();
+  await noOverflow(page);
+  await page.screenshot({
+    path: info.outputPath('bot-settings-mobile.png'),
+    animations: 'disabled',
+  });
+  await remove.click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toContainText(bot.name);
+  await noOverflow(page);
+  await page.screenshot({ path: info.outputPath('bot-delete-mobile.png'), animations: 'disabled' });
+  await confirm.getByRole('button', { name: '确认删除' }).click();
+  await expect(page.getByRole('button', { name: '创建 Bot' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bot 设置' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('button', { name: '创建 Bot' })).toBeVisible();
+  expect(state.bots).toHaveLength(0);
+  expect(state.chats).toHaveLength(0);
+  expect(state.connection.connections).toHaveLength(1);
+});
+
+test('长表单和确认弹窗的滚动条与内容分开，窄屏仍可操作底部按钮', async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1080, height: 700 });
+  await mockAdmin(page);
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByRole('textbox', { name: '名称' });
+  await expect(name).toBeVisible();
+  await dialog.screenshot({ path: info.outputPath('bot-scroll.png') });
+
+  // 无头浏览器可能隐藏滚动条，直接测量控件与滚动区域内沿的间距。
+  async function checkClearance(content: Locator) {
+    // 弹窗刚挂载或视口刚缩小时，React Aria 会在后续渲染中更新可用高度。
+    await expect(async () => {
+      const layout = await content.evaluate((element) => {
+        const body = element.closest('.modal__body, .alert-dialog__body');
+        if (!body) throw new Error('未找到弹窗正文');
+        const edge = body.getBoundingClientRect().left + body.clientWidth;
+        return {
+          scrollable: body.scrollHeight > body.clientHeight,
+          horizontal: body.scrollWidth > body.clientWidth,
+          gap: edge - element.getBoundingClientRect().right,
+        };
+      });
+      expect(layout.scrollable).toBe(true);
+      expect(layout.horizontal).toBe(false);
+      expect(layout.gap).toBeGreaterThanOrEqual(12);
+    }).toPass({ timeout: 3000 });
+  }
+  await checkClearance(name);
+  await page.setViewportSize({ width: 320, height: 360 });
+  await checkClearance(dialog.getByRole('textbox', { name: '工作指令' }));
+  await expect(dialog.getByRole('button', { name: '保存设置' })).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('button', { name: '删除 Bot' }).click();
+  const confirm = page.getByRole('alertdialog');
+  await page.setViewportSize({ width: 320, height: 300 });
+  await checkClearance(confirm.getByText(/未完成的任务和审批将取消/));
+  const cancel = confirm.getByRole('button', { name: '取消' });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await cancel.click();
+  await expect(confirm).toHaveCount(0);
+});
+
 test('未修改 Bot 时不能误停任务，改动再撤销恢复原状态', async ({ page }) => {
   await mockAdmin(page);
   await page.goto('/admin/agent');
@@ -874,7 +1132,7 @@ test('后台读取出错时保留编辑内容，恢复后可从结果直接打�
   await page.goto('/admin/agent');
   const text = page.getByRole('textbox', { name: '消息' });
   await text.fill('未发送的补充说明');
-  const link = page.getByRole('link', { name: '打开题目' });
+  const link = page.getByRole('link', { name: '打开草稿' });
   await expect(link).toHaveAttribute('href', '/admin/problems/' + action.problemId);
   await expect(link).toHaveAttribute('target', '_blank');
   // 只送一次变更，后续重连持续失败，让手动重试独立于自动恢复。
@@ -979,14 +1237,17 @@ test('@core 从 Bot 设置接入模型并保持创建草稿，密钥不会回填
   const text = page.getByRole('textbox', { name: '消息' });
   await expect(text).toBeEnabled();
   await text.fill('尚未发送');
-  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，默认模型/ });
   await connection.click();
   await dialog.getByRole('button', { name: '编辑 gpt-4.1-mini' }).click();
   await expect(input).toHaveValue('');
   await page.screenshot({ animations: 'disabled', path: info.outputPath('connection-saved.png') });
   await dialog.getByRole('textbox', { name: '模型名' }).fill('other-model');
   await dialog.getByRole('button', { name: '保存连接' }).click();
-  await expect(connection).toContainText('other-model');
+  await expect(connection).toHaveAccessibleName('模型管理，默认模型 other-model');
+  await expect(page.getByRole('button', { name: '当前模型 other-model' })).toContainText(
+    'other-model',
+  );
   expect(state.updates[1]).toEqual({
     version: 1,
     baseUrl: 'https://api.openai.com/v1',
@@ -1042,7 +1303,7 @@ test('@core 复用接口只引用原模型编号，返回 Bot 编辑器后自动
   await editor.getByRole('button', { name: '创建并对话' }).click();
   await expect(page.getByRole('textbox', { name: '消息' })).toBeEnabled();
   expect(state.bots[0]?.connectionId).toBe(added?.id);
-  await page.getByRole('button', { name: /模型管理，当前为 test-model/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型 test-model/ }).click();
   await dialog.getByRole('button', { name: '编辑 题面审核' }).click();
   await expect(dialog.getByRole('button', { name: '清除连接' })).toBeDisabled();
   await expect(dialog.getByText(/请先为「小助手」改选模型/)).toBeVisible();
@@ -1054,7 +1315,7 @@ test('新增模型保留默认值，切换至其他地址前先确认，原地�
   const state = await mockAdmin(page);
   await page.setViewportSize({ width: 320, height: 620 });
   await page.goto('/admin/agent');
-  const manage = page.getByRole('button', { name: /模型管理，当前为/ });
+  const manage = page.getByRole('button', { name: /模型管理，默认模型/ });
   await manage.click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '添加模型' }).click();
@@ -1086,7 +1347,7 @@ test('新增模型保留默认值，切换至其他地址前先确认，原地�
   await expect(dialog.getByRole('button', { name: '清除连接' })).toBeDisabled();
   await dialog.getByRole('button', { name: '返回模型列表' }).click();
   await dialog.getByRole('button', { name: '关闭' }).click();
-  await expect(manage).toHaveAccessibleName(/模型管理，当前为 日常/);
+  await expect(manage).toHaveAccessibleName(/模型管理，默认模型 日常/);
   expect(state.sent).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });
@@ -1102,7 +1363,7 @@ test('达到 32 个模型后仍可按模型 ID 搜索、切换同地址默认和
     connection: { connections: [firstConnection, ...others] },
   });
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await expect(dialog.getByRole('button', { name: '添加模型' })).toBeDisabled();
   await dialog.getByRole('searchbox', { name: '搜索模型' }).fill('service/m27');
@@ -1127,7 +1388,8 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   await page.getByRole('link', { name: /算法题助手/ }).click();
   const text = page.getByRole('textbox', { name: '消息' });
   await text.fill('待发草稿');
-  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，默认模型/ });
+  await page.getByRole('button', { name: '返回联系人' }).click();
   await connection.click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '编辑 test-model' }).click();
@@ -1180,9 +1442,10 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
   expect(state.cleared).toEqual([]);
   await dialog.getByRole('button', { name: '清除连接' }).click();
   await confirm.getByRole('button', { name: '确认清除' }).click();
+  await page.getByRole('link', { name: /算法题助手/ }).click();
   await expect(text).toBeDisabled();
   await expect(text).toHaveValue('待发草稿');
-  await page.getByRole('button', { name: '添加模型连接' }).click();
+  await page.getByRole('button', { name: '添加模型' }).click();
   await expect(secret).toHaveValue('');
   expect(state.cleared).toEqual([2]);
   expect(state.sent).toEqual([]);
@@ -1192,7 +1455,7 @@ test('@core 窄屏更换模型地址须输入新密钥，确认清除后立即�
 test('切换服务保留各自的模型草稿，不能把默认模型误存到之前的连接', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const address = dialog.getByRole('textbox', { name: /接口地址/ });
@@ -1229,7 +1492,7 @@ test('切换服务保留各自的模型草稿，不能把默认模型误存到�
 test('清除确认框打开时同步到新绑定，说明由谁占用并阻止删除', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   await page.getByRole('button', { name: '编辑 test-model' }).click();
   await page.getByRole('button', { name: '清除连接' }).click();
   const confirm = page.getByRole('alertdialog', { name: '清除模型连接？' });
@@ -1246,7 +1509,7 @@ test('清除确认框打开时同步到新绑定，说明由谁占用并阻止�
 test('清除请求到达时其他窗口刚绑定模型，重读 Bot 并保留本次编辑', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const model = dialog.getByRole('textbox', { name: /模型名/ });
@@ -1272,7 +1535,7 @@ test('清除请求到达时其他窗口刚绑定模型，重读 Bot 并保留本
 test('模型连接版本冲突先保留输入，放弃后加载新版本，取消不会写入', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  const connection = page.getByRole('button', { name: /模型管理，当前为/ });
+  const connection = page.getByRole('button', { name: /模型管理，默认模型/ });
   await connection.click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '编辑 test-model' }).click();
@@ -1295,7 +1558,10 @@ test('模型连接版本冲突先保留输入，放弃后加载新版本，取�
   await page.keyboard.press('Escape');
   await page.getByRole('alertdialog').getByRole('button', { name: '放弃修改' }).click();
   await expect(connection).toBeFocused();
-  await expect(connection).toContainText('saved-elsewhere');
+  await expect(connection).toHaveAccessibleName('模型管理，默认模型 saved-elsewhere');
+  await expect(page.getByRole('button', { name: '当前模型 saved-elsewhere' })).toContainText(
+    'saved-elsewhere',
+  );
   expect(state.updates.length).toBe(1);
   expect(state.sent).toEqual([]);
 });
@@ -1309,7 +1575,7 @@ test('任务停用或已存密钥无法读取时提示不同原因，未启用�
   state.connection.tasksEnabled = false;
   await page.reload();
   await expect(page.getByText(/任务服务未启用/)).toBeVisible();
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   await page.getByRole('button', { name: '编辑 test-model' }).click();
   const key = randomUUID();
   await page.getByLabel('API Key', { exact: true }).fill(key);
@@ -1340,7 +1606,7 @@ test('任务停用仍能查看或拒绝待审批操作，不允许批准执行',
 test('接口地址以 /responses 结尾时可沿用密钥，输入无效模型或密钥时不提交', async ({ page }) => {
   const state = await mockAdmin(page);
   await page.goto('/admin/agent');
-  await page.getByRole('button', { name: /模型管理，当前为/ }).click();
+  await page.getByRole('button', { name: /模型管理，默认模型/ }).click();
   const dialog = page.getByRole('dialog', { name: '模型连接' });
   await dialog.getByRole('button', { name: '编辑 test-model' }).click();
   const address = dialog.getByRole('textbox', { name: /接口地址/ });
@@ -1636,6 +1902,153 @@ const publicTools: AgentConfig['tools'] = [
     description: '撤销本 Bot 的修改',
   },
 ];
+
+test('@core 收起联系人后保留草稿、当前对象和状态，可键盘切换，刷新记住宽度', async ({
+  page,
+}, info) => {
+  const bots: AgentBot[] = [
+    { ...bot, name: '栗子', avatar: 'FOX' },
+    { ...bot, id: randomUUID(), name: '阿布', avatar: 'BOT' },
+    { ...bot, id: randomUUID(), name: '布丁', avatar: 'PANDA' },
+    { ...bot, id: randomUUID(), name: '墨墨', avatar: 'CAT' },
+    { ...bot, id: randomUUID(), name: '小蓝', avatar: 'WHALE', enabled: false },
+  ];
+  const chats = bots.map((b) => openConversation(b.id));
+  ongoing(chats[0]!, 'RUNNING', '帮我看看整数加法的测试点。');
+  reply(chats[0]!, '有正数和零，还可以补一组负数相加、两数互为相反数的情况。');
+  ongoing(chats[1]!);
+  proposal(chats[2]!);
+  chats[2]!.conversation.unreadCount = 3;
+  ongoing(chats[3]!);
+  reply(chats[3]!, '已整理完成。');
+  chats[3]!.conversation.unreadCount = 1;
+  const api = await mockAdmin(page, { bots, chats });
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.goto('/admin/agent');
+  const list = page.getByRole('navigation', { name: '联系人列表' });
+  const input = page.getByRole('textbox', { name: '消息' });
+  const draft = '补一组异号数据，保留现有顺序。';
+  await input.fill(draft);
+  const before = await input.evaluate((node) => node.clientWidth);
+  const search = page.getByRole('searchbox', { name: '搜索联系人' });
+  await search.fill('墨');
+  await expect(list.getByRole('link')).toHaveCount(1);
+  await page.getByRole('button', { name: '收起联系人' }).press('Enter');
+  const expand = page.getByRole('button', { name: '展开联系人' });
+  await expect(expand).toBeFocused();
+  await expect(search).toHaveCount(0);
+  await expect(list.getByRole('link')).toHaveCount(5);
+  await expect(list.getByRole('link', { name: /栗子/ })).toHaveAttribute('aria-current', 'page');
+  await expect(list.getByRole('link', { name: /阿布.*工作中/ })).toBeVisible();
+  await expect(list.getByRole('link', { name: /布丁.*待审批.*3 条未读/ })).toBeVisible();
+  await expect(list.getByRole('link', { name: /小蓝.*已停用/ })).toBeVisible();
+  await expect(input).toHaveValue(draft);
+  await expect.poll(() => input.evaluate((node) => node.clientWidth)).toBeGreaterThan(before + 120);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('avatar-rail.png') });
+  await list.getByRole('link', { name: /墨墨/ }).hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: '墨墨' })).toBeVisible();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await list.getByRole('link', { name: /墨墨/ }).press('Enter');
+  await expect(input).toHaveValue('');
+  await expect(list.getByRole('link', { name: /栗子.*草稿/ })).toBeVisible();
+  await list.getByRole('link', { name: /栗子/ }).click();
+  await expect(input).toHaveValue(draft);
+  await input.clear();
+  await page.reload();
+  await expect(expand).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.getByRole('button', { name: '返回联系人' }).click();
+  await expect(search).toBeVisible();
+  await expect(expand).toHaveCount(0);
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expand.click();
+  await expect(search).toHaveValue('');
+  await expect.poll(() => input.evaluate((node) => node.clientWidth)).toBe(before);
+  expect(api.sent).toEqual([]);
+  await noOverflow(page);
+});
+
+test('收起和展开时多行草稿自动换行，历史长回复仍停在当前段落', async ({ page }) => {
+  await page.setViewportSize({ width: 1120, height: 760 });
+  const chat = openConversation(bot.id);
+  ongoing(chat);
+  const paragraphs = Array.from(
+    { length: 32 },
+    (_, i) => `第 ${i + 1} 组。` + '检查输入输出顺序以及每个测试点的边界条件。'.repeat(6),
+  );
+  reply(chat, paragraphs.join('\n\n'));
+  await mockAdmin(page, { chats: [chat] });
+  await page.goto('/admin/agent');
+  const input = page.getByRole('textbox', { name: '消息' });
+  await input.fill('还需要测一下大整数。'.repeat(17));
+  const height = await input.evaluate((node) => node.clientHeight);
+  const excerpt = page.getByRole('log').getByText(paragraphs[14]!, { exact: true });
+  await excerpt.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+  await expect(page.getByRole('button', { name: '回到最新' })).toBeVisible();
+  const top = () => excerpt.evaluate((node) => node.getBoundingClientRect().top);
+  const position = await top();
+  for (const collapse of [true, false]) {
+    await page.getByRole('button', { name: collapse ? '收起联系人' : '展开联系人' }).click();
+    const list = page.getByRole('complementary', { name: 'Bot 联系人' });
+    await list.evaluate(async (node) => {
+      await Promise.all(node.parentElement!.getAnimations().map((a) => a.finished));
+    });
+    const measured = () => input.evaluate((node) => node.clientHeight);
+    if (collapse) await expect.poll(measured).toBeLessThan(height);
+    else await expect.poll(measured).toBe(height);
+    await expect.poll(async () => Math.abs((await top()) - position)).toBeLessThan(3);
+    await expect(excerpt).toBeInViewport({ ratio: 0.9 });
+  }
+});
+
+test('窄屏标题始终切换当前 Bot 的模型，连接损坏时能精确打开对应的修复表单', async ({
+  page,
+}, info) => {
+  const alternate = {
+    ...firstConnection,
+    id: randomUUID(),
+    name: '固定服务',
+    model: 'locked-model',
+    available: false,
+  };
+  const active = { ...bot, connectionId: alternate.id };
+  const chat = openConversation(active.id);
+  ongoing(chat);
+  const api = await mockAdmin(page, {
+    bots: [active],
+    chats: [chat],
+    connection: { connections: [firstConnection, alternate] },
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/admin/agent?chat=' + chat.conversation.id);
+  const picker = page.getByRole('button', { name: '当前模型 固定服务' });
+  await expect(picker).toBeVisible();
+  await expect(page.getByRole('button', { name: '停止任务' })).toBeVisible();
+  const nickname = page
+    .getByRole('button', { name: 'Bot 设置' })
+    .getByText(bot.name, { exact: true });
+  await expect
+    .poll(() => nickname.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await noOverflow(page);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-chat-model.png') });
+  await picker.click();
+  await expect(page.getByRole('dialog', { name: /为 算法题助手 选择模型/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '修复连接' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox', { name: /模型名/ })).toHaveValue(alternate.model);
+  await dialog.getByRole('button', { name: '返回模型列表' }).click();
+  await expect(dialog.getByRole('listitem').filter({ hasText: '固定服务' })).toContainText(
+    '固定使用',
+  );
+  await expect(
+    dialog.getByRole('listitem').filter({ hasText: firstConnection.name }),
+  ).toContainText('全局默认');
+  await noOverflow(page);
+  await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-models.png') });
+  expect(api.updates).toEqual([]);
+});
 
 test('从标题栏给单个 Bot 切换模型，保留聊天草稿和全局默认模型', async ({ page }, info) => {
   const alternate = {
@@ -2679,4 +3092,731 @@ test('任务详情不展示无法核对的测试点原始参数，仍允许拒�
   await record.getByRole('button', { name: '拒绝' }).click();
   await expect(record).toHaveCount(0);
   expect(state.decisions).toEqual([{ approve: false, digest: action.digest }]);
+});
+
+const driverTool = {
+  ...config.tools[1]!,
+  group: '运行与标定',
+  name: 'problem_verify_driver',
+  label: '验证评测驱动',
+};
+
+test('验证驱动、修复语言和自动公开分别授权，顾问没有执行入口', async ({ page }) => {
+  const languages = { ...config.tools[1]!, name: 'problem_set_languages', label: '配置私有题语言' };
+  const publish = { ...config.tools[1]!, name: 'problem_publish', label: '公开私有题' };
+  const state = await mockAdmin(page, {
+    bots: [],
+    chats: [],
+    connection: { tools: [...config.tools, driverTool, languages, publish], sandboxEnabled: true },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  await editor.getByRole('textbox', { name: '名称' }).fill('验证助手');
+  const group = editor.getByRole('button', { name: /运行与标定/ });
+  await editor.getByRole('radio', { name: '顾问' }).click();
+  await expect(group).toHaveCount(0);
+  await editor.getByRole('radio', { name: '协作' }).click();
+  await group.click();
+  const verify = editor.getByRole('checkbox', { name: /^验证评测驱动/ });
+  await expect(verify).not.toBeChecked();
+  await expect(verify).toHaveAccessibleName(/需审批.*自动修复还需授权/);
+  await verify.press('Space');
+  await editor.getByRole('radio', { name: '自主' }).click();
+  await expect(verify).not.toHaveAccessibleName(/需审批/);
+  await editor.getByRole('button', { name: /^题目/ }).click();
+  const repair = editor.getByRole('checkbox', { name: /^配置私有题语言/ });
+  await expect(repair).not.toBeChecked();
+  await repair.press('Space');
+  await expect(verify).toHaveAccessibleName(/失败后可修复驱动并复验/);
+  await expect(editor.getByRole('switch', { name: '允许自动公开私有题' })).not.toBeChecked();
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(state.bots[0]?.tools).toEqual(['catalog_statistics', driverTool.name, languages.name]);
+});
+
+const verificationTool = {
+  ...driverTool,
+  group: '测试数据',
+  name: 'testdata_verify',
+  label: '独立验证测试数据',
+};
+
+test('验证数据记录只在管理员展开后加载当次报告，读取失败可重试且不能再次批准', async ({ page }) => {
+  const detail = openConversation(bot.id);
+  const action = proposal(detail);
+  const problemId = randomUUID();
+  const jobId = randomUUID();
+  const digest = '1'.repeat(64);
+  const counts = { total: 2, executed: 2, passed: 1, skipped: 0, unconfirmed: 0 };
+  const summary = '当前数据 · 已执行 2/2 组，通过 1 组';
+  Object.assign(action, {
+    tool: verificationTool.name,
+    summary,
+    problemId,
+    jobId,
+    status: 'FAILED',
+    approved: true,
+    decidedAt: now,
+  });
+  detail.conversation.needsApproval = false;
+  detail.conversation.active = false;
+  detail.runs[0]!.status = 'FAILED';
+  const mock = await mockAdmin(page, {
+    chats: [detail],
+    bots: [{ ...bot, tools: [...bot.tools, verificationTool.name] }],
+    connection: { tools: [...config.tools, verificationTool], sandboxEnabled: true },
+  });
+  const program = { kind: 'ORACLE', version: 3 };
+  await page.route('**/actions/' + action.id, (route) =>
+    respond(route, {
+      action,
+      arguments: JSON.stringify({
+        ...program,
+        problemId,
+        source: null,
+        names: [],
+        cases: null,
+        candidateJobId: null,
+      }),
+      baseline: JSON.stringify({
+        ...program,
+        target: 'CURRENT',
+        total: 2,
+        testDataDigest: digest,
+        rowVersion: 3,
+        fingerprint: '2'.repeat(64),
+      }),
+      result: JSON.stringify({
+        runId: jobId,
+        kind: program.kind,
+        target: 'CURRENT',
+        passed: false,
+        stale: false,
+        counts,
+        failedOrdinals: [],
+        reason: '独立计算结果与预期不一致。',
+      }),
+    }),
+  );
+  let requests = 0;
+  await page.route(
+    `**/api/admin/problems/${problemId}/test-data/verification/runs/${jobId}`,
+    async (route) => {
+      expect(route.request().headers()['x-expected-user-id']).toBe(owner);
+      if (++requests === 1) return route.abort();
+      return respond(route, {
+        run: {
+          ...program,
+          id: jobId,
+          status: 'FAILED',
+          target: 'CURRENT',
+          counts,
+          candidateJobId: null,
+          reason: null,
+          createdAt: now,
+          testDataDigest: digest,
+          stale: true,
+        },
+        source: 'int main() { /* saved_program_v3 */ }',
+        points: [
+          {
+            name: 'empty',
+            verdict: 'PASSED',
+            reason: null,
+            expected: null,
+            actual: null,
+            truncated: false,
+          },
+          {
+            name: 'sparse',
+            verdict: 'MISMATCH',
+            reason: null,
+            expected: '[1,3,2,4]',
+            actual: '[1,3,4,2]',
+            truncated: false,
+          },
+        ],
+      });
+    },
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/admin/agent');
+  await page.getByRole('link', { name: /算法题助手/ }).click();
+  await page.getByRole('button', { name: '对话详情' }).click();
+  await page.getByRole('button', { name: summary + ' · 未完成 · 记录 1' }).click();
+  const record = page.getByRole('dialog', { name: verificationTool.label });
+  await expect(record).toContainText('独立计算结果与预期不一致');
+  await expect(record).not.toContainText('sparse');
+  await expect(record.getByRole('button', { name: /批准验证/ })).toHaveCount(0);
+  expect(requests).toBe(0);
+  await record.getByRole('button', { name: '逐组报告' }).click();
+  await record.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(record).toContainText('以下仅为当次结果');
+  await expect(record).toContainText('sparse');
+  await expect(record).toContainText('[1,3,2,4]');
+  await expect(record).toContainText('[1,3,4,2]');
+  await expect(page.getByRole('log')).not.toContainText('sparse');
+  await noOverflow(page);
+  expect(requests).toBe(2);
+  expect(mock.decisions).toHaveLength(0);
+});
+
+for (const scenario of ['自编对照', '程序版本不符', '无受信沙箱'] as const) {
+  test('验证数据审批 · ' + scenario, async ({ page }) => {
+    const detail = openConversation(bot.id);
+    const action = proposal(detail);
+    const tool = verificationTool;
+    const problemId = randomUUID();
+    Object.assign(action, { tool: tool.name, summary: tool.label, problemId });
+    const state = await mockAdmin(page, {
+      chats: [detail],
+      bots: [{ ...bot, tools: [...bot.tools, tool.name] }],
+      connection: { tools: [...config.tools, tool], sandboxEnabled: scenario !== '无受信沙箱' },
+    });
+    await page.route('**/actions/' + action.id, (route) =>
+      respond(route, {
+        action,
+        result: null,
+        baseline: JSON.stringify({
+          kind: 'ORACLE',
+          target: 'EXAMPLES',
+          version: scenario === '程序版本不符' ? 1 : null,
+          total: 2,
+          testDataDigest: '1'.repeat(64),
+          rowVersion: 2,
+          fingerprint: '2'.repeat(64),
+        }),
+        arguments: JSON.stringify({
+          problemId,
+          kind: 'ORACLE',
+          version: null,
+          candidateJobId: null,
+          names: [],
+          source: 'int main(){ independent_inorder(); }',
+          cases: [
+            { input: '[]', expected: '[]' },
+            { input: '[1,null,2,3,null,null,4]', expected: '[1,3,4,2]' },
+          ],
+        }),
+      }),
+    );
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.goto('/admin/agent');
+    await page.getByRole('link', { name: /算法题助手/ }).click();
+    await page.getByRole('button', { name: '核对并审批' }).click();
+    const dialog = page.getByRole('dialog', { name: tool.label });
+    const approve = dialog.getByRole('button', { name: '批准验证' });
+    await expect(approve).toBeInViewport();
+    if (scenario !== '自编对照') {
+      await expect(approve).toBeDisabled();
+      await expect(dialog).toContainText(scenario === '无受信沙箱' ? '沙箱不可用' : '无法核对程序');
+      if (scenario === '程序版本不符')
+        await expect(dialog).not.toContainText('independent_inorder');
+      expect(state.decisions).toHaveLength(0);
+      return;
+    }
+    await expect(dialog).toContainText('自编对照 · 核对答案 · 2 组');
+    await expect(dialog).toContainText('independent_inorder');
+    await expect(dialog.getByRole('list', { name: '边界用例' })).toContainText('[1,3,4,2]');
+    await expect(dialog.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+      'href',
+      '/admin/problems/' + problemId + '?panel=test-data',
+    );
+    await noOverflow(page);
+    await approve.click();
+    await expect(dialog).toHaveCount(0);
+    expect(state.decisions).toEqual([{ approve: true, digest: action.digest }]);
+  });
+}
+
+for (const scenario of ['可核对', '语言不一致', '未启用沙箱'] as const) {
+  test('驱动验证审批 · ' + scenario, async ({ page }) => {
+    const detail = openConversation(bot.id);
+    const action = proposal(detail);
+    const tool = driverTool;
+    const problemId = randomUUID();
+    Object.assign(action, { tool: tool.name, summary: '验证评测驱动 · c', problemId });
+    const state = await mockAdmin(page, {
+      chats: [detail],
+      bots: [{ ...bot, tools: [...bot.tools, tool.name] }],
+      connection: { tools: [...config.tools, tool], sandboxEnabled: scenario !== '未启用沙箱' },
+    });
+    await page.route('**/actions/' + action.id, (route) =>
+      respond(route, {
+        action,
+        result: null,
+        baseline: JSON.stringify({
+          rowVersion: 3,
+          languageId: scenario === '语言不一致' ? 'java' : 'c',
+          fingerprint: '3'.repeat(64),
+          testDataDigest: 'b'.repeat(64),
+          testcaseCount: 10,
+          attempts: 1,
+        }),
+        arguments: JSON.stringify({
+          problemId,
+          languageId: 'c',
+          referenceSource:
+            'int* inorderTraversal(struct TreeNode* root, int* returnSize) {\n' +
+            '    visit(root);\n'.repeat(24) +
+            '    return result;\n}',
+          wrongSource: 'return &wrong;',
+          cases: [
+            { input: '[]', expected: '[]' },
+            { input: '[1,null,2,3]', expected: '[1,3,2]' },
+            { input: '', expected: '' },
+          ],
+        }),
+      }),
+    );
+    await page.setViewportSize({ width: 360, height: 680 });
+    await page.goto('/admin/agent');
+    await page.getByRole('link', { name: /算法题助手/ }).click();
+    await expect(page.getByRole('log')).toContainText(action.summary);
+    await page.getByRole('button', { name: '核对并审批' }).click();
+    const dialog = page.getByRole('dialog', { name: tool.label });
+    const approve = dialog.getByRole('button', { name: '批准验证' });
+    if (scenario !== '可核对') {
+      await expect(dialog).toContainText(scenario === '语言不一致' ? '无法核对驱动' : '沙箱不可用');
+      if (scenario === '语言不一致') await expect(dialog).not.toContainText('inorderTraversal');
+      await expect(approve).toBeDisabled();
+      expect(state.decisions).toHaveLength(0);
+      return;
+    }
+    await expect(dialog).toContainText('第 2 轮');
+    await expect(dialog).toContainText('inorderTraversal');
+    await expect(approve).toBeInViewport();
+    await expect(dialog.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+      'href',
+      '/admin/problems/' + problemId + '?panel=languages',
+    );
+    await noOverflow(page);
+
+    await dialog.getByRole('tab', { name: '错解' }).click();
+    await expect(dialog).toContainText('return &wrong;');
+    await page.keyboard.press('ArrowRight');
+    await expect(dialog.getByRole('list', { name: '边界用例' })).toContainText('[1,3,2]');
+    await expect(dialog).toContainText('空输入');
+    await expect(dialog).toContainText('空输出');
+    await page.setViewportSize({ width: 1280, height: 820 });
+
+    await approve.click();
+    await expect(dialog).toHaveCount(0);
+    expect(state.decisions).toEqual([{ approve: true, digest: action.digest }]);
+  });
+}
+
+for (const mismatched of [false, true]) {
+  test(
+    mismatched
+      ? '语言配置题号不符时不展示代码且不能批准'
+      : '语言审批按门核对初始代码和驱动，只批准所见批次',
+    async ({ page }) => {
+      const detail = openConversation(bot.id);
+      const action = proposal(detail);
+      const tool = { ...config.tools[1]!, name: 'problem_set_languages', label: '配置私有题语言' };
+      const problemId = randomUUID();
+      Object.assign(action, { tool: tool.name, summary: tool.label, problemId });
+      const state = await mockAdmin(page, {
+        chats: [detail],
+        bots: [{ ...bot, tools: [...bot.tools, tool.name] }],
+        connection: { tools: [...config.tools, tool] },
+      });
+      await page.route('**/actions/' + action.id, (route) =>
+        respond(route, {
+          action,
+          result: null,
+          baseline: JSON.stringify({ rowVersion: 2, languageDigest: 'c'.repeat(64) }),
+          arguments: JSON.stringify({
+            problemId: mismatched ? randomUUID() : problemId,
+            languages: [
+              {
+                languageId: 'java',
+                starterCode: 'class Solution {}',
+                judgeTemplate: 'public class Main {}',
+              },
+              {
+                languageId: 'pypy',
+                starterCode: 'class Solution: pass',
+                judgeTemplate: 'from solution import Solution',
+              },
+            ],
+          }),
+        }),
+      );
+      await page.setViewportSize({ width: 360, height: 700 });
+      await page.goto('/admin/agent');
+      await page.getByRole('link', { name: /算法题助手/ }).click();
+      await page.getByRole('button', { name: '核对并审批' }).click();
+      const dialog = page.getByRole('dialog', { name: tool.label });
+      const save = dialog.getByRole('button', { name: '批准保存语言' });
+      if (mismatched) {
+        await expect(dialog).toContainText('无法核对题目与语言配置');
+        await expect(dialog).not.toContainText('Solution');
+        await expect(save).toBeDisabled();
+        expect(state.decisions).toHaveLength(0);
+        return;
+      }
+      await expect(dialog.getByRole('link', { name: '打开题目工作台' })).toHaveAttribute(
+        'href',
+        '/admin/problems/' + problemId + '?panel=languages',
+      );
+      await dialog.getByRole('button', { name: /java · 初始代码和驱动/ }).click();
+      await expect(dialog.getByText('class Solution {}', { exact: true })).toBeVisible();
+      await expect(dialog.getByText('public class Main {}', { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: /pypy · 初始代码和驱动/ }).click();
+      await expect(dialog.getByText('from solution import Solution')).toBeVisible();
+      await noOverflow(page);
+      await save.click();
+      await expect(dialog).toHaveCount(0);
+      expect(state.decisions).toEqual([{ approve: true, digest: action.digest }]);
+    },
+  );
+}
+
+test('环境感知按 Bot 逐项开启，不随已有只读能力自动开通', async ({ page }) => {
+  const tools = [
+    { ...config.tools[0]!, name: 'resource_list', group: '环境感知', label: '浏览资源' },
+    { ...config.tools[0]!, name: 'condition_wait', group: '环境感知', label: '等待条件' },
+  ];
+  const state = await mockAdmin(page, {
+    bots: [],
+    chats: [],
+    connection: { tools: [...config.tools, ...tools] },
+  });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: '创建 Bot' }).click();
+  const editor = page.getByRole('dialog', { name: '创建 Bot' });
+  await editor.getByRole('textbox', { name: '名称' }).fill('环境助手');
+  await editor.getByRole('button', { name: /环境感知/ }).click();
+  const browse = editor.getByRole('checkbox', { name: /^浏览资源/ });
+  await expect(browse).not.toBeChecked();
+  await expect(browse).toHaveAccessibleName(/仅提供元信息/);
+  await browse.press('Space');
+  await expect(editor.getByRole('checkbox', { name: /^等待条件/ })).not.toBeChecked();
+  await editor.getByRole('button', { name: '创建并对话' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(state.bots[0]?.tools).toEqual(['catalog_statistics', 'resource_list']);
+});
+
+test('窄屏可查看等待截止时间与复验范围，恢复后不再显示等待中', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  const detail = openConversation(bot.id);
+  const action = proposal(detail);
+  const run = detail.runs[0]!;
+  action.status = 'WAITING';
+  action.tool = 'condition_wait';
+  detail.conversation.needsApproval = false;
+  run.status = 'WAITING';
+  detail.messages[0]!.text = '检查 Java 版，离线时等它上线';
+  const reason = '等待 java 节点上线';
+  run.workspace = {
+    version: 2,
+    plan: '检查 Java 驱动',
+    progress: '已核对预期',
+    requirements: [],
+    delivery: 'GENERAL',
+    problemId: randomUUID(),
+    testcaseCount: 10,
+    targetLanguageIds: ['java'],
+    languages: [],
+    ready: false,
+    limitsReady: true,
+    published: false,
+    checkedAt: now,
+    sourceSequences: [1],
+    waiting: { reason, deadline: now },
+    dataVerification: {
+      runId: randomUUID(),
+      target: 'EXAMPLES',
+      kind: 'ORACLE',
+      stale: false,
+      passed: false,
+      failedOrdinals: [2],
+      reason: '请按首批输入和顺序完整复验。',
+      counts: { total: 3, executed: 3, passed: 2, skipped: 0, unconfirmed: 0 },
+      coverage: {
+        originalTotal: 8,
+        originalOrdinals: [5, 6, 7],
+        changedOrdinals: [7],
+        fullBatch: false,
+        unchangedRounds: 1,
+        verdictCounts: { PASSED: 2, MISMATCH: 1 },
+      },
+    },
+  };
+  await mockAdmin(page, { chats: [detail] });
+  await page.goto('/admin/agent');
+  await page.getByRole('link', { name: /算法题助手/ }).click();
+  await page.getByRole('button', { name: /对话详情/ }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer).toContainText(reason);
+  await expect(drawer).toContainText('等待至');
+  await expect(drawer).toContainText('局部复验');
+  await expect(drawer).toContainText('本批对应 5、6、7');
+  await expect(drawer).toContainText('按原组号 第 6 组');
+  await expect(drawer).toContainText('已调整预期 · 原第 7 组');
+  await drawer.getByRole('button', { name: '查看原始要求' }).press('Enter');
+  await expect(drawer.getByRole('list', { name: '原始要求' })).toContainText('离线时等它上线');
+  await noOverflow(page);
+  await page.keyboard.press('Escape');
+  delete run.workspace.waiting;
+  run.status = 'RUNNING';
+  action.status = 'SUCCEEDED';
+  await page.reload();
+  await page.getByRole('button', { name: /对话详情/ }).click();
+  await expect(drawer).toContainText('局部复验');
+  await expect(drawer).not.toContainText('等待至');
+});
+
+test('工作区按业务核对结果区分草稿和可提交题，追问不会挤出第二条交付记录', async ({ page }) => {
+  const detail = openConversation(bot.id);
+  const action = proposal(detail);
+  const problemId = randomUUID();
+  action.status = 'SUCCEEDED';
+  action.problemId = problemId;
+  detail.conversation.needsApproval = false;
+  const run = detail.runs[0]!;
+  run.workspace = {
+    version: 2,
+    plan: '整理题面后准备测试点',
+    requirements: ['覆盖负数和空树'],
+    progress: '题面已保存',
+    delivery: 'PUBLISHED',
+    problemId,
+    testcaseCount: 0,
+    targetLanguageIds: null,
+    languages: [],
+    limitsReady: false,
+    ready: false,
+    published: false,
+    checkedAt: now,
+  };
+  await mockAdmin(page, { chats: [detail] });
+  await page.goto('/admin/agent');
+  await expect(page.getByText('尚无正式测试数据')).toBeVisible();
+  await expect(page.getByRole('button', { name: '去作答' })).toHaveCount(0);
+  await page.getByRole('button', { name: '对话详情' }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByText('覆盖负数和空树')).toBeVisible();
+  await expect(drawer.getByText('整理题面后准备测试点')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  run.workspace = {
+    ...run.workspace,
+    version: 5,
+    progress: '已上线',
+    testcaseCount: 8,
+    limitsReady: true,
+    ready: true,
+    published: true,
+  };
+  detail.actions.push({
+    ...action,
+    id: randomUUID(),
+    status: 'FAILED',
+    problemId: null,
+    summary: '标识冲突',
+  });
+  detail.actions.unshift({ ...action, id: randomUUID(), tool: 'problem_publish' });
+  detail.actions.push({
+    ...action,
+    id: randomUUID(),
+    tool: 'catalog_statistics',
+    status: 'CANCELLED',
+    digest: null,
+    summary: '要求已更新，原计划失效。',
+  });
+  reply(detail, '可以正式提交了。');
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.reload();
+  const log = page.getByRole('log');
+  await expect(log.getByText('8 组测试数据 · 已公开')).toHaveCount(1);
+  await expect(log.getByRole('link', { name: '题目工作台' })).toHaveAttribute(
+    'href',
+    '/admin/problems/' + problemId,
+  );
+  await expect(log.getByRole('button', { name: '去作答' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '对话详情', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '对话详情', exact: true }).click();
+  await expect(page.getByText('已交付，过程中有 1 次尝试未成功')).toBeVisible();
+  const superseded = drawer.getByRole('button', { name: /查看题库分布 · 已取消/ });
+  await expect(drawer).not.toContainText('次取消');
+  await expect(superseded).toHaveCount(0);
+  await drawer.getByRole('button', { name: /工具调用 · 4/ }).click();
+  await expect(superseded).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(log.getByRole('link', { name: '打开草稿' })).toHaveCount(0);
+  expect(await log.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  const later = {
+    ...run,
+    id: randomUUID(),
+    workspace: { ...run.workspace, published: false, progress: '待公开' },
+  };
+  detail.runs.unshift(later);
+  detail.actions.unshift({ ...action, id: randomUUID(), runId: later.id, tool: 'problem_check' });
+  await page.reload();
+  await expect(log.getByText('8 组测试数据 · 待公开')).toHaveCount(1);
+  await expect(log.getByRole('link', { name: '打开草稿' })).toHaveCount(1);
+  await expect(log.getByRole('button', { name: '去作答' })).toHaveCount(0);
+  later.workspace = {
+    ...later.workspace,
+    ready: false,
+    limitsReady: false,
+    targetLanguageIds: ['cpp', 'java'],
+    languages: [
+      {
+        languageId: 'cpp',
+        displayName: 'C++',
+        configured: true,
+        online: true,
+        limitsReady: true,
+        ready: true,
+        reason: null,
+      },
+      {
+        languageId: 'java',
+        displayName: 'Java',
+        configured: true,
+        online: true,
+        limitsReady: false,
+        ready: false,
+        reason: '整题执行预算超限',
+      },
+    ],
+  };
+  await page.reload();
+  await expect(log.getByText('8 组测试数据 · 1/2 门语言就绪')).toBeVisible();
+  await expect(log.getByRole('button', { name: '去作答' })).toHaveCount(0);
+  await page.getByRole('button', { name: '对话详情', exact: true }).click();
+  const languages = drawer.getByRole('list', { name: '语言就绪情况' });
+  await expect(languages.getByRole('listitem')).toHaveCount(2);
+  await expect(languages).toContainText('整题执行预算超限');
+  await noOverflow(page);
+  await page.keyboard.press('Escape');
+  later.workspace.limitsReady = true;
+  later.workspace.progress = 'Java 驱动未通过验证';
+  later.workspace.dataVerification = {
+    runId: randomUUID(),
+    kind: 'ORACLE',
+    target: 'EXAMPLES',
+    passed: true,
+    stale: false,
+    counts: { total: 3, executed: 3, passed: 3, skipped: 0, unconfirmed: 0 },
+    reason: null,
+    failedOrdinals: [],
+  };
+  const checked = later.workspace.dataVerification;
+  let reports = 0;
+  await page.route(
+    `**/api/admin/problems/${problemId}/test-data/verification/runs/${checked.runId}`,
+    (route) => {
+      reports += 1;
+      expect(route.request().method()).toBe('GET');
+      expect(route.request().headers()['x-expected-user-id']).toBe(owner);
+      return respond(route, {
+        run: {
+          id: checked.runId,
+          status: 'SUCCEEDED',
+          kind: checked.kind,
+          target: checked.target,
+          counts: checked.counts,
+          version: null,
+          candidateJobId: null,
+          reason: null,
+          createdAt: now,
+          testDataDigest: 'b'.repeat(64),
+          stale: false,
+        },
+        source: 'int main() { /* report_snapshot */ }',
+        points: ['1', '2', '3'].map((name) => ({
+          name,
+          verdict: 'PASSED',
+          reason: null,
+          expected: null,
+          actual: null,
+          truncated: false,
+        })),
+      });
+    },
+  );
+  later.workspace.languages = later.workspace.languages.map((row, index) => ({
+    ...row,
+    ready: true,
+    limitsReady: true,
+    reason: null,
+    driverVerification: {
+      status: index === 0 ? 'PASSED' : 'FAILED',
+      attempts: index === 0 ? 2 : 1,
+      passed: index === 0 ? 22 : 3,
+      total: 22,
+      edge: { total: 6, executed: 6, passed: index === 0 ? 6 : 3, skipped: 0, unconfirmed: 0 },
+      formal: {
+        total: 16,
+        executed: index === 0 ? 16 : 0,
+        passed: index === 0 ? 16 : 0,
+        skipped: index === 0 ? 0 : 16,
+        unconfirmed: 0,
+      },
+      reason: index === 0 ? null : '错解 · 边界用例，第 1 组得到 AC，预期 WA。',
+    },
+  }));
+  await page.reload();
+  await expect(log.getByText('8 组测试数据 · 驱动验证通过 1/2')).toBeVisible();
+  await expect(log.getByRole('button', { name: '去作答' })).toHaveCount(0);
+  await page.getByRole('button', { name: '对话详情', exact: true }).click();
+  await expect(languages).toContainText('已通过 · 22/22 · 第 2 轮');
+  await expect(languages).toContainText('未通过 · 3/22 · 第 1 轮');
+  await expect(languages).toContainText('正式数据 · 执行 0/16 · 通过 0 · 未执行 16');
+  await expect(drawer).toContainText('自编对照 · 核对答案 · 已通过');
+  await expect(drawer).toContainText('执行 3/3 · 通过 3');
+  expect(reports).toBe(0);
+  const receipt = drawer.getByRole('button', { name: '逐组报告' });
+  await receipt.press('Enter');
+  await expect(drawer).toContainText('实际执行 3 组');
+  await drawer.getByRole('button', { name: '当次程序与指纹' }).click();
+  await expect(drawer.getByText(/report_snapshot/)).toBeVisible();
+  await noOverflow(page);
+  await receipt.press('Enter');
+  await expect(drawer.getByText(/report_snapshot/)).toHaveCount(0);
+  expect(reports).toBe(1);
+  await expect(languages).toContainText('预期 WA');
+  await expect(drawer.getByRole('article').first()).not.toContainText('已交付');
+  await noOverflow(page);
+  await page.keyboard.press('Escape');
+  later.workspace.languages[1]!.driverVerification = {
+    status: 'BLOCKED',
+    attempts: 2,
+    passed: 0,
+    total: 22,
+    reason: '隔离节点繁忙，请稍后重试。',
+  };
+  await page.reload();
+  await page.getByRole('button', { name: '对话详情', exact: true }).click();
+  await expect(languages).toContainText('验证受阻 · 0/22 · 第 2 轮');
+  await expect(languages).toContainText('隔离节点繁忙');
+  await expect(drawer.getByRole('article').first()).not.toContainText('已交付');
+  await noOverflow(page);
+});
+
+test('批量授权题目和切换自主模式都不会隐式同意自动公开', async ({ page }) => {
+  const publish = { ...config.tools[1]!, name: 'problem_publish', label: '公开私有题' };
+  await mockAdmin(page, { connection: { tools: [...config.tools, publish] } });
+  await page.goto('/admin/agent');
+  await page.getByRole('button', { name: 'Bot 设置' }).click();
+  const editor = page.getByRole('dialog');
+  const allow = editor.getByRole('switch', { name: '允许申请公开私有题' });
+  await expect(allow).not.toBeChecked();
+  const selectAll = editor.getByRole('checkbox', { name: '授权全部题目工具' });
+  await selectAll.press('Space');
+  await expect(allow).not.toBeChecked();
+  await allow.press('Space');
+  await expect(allow).toBeChecked();
+  await editor.getByRole('radio', { name: '自主' }).click();
+  const auto = editor.getByRole('switch', { name: '允许自动公开私有题' });
+  await expect(auto).not.toBeChecked();
+  await auto.press('Space');
+  await expect(auto).toBeChecked();
 });

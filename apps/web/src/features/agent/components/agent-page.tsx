@@ -1,8 +1,8 @@
-import { AlertDialog, Button, Toast, Typography } from '@heroui/react';
+import { AlertDialog, Button, cn, Toast, Typography } from '@heroui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useBlocker } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { useAdminId } from '@/features/auth/lib/admin-id';
@@ -13,15 +13,26 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { agentQueries, canKeepChat } from '../api/agent-api';
 import { useComposers } from '../hooks/use-chat';
 import { useContactFeed } from '../hooks/use-contacts';
+import { type BotAction, BotActionDialog, type BotOperation } from './bot-actions';
 import { BotEditor } from './bot-editor';
 import { BotMark } from './bot-mark';
 import { chatConfig, modelFor } from './bot-model';
 import { Chat } from './chat';
-import { ConnectionButton, type Contact, Contacts } from './contacts';
+import { ConnectionButton, type Contact, Contacts, matchesSearch } from './contacts';
 import { ModelConnection } from './model-connection';
 
 type Selection = (chat: string | undefined, replace?: boolean) => void;
 type Panel = { type: 'edit' | 'model'; bot: AgentBot } | { type: 'create' };
+type Manager = { onCreated?: (id: string) => void; repairId?: string };
+
+const contactsKey = 'cherry-oj.agent.compact-contacts';
+function compactPreference() {
+  try {
+    return localStorage.getItem(contactsKey) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function FirstContact({
   create,
@@ -98,15 +109,55 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
     disabled: !dirty,
   });
   const [panel, setPanel] = useState<Panel>();
-  const [manager, setManager] = useState<{ onCreated?: (id: string) => void }>();
+  const [operation, setOperation] = useState<BotOperation>();
+  const [manager, setManager] = useState<Manager>();
   const wide = useMediaQuery('(min-width: 60rem)');
   const [search, setSearch] = useState('');
-  const first = chats.data?.items[0]?.id;
+  const [compactPreferenceEnabled, setCompact] = useState(compactPreference);
+  const compact = wide && compactPreferenceEnabled;
+  function toggleContacts() {
+    setSearch('');
+    setCompact(!compact);
+    try {
+      localStorage.setItem(contactsKey, String(!compact));
+    } catch {
+      // 禁用存储时仅在当前页面保留。
+    }
+  }
+  const people = bots.data?.items;
+  const byChat = new Map(people?.map((bot) => [bot.conversationId, bot]));
+  const first = chats.data?.items.find((chat) => byChat.has(chat.id))?.id;
   const currentId = chatId ?? (wide ? first : undefined);
   const feed = useContactFeed(currentId);
   useEffect(() => {
     if (wide && !chatId && first) select(first, true);
   }, [wide, chatId, first, select]);
+  // 清空聊天会更换会话编号。无论操作来自本页还是其他窗口，都不能把附件、重试或草稿带进新聊天。
+  const previous = useRef(people);
+  const retire = useEffectEvent((bot: AgentBot) => {
+    composers.forget(bot.conversationId);
+    if (panel && panel.type !== 'create' && panel.bot.conversationId === bot.conversationId) {
+      setPanel(undefined);
+      // 连接管理可以继续编辑，新增模型不能再回填已失效的 Bot 设置。
+      if (manager?.onCreated) setManager({});
+    }
+    if (currentId !== bot.conversationId) return;
+    const replacement = people?.find((entry) => entry.id === bot.id);
+    const next = chats.data?.items.find((chat) => {
+      const person = byChat.get(chat.id);
+      return person && (compact || matchesSearch(person, search));
+    });
+    if (!replacement && !next) setSearch('');
+    select(replacement?.conversationId ?? (wide ? next?.id : undefined), true);
+  });
+  useEffect(() => {
+    if (!people) return;
+    const live = new Set(people.map((bot) => bot.conversationId));
+    for (const bot of previous.current ?? []) {
+      if (!live.has(bot.conversationId)) retire(bot);
+    }
+    previous.current = people;
+  }, [people]);
   function refresh() {
     void config.refetch();
     void bots.refetch();
@@ -175,10 +226,11 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
         ?.trim()
         .replace(/^#{1,6}\s+/, '')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
-        .replace(/`([^`]+)`/g, '$1') || '发起聊天';
+        .replace(/`([^`]+)`/g, '$1') || (bot.enabled ? '发起聊天' : '暂无消息');
     return {
       bot,
       id,
+      draft: !!(draft?.text.trim() || draft?.artifactId || failed),
       preview: failed
         ? '消息发送失败'
         : id !== currentId && (draft?.text.trim() || draft?.artifactId)
@@ -192,23 +244,50 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
         !entry.needsApproval &&
         feed.status === 'live' &&
         !chats.isRefetchError &&
-        chatConfig(directory, bot.connectionId).enabled,
-      needsApproval: entry?.needsApproval ?? false,
+        chatConfig(directory, bot).enabled,
+      needsApproval: bot.enabled && !!entry?.needsApproval,
     };
   });
   contacts.sort((a, b) => (order.get(a.id) ?? -1) - (order.get(b.id) ?? -1));
   const current = contacts.find((item) => item.id === currentId);
   const close = () => setPanel(undefined);
-  function saved(value: AgentBot) {
-    client.setQueryData(agentQueries.bots(owner).queryKey, (old) => ({
-      items: [value, ...(old?.items ?? []).filter((b) => b.id !== value.id)],
-    }));
-    close();
-    if (panel?.type === 'create') {
+  function manage(bot: AgentBot, kind: BotAction) {
+    setOperation({ kind, bot, revision: history.get(bot.conversationId)?.revision });
+  }
+  const target = operation && byChat.get(operation.bot.conversationId);
+  const changed =
+    !!operation &&
+    (target?.version !== operation.bot.version ||
+      ((operation.kind === 'clear' || operation.kind === 'delete') &&
+        (operation.revision === undefined ||
+          operation.revision !== history.get(operation.bot.conversationId)?.revision)));
+  async function saved(value: AgentBot | null) {
+    const id = value?.id ?? operation?.bot.id;
+    if (!id) return;
+    const adding = operation?.kind === 'copy' || panel?.type === 'create';
+    const key = agentQueries.bots(owner).queryKey;
+    await client.cancelQueries({ queryKey: key });
+    const fresh = client.setQueryData(key, (old) => {
+      if (!old) return old;
+      const known = old.items.find((person) => person.id === id);
+      // 其他窗口的清空或删除可能先通过推送到达。旧响应不能把原聊天写回来。
+      if ((!known && !adding) || (known && value && known.version > value.version)) return old;
+      const others = old.items.filter((person) => person.id !== id);
+      return { items: value ? [value, ...others] : others };
+    });
+    setOperation((active) => (active === operation ? undefined : active));
+    setPanel((active) => (active === panel ? undefined : active));
+    const person = fresh?.items.find((entry) => entry.id === id);
+    if (adding && person) {
       setSearch('');
-      select(value.conversationId);
+      select(person.conversationId);
     }
-    refreshWork();
+    void client.invalidateQueries({ queryKey: key });
+    void client.invalidateQueries({ queryKey: agentQueries.chats(owner).queryKey });
+    if (person && person.conversationId === currentId)
+      void client.invalidateQueries({
+        queryKey: agentQueries.detail(owner, currentId).queryKey,
+      });
   }
   function refreshWork() {
     void client.invalidateQueries({ queryKey: agentQueries.chats(owner).queryKey });
@@ -239,10 +318,20 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
       {!all.length ? (
         <FirstContact configure={configure} model={defaultName} create={create} />
       ) : (
-        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-[60rem]:grid-cols-[clamp(16rem,23vw,21rem)_minmax(0,1fr)]">
+        <div
+          className={cn(
+            'grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] min-[60rem]:motion-safe:transition-[grid-template-columns] min-[60rem]:motion-safe:duration-200',
+            compact
+              ? 'min-[60rem]:grid-cols-[5rem_minmax(0,1fr)]'
+              : 'min-[60rem]:grid-cols-[clamp(17rem,23vw,21rem)_minmax(0,1fr)]',
+          )}
+        >
           <Contacts
             contacts={contacts}
-            search={search}
+            onAction={manage}
+            search={compact ? '' : search}
+            compact={compact}
+            toggle={wide ? toggleContacts : undefined}
             setSearch={setSearch}
             current={currentId}
             hidden={!wide && !!currentId}
@@ -255,11 +344,17 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
               <Chat
                 key={current.id}
                 contact={current}
+                onEnable={() => manage(current.bot, 'enable')}
                 back={wide ? undefined : back}
                 configure={configure}
+                repair={() => {
+                  const selected = modelFor(directory, current.bot.connectionId);
+                  if (selected) setManager({ repairId: selected.id });
+                  else setPanel({ type: 'model', bot: current.bot });
+                }}
                 edit={() => setPanel({ type: 'edit', bot: current.bot })}
                 pickModel={() => setPanel({ type: 'model', bot: current.bot })}
-                config={chatConfig(directory, current.bot.connectionId)}
+                config={chatConfig(directory, current.bot)}
                 composers={composers}
                 connection={feed.status}
               />
@@ -281,13 +376,25 @@ export function AgentPage({ chatId, select }: { chatId: string | undefined; sele
           modelOnly={panel.type === 'model'}
           onConfigure={(onCreated) => setManager({ onCreated })}
           onSaved={saved}
+          onAction={manage}
           onClose={close}
+        />
+      )}
+      {operation && (
+        <BotActionDialog
+          operation={operation}
+          changed={changed}
+          hasDraft={atRisk.some((bot) => bot.id === operation.bot.id)}
+          onCancel={() => setOperation(undefined)}
+          onSaved={saved}
+          onRefresh={refresh}
         />
       )}
       {manager && (
         <ModelConnection
           config={config.data}
           bots={all}
+          {...(current && panel?.type !== 'create' && { currentBot: current.bot })}
           {...manager}
           onAddressChange={refreshWork}
           onClose={() => setManager(undefined)}

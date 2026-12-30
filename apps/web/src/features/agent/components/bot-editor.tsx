@@ -26,6 +26,7 @@ import { agentApi, agentQueries } from '../api/agent-api';
 import { isDirectTool } from '../api/test-data';
 import { isActive } from '../run-state';
 import { AvatarPicker } from './avatar-picker';
+import { type BotAction, botActions } from './bot-actions';
 import { BotMark } from './bot-mark';
 import { BotModel, modelFor } from './bot-model';
 import { BotPolicy, isVisibleTool } from './bot-policy';
@@ -39,7 +40,8 @@ type EditorProps = {
   modelOnly: boolean;
   onConfigure: (onCreated: (id: string) => void) => void;
   onClose: () => void;
-  onSaved: (bot: AgentBot) => void;
+  onSaved: (bot: AgentBot) => Promise<void>;
+  onAction: (bot: AgentBot, kind: BotAction) => void;
 };
 
 export function BotEditor({
@@ -49,6 +51,7 @@ export function BotEditor({
   onConfigure,
   onClose,
   onSaved,
+  onAction,
 }: EditorProps) {
   const owner = useAdminId();
   const client = useQueryClient();
@@ -63,7 +66,13 @@ export function BotEditor({
     tools:
       initial?.tools ??
       config.tools
-        .filter((t) => !t.approval && !t.name.startsWith('memory_') && !isDirectTool(t.name))
+        .filter(
+          (t) =>
+            t.group !== '环境感知' &&
+            !t.approval &&
+            !t.name.startsWith('memory_') &&
+            !isDirectTool(t.name),
+        )
         .map((t) => t.name),
     memoryEnabled: initial?.memoryEnabled ?? false,
     maxSteps: initial?.maxSteps ?? 12,
@@ -163,10 +172,38 @@ export function BotEditor({
           <Modal.Dialog>
             <Modal.Header>
               <Modal.Heading className="wrap-anywhere">
-                {modelOnly ? `为 ${initial?.name} 选择模型` : initial ? '编辑 Bot' : '创建 Bot'}
+                {modelOnly
+                  ? `为 ${initial?.name} 选择模型`
+                  : initial
+                    ? `编辑 Bot · ${initial.name}`
+                    : '创建 Bot'}
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body>
+              {initial && !modelOnly && (
+                <div className="border-separator mb-4 grid gap-2 border-b pb-3">
+                  {dirty && (
+                    <Typography type="body-sm" color="muted">
+                      请先保存或取消设置修改，再管理此 Bot。
+                    </Typography>
+                  )}
+                  <div className="grid grid-cols-2 gap-1 sm:flex sm:flex-wrap">
+                    {botActions(initial.enabled).map(([kind, label, Icon]) => (
+                      <Button
+                        key={kind}
+                        size="sm"
+                        variant={kind === 'delete' ? 'danger-soft' : 'ghost'}
+                        className={kind === 'delete' ? 'sm:ml-auto' : ''}
+                        isDisabled={dirty || save.isPending}
+                        onPress={() => onAction(initial, kind)}
+                      >
+                        <Icon aria-hidden size={16} />
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <Form
                 id="agent-bot"
                 className="grid grid-cols-1 gap-5"

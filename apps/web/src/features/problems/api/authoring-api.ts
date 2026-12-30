@@ -118,7 +118,7 @@ const buildMode = z.enum(buildModeValues).optional();
 const summary = z
   .object({
     id,
-    kind: z.enum(jobKindValues),
+    kind: z.enum(jobKindValues).exclude(['VERIFY']),
     mode: buildMode,
     status: z.enum(jobStatusValues),
     stage: z.enum(jobStageValues),

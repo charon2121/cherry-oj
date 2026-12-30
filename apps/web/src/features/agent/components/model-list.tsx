@@ -22,6 +22,7 @@ import { agentApi, agentQueries } from '../api/agent-api';
 type ModelListProps = {
   config: AgentConfig;
   bots: AgentBot[];
+  currentBot: AgentBot | undefined;
   search: string;
   onSearch: (value: string) => void;
   onEdit: (connection: AgentConnection) => void;
@@ -60,6 +61,7 @@ export function useDefaultConnection(config: AgentConfig, onAddressChange: () =>
 export function ModelList({
   config,
   bots,
+  currentBot,
   search,
   onSearch,
   onEdit,
@@ -70,10 +72,13 @@ export function ModelList({
   const { target, setTarget, changeDefault, busy } = defaultModel;
   const full = config.connections.length >= 32;
   const followers = bots.filter((bot) => !bot.connectionId);
+  const currentId = currentBot && (currentBot.connectionId ?? config.defaultConnectionId);
   const term = search.trim().toLocaleLowerCase();
-  const matches = config.connections.filter(({ name, model, baseUrl }) =>
-    [name, model, baseUrl].some((value) => value.toLocaleLowerCase().includes(term)),
-  );
+  const matches = config.connections
+    .filter(({ name, model, baseUrl }) =>
+      [name, model, baseUrl].some((value) => value.toLocaleLowerCase().includes(term)),
+    )
+    .sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId));
 
   function choose(connection: AgentConnection) {
     const next = { connection, version: config.version };
@@ -129,17 +134,26 @@ export function ModelList({
           {matches.map((connection) => {
             const { id, name, baseUrl, model, available } = connection;
             const selected = config.defaultConnectionId === id;
+            const current = currentId === id;
             const usage = bots.filter(
               (bot) => (bot.connectionId ?? config.defaultConnectionId) === id,
             ).length;
             return (
               <li className="grid min-w-0 gap-2 py-3" key={id}>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="text-overlay-foreground font-medium wrap-anywhere">{name}</span>
-                  {selected && (
-                    <Chip size="sm" color="accent">
+                  {selected && <Chip size="sm">全局默认</Chip>}
+                  {current && currentBot && (
+                    <Chip size="sm" color="accent" className="max-w-full">
                       <Check aria-hidden />
-                      <Chip.Label>默认</Chip.Label>
+                      <Chip.Label className="flex min-w-0 gap-1">
+                        <span className="truncate" title={currentBot.name}>
+                          {currentBot.name}
+                        </span>{' '}
+                        <span className="shrink-0">
+                          · {currentBot.connectionId ? '固定使用' : '跟随默认'}
+                        </span>
+                      </Chip.Label>
                     </Chip>
                   )}
                   {!available && (
@@ -147,7 +161,9 @@ export function ModelList({
                       需更新密钥
                     </Chip>
                   )}
-                  {usage > 0 && <span className="ml-auto text-xs">{usage} 个 Bot 使用</span>}
+                  {usage > (current ? 1 : 0) && (
+                    <span className="ml-auto text-xs">{usage} 个 Bot 使用</span>
+                  )}
                 </div>
                 <div className="grid gap-0.5 text-xs wrap-anywhere">
                   {name !== model && <span className="font-mono">{model}</span>}

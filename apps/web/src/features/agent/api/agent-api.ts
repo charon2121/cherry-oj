@@ -2,6 +2,8 @@ import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 
 import type {
+  AgentBotCopy,
+  AgentBotEnabled,
   AgentBotRequest,
   AgentBotUpdate,
   AgentConnectionRequestWritable,
@@ -166,6 +168,20 @@ export const agentApi = {
     write(owner, 'POST', `${base}/bots`, request, botSchema),
   editBot: (owner: string, id: string, request: AgentBotUpdate) =>
     write(owner, 'PUT', botPath(id), request, botSchema),
+  setBotEnabled: (owner: string, id: string, request: AgentBotEnabled) =>
+    write(owner, 'PUT', `${botPath(id)}/enabled`, request, botSchema),
+  copyBot: (owner: string, id: string, request: AgentBotCopy) =>
+    write(owner, 'POST', `${botPath(id)}/copy`, request, botSchema),
+  clearBotHistory: (owner: string, id: string, version: number, revision: number) =>
+    write(
+      owner,
+      'DELETE',
+      `${botPath(id)}/history?version=${version}&revision=${revision}`,
+      undefined,
+      botSchema,
+    ),
+  deleteBot: (owner: string, id: string, version: number, revision: number) =>
+    change(owner, 'DELETE', `${botPath(id)}?version=${version}&revision=${revision}`),
   uploadAvatar: (owner: string, image: Blob) =>
     write(owner, 'POST', `${files}/avatars`, image, avatarSchema),
   markRead: (owner: string, id: string, request: AgentReadRequest) =>

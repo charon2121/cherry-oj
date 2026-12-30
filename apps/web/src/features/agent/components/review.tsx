@@ -25,7 +25,10 @@ import {
 } from '../api/test-data';
 import { referenceHint } from '../artifact-reference';
 import { refreshChat } from '../hooks/use-chat';
+import { DataVerificationReview, dataVerificationReview } from './data-verification-review';
+import { DriverReview, driverReview } from './driver-review';
 import { GenerationReview } from './generation-review';
+import { LanguageReview, languageReview } from './language-review';
 import { DataVersions, Fields, modes, parseObject, TextBlock } from './operation-fields';
 import { StatementEdit } from './statement-edit';
 import { DirectTestData } from './test-data-review';
@@ -57,14 +60,17 @@ function ProblemLink({ action }: { action: AgentAction }) {
   if (!action.problemId) return null;
   const panel =
     action.tool === 'testdata_apply' ||
+    action.tool === 'testdata_verify' ||
     (action.tool === 'testdata_generate' && !action.jobId) ||
     isDirectTool(action.tool)
       ? 'test-data'
       : action.jobId
         ? 'authoring'
-        : action.tool === 'calibration_run'
+        : action.tool === 'calibration_run' || action.tool === 'problem_set_limits'
           ? 'calibration'
-          : undefined;
+          : action.tool === 'problem_set_languages' || action.tool === 'problem_verify_driver'
+            ? 'languages'
+            : undefined;
   return (
     <Link
       to="/admin/problems/$problemId"
@@ -112,6 +118,7 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
   const action = data?.action;
   const tool = config.tools.find((t) => t.name === (action ?? active)?.tool);
   const pending =
+    bot.enabled &&
     action?.id === id &&
     action?.status === 'PENDING' &&
     action.digest &&
@@ -142,6 +149,24 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
   const replacing =
     review?.kind === 'edit' && review.request.mode === 'REPLACE' && review.data.currentCount > 0;
   // 原文通过已有管理接口直接读到审批框，决策请求始终只传摘要和选择。
+  const publishing = action?.tool === 'problem_publish';
+  const changingLanguages =
+    action?.tool === 'problem_set_languages' || active?.tool === 'problem_set_languages';
+  const languagePlan =
+    changingLanguages && matches ? languageReview(action.problemId, args, baseline) : undefined;
+  const verifyingDriver =
+    action?.tool === 'problem_verify_driver' || active?.tool === 'problem_verify_driver';
+  const verifyingData = action?.tool === 'testdata_verify' || active?.tool === 'testdata_verify';
+  const verifying = verifyingDriver || verifyingData;
+  const verificationPlan =
+    verifyingData && matches ? dataVerificationReview(action.problemId, args, baseline) : undefined;
+  const driverPlan =
+    verifyingDriver && matches ? driverReview(action.problemId, args, baseline) : undefined;
+  const verificationBlocked =
+    !generationAvailable(config.sandboxEnabled, tool) ||
+    bot.autonomy === 'ADVISOR' ||
+    !bot.tools.includes(verifyingData ? 'testdata_verify' : 'problem_verify_driver');
+  const settingLimits = action?.tool === 'problem_set_limits';
   const applying = !!pending && action?.tool === 'testdata_apply';
   const targetData =
     applying && args?.problemId === action?.problemId
@@ -189,17 +214,33 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 {actionLabels[action.status]}
               </Chip>
               <Typography type="body-sm" color="muted">
-                {new Date(action.createdAt).toLocaleString()} · 第 {action.attemptNo} 次
+                {new Date(action.createdAt).toLocaleString()}
+                {!verifying && ` · 第 ${action.attemptNo} 次`}
               </Typography>
               <ProblemLink action={action} />
             </div>
-            {pending && !direct && !generating && (
+            {pending && changingLanguages && languagePlan && (
+              <StatusAlert
+                variant="warning"
+                title={`将保存 ${languagePlan.languages.length} 门语言的配置`}
+              >
+                同名语言会更新，其他语言保持不变。
+              </StatusAlert>
+            )}
+            {pending && verifying && verificationBlocked && (
+              <ErrorNotice message="沙箱不可用或验证权限已变更，不能批准。" />
+            )}
+            {pending && !direct && !generating && !changingLanguages && !verifying && (
               <StatusAlert
                 variant="warning"
                 title={
                   targetData
                     ? `${modes.get(targetData.mode)} · ${targetData.count} 组候选`
-                    : '批准后将执行此操作'
+                    : publishing
+                      ? '通过检查后，所有人都能看到这道题'
+                      : settingLimits
+                        ? '批准后将更新当前测试数据的运行限制'
+                        : '批准后将执行此操作'
                 }
               >
                 {targetData ? (
@@ -230,15 +271,17 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 {action.approved ? '人工批准' : '已拒绝'}
               </Typography>
             )}
-            {action.status !== 'PENDING' && !(review && action.status === 'SUCCEEDED') && (
-              <Typography type="body-sm">{action.summary}</Typography>
-            )}
+            {action.status !== 'PENDING' &&
+              !(review && action.status === 'SUCCEEDED') &&
+              !(verificationPlan && result) && (
+                <Typography type="body-sm">{action.summary}</Typography>
+              )}
             {failedEdit && (
               <Typography type="body-sm" color="muted" className="wrap-anywhere">
                 请核对题目范围和当前权限，也可以先让助手只生成修订建议。
               </Typography>
             )}
-            {!direct && data.result && (
+            {!direct && !verifying && data.result && (
               <Disclosure>
                 <Disclosure.Heading>
                   <Button size="sm" slot="trigger" variant="secondary">
@@ -268,7 +311,41 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
               ) : (
                 <ErrorNotice message="无法核对当前候选，请拒绝并重新生成操作。" />
               ))}
-            {generating ? (
+            {verifyingData ? (
+              verificationPlan ? (
+                <DataVerificationReview
+                  key={action.id}
+                  plan={verificationPlan}
+                  result={result}
+                  jobId={action.jobId}
+                />
+              ) : pending ? (
+                <ErrorNotice message="无法核对程序、数据或验证范围，不能批准。请拒绝并重新生成。" />
+              ) : null
+            ) : verifyingDriver ? (
+              driverPlan ? (
+                <DriverReview
+                  key={action.id}
+                  plan={driverPlan}
+                  result={result}
+                  displayName={
+                    state.runs
+                      .find((run) => run.id === action.runId)
+                      ?.workspace?.languages.find(
+                        (row) => row.languageId === driverPlan.request.languageId,
+                      )?.displayName ?? driverPlan.request.languageId
+                  }
+                />
+              ) : pending ? (
+                <ErrorNotice message="无法核对驱动、对照解或测试数据版本，不能批准。请拒绝并重新生成。" />
+              ) : null
+            ) : changingLanguages ? (
+              languagePlan ? (
+                <LanguageReview review={languagePlan} />
+              ) : pending ? (
+                <ErrorNotice message="无法核对题目与语言配置，不能批准。请拒绝并重新生成。" />
+              ) : null
+            ) : generating ? (
               plan ? (
                 <GenerationReview
                   key={action.id}
@@ -393,6 +470,15 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
                 detail.isFetching ||
                 !args ||
                 action.tool !== active.tool ||
+                (verifying &&
+                  (verificationBlocked ||
+                    !(driverPlan || verificationPlan) ||
+                    data?.result !== null)) ||
+                (changingLanguages &&
+                  (!languagePlan ||
+                    data?.result !== null ||
+                    !bot.tools.includes('problem_set_languages') ||
+                    bot.autonomy === 'ADVISOR')) ||
                 (generating && (generationBlocked || !plan || data?.result !== null)) ||
                 (direct && (review?.kind !== 'edit' || data?.result !== null)) ||
                 (applying && !preview.pair)
@@ -400,7 +486,19 @@ function InspectAction({ state, config, target, close, bot, fillRevision }: Prop
               onPress={() => decide.mutate({ approve: true, digest: action.digest! })}
             >
               <ShieldCheck aria-hidden className="hidden sm:block" />
-              {generating ? '批准生成' : replacing ? '批准整套替换' : '批准执行'}
+              {publishing
+                ? '批准公开'
+                : settingLimits
+                  ? '批准设置限制'
+                  : verifying
+                    ? '批准验证'
+                    : changingLanguages
+                      ? '批准保存语言'
+                      : generating
+                        ? '批准生成'
+                        : replacing
+                          ? '批准整套替换'
+                          : '批准执行'}
             </Button>
           </>
         )}
@@ -454,10 +552,12 @@ function InspectArtifact({ state, target, attach, bot, config }: Props) {
               </Typography>
             )}
             <CopyButton label="复制内容" value={data.content} />
-            <Button onPress={() => attach(data.artifact.id)}>
-              <Paperclip aria-hidden />
-              附加到消息
-            </Button>
+            {bot.enabled && (
+              <Button onPress={() => attach(data.artifact.id)}>
+                <Paperclip aria-hidden />
+                附加到消息
+              </Button>
+            )}
           </>
         )}
       </Modal.Footer>

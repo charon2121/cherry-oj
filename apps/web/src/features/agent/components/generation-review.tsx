@@ -1,34 +1,14 @@
 import { Tabs, Typography } from '@heroui/react';
 
-import { CopyButton } from '@/components/copy-button';
 import { StatusAlert } from '@/components/status-alert';
 
 import type { generationReview } from '../api/test-data';
-import { DataVersions } from './operation-fields';
+import { DataVersions, Program } from './operation-fields';
 
 type Props = {
   plan: NonNullable<ReturnType<typeof generationReview>>;
   pending: boolean;
 };
-
-function Program({ title, source }: { title: string; source: string }) {
-  return (
-    <div className="grid min-w-0 gap-1">
-      <div className="flex items-center justify-between">
-        <Typography type="h6" className="min-w-0 wrap-anywhere">
-          {title}
-        </Typography>
-        <CopyButton label={`复制${title}`} value={source} compact />
-      </div>
-      <pre
-        aria-label={title + '源码'}
-        className="bg-surface-secondary max-h-64 min-w-0 scrollbar-thin overflow-auto rounded-lg p-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
-      >
-        {source}
-      </pre>
-    </div>
-  );
-}
 
 export function GenerationReview({ plan, pending }: Props) {
   const { request, data } = plan;

@@ -813,7 +813,7 @@ export type ProblemAuthoringProposal = {
 
 export type ProblemAuthoringJobSummary = {
     id: string;
-    kind: 'BUILD' | 'PROPOSAL';
+    kind: 'BUILD' | 'PROPOSAL' | 'VERIFY';
     status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
     stage: 'QUEUED' | 'MODEL' | 'INPUT' | 'GENERATOR' | 'VALIDATOR' | 'ANSWERS' | 'ORACLE' | 'LANGUAGES' | 'EXPORT' | 'COMPLETE';
     rowVersion: number;
@@ -1062,6 +1062,16 @@ export type AgentBotUpdate = {
     scope?: 'PRIVATE' | 'ALL';
 };
 
+export type AgentBotEnabled = {
+    version: number;
+    enabled: boolean;
+};
+
+export type AgentBotCopy = {
+    version: number;
+    name: string;
+};
+
 export type AgentBot = {
     id: string;
     name: string;
@@ -1077,6 +1087,9 @@ export type AgentBot = {
      * 本人上传的头像文件。为空时显示内置头像。
      */
     avatarFileId: string | null;
+    /**
+     * 当前唯一聊天。清空历史后换用新的会话编号。
+     */
     conversationId: string;
     /**
      * 本人模型编号。为空时跟随默认模型。
@@ -1087,6 +1100,10 @@ export type AgentBot = {
      * 题目修改范围，ALL 仍须授予对应工具。
      */
     scope: 'PRIVATE' | 'ALL';
+    /**
+     * 停用时保留设置和历史，禁止发送消息、审批执行和新建触发器。
+     */
+    enabled: boolean;
 };
 
 export type AgentConversation = {
@@ -1134,6 +1151,169 @@ export type AgentRun = {
     outputTokens: number;
     createdAt: string;
     updatedAt: string;
+    workspace?: AgentWorkspace;
+};
+
+/**
+ * 普通工作、私有草稿、已保存正式测试点、通过公开检查、已公开且可作答。
+ */
+export type AgentDelivery = 'GENERAL' | 'DRAFT' | 'TEST_DATA' | 'READY' | 'PUBLISHED';
+
+/**
+ * 后台工作的计划和最近核对结果。ready 要求公开检查通过且目标语言全部就绪，不代表独立验题或正式提交通过。
+ */
+export type AgentWorkspace = {
+    version: number;
+    plan: string;
+    requirements: Array<string>;
+    progress: string;
+    delivery: AgentDelivery;
+    problemId: string | null;
+    testcaseCount: number;
+    limitsReady: boolean;
+    ready: boolean;
+    published: boolean;
+    checkedAt: string | null;
+    /**
+     * null 表示等待确定新题或已有题的语言范围，确定后固定到本轮。
+     */
+    targetLanguageIds: Array<LanguageId> | null;
+    /**
+     * 仅目标语言的最近核对结果。尚未核对时为空。
+     */
+    languages: Array<AgentWorkspaceLanguage>;
+    dataVerification?: AgentVerificationResult;
+    sourceSequences?: Array<number>;
+    waiting?: AgentWaiting;
+};
+
+/**
+ * 单门语言的配置、运行限制、在线和作答状态。未就绪时说明原因，不含代码。
+ */
+export type AgentWorkspaceLanguage = {
+    languageId: LanguageId;
+    displayName: string;
+    configured: boolean;
+    limitsReady: boolean;
+    online: boolean;
+    ready: boolean;
+    reason: string | null;
+    driverVerification?: AgentDriverVerification;
+};
+
+export type AgentDriverStatus = 'PENDING' | 'PASSED' | 'FAILED' | 'BLOCKED';
+
+/**
+ * 同一 Bot 对该语言当前版本的驱动验证。attempts 为本次工作修订轮次，passed / total 按两种解在正式和边界测试中符合预期的逐点结果计数。
+ */
+export type AgentDriverVerification = {
+    status: AgentDriverStatus;
+    attempts: number;
+    passed: number;
+    total: number;
+    reason: string | null;
+    edge?: VerificationCounts;
+    formal?: VerificationCounts;
+};
+
+/**
+ * 在受信沙箱验证在用私有 CORE 题，代码只含用户需要填写的部分。全套正式数据和自编边界用例都运行两种解。 获 testdata_verify 授权时，同一工作修订下本批 cases 须先通过独立 ORACLE 验证。
+ */
+export type AgentVerifyDriverArguments = {
+    problemId: string;
+    languageId: LanguageId;
+    /**
+     * 与初始代码签名一致、应在每一组得到 AC 的正确解。
+     */
+    referenceSource: string;
+    /**
+     * 同签名、能正常运行但每组都得到 WA 的错解。包括空输入等边界也应返回明确错误的结果。
+     */
+    wrongSource: string;
+    cases: Array<{
+        input: string;
+        expected: string;
+    }>;
+};
+
+export type AgentWorkStartArguments = {
+    objective: string;
+    plan: string;
+    delivery: AgentDelivery;
+    /**
+     * 仅在明确要求按现状核对和发布已有题目时为 true，必须选择 PUBLISHED。需要新建或修改时为 false。
+     */
+    publishOnly: boolean;
+    /**
+     * 没有指定时填 null，新题默认全部可用语言，已有题保持原范围。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。
+     */
+    languageIds: Array<LanguageId> | null;
+};
+
+export type AgentWorkUpdateArguments = {
+    runId: string;
+    requirement: string;
+    /**
+     * 用户要求保留现有内容、直接核对并上线时为 true。只能收紧范围，false 不能解除既有锁定。
+     */
+    publishOnly: boolean;
+    /**
+     * 未改变语言范围时填 null，沿用原目标。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。
+     */
+    languageIds: Array<LanguageId> | null;
+};
+
+export type AgentWorkReplyArguments = {
+    /**
+     * 普通交谈填写非空答复。引用工作事实时填空字符串，由服务端按实际回执答复。
+     */
+    text: string;
+    /**
+     * 普通交谈填 []。引用工作事实时填写本会话中对应的工作编号，不得使用题目、作业或消息编号。
+     */
+    evidenceRunIds: Array<string>;
+};
+
+export type AgentWorkProgressArguments = {
+    plan: string;
+    progress: string;
+};
+
+/**
+ * 按语言增量配置在用私有题，保留原顺序和未指定配置。不得重复或删除，受工具参数总长度限制。
+ */
+export type AgentSetLanguagesArguments = {
+    problemId: string;
+    languages: Array<{
+        languageId: LanguageId;
+        /**
+         * 可供作答的初始代码，CORE 提供方法签名和必要类型。
+         */
+        starterCode: string;
+        /**
+         * CORE 必须为完整驱动，按目录文件名引用用户代码。ACM 必须为 null。
+         */
+        judgeTemplate: string | null;
+    }>;
+};
+
+/**
+ * 仅在用私有题。题目版本、数据指纹与当前限制由服务端绑定。
+ */
+export type AgentSetLimitsArguments = {
+    problemId: string;
+    languageId: LanguageId;
+    kind: CalibrationKind;
+    cpuNs: number;
+    memoryBytes: number;
+    clockNs: number | null;
+};
+
+/**
+ * 仅在用私有题。绑定题目版本、数据指纹和当前限制，重查公开条件。
+ */
+export type AgentPublishArguments = {
+    problemId: string;
 };
 
 export type AgentAction = {
@@ -1193,7 +1373,7 @@ export type AgentTestDataEditResult = {
 };
 
 /**
- * arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。
+ * arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。 testdata_verify 的参数与安全结果见 AgentTestDataVerifyArguments、AgentVerificationResult。
  */
 export type AgentActionDetail = {
     action: AgentAction;
@@ -1405,6 +1585,202 @@ export type AgentTestDataGenerateArguments = {
     cases: GenerateCases;
     referenceSource: Source;
     generatorSource: Source;
+};
+
+/**
+ * INPUT 检查原输入。ORACLE 由原输入独立计算答案并按判题规则比对。CUSTOM 先读两个字节数及换行，再读取原输入和已有答案。INPUT 与 CUSTOM 输出 OK 或 FAIL，可在同一行空格后说明原因。
+ */
+export type VerificationKind = 'INPUT' | 'ORACLE' | 'CUSTOM';
+
+export type VerificationTarget = 'CURRENT' | 'CANDIDATE' | 'EXAMPLES';
+
+export type VerificationVerdict = 'PASSED' | 'REJECTED' | 'MISMATCH' | 'FORMAT_ERROR' | 'COMPILE_ERROR' | 'TIMEOUT' | 'MEMORY_LIMIT' | 'OUTPUT_LIMIT' | 'RUNTIME_ERROR' | 'PROTOCOL_ERROR' | 'NODE_ERROR' | 'SKIPPED';
+
+/**
+ * 终态时计划数等于实际有执行回执数、无法确认数与未执行数之和。通过数包含在实际执行数内。
+ */
+export type VerificationCounts = {
+    total: number;
+    executed: number;
+    passed: number;
+    unconfirmed: number;
+    skipped: number;
+};
+
+export type VerificationProgram = {
+    kind: VerificationKind;
+    version: number;
+    /**
+     * 完整的 C++ 程序，UTF-8 最多 64 KiB。
+     */
+    source: string;
+    updatedAt: string;
+};
+
+/**
+ * 首次写入传 0，以后传已读取的版本。
+ */
+export type SaveVerificationProgram = {
+    version: number;
+    /**
+     * 完整的 C++ 程序，UTF-8 最多 64 KiB。
+     */
+    source: string;
+};
+
+export type StartVerificationRun = {
+    clientRequestId: string;
+    kind: VerificationKind;
+    version: number;
+    testDataDigest: string;
+    /**
+     * 按数据原顺序运行，空数组为全部。
+     */
+    names: Array<string>;
+    candidateJobId: string | null;
+};
+
+export type VerificationRun = {
+    id: string;
+    kind: VerificationKind;
+    version: number | null;
+    target: VerificationTarget;
+    candidateJobId: string | null;
+    testDataDigest: string;
+    status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+    counts: VerificationCounts;
+    stale: boolean;
+    reason: string | null;
+    createdAt: string;
+};
+
+export type VerificationPoint = {
+    name: string;
+    verdict: VerificationVerdict;
+    reason: string | null;
+    expected: string | null;
+    actual: string | null;
+    truncated: boolean;
+};
+
+export type VerificationReport = {
+    run: VerificationRun;
+    /**
+     * 完整的 C++ 程序，UTF-8 最多 64 KiB。
+     */
+    source: string;
+    points: Array<VerificationPoint>;
+};
+
+export type VerificationOverview = {
+    enabled: boolean;
+    programs: Array<VerificationProgram>;
+    runs: Array<VerificationRun>;
+};
+
+/**
+ * 仅在用私有题。version 与本次独立 C++ 源码 source 二选一。默认使用当前数据，候选传 candidateJobId，自编对照传 cases 且 names 为空。验证驱动前先用 ORACLE 独立计算同一批自编对照，不能调用驱动或照抄期望。
+ */
+export type AgentTestDataVerifyArguments = {
+    problemId: string;
+    /**
+     * INPUT 检查原输入。ORACLE 由原输入独立计算答案并按判题规则比对。CUSTOM 先读两个字节数及换行，再读取原输入和已有答案。INPUT 与 CUSTOM 输出 OK 或 FAIL，可在同一行空格后说明原因。
+     */
+    kind: 'INPUT' | 'ORACLE' | 'CUSTOM';
+    version: number | null;
+    /**
+     * 完整的 C++ 程序，UTF-8 最多 64 KiB。
+     */
+    source: string | null;
+    candidateJobId: string | null;
+    /**
+     * 按数据原顺序运行，空数组为全部。
+     */
+    names: Array<string>;
+    cases: Array<{
+        input: string;
+        expected: string;
+    }> | null;
+};
+
+/**
+ * 仅自编对照返回失败组序号，从 1 开始。无源码、输入输出、程序诊断或失败原文。
+ */
+export type AgentVerificationResult = {
+    runId: string;
+    kind: VerificationKind;
+    target: VerificationTarget;
+    passed: boolean;
+    stale: boolean;
+    counts: VerificationCounts;
+    failedOrdinals: Array<number>;
+    reason: string | null;
+    coverage?: AgentVerificationCoverage;
+};
+
+export type VerificationOverviewSuccess = {
+    data: VerificationOverview;
+    meta: ApiMeta;
+};
+
+export type VerificationProgramSuccess = {
+    data: VerificationProgram;
+    meta: ApiMeta;
+};
+
+export type VerificationRunSuccess = {
+    data: VerificationRun;
+    meta: ApiMeta;
+};
+
+export type VerificationReportSuccess = {
+    data: VerificationReport;
+    meta: ApiMeta;
+};
+
+export type AgentWaiting = {
+    reason: string;
+    deadline: string;
+};
+
+/**
+ * originalOrdinals 对应本批各项在首次自编对照中的序号，0 为无法唯一匹配。changedOrdinals 为相对首次已更改预期的原序号。子集不能作为原始整批通过的依据。
+ */
+export type AgentVerificationCoverage = {
+    originalTotal: number;
+    originalOrdinals: Array<number>;
+    changedOrdinals: Array<number>;
+    verdictCounts: {
+        [key: string]: number;
+    };
+    unchangedRounds: number;
+    fullBatch: boolean;
+};
+
+export type AgentEnvironmentDescribeArguments = {
+    [key: string]: never;
+};
+
+export type AgentResourceArguments = {
+    type: 'PROBLEM' | 'LANGUAGE' | 'LIMIT' | 'TEST_DATA' | 'BUILD' | 'VERIFICATION_PROGRAM' | 'VERIFICATION_REPORT' | 'NODE' | 'QUEUE' | 'SUBMISSION_STATS' | 'TASK' | 'ARTIFACT' | 'MEMORY';
+    id: string | null;
+    problemId: string | null;
+    query: string | null;
+    compareId: string | null;
+    offset: number;
+};
+
+export type AgentEvidenceReadArguments = {
+    actionId: string;
+    offset: number;
+};
+
+export type AgentConditionWaitArguments = {
+    condition: 'LANGUAGE_ONLINE' | 'LANGUAGE_AVAILABLE' | 'BUILD_FINISHED' | 'VERIFICATION_FINISHED';
+    languageId: string | null;
+    problemId: string | null;
+    jobId: string | null;
+    timeoutSeconds: number;
 };
 
 /**
@@ -1752,6 +2128,10 @@ export type AgentConnectionRequestWritable = {
      * 仅新增时使用，同一管理员且规范化地址相同。
      */
     reuseFromId?: string;
+};
+
+export type AgentEnvironmentDescribeArgumentsWritable = {
+    [key: string]: never;
 };
 
 export type CsrfToken = string;
@@ -4399,6 +4779,59 @@ export type CreateAgentBotResponses = {
 
 export type CreateAgentBotResponse = CreateAgentBotResponses[keyof CreateAgentBotResponses];
 
+export type DeleteAgentBotData = {
+    body?: never;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        botId: string;
+    };
+    query: {
+        version: number;
+        revision: number;
+    };
+    url: '/api/admin/agent/bots/{botId}';
+};
+
+export type DeleteAgentBotErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type DeleteAgentBotError = DeleteAgentBotErrors[keyof DeleteAgentBotErrors];
+
+export type DeleteAgentBotResponses = {
+    /**
+     * 按 Bot 和会话版本永久删除本人 Bot、聊天、产物、操作详情、记忆与触发器，解绑头像。保留题库、模型连接和业务审计。
+     */
+    204: void;
+};
+
+export type DeleteAgentBotResponse = DeleteAgentBotResponses[keyof DeleteAgentBotResponses];
+
 export type UpdateAgentBotData = {
     body: AgentBotUpdate;
     headers: {
@@ -4448,6 +4881,159 @@ export type UpdateAgentBotResponses = {
 };
 
 export type UpdateAgentBotResponse = UpdateAgentBotResponses[keyof UpdateAgentBotResponses];
+
+export type SetAgentBotEnabledData = {
+    body: AgentBotEnabled;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        botId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/bots/{botId}/enabled';
+};
+
+export type SetAgentBotEnabledErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type SetAgentBotEnabledError = SetAgentBotEnabledErrors[keyof SetAgentBotEnabledErrors];
+
+export type SetAgentBotEnabledResponses = {
+    /**
+     * 按版本停用或恢复本人 Bot。停用时终止未完成任务和审批，暂停触发器。恢复不补发过期提醒。
+     */
+    200: AgentBotSuccess;
+};
+
+export type SetAgentBotEnabledResponse = SetAgentBotEnabledResponses[keyof SetAgentBotEnabledResponses];
+
+export type CopyAgentBotData = {
+    body: AgentBotCopy;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        botId: string;
+    };
+    query?: never;
+    url: '/api/admin/agent/bots/{botId}/copy';
+};
+
+export type CopyAgentBotErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type CopyAgentBotError = CopyAgentBotErrors[keyof CopyAgentBotErrors];
+
+export type CopyAgentBotResponses = {
+    /**
+     * 按版本复制本人 Bot 的配置与头像。副本独立启用，不带历史、记忆、任务及触发器。
+     */
+    200: AgentBotSuccess;
+};
+
+export type CopyAgentBotResponse = CopyAgentBotResponses[keyof CopyAgentBotResponses];
+
+export type ClearAgentBotHistoryData = {
+    body?: never;
+    headers: {
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        botId: string;
+    };
+    query: {
+        version: number;
+        revision: number;
+    };
+    url: '/api/admin/agent/bots/{botId}/history';
+};
+
+export type ClearAgentBotHistoryErrors = {
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    400: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    404: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    409: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    422: ApiProblem;
+    /**
+     * 符合 RFC 9457 且经过 Web 入口脱敏的错误响应。实际 HTTP status 与 body.status 相同。
+     */
+    default: ApiProblem;
+};
+
+export type ClearAgentBotHistoryError = ClearAgentBotHistoryErrors[keyof ClearAgentBotHistoryErrors];
+
+export type ClearAgentBotHistoryResponses = {
+    /**
+     * 按 Bot 和会话版本停止任务、清空聊天及产物和操作详情，返回带新会话编号的 Bot。保留设置、记忆与触发器。
+     */
+    200: AgentBotSuccess;
+};
+
+export type ClearAgentBotHistoryResponse = ClearAgentBotHistoryResponses[keyof ClearAgentBotHistoryResponses];
 
 export type ListAgentMemoriesData = {
     body?: never;
@@ -5430,3 +6016,243 @@ export type RevertAgentActionResponses = {
 };
 
 export type RevertAgentActionResponse = RevertAgentActionResponses[keyof RevertAgentActionResponses];
+
+export type GetVerificationOverviewData = {
+    body?: never;
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/test-data/verification';
+};
+
+export type GetVerificationOverviewErrors = {
+    /**
+     * VALIDATION_FAILED：JSON 格式无效。
+     */
+    400: ApiProblem;
+    /**
+     * UNAUTHENTICATED。
+     */
+    401: ApiProblem;
+    /**
+     * FORBIDDEN 或 CSRF 校验失败。
+     */
+    403: ApiProblem;
+    /**
+     * PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。
+     */
+    404: ApiProblem;
+    /**
+     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
+     */
+    409: ApiProblem;
+    /**
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。
+     */
+    413: ApiProblem;
+    /**
+     * VALIDATION_FAILED：字段或交叉约束不合法。
+     */
+    422: ApiProblem;
+    /**
+     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。
+     */
+    503: ApiProblem;
+};
+
+export type GetVerificationOverviewError = GetVerificationOverviewErrors[keyof GetVerificationOverviewErrors];
+
+export type GetVerificationOverviewResponses = {
+    /**
+     * 成功。
+     */
+    200: VerificationOverviewSuccess;
+};
+
+export type GetVerificationOverviewResponse = GetVerificationOverviewResponses[keyof GetVerificationOverviewResponses];
+
+export type SaveVerificationProgramData = {
+    body: SaveVerificationProgram;
+    headers: {
+        'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path: {
+        problemId: string;
+        kind: VerificationKind;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/test-data/verification/programs/{kind}';
+};
+
+export type SaveVerificationProgramErrors = {
+    /**
+     * VALIDATION_FAILED：JSON 格式无效。
+     */
+    400: ApiProblem;
+    /**
+     * UNAUTHENTICATED。
+     */
+    401: ApiProblem;
+    /**
+     * FORBIDDEN 或 CSRF 校验失败。
+     */
+    403: ApiProblem;
+    /**
+     * PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。
+     */
+    404: ApiProblem;
+    /**
+     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
+     */
+    409: ApiProblem;
+    /**
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。
+     */
+    413: ApiProblem;
+    /**
+     * VALIDATION_FAILED：字段或交叉约束不合法。
+     */
+    422: ApiProblem;
+    /**
+     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。
+     */
+    503: ApiProblem;
+};
+
+export type SaveVerificationProgramError = SaveVerificationProgramErrors[keyof SaveVerificationProgramErrors];
+
+export type SaveVerificationProgramResponses = {
+    /**
+     * 成功。
+     */
+    200: VerificationProgramSuccess;
+};
+
+export type SaveVerificationProgramResponse = SaveVerificationProgramResponses[keyof SaveVerificationProgramResponses];
+
+export type StartVerificationRunData = {
+    body: StartVerificationRun;
+    headers: {
+        'X-CSRF-Token': string;
+        /**
+         * 管理页面所属账号的 UUID。只允许一个值，自动保存及重试沿用原账号。缺失、重复或格式错误返回 400，当前管理员与预期账号不一致返回 409 SESSION_CHANGED。
+         */
+        'X-Expected-User-Id': string;
+    };
+    path: {
+        problemId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/test-data/verification/runs';
+};
+
+export type StartVerificationRunErrors = {
+    /**
+     * VALIDATION_FAILED：JSON 格式无效。
+     */
+    400: ApiProblem;
+    /**
+     * UNAUTHENTICATED。
+     */
+    401: ApiProblem;
+    /**
+     * FORBIDDEN 或 CSRF 校验失败。
+     */
+    403: ApiProblem;
+    /**
+     * PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。
+     */
+    404: ApiProblem;
+    /**
+     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
+     */
+    409: ApiProblem;
+    /**
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。
+     */
+    413: ApiProblem;
+    /**
+     * VALIDATION_FAILED：字段或交叉约束不合法。
+     */
+    422: ApiProblem;
+    /**
+     * AUTHORING_QUEUE_FULL：同时排队或运行的任务达到限制。
+     */
+    429: ApiProblem;
+    /**
+     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。
+     */
+    503: ApiProblem;
+};
+
+export type StartVerificationRunError = StartVerificationRunErrors[keyof StartVerificationRunErrors];
+
+export type StartVerificationRunResponses = {
+    /**
+     * 成功。
+     */
+    202: VerificationRunSuccess;
+};
+
+export type StartVerificationRunResponse = StartVerificationRunResponses[keyof StartVerificationRunResponses];
+
+export type GetVerificationReportData = {
+    body?: never;
+    path: {
+        problemId: string;
+        runId: string;
+    };
+    query?: never;
+    url: '/api/admin/problems/{problemId}/test-data/verification/runs/{runId}';
+};
+
+export type GetVerificationReportErrors = {
+    /**
+     * VALIDATION_FAILED：JSON 格式无效。
+     */
+    400: ApiProblem;
+    /**
+     * UNAUTHENTICATED。
+     */
+    401: ApiProblem;
+    /**
+     * FORBIDDEN 或 CSRF 校验失败。
+     */
+    403: ApiProblem;
+    /**
+     * PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。
+     */
+    404: ApiProblem;
+    /**
+     * ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。
+     */
+    409: ApiProblem;
+    /**
+     * PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。
+     */
+    413: ApiProblem;
+    /**
+     * VALIDATION_FAILED：字段或交叉约束不合法。
+     */
+    422: ApiProblem;
+    /**
+     * AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。
+     */
+    503: ApiProblem;
+};
+
+export type GetVerificationReportError = GetVerificationReportErrors[keyof GetVerificationReportErrors];
+
+export type GetVerificationReportResponses = {
+    /**
+     * 成功。
+     */
+    200: VerificationReportSuccess;
+};
+
+export type GetVerificationReportResponse = GetVerificationReportResponses[keyof GetVerificationReportResponses];

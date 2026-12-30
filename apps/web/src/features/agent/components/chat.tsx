@@ -1,7 +1,7 @@
-import { AlertDialog, Button, cn, Form, TextArea, Tooltip, Typography } from '@heroui/react';
+import { AlertDialog, Badge, Button, cn, Form, TextArea, Tooltip, Typography } from '@heroui/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, Files, ListChecks, Paperclip, Send, Square, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { RequestState } from '@/components/request-state';
 import { ErrorNotice } from '@/features/auth/components/error-notice';
@@ -13,16 +13,18 @@ import { agentApi, agentQueries, canKeepChat } from '../api/agent-api';
 import type { ConnectionState } from '../api/events';
 import { reference, referenceHint } from '../artifact-reference';
 import { type Composers, refreshChat, useChat, useMessages } from '../hooks/use-chat';
-import { useChatScroll } from '../hooks/use-chat-scroll';
+import { useChatScroll, useComposerSize } from '../hooks/use-chat-scroll';
 import { useReadReceipt } from '../hooks/use-contacts';
-import { activityLabel, isActive } from '../run-state';
+import { activityLabel, hasVerifiedDelivery, isActive } from '../run-state';
 import { BotMark } from './bot-mark';
-import { ChatHeader, type HeaderProps } from './contacts';
+import { ChatHeader, type HeaderProps } from './chat-header';
 import { ChatActivity, type Inspector } from './inspector';
 import { Review } from './review';
 import { Timeline } from './timeline';
 
 type Props = Omit<HeaderProps, 'model'> & {
+  onEnable: () => void;
+  repair: () => void;
   config: AgentConfig;
   composers: Composers;
   connection: ConnectionState;
@@ -62,6 +64,8 @@ export function Chat(props: Props) {
 
 function ChatView({
   contact,
+  onEnable,
+  repair,
   edit,
   pickModel,
   back,
@@ -78,8 +82,8 @@ function ChatView({
   const history = useMessages(id, state, composers);
   const { draft, change, messages, unsent } = history;
   const [inspector, inspect] = useState<Inspector>();
-  const pending = state.actions.filter((a) => a.status === 'PENDING');
-  const active = state.runs.filter((r) => isActive(r) && !r.parentId);
+  const pending = state.actions.filter((a) => bot.enabled && a.status === 'PENDING');
+  const active = state.runs.filter((r) => bot.enabled && isActive(r) && !r.parentId);
   const stop = useMutation({
     networkMode: 'always',
     mutationFn: (run: string) => agentApi.stop(owner, id, run),
@@ -169,12 +173,7 @@ function ChatView({
     return () => observer.disconnect();
   }, [pendingKey, messages.length, scroller]);
 
-  useLayoutEffect(() => {
-    const field = area.current;
-    if (!field) return;
-    field.style.height = 'auto';
-    field.style.height = `${field.scrollHeight + 2}px`;
-  }, [draft.text, draft.artifactId]);
+  useComposerSize(area, draft.text);
 
   function submit() {
     if (!config.enabled || missing || over || !draft.text.trim()) return;
@@ -186,8 +185,9 @@ function ChatView({
   const activity = () => inspect({ type: 'activity', tab: 'tasks' });
   const synchronized = connection === 'live' && !feed.isRefetchError;
   const latest = messages.at(-1)?.runId;
+  const latestRun = state.runs.find((run) => run.id === latest);
   const failed =
-    synchronized && !pending.length && latest
+    synchronized && !pending.length && latest && !hasVerifiedDelivery(latestRun)
       ? state.actions.filter((action) => action.runId === latest && action.status === 'FAILED')
           .length
       : 0;
@@ -242,6 +242,33 @@ function ChatView({
         model={config.model}
         activity={activityText}
         unsynced={!synchronized}
+        details={
+          <Badge.Anchor>
+            <Tooltip delay={350}>
+              <Button
+                variant="ghost"
+                isIconOnly={!!back}
+                size={back ? 'md' : 'sm'}
+                aria-label={detailsLabel}
+                onPress={activity}
+              >
+                <ListChecks aria-hidden />
+                {!back && '对话详情'}
+              </Button>
+              <Tooltip.Content>{detailsLabel}</Tooltip.Content>
+            </Tooltip>
+            {(offscreen.length > 0 || failed > 0) && (
+              <Badge
+                aria-hidden
+                color={failed ? 'danger' : 'warning'}
+                size="sm"
+                className="pointer-events-none"
+              >
+                {offscreen.length || failed}
+              </Badge>
+            )}
+          </Badge.Anchor>
+        }
         stop={
           active.length > 0 && (
             <Tooltip delay={400}>
@@ -274,23 +301,19 @@ function ChatView({
             <div className="flex h-full min-h-fit flex-col items-center justify-center gap-4 py-6 text-center">
               <BotMark large avatar={bot.avatar} avatarFileId={bot.avatarFileId} />
               <Typography type="h3" className="max-w-full wrap-anywhere">
-                和 {bot.name} 聊聊
+                {bot.enabled ? `和 ${bot.name} 聊聊` : bot.name}
               </Typography>
               {example && !draft.text && !draft.artifactId && (
-                <>
-                  <Typography type="body-sm" color="muted">
-                    先试一次只读查询。点击示例只会填入消息。
-                  </Typography>
-                  <Button
-                    variant="secondary"
-                    onPress={() => {
-                      change({ text: example });
-                      area.current?.focus();
-                    }}
-                  >
-                    {example}
-                  </Button>
-                </>
+                <Button
+                  variant="secondary"
+                  aria-description="填入消息，确认后发送"
+                  onPress={() => {
+                    change({ text: example });
+                    area.current?.focus();
+                  }}
+                >
+                  {example}
+                </Button>
               )}
             </div>
           ) : (
@@ -342,21 +365,32 @@ function ChatView({
 
       <div className="mx-auto grid max-h-[55%] w-full max-w-4xl shrink-0 gap-2 overflow-y-auto px-3 pt-2 pb-3 sm:px-6 sm:pb-6">
         {recovery}
-        {!config.enabled && (
-          <div className="flex flex-wrap items-center justify-between gap-1">
-            <Typography type="body-sm" color="muted" role="status">
-              {!config.tasksEnabled
-                ? '任务服务未启用，暂时无法发送消息。'
-                : config.hasApiKey
-                  ? '无法读取已保存的 API Key，请在模型连接中重新填写。'
-                  : '设置模型连接后即可发送消息。'}
+        {!bot.enabled ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Typography type="body-sm" color="muted">
+              提醒和订阅已暂停，聊天记录仍可查看。
             </Typography>
-            {config.tasksEnabled && (
-              <Button size="sm" variant="secondary" onPress={configure}>
-                {config.hasApiKey ? '修复连接' : '添加模型'}
-              </Button>
-            )}
+            <Button size="sm" variant="secondary" onPress={onEnable}>
+              启用 Bot
+            </Button>
           </div>
+        ) : (
+          !config.enabled && (
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <Typography type="body-sm" color="muted" role="status">
+                {!config.tasksEnabled
+                  ? '任务服务未启用，暂时无法发送消息。'
+                  : config.hasApiKey
+                    ? '无法读取已保存的 API Key，请在模型连接中重新填写。'
+                    : '设置模型连接后即可发送消息。'}
+              </Typography>
+              {config.tasksEnabled && config.hasApiKey && (
+                <Button size="sm" variant="secondary" onPress={repair}>
+                  修复连接
+                </Button>
+              )}
+            </div>
+          )
         )}
         {draft.artifactId && (
           <div className="bg-surface-secondary text-surface-secondary-foreground grid min-w-0 gap-1 rounded-xl px-2 py-1">
@@ -431,31 +465,7 @@ function ChatView({
             submit();
           }}
         >
-          <Tooltip delay={400}>
-            <Button
-              type="button"
-              variant={offscreen.length || failed ? 'secondary' : 'ghost'}
-              isIconOnly={!offscreen.length && !failed}
-              aria-label={detailsLabel}
-              onPress={activity}
-            >
-              <ListChecks aria-hidden />
-              {failed > 0 && (
-                <span className="text-danger-soft-foreground">
-                  {failed}
-                  <span className="max-sm:sr-only"> 次未完成</span>
-                </span>
-              )}
-              {offscreen.length > 0 && (
-                <span>
-                  {offscreen.length}
-                  <span className="max-sm:sr-only"> 待审批</span>
-                </span>
-              )}
-            </Button>
-            <Tooltip.Content>{detailsLabel}</Tooltip.Content>
-          </Tooltip>
-          {state.artifacts.length > 0 && (
+          {bot.enabled && state.artifacts.length > 0 && (
             <Tooltip delay={400}>
               <Button
                 type="button"
@@ -514,7 +524,7 @@ function ChatView({
           </Typography>
         )}
       </div>
-      {replacement && attachment && (
+      {bot.enabled && replacement && attachment && (
         <AlertDialog.Backdrop
           isOpen
           onOpenChange={(open) => {

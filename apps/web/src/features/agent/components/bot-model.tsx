@@ -2,21 +2,21 @@ import { Button, Description, Label, ListBox, Select, Typography } from '@heroui
 import { Boxes, Plus } from 'lucide-react';
 
 import { OptionFilter } from '@/components/option-filter';
-import type { AgentConfig } from '@/generated/api';
+import type { AgentBot, AgentConfig } from '@/generated/api';
 
 export function modelFor(config: AgentConfig, id: string | null) {
   return config.connections.find((item) => item.id === (id ?? config.defaultConnectionId));
 }
 
 // 指定的模型不可用时禁止回落到默认服务，避免把对话送到另一个地址。
-export function chatConfig(config: AgentConfig, id: string | null): AgentConfig {
-  const current = modelFor(config, id);
+export function chatConfig(config: AgentConfig, bot: AgentBot): AgentConfig {
+  const current = modelFor(config, bot.connectionId);
   return {
     ...config,
     model: current?.name ?? null,
     baseUrl: current?.baseUrl ?? null,
     hasApiKey: !!current?.hasApiKey,
-    enabled: config.tasksEnabled && !!current?.available,
+    enabled: bot.enabled && config.tasksEnabled && !!current?.available,
   };
 }
 

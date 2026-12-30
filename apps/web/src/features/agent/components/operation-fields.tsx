@@ -1,4 +1,6 @@
-import { Button, Disclosure } from '@heroui/react';
+import { Button, Disclosure, Typography } from '@heroui/react';
+
+import { CopyButton } from '@/components/copy-button';
 
 export const labels = new Map(
   Object.entries({
@@ -14,6 +16,9 @@ export const labels = new Map(
     outputTokens: '输出 Token',
     createdAt: '创建时间',
     updatedAt: '更新时间',
+    fingerprint: '驱动与评测条件摘要',
+    verificationDigest: '验证程序与数据摘要',
+    verificationRun: '验证报告编号',
     languageDigest: '语言配置指纹',
     effectiveLimits: '当前生效限制',
     problemId: '题目编号',
@@ -58,6 +63,8 @@ export const labels = new Map(
     oracleSource: '独立解法',
     answerLanguageId: '答案语言',
     languages: '语言配置',
+    targets: '目标语言',
+    baseline: '确认版本',
     cpuNs: 'CPU 时间（ns）',
     clockNs: '墙钟时间（ns）',
     memoryBytes: '内存（字节）',
@@ -88,6 +95,25 @@ function dataText(value: unknown) {
   if (typeof value === 'string' && value.trim()) return value;
   return JSON.stringify(value, null, 2);
 }
+export function Program({ title, source }: { title: string; source: string }) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex items-center justify-between">
+        <Typography type="h6" className="min-w-0 wrap-anywhere">
+          {title}
+        </Typography>
+        <CopyButton label={`复制${title}`} value={source} compact />
+      </div>
+      <pre
+        aria-label={title + '源码'}
+        className="bg-surface-secondary max-h-64 min-w-0 scrollbar-thin overflow-auto rounded-lg p-3 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap"
+      >
+        {source}
+      </pre>
+    </div>
+  );
+}
+
 export function TextBlock({ text }: { text: string }) {
   return (
     <pre className="bg-default text-default-foreground min-w-0 overflow-auto rounded-xl p-3 text-sm leading-6 wrap-anywhere whitespace-pre-wrap">
@@ -127,11 +153,13 @@ export function Fields({
     <dl className="grid min-w-0 gap-3">
       {Object.entries(values).map(([name, value]) => {
         const group =
-          !nested &&
-          typeof value === 'string' &&
-          (['draft', 'request'].includes(name) || (build && name === 'input'))
-            ? parseObject(value)
-            : undefined;
+          name === 'baseline' && value && typeof value === 'object' && !Array.isArray(value)
+            ? (value as Record<string, unknown>)
+            : !nested &&
+                typeof value === 'string' &&
+                (['draft', 'request'].includes(name) || (build && name === 'input'))
+              ? parseObject(value)
+              : undefined;
         const text =
           name === 'mode' && typeof value === 'string'
             ? (modes.get(value) ?? value)

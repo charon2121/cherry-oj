@@ -4,6 +4,8 @@ import { useState } from 'react';
 
 import type { AgentAction, AgentRun, AgentTool } from '@/generated/api';
 
+import { foldedQuery } from '../run-state';
+
 const callTime = new Intl.DateTimeFormat('zh-CN', { timeStyle: 'medium', hour12: false });
 
 export const actionLabels: Record<AgentAction['status'], string> = {
@@ -31,17 +33,12 @@ export function ToolHistory({
   const [expanded, setExpanded] = useState(false);
   // 接口按创建时间和编号倒序。只在本轮内部编号，避免新记录到达时重排旧序号。
   const rows = actions.map((action, index) => ({ action, ordinal: actions.length - index }));
-  const visible = expanded
-    ? rows
-    : rows.filter(
-        ({ action }) =>
-          action.status !== 'SUCCEEDED' ||
-          action.approved !== null ||
-          // 只折叠目录中明确无需审批的成功调用。查询也能带题号，自主写入也能没有审批摘要。
-          tools.find((tool) => tool.name === action.tool)?.approval !== false,
-      );
+  const visible = expanded ? rows : rows.filter(({ action }) => !foldedQuery(action, tools, run));
   function record({ action, ordinal }: (typeof rows)[number]) {
-    const label = tools.find((t) => t.name === action.tool)?.label ?? action.tool;
+    const label =
+      action.tool === 'problem_verify_driver' || action.tool === 'testdata_verify'
+        ? action.summary
+        : (tools.find((t) => t.name === action.tool)?.label ?? action.tool);
     const time = callTime.format(new Date(action.createdAt));
     const status = actionLabels[action.status];
     return (

@@ -57,6 +57,8 @@ function initialValue(original: AgentConfig, selection: Selection) {
 type ModelConnectionProps = {
   config: AgentConfig;
   bots: AgentBot[];
+  currentBot?: AgentBot | undefined;
+  repairId?: string | undefined;
   onCreated?: (id: string) => void;
   onAddressChange: () => void;
   onClose: () => void;
@@ -66,17 +68,24 @@ type Confirmation = 'replace' | 'clear' | 'discard' | 'back';
 export function ModelConnection({
   config,
   bots,
+  currentBot,
+  repairId,
   onAddressChange,
   onClose,
   onCreated,
 }: ModelConnectionProps) {
   const [search, setSearch] = useState('');
   const defaultModel = useDefaultConnection(config, onAddressChange);
-  const [listing, setListing] = useState(config.connections.length > 0);
+  const [form, setForm] = useState(() => {
+    const target = config.connections.find(({ id }) => id === repairId);
+    return initialValue(config, target ? { type: 'edit', connection: target } : { type: 'add' });
+  });
+  const [listing, setListing] = useState(
+    config.connections.length > 0 && form.selection.type !== 'edit',
+  );
   const owner = useAdminId();
   const client = useQueryClient();
   const query = agentQueries.config(owner);
-  const [form, setForm] = useState(() => initialValue(config, { type: 'add' }));
   const [confirm, setConfirm] = useState<Confirmation>();
   const key = useRef<HTMLInputElement>(null);
   const { original, selection } = form;
@@ -240,6 +249,7 @@ export function ModelConnection({
               <ModelList
                 bots={bots}
                 config={config}
+                currentBot={currentBot}
                 search={search}
                 onSearch={setSearch}
                 onAdd={(connection) =>

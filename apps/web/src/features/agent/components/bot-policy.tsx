@@ -13,7 +13,7 @@ const modes = {
 const publicTools = ['problem_update_public', 'problem_revert'];
 export function isVisibleTool(tool: AgentTool, value: Policy) {
   if (value.autonomy === 'ADVISOR' && tool.approval) return false;
-  return !publicTools.includes(tool.name);
+  return tool.name !== 'problem_publish' && !publicTools.includes(tool.name);
 }
 
 export function BotPolicy({
@@ -40,7 +40,14 @@ export function BotPolicy({
           const autonomy = (Object.keys(modes) as AgentBot['autonomy'][]).find((key) =>
             keys.has(key),
           );
-          if (autonomy) update({ autonomy });
+          if (autonomy && autonomy !== value.autonomy)
+            update({
+              autonomy,
+              // 操作从逐次审批变为自动生效时，须单独选择公开权限。
+              ...(autonomy !== 'COPILOT' && {
+                tools: value.tools.filter((name) => name !== 'problem_publish'),
+              }),
+            });
         }}
       >
         {Object.entries(modes).map(([id, [label]]) => (
@@ -57,6 +64,25 @@ export function BotPolicy({
         <Typography type="body-sm" className="text-warning-soft-foreground">
           私有题测试点会直接保存，包括删除和整套替换。数据变更后需重新确认运行限制。
         </Typography>
+      )}
+      {value.autonomy !== 'ADVISOR' && catalog.some((t) => t.name === 'problem_publish') && (
+        <Switch
+          isSelected={value.tools.includes('problem_publish')}
+          onChange={(on) =>
+            update({
+              tools: on
+                ? [...value.tools, 'problem_publish']
+                : value.tools.filter((name) => name !== 'problem_publish'),
+            })
+          }
+        >
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+            {value.autonomy === 'AUTONOMOUS' ? '允许自动公开私有题' : '允许申请公开私有题'}
+          </Switch.Content>
+        </Switch>
       )}
       {value.autonomy !== 'ADVISOR' && names.includes('problem_update_public') && (
         <div className="grid gap-2">

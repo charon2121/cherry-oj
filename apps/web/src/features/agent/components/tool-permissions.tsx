@@ -5,8 +5,36 @@ import type { AgentBot, AgentTool } from '@/generated/api';
 
 import { generationAvailable } from '../api/test-data';
 
+const environment: Record<string, string> = {
+  environment_describe: '核对当前授权、部署条件和执行预算。',
+  resource_list: '按已有权限浏览资源。查找私有题需同时授权查找和读取题目，仅提供元信息。',
+  resource_inspect: '读取指定对象的状态、版本与可用条件。',
+  resource_relations: '查找与目标题目或任务有关的资源。',
+  resource_compare: '比较同类对象的可见字段和验证结果。',
+  evidence_read: '分段读取本次工作的执行回执。',
+  environment_changes: '查看构建、验证与任务历史，比较相邻时段的提交统计。',
+  condition_wait: '等待语言上线、有可用容量或作业结束，满足条件后继续原工作。',
+};
+
 // 工具目录还包含给模型的传参规则。授权时只展示可访问的数据和操作。
 function scope(tool: AgentTool, sandboxEnabled: boolean, selected: string[]) {
+  if (Object.hasOwn(environment, tool.name)) return environment[tool.name];
+  if (tool.name === 'problem_set_languages')
+    return '新增或更新私有题的初始代码和驱动，保留其他语言。';
+  if (tool.name === 'testdata_verify') {
+    if (!generationAvailable(sandboxEnabled, tool))
+      return '当前环境没有受信隔离沙箱，无法验证测试数据和自编预期。';
+    return '在隔离沙箱核对私有题的数据、候选或自编预期。授权后，验驱动前须先核对同批边界用例。';
+  }
+  if (tool.name === 'problem_verify_driver') {
+    if (!generationAvailable(sandboxEnabled, tool))
+      return '当前环境没有受信隔离沙箱，核心代码题只能保留草稿。';
+    return selected.includes('problem_set_languages')
+      ? '用正确解和错解核对边界及正式数据，失败后可修复驱动并复验。'
+      : '用正确解和错解验证驱动。自动修复还需授权「配置私有题语言」。';
+  }
+  if (tool.name === 'language_list') return '查询平台语言、在线支持和可用的运行配置。';
+  if (tool.name === 'problem_set_limits') return '为私有题手动设置基准或单语言覆盖，无需标程。';
   if (tool.name === 'testdata_list')
     return '查看测试点名称、顺序、总数和数据指纹，不读取文件内容。';
   if (tool.name === 'testdata_edit') return '新增、修改、删除或整套替换，不执行程序或验题。';

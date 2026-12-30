@@ -69,6 +69,7 @@ export function Memories({ bot }: { bot: AgentBot }) {
   };
   const refresh = () => client.invalidateQueries({ queryKey: query.queryKey });
   const save = useMutation({
+    gcTime: 0,
     mutationFn: ({ memory, text }: Note) =>
       memory
         ? agentApi.editMemory(owner, bot.id, memory.id, memory.version, text)
@@ -77,6 +78,7 @@ export function Memories({ bot }: { bot: AgentBot }) {
     onSettled: refresh,
   });
   const forget = useMutation({
+    gcTime: 0,
     mutationFn: (entry: AgentMemory) => agentApi.forget(owner, bot.id, entry.id, entry.version),
     onSuccess: () => input.current?.focus(),
     onSettled: refresh,
@@ -169,7 +171,15 @@ export function Memories({ bot }: { bot: AgentBot }) {
   );
 }
 
-export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boolean }) {
+export function Reminders({
+  state,
+  enabled,
+  paused,
+}: {
+  state: AgentDetail;
+  enabled: boolean;
+  paused: boolean;
+}) {
   const client = useQueryClient();
   const owner = useAdminId();
   const chat = state.conversation.id;
@@ -180,6 +190,7 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
   const [dateError, setDateError] = useState<string>();
   const refresh = () => refreshChat(client, owner, chat);
   const create = useMutation({
+    gcTime: 0,
     mutationFn: (request: AgentTriggerRequest) => agentApi.trigger(owner, chat, request),
     onMutate: () => notify(''),
     onSuccess: (saved) => {
@@ -299,7 +310,9 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
       )}
       {!enabled && (
         <Typography type="body-sm" color="muted">
-          当前无法新建提醒，已有提醒和订阅仍可查看或取消。
+          {paused
+            ? '已暂停，重新启用后不补发过期提醒。'
+            : '当前无法新建提醒，已有提醒和订阅仍可查看或取消。'}
         </Typography>
       )}
       {full && (
@@ -317,7 +330,9 @@ export function Reminders({ state, enabled }: { state: AgentDetail; enabled: boo
         <ErrorNotice message={apiErrorMessage(remove.error, '取消未确认，请核对当前清单。')} />
       )}
       {state.triggers.length > 0 && (
-        <Typography type="h6">有效提醒与订阅 · {state.triggers.length}</Typography>
+        <Typography type="h6">
+          {paused ? '已暂停的提醒与订阅' : '有效提醒与订阅'} · {state.triggers.length}
+        </Typography>
       )}
       {!state.triggers.length && (
         <Typography type="body-sm" color="muted">

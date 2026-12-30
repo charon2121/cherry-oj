@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { finishedCountsSchema } from '@/features/problems/api/verification-api';
 import type {
   AgentActionDetail,
   AgentArtifactDetail,
@@ -11,16 +12,24 @@ import type {
   AgentMemory,
   AgentMessage,
   AgentTrigger,
+  AgentVerificationResult,
 } from '@/generated/api';
 import {
   agentActionStatusValues,
   agentAutonomyValues,
   agentAvatarValues,
+  agentDeliveryValues,
+  agentDriverStatusValues,
   agentEventTypeValues,
   agentRoleValues,
   agentRunStatusValues,
   agentScopeValues,
   agentTriggerKindValues,
+  driverLimits,
+  languageIdPattern,
+  verificationKindValues,
+  verificationTargetValues,
+  verificationVerdictValues,
 } from '@/generated/states';
 
 const id = z.string().uuid();
@@ -29,6 +38,79 @@ const time = z.iso.datetime({ offset: true });
 const text = z.string();
 const toolName = text.regex(/^[a-z][a-z0-9_]{0,63}$/);
 const digest = text.regex(/^[a-f0-9]{64}$/);
+export const dataVerificationSchema = z
+  .strictObject({
+    runId: id,
+    kind: z.enum(verificationKindValues),
+    target: z.enum(verificationTargetValues),
+    passed: z.boolean(),
+    stale: z.boolean(),
+    counts: finishedCountsSchema,
+    coverage: z
+      .strictObject({
+        originalTotal: count,
+        originalOrdinals: z.array(count.max(driverLimits.cases)).max(driverLimits.cases),
+        changedOrdinals: z.array(count.min(1).max(driverLimits.cases)).max(driverLimits.cases),
+        verdictCounts: z.partialRecord(z.enum(verificationVerdictValues), count),
+        unchangedRounds: count,
+        fullBatch: z.boolean(),
+      })
+      .exactOptional(),
+    failedOrdinals: z.array(z.int().positive().max(driverLimits.cases)).max(driverLimits.cases),
+    reason: text.nullable(),
+  })
+  .refine(
+    ({ counts: c, passed, stale, target, failedOrdinals, reason, coverage }) =>
+      (!coverage ||
+        ((target !== 'EXAMPLES'
+          ? !coverage.originalOrdinals.length &&
+            !coverage.changedOrdinals.length &&
+            coverage.fullBatch
+          : coverage.originalTotal > 0 &&
+            coverage.originalTotal <= driverLimits.cases &&
+            coverage.originalOrdinals.length === c.total &&
+            coverage.originalOrdinals.every((n) => n <= coverage.originalTotal) &&
+            coverage.changedOrdinals.every((n) => coverage.originalOrdinals.includes(n)) &&
+            (!coverage.fullBatch ||
+              (coverage.originalTotal === c.total &&
+                coverage.originalOrdinals.every((n, i) => n === i + 1)))) &&
+          Object.values(coverage.verdictCounts).reduce((sum, n) => sum + n, 0) <= c.total)) &&
+      c.total > 0 &&
+      c.total <= (target === 'EXAMPLES' ? driverLimits.cases : driverLimits.formal) &&
+      (stale
+        ? !passed || (target === 'CANDIDATE' && c.passed === c.total && !!reason)
+        : passed === (c.passed === c.total && coverage?.fullBatch !== false) &&
+          (!passed || reason === null)) &&
+      failedOrdinals.length === (target === 'EXAMPLES' ? c.executed - c.passed : 0) &&
+      failedOrdinals.every((n, i) => n <= c.total && (i === 0 || n > failedOrdinals[i - 1]!)),
+  ) satisfies z.ZodType<AgentVerificationResult>;
+
+export const driverVerificationSchema = z
+  .strictObject({
+    status: z.enum(agentDriverStatusValues),
+    attempts: count.max(driverLimits.attempts),
+    passed: count.max(driverLimits.checks),
+    total: count.max(driverLimits.checks),
+    reason: text.max(driverLimits.reasonLength).nullable(),
+    edge: finishedCountsSchema.exactOptional(),
+    formal: finishedCountsSchema.exactOptional(),
+  })
+  .refine(
+    ({ edge, formal, total, passed }) =>
+      (!edge && !formal) ||
+      (!!edge &&
+        !!formal &&
+        edge.total + formal.total === total &&
+        edge.passed + formal.passed === passed &&
+        edge.total <= 2 * driverLimits.cases &&
+        formal.total <= 2 * driverLimits.formal),
+  )
+  .refine(
+    (value) =>
+      value.passed <= value.total &&
+      (value.status !== 'PASSED' ||
+        (value.total > 0 && value.passed === value.total && value.reason === null)),
+  );
 
 const endpoint = z.url({ protocol: /^https$/ }).max(1024);
 const modelId = text.regex(/^[!-~]{1,128}$/);
@@ -77,6 +159,7 @@ export const configSchema = z
   }) satisfies z.ZodType<AgentConfig>;
 export const botSchema = z.object({
   id,
+  enabled: z.boolean(),
   name: text,
   avatar: z.enum(agentAvatarValues),
   avatarFileId: id.nullable(),
@@ -117,6 +200,39 @@ const run = z.object({
   id,
   parentId: id.nullable(),
   objective: text,
+  workspace: z
+    .object({
+      version: count.min(1),
+      plan: text.min(1),
+      requirements: z.array(text.min(1)),
+      progress: text,
+      delivery: z.enum(agentDeliveryValues),
+      problemId: id.nullable(),
+      testcaseCount: count.max(driverLimits.formal),
+      limitsReady: z.boolean(),
+      ready: z.boolean(),
+      published: z.boolean(),
+      checkedAt: time.nullable(),
+      targetLanguageIds: z.array(text.regex(languageIdPattern)).max(32).nullable(),
+      dataVerification: dataVerificationSchema.exactOptional(),
+      sourceSequences: z.array(count.min(1)).exactOptional(),
+      waiting: z.strictObject({ reason: text.min(1), deadline: time }).exactOptional(),
+      languages: z
+        .array(
+          z.object({
+            languageId: text.regex(languageIdPattern),
+            displayName: text.min(1),
+            configured: z.boolean(),
+            limitsReady: z.boolean(),
+            online: z.boolean(),
+            ready: z.boolean(),
+            reason: text.nullable(),
+            driverVerification: driverVerificationSchema.exactOptional(),
+          }),
+        )
+        .max(32),
+    })
+    .exactOptional(),
   status: z.enum(agentRunStatusValues),
   steps: count,
   inputTokens: count,
