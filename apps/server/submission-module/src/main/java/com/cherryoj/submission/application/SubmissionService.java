@@ -44,8 +44,13 @@ public class SubmissionService {
 
     /** 仅返回分组计数，不装载提交明细、源码或账号。 */
     public java.util.Map<String, Long> recentOutcomes(Instant since, String problem) {
+        return recentOutcomes(since, null, problem);
+    }
+
+    public java.util.Map<String, Long> recentOutcomes(Instant since, Instant before, String problem) {
         var counts = new java.util.LinkedHashMap<String, Long>();
-        for (var row : store.outcomesSince(LocalDateTime.ofInstant(since, ZoneOffset.UTC), problem)) {
+        var end = before == null ? null : LocalDateTime.ofInstant(before, ZoneOffset.UTC);
+        for (var row : store.outcomesSince(LocalDateTime.ofInstant(since, ZoneOffset.UTC), end, problem)) {
             var status = States.SubmissionStatus.valueOf(row.status());
             String key = status == States.SubmissionStatus.DONE
                     ? JudgeVerdict.valueOf(row.verdict()).name()
