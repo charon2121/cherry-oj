@@ -57,12 +57,18 @@ class RestoreDrillTest(unittest.TestCase):
 
     def test_pending_work_stops_backup_even_if_queue_changes_during_shutdown(self) -> None:
         for values in (["1"] * 30, ["0", "1"]):
-            stack = MagicMock()
+            stack = MagicMock(root=self.root / "cherry-restore-example/source")
             stack.sql.side_effect = values
             with patch("restore_drill.time.sleep"), patch("restore_drill.database") as database, \
                     self.assertRaisesRegex(RuntimeError, "任务或事件"):
-                drill.backup(stack, [])
+                drill.backup(stack, [], uuid4())
             database.assert_not_called()
+
+    def test_non_drill_stack_cannot_be_interrupted(self) -> None:
+        stack = MagicMock(root=self.root / "source")
+        with self.assertRaisesRegex(RuntimeError, "临时演练源栈"):
+            drill.backup(stack, [], uuid4())
+        stack.compose.assert_not_called()
 
     def test_old_answers_must_survive_the_switch_before_the_backup(self) -> None:
         stack = MagicMock()
@@ -85,7 +91,7 @@ class RestoreDrillTest(unittest.TestCase):
         sql, assets = self.root / "databases.sql.gz", self.root / "assets.tar.gz"
         sql.write_bytes(b"sql")
         assets.write_bytes(b"files")
-        point = drill.Backup({}, "rows", drill.digest(sql), drill.digest(assets), [])
+        point = drill.Backup({}, "rows", drill.digest(sql), drill.digest(assets), [], drill.PrivateVolumes("k", "f"))
         with patch("restore_drill.database") as database, patch("restore_drill.subprocess.run") as run:
             for path in (sql, assets):
                 original = path.read_bytes()
@@ -101,8 +107,10 @@ class RestoreDrillTest(unittest.TestCase):
         payload = b"fixture\x00\xff"
         sql.write_bytes(gzip.compress(payload))
         assets.write_bytes(b"files")
-        point = drill.Backup({"server": "ok"}, "rows", drill.digest(sql), drill.digest(assets), ["original"])
+        point = drill.Backup({"server": "ok"}, "rows", drill.digest(sql), drill.digest(assets),
+                             ["original"], drill.PrivateVolumes("k", "f"))
         with patch("restore_drill.database") as database, patch("restore_drill.subprocess.run") as run, \
+                patch("restore_drill.restore_private_volumes") as volumes, \
                 patch("restore_drill.logical_data", return_value=point.rows), \
                 patch("restore_drill.files", return_value=point.files):
             database.return_value.mysql = MYSQL
@@ -112,6 +120,7 @@ class RestoreDrillTest(unittest.TestCase):
                                     (replace(point, files=[]), "文件")):
                 with self.subTest(reason=reason), self.assertRaisesRegex(RuntimeError, reason):
                     drill.restore(stack, self.root, changed)
+                volumes.assert_called_with(stack, self.root, point.private)
             first = run.call_args_list[0]
             self.assertEqual(first.kwargs["input"], payload)
             self.assertIn("--binary-mode", first.args[0])

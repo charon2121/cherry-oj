@@ -80,7 +80,8 @@ class Admin:
         if method != "GET":
             self.csrf = self.csrf or self.request("GET", "/api/auth/csrf")["token"]
             request_headers.update({"X-CSRF-Token": self.csrf, "Content-Type": "application/json"})
-        if (method != "GET" and path.startswith("/api/admin/")) or path.startswith("/api/submissions"):
+        if ((method != "GET" and path.startswith("/api/admin/"))
+                or path.startswith(("/api/submissions", "/api/admin/agent/", "/api/admin/files/"))):
             request_headers["X-Expected-User-Id"] = self.owner
         payload = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(self.base + path, payload, request_headers, method=method)

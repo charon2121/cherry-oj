@@ -46,7 +46,8 @@ class DevExamplesTest(unittest.TestCase):
         self.calls.append((method, path, body))
         if method != "GET":
             self.assertEqual(req.get_header("X-csrf-token"), "signed" if self.login else "anon")
-        protected = (method != "GET" and path.startswith("/api/admin/")) or path.startswith("/api/submissions")
+        protected = ((method != "GET" and path.startswith("/api/admin/")) or path.startswith("/api/submissions")
+                     or path == "/api/admin/agent/config")
         self.assertEqual(req.get_header("X-expected-user-id"), OWNER if protected else None)
         if self.login:
             self.assertEqual(req.get_header("Cookie"), "SESSION=account")
@@ -75,6 +76,8 @@ class DevExamplesTest(unittest.TestCase):
         elif path == "/api/submissions?scope=ALL":
             self.assertIsNone(req.get_header("Idempotency-key"))
             data = {"items": []}
+        elif path == "/api/admin/agent/config":
+            data = {"enabled": True}
         elif path == PROBLEMS:
             if self.conflict and body["slug"] == "a-plus-b":
                 status, data = 409, {"code": self.conflict}
@@ -113,6 +116,7 @@ class DevExamplesTest(unittest.TestCase):
                                        headers={"Idempotency-Key": CORE_ID})
             self.assertEqual(submission["id"], ID)
             admin.request("GET", "/api/submissions?scope=ALL")
+            admin.request("GET", "/api/admin/agent/config")
             for header in ("Host", "Origin", "X-Expected-User-Id", "x-csrf-token"):
                 with self.assertRaises(ValueError):
                     admin.request("POST", "/api/submissions", headers={header: "other"})

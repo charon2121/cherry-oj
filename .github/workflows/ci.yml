@@ -179,7 +179,7 @@ jobs:
         run: |
           python3 deploy/app/release.py build --ref "$GITHUB_SHA" --output "$RUNNER_TEMP/app"
           docker build --target judge -t cherry-oj-judge:restore apps/judge-engine
-      - name: 停写并备份，销毁源栈，在新卷中恢复后核对历史和新判题
+      - name: 中断临时助手任务并备份，在新卷中核对密钥、头像、报告、任务接管和新旧判题
         run: |
           sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$RUNNER_TEMP/app/package.json")
           python3 deploy/app/restore_drill.py --judge-image cherry-oj-judge:restore \

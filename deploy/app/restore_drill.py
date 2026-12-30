@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用同一发布包、单体库和测试数据卷在两个一次性开发栈中演练恢复。"""
+"""在两个一次性开发栈之间恢复业务库、文件和密钥，核对判题与在途助手任务。"""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from uuid import UUID, uuid4
 
 from artifacts import PORTS, builder_arch, digest, unpack
 from host import Host, Mysql
+from restore_agent import AgentSnapshot, offline_model, seed_agent, verify_agent
+from restore_verification import Verification, seed_verification, verify_verification
+from restore_volumes import PrivateVolumes, backup_private_volumes, restore_private_volumes
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -34,7 +37,6 @@ SOURCE = '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b<
 PENDING = """SELECT
     EXISTS(SELECT 1 FROM cherry_server.submission WHERE status <> 'DONE')
  OR EXISTS(SELECT 1 FROM cherry_server.judge_task WHERE status <> 'DONE')
- OR EXISTS(SELECT 1 FROM cherry_server.task_outbox WHERE settled_at IS NULL)
  OR EXISTS(SELECT 1 FROM cherry_server.problem_authoring_job WHERE status IN ('QUEUED','RUNNING'))
  OR EXISTS(SELECT 1 FROM cherry_server.language_calibration WHERE status='RUNNING')"""
 
@@ -52,6 +54,8 @@ class Example:
     current: str
     calibration: str
     initial_files: list[str]
+    verification: Verification
+    agent: AgentSnapshot
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,7 @@ class Backup:
     sql: str
     assets: str
     files: list[str]
+    private: PrivateVolumes
 
 
 def local_port() -> int:
@@ -149,16 +154,38 @@ def asset_command(stack: Development, *, restore: bool) -> list[str]:
                 "test ! -e .store && tar -xzf -" if restore else "tar -czf - .store")]
 
 
-def backup(stack: Development, initial_files: list[str]) -> Backup:
+def pending(step: UUID | None) -> str:
+    if step is None:
+        return PENDING + """
+ OR EXISTS(SELECT 1 FROM cherry_server.task_outbox WHERE settled_at IS NULL)
+ OR EXISTS(SELECT 1 FROM cherry_server.agent_run WHERE status IN ('READY','RUNNING','WAITING'))"""
+    # 只保留刚刚进入离线模型的那一步。其余任务和事件仍须排空，少了原事件也必须中止。
+    return PENDING + f"""
+ OR (SELECT COUNT(*) FROM cherry_server.task_outbox WHERE settled_at IS NULL) <> 1
+ OR NOT EXISTS(SELECT 1 FROM cherry_server.task_outbox WHERE settled_at IS NULL
+               AND kind='AGENT' AND task_id=UUID_TO_BIN('{step}') AND attempt_no=1 AND published_at IS NOT NULL)
+ OR (SELECT COUNT(*) FROM cherry_server.agent_run WHERE status IN ('READY','RUNNING','WAITING')) <> 1
+ OR NOT EXISTS(SELECT 1 FROM cherry_server.agent_step s JOIN cherry_server.agent_run r ON s.run_id=r.id
+               WHERE s.id='{step}' AND s.kind='MODEL' AND s.attempt_no=1 AND s.status='RUNNING'
+                 AND s.lease_until>UTC_TIMESTAMP(6) AND r.status='RUNNING')"""
+
+
+def backup(stack: Development, initial_files: list[str], step: UUID) -> Backup:
+    require(stack.root.name == "source" and stack.root.parent.name.startswith("cherry-restore-"),
+            "只能中断临时演练源栈")
     stack.compose("stop", "web")
+    expected = pending(step)
     for _ in range(30):
-        if stack.sql(PENDING) == "0":
+        if stack.sql(expected) == "0":
             break
         time.sleep(1)
     else:
-        raise RuntimeError("未排空任务或事件，不能以空消息队列恢复")
-    stack.compose("stop", "judge", "server")
-    require(stack.sql(PENDING) == "0", "停机时仍有待处理任务或事件")
+        raise RuntimeError("待备份的任务或事件与预期的单个助手步骤不符")
+    stack.compose("stop", "judge")
+    stack.compose("kill", "-s", "SIGKILL", "server")
+    require(stack.sql(expected) == "0", "停机时助手任务或事件已变化")
+    print("源栈已在记忆写入后的模型调用中断，只有原助手步骤待接管", flush=True)
+    private = backup_private_volumes(stack)
     snapshot = files(stack, versions=3, retained=initial_files)
     host = database(stack)
     history = host.history()
@@ -167,12 +194,13 @@ def backup(stack: Development, initial_files: list[str]) -> Backup:
     with archive.open("xb") as target:
         subprocess.run(asset_command(stack, restore=False), env=stack.env, stdout=target,
                        stdin=subprocess.DEVNULL, check=True, timeout=60)
-    return Backup(history, logical_data(host), sql, digest(archive), snapshot)
+    return Backup(history, logical_data(host), sql, digest(archive), snapshot, private)
 
 
 def restore(stack: Development, directory: Path, point: Backup) -> None:
     archive, sql = directory / "assets.tar.gz", directory / "databases.sql.gz"
     require(digest(sql) == point.sql and digest(archive) == point.assets, "恢复点摘要不符，拒绝导入")
+    restore_private_volumes(stack, directory, point.private)
     host = database(stack)
     client = host.mysql.client()
     client.insert(2, "-i")
@@ -220,6 +248,7 @@ def seed(stack: Development, password: str) -> Example:
         original = admin.request("GET", path)["testData"]["digest"]
         submission = accepted(admin, problem)
         evidence(stack, submission, original)
+        verification = seed_verification(stack, admin, problem, original, SOURCE)
         initial_files = files(stack, versions=2)
         base = admin.request("GET", path + "/limits")["languages"][0]["calibrationId"]
         updated = admin.request("PATCH", path + "/test-data", {
@@ -227,7 +256,8 @@ def seed(stack: Development, password: str) -> Example:
         }, headers={"X-Test-Data-Base": original, "X-Reuse-Limits": base})
         limit = admin.request("GET", path + "/limits")["languages"][0]["calibrationId"]
         require(original != updated["digest"] and base != limit, "换数据未切换限制组")
-        return Example(problem, submission, original, updated["digest"], limit, initial_files)
+        agent = seed_agent(stack, admin)
+        return Example(problem, submission, original, updated["digest"], limit, initial_files, verification, agent)
 
 
 def verify(stack: Development, password: str, example: Example) -> None:
@@ -245,7 +275,10 @@ def verify(stack: Development, password: str, example: Example) -> None:
         fresh = accepted(admin, example.problem)
         require(fresh != example.submission, "恢复后未生成新的提交")
         evidence(stack, fresh, example.current)
-    print(f"原提交 AC {example.original}，恢复后新提交 AC {example.current}")
+        print(f"原提交 AC {example.original}，恢复后新提交 AC {example.current}", flush=True)
+        verify_verification(admin, example.problem, example.verification)
+        verify_agent(stack, admin, example.agent)
+        require(stack.sql(pending(None)) == "0", "目标栈仍有未结清的任务或事件")
 
 
 def drill(archive: Path, expected: str, image: str) -> None:
@@ -253,14 +286,16 @@ def drill(archive: Path, expected: str, image: str) -> None:
         root = Path(temp)
         with isolated(root / "source", image, archive, expected) as source:
             source.bootstrap()
+            offline_model(source)
             source.start()
             password = (source.home / "admin-password").read_text().strip()
             example = seed(source, password)
-            point = backup(source, example.initial_files)
-        # 源容器和卷已销毁，恢复只能依赖这一份发布包、数据库备份和测试文件。
+            point = backup(source, example.initial_files, example.agent.step_id)
+        # 源容器和卷已销毁，目标没有旧消息队列、会话缓存或内存中的模型状态。
         with isolated(root / "target", image, archive, expected) as target:
             restore(target, source.root, point)
             (target.home / "admin-password").write_text(password + "\n")
+            offline_model(target)
             target.start()
             verify(target, password, example)
 

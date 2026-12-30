@@ -72,7 +72,7 @@ hook 提前运行部分检查；CI 还会验证完整构建和 Java 测试，本
 | `web` | `npm ci`、`npm run check`、`npm run build`，以及开发入口、设计系统和 `@core` 浏览器回归 | 检查生成物、格式、类型、组件和生产构建，用 Chromium 检查开发入口、依赖更新后的首屏、主题、键盘、窄屏、代表页截图与无障碍。核心流程覆盖创建、并发编辑、数据与限制、公开、多语言作答、历史与账号切换 |
 | `java` | JDK 21、Maven Wrapper 和[模块打包检查](../apps/server/README.md#先完成一次全量构建) | 每个模块都有测试，运行时依赖符合职责，单体交付包与构建结果一致 |
 | `live` | [开发环境](./local-development.md#启停与示例题)与 Chromium | 两位管理员合并题面、过期 ZIP 冲突与写入归属，真实登录、创建账号、ZIP 导入、设置限制、公开、首次改密、运行样例、正式提交 7/7 AC 和刷新历史，另核对示例创建和重复执行 |
-| `restore` | [联合恢复演练](../deploy/app/README.md#隔离恢复演练)，仅手动触发 | 使用同一提交的发布包与全新数据卷，核对单体业务库、历史与当前测试数据、新旧提交的实际指纹 |
+| `restore` | [联合恢复演练](../deploy/app/README.md#隔离恢复演练)，仅手动触发 | 在新卷中核对单体库、测试文件、新旧提交指纹、历史验证报告、助手密钥解密、私有头像与中断任务接管 |
 | `recovery` | 单体、MySQL、Redis、RabbitMQ 与 devhost 节点 | 强制中断 RabbitMQ、停止节点、杀掉持有租约的判题进程，核对投递重试、故障原因及任务接管。公开题连续换数据后核对排队提交实际使用的指纹 |
 | `sandbox` | 安装 libseccomp 编译依赖、`make -C apps/sandbox` | C 执行器能在目标 Linux 平台编译，保留 `-Werror` |
 

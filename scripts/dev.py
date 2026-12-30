@@ -91,7 +91,7 @@ def check(origin: str, peer: tuple[str, str] | None = None) -> None:
 
 class Development:
     database = "cherry_server"
-    overlay = MONOLITH_COMPOSE
+    compose_files = (JUDGE_COMPOSE, MONOLITH_COMPOSE)
 
     def __init__(self, config: dict[str, str], *, root: Path | None = None) -> None:
         name = config["COMPOSE_PROJECT_NAME"]
@@ -132,8 +132,9 @@ class Development:
         return json.dumps(self.overrides | {"DEV_PORT": self.config["DEV_PORT"]}, sort_keys=True)
 
     def compose(self, *args: str, data: str | None = None, capture: bool = False) -> str:
+        files = [item for path in self.compose_files for item in ("-f", path)]
         cmd = ["docker", "compose", "--env-file", os.devnull, "-p", self.config["COMPOSE_PROJECT_NAME"],
-               "--project-directory", ".", "-f", JUDGE_COMPOSE, "-f", self.overlay, *args]
+               "--project-directory", ".", *files, *args]
         # judge 与 server 共用网络，启动 judge 时 Compose 也会重新核对 server 的环境。
         env = self.env | self.authoring if args[0] == "up" and {"server", "judge"} & set(args) else self.env
         return subprocess.run(cmd, cwd=self.root, env=env, check=True, text=True, input=data,
