@@ -3,17 +3,24 @@ package com.cherryoj.agent;
 import com.cherryoj.contract.States.AgentActionStatus;
 import com.cherryoj.contract.States.AgentAutonomy;
 import com.cherryoj.contract.States.AgentAvatar;
+import com.cherryoj.contract.States.AgentDelivery;
+import com.cherryoj.contract.States.AgentDriverStatus;
 import com.cherryoj.contract.States.AgentEventType;
 import com.cherryoj.contract.States.AgentRole;
 import com.cherryoj.contract.States.AgentRunStatus;
 import com.cherryoj.contract.States.AgentScope;
 import com.cherryoj.contract.States.AgentTriggerKind;
+import com.cherryoj.contract.States.VerificationKind;
+import com.cherryoj.contract.States.VerificationTarget;
+import com.cherryoj.contract.judging.VerificationCounts;
 import com.cherryoj.json.ClosedRequest;
 import com.cherryoj.json.OmittableString;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Min;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
 public final class AgentDtos {
@@ -86,7 +93,16 @@ public final class AgentDtos {
             int maxSteps,
             int tokenBudget,
             long version,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            boolean enabled) {}
+
+    public record BotEnabled(
+            @JsonProperty(required = true) @Min(0) long version,
+            @JsonProperty(required = true) boolean enabled) implements ClosedRequest {}
+
+    public record BotCopy(
+            @JsonProperty(required = true) @Min(0) long version,
+            @JsonProperty(required = true) String name) implements ClosedRequest {}
 
     public record BotRequest(
             String name,
@@ -174,6 +190,274 @@ public final class AgentDtos {
             String runId,
             Instant createdAt) {}
 
+    public record DriverVerification(
+            AgentDriverStatus status,
+            int attempts,
+            int passed,
+            int total,
+            String reason,
+            @JsonInclude(JsonInclude.Include.NON_NULL) VerificationCounts edge,
+            @JsonInclude(JsonInclude.Include.NON_NULL) VerificationCounts formal) {
+        public DriverVerification(AgentDriverStatus status, int attempts, int passed, int total, String reason) {
+            this(status, attempts, passed, total, reason, null, null);
+        }
+    }
+
+    public record VerificationCoverage(
+            int originalTotal,
+            List<Integer> originalOrdinals,
+            List<Integer> changedOrdinals,
+            Map<String, Integer> verdictCounts,
+            int unchangedRounds,
+            boolean fullBatch) {}
+
+    public record Waiting(String reason, Instant deadline) {}
+
+    public record VerificationResult(
+            String runId,
+            VerificationKind kind,
+            VerificationTarget target,
+            boolean passed,
+            boolean stale,
+            VerificationCounts counts,
+            List<Integer> failedOrdinals,
+            String reason,
+            @JsonInclude(JsonInclude.Include.NON_NULL) VerificationCoverage coverage) {
+        public VerificationResult(
+                String runId,
+                VerificationKind kind,
+                VerificationTarget target,
+                boolean passed,
+                boolean stale,
+                VerificationCounts counts,
+                List<Integer> failedOrdinals,
+                String reason) {
+            this(runId, kind, target, passed, stale, counts, failedOrdinals, reason, null);
+        }
+
+        public VerificationResult withCoverage(VerificationCoverage coverage) {
+            return new VerificationResult(runId, kind, target, passed, stale, counts, failedOrdinals, reason, coverage);
+        }
+    }
+
+    public record WorkspaceLanguage(
+            String languageId,
+            String displayName,
+            boolean configured,
+            boolean limitsReady,
+            boolean online,
+            boolean ready,
+            String reason,
+            @JsonInclude(JsonInclude.Include.NON_NULL) DriverVerification driverVerification) {}
+
+    public record Workspace(
+            long version,
+            String plan,
+            List<String> requirements,
+            String progress,
+            AgentDelivery delivery,
+            String problemId,
+            int testcaseCount,
+            boolean limitsReady,
+            boolean ready,
+            boolean published,
+            Instant checkedAt,
+            List<String> targetLanguageIds,
+            List<WorkspaceLanguage> languages,
+            @JsonInclude(JsonInclude.Include.NON_NULL) VerificationResult dataVerification,
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> sourceSequences,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Waiting waiting) {
+        static Workspace start(
+                long version, String plan, AgentDelivery goal, List<String> targets, List<Long> sources) {
+            return new Workspace(
+                    version, plan, List.of(), "", goal, null, 0, false, false, false, null, targets, List.of(), null,
+                    sources, null);
+        }
+
+        Workspace revise(String change, boolean publishOnly, List<String> targets, List<Long> sources) {
+            var revised = new java.util.ArrayList<>(requirements);
+            revised.add(change);
+            // 新修订不沿用旧验证轮次、等待或未复核的语言范围。
+            boolean same = java.util.Objects.equals(targets, targetLanguageIds)
+                    && languages.stream().noneMatch(l -> l.driverVerification() != null);
+            return new Workspace(
+                    version + 1,
+                    plan,
+                    List.copyOf(revised),
+                    "正在按补充要求调整计划",
+                    publishOnly ? AgentDelivery.PUBLISHED : delivery,
+                    problemId,
+                    testcaseCount,
+                    same && limitsReady,
+                    same && ready,
+                    published,
+                    same ? checkedAt : null,
+                    targets,
+                    same ? languages : List.of(),
+                    null,
+                    sources,
+                    null);
+        }
+
+        Workspace progress(String revisedPlan, String detail) {
+            return new Workspace(
+                    version + 1,
+                    revisedPlan,
+                    requirements,
+                    detail,
+                    delivery,
+                    problemId,
+                    testcaseCount,
+                    limitsReady,
+                    ready,
+                    published,
+                    checkedAt,
+                    targetLanguageIds,
+                    languages,
+                    dataVerification,
+                    sourceSequences,
+                    waiting);
+        }
+
+        Workspace recorded(
+                AgentDelivery goal, String target, List<String> targets, String detail, VerificationResult proof) {
+            return new Workspace(
+                    version + 1,
+                    plan,
+                    requirements,
+                    detail,
+                    goal,
+                    target,
+                    0,
+                    false,
+                    false,
+                    false,
+                    null,
+                    targets,
+                    List.of(),
+                    proof,
+                    sourceSequences,
+                    waiting);
+        }
+
+        Workspace inspected(
+                ProblemDelivery.Evidence evidence,
+                String detail,
+                List<String> targets,
+                VerificationResult proof,
+                Instant now) {
+            return new Workspace(
+                    version + 1,
+                    plan,
+                    requirements,
+                    detail,
+                    delivery,
+                    problemId,
+                    evidence.testcaseCount(),
+                    evidence.limitsReady(),
+                    evidence.ready(),
+                    evidence.published(),
+                    now,
+                    targets,
+                    evidence.languages(),
+                    proof,
+                    sourceSequences,
+                    waiting);
+        }
+
+        public Workspace withWaiting(Waiting value) {
+            return new Workspace(
+                    version + 1,
+                    plan,
+                    requirements,
+                    progress,
+                    delivery,
+                    problemId,
+                    testcaseCount,
+                    limitsReady,
+                    ready,
+                    published,
+                    value == null ? null : checkedAt,
+                    targetLanguageIds,
+                    languages,
+                    dataVerification,
+                    sourceSequences,
+                    value);
+        }
+
+        public Workspace(
+                long version,
+                String plan,
+                List<String> requirements,
+                String progress,
+                AgentDelivery delivery,
+                String problemId,
+                int testcaseCount,
+                boolean limitsReady,
+                boolean ready,
+                boolean published,
+                Instant checkedAt,
+                List<String> targetLanguageIds,
+                List<WorkspaceLanguage> languages,
+                VerificationResult dataVerification) {
+            this(
+                    version,
+                    plan,
+                    requirements,
+                    progress,
+                    delivery,
+                    problemId,
+                    testcaseCount,
+                    limitsReady,
+                    ready,
+                    published,
+                    checkedAt,
+                    targetLanguageIds,
+                    languages,
+                    dataVerification,
+                    List.of(),
+                    null);
+        }
+
+        public Workspace(
+                long version,
+                String plan,
+                List<String> requirements,
+                String progress,
+                AgentDelivery delivery,
+                String problemId,
+                int testcaseCount,
+                boolean limitsReady,
+                boolean ready,
+                boolean published,
+                Instant checkedAt,
+                List<String> targetLanguageIds,
+                List<WorkspaceLanguage> languages) {
+            this(
+                    version,
+                    plan,
+                    requirements,
+                    progress,
+                    delivery,
+                    problemId,
+                    testcaseCount,
+                    limitsReady,
+                    ready,
+                    published,
+                    checkedAt,
+                    targetLanguageIds,
+                    languages,
+                    null);
+        }
+
+        public Workspace {
+            sourceSequences = sourceSequences == null ? List.of() : List.copyOf(sourceSequences);
+            if (targetLanguageIds != null) targetLanguageIds = List.copyOf(targetLanguageIds);
+            // 升级前已完成的工作不补造语言检查记录。
+            languages = languages == null ? List.of() : List.copyOf(languages);
+        }
+    }
+
     public record Run(
             String id,
             String parentId,
@@ -183,7 +467,8 @@ public final class AgentDtos {
             int inputTokens,
             int outputTokens,
             Instant createdAt,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Workspace workspace) {}
 
     public record Action(
             String id,

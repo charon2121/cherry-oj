@@ -4,6 +4,7 @@ import com.cherryoj.agent.*;
 import com.cherryoj.agent.model.ResponsesModel;
 import com.cherryoj.agent.persistence.AgentMapper;
 import com.cherryoj.contract.States.AgentTriggerKind;
+import com.cherryoj.judging.application.DriverVerifier;
 import com.cherryoj.server.nodes.NodeRegistered;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -26,11 +27,24 @@ import tools.jackson.databind.ObjectMapper;
     AgentService.class,
     AgentRuntime.class,
     ConversationTools.class,
+    BusinessResources.class,
+    EnvironmentTools.class,
+    ConditionWaits.class,
+    LiveConditions.class,
+    ConditionSignals.class,
     LocalAgentEvents.class,
     AgentTasks.class,
     AgentStream.class,
     NodeNotifications.class,
     ProblemTools.class,
+    ProblemLanguageTools.class,
+    DriverChecks.class,
+    DataChecks.class,
+    DataVerificationTools.class,
+    DriverVerifier.class,
+    DriverEvidence.class,
+    DriverVerificationTools.class,
+    ProblemDeliveryTools.class,
     AuthoringTools.class,
     TestDataTools.class,
     OperationsTools.class,

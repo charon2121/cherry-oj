@@ -49,7 +49,39 @@ class ResponsesModelTests {
                 "系统配置",
                 List.of(new Line("user", "随便聊聊，继续处理刚才的工作")),
                 List.of(new Function("read_data", "读取", json.readTree("{\"type\":\"object\"}"))),
-                128);
+                128,
+                Turn.STANDARD);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "https://api.deepseek.com, deepseek-v4-pro, DIALOGUE, none",
+        "https://api.deepseek.com, deepseek-v4-pro, COORDINATION, none",
+        "https://proxy.example.org, deepseek-v4-pro, COORDINATION,",
+        "https://API.DEEPSEEK.COM:443/v1/, deepseek-flash, AUTHORING, low",
+        "https://api.deepseek.com, deepseek-v4-pro, RECOVERY, none",
+        "https://api.deepseek.com, deepseek-flash, RECOVERY, none",
+        "https://api.deepseek.com, other, RECOVERY,",
+        "https://proxy.example.org, deepseek-v4-pro, RECOVERY,",
+        "https://api.deepseek.com, deepseek-v4-pro, STANDARD,",
+        "https://api.deepseek.com, other, AUTHORING,",
+        "https://api.deepseek.com.example.org, deepseek-v4-pro, AUTHORING,",
+        "https://proxy.example.org/api.deepseek.com, deepseek-flash, DIALOGUE,",
+        "https://api.deepseek.com:8443, deepseek-v4-pro, DIALOGUE,"
+    })
+    void tuneOnlySupportedModelOnOfficialService(String url, String name, Turn turn, String expected) throws Exception {
+        stub(END, false);
+        model.respond(
+                new Connection(url, name, "test-only"),
+                new Prompt(prompt.instructions(), prompt.input(), prompt.tools(), prompt.outputLimit(), turn));
+        var body = received.get();
+        if (expected == null) assertFalse(body.has("reasoning"));
+        else assertEquals(expected, body.at("/reasoning/effort").asString());
+        if (turn == Turn.COORDINATION)
+            assertEquals("required", body.required("tool_choice").asString());
+        else assertFalse(body.has("tool_choice"));
+        assertFalse(body.required("store").asBoolean());
+        assertTrue(body.required("stream").asBoolean());
     }
 
     @AfterEach
@@ -174,7 +206,7 @@ class ResponsesModelTests {
 
     @ParameterizedTest
     @CsvSource({
-        "max_output_tokens,输出上限,false",
+        "max_output_tokens,输出上限,true",
         "content_filter,限制,false",
         "server_error,繁忙,true",
         "insufficient_quota,额度,false"
@@ -228,9 +260,8 @@ class ResponsesModelTests {
     @Test
     void deadlineIncludesBodyAfterHeaders() {
         stub(END, true);
-        assertEquals(
-                "AGENT_MODEL_TIMEOUT",
-                assertThrows(AgentException.class, () -> model.respond(connection, prompt))
-                        .code());
+        var failure = assertThrows(ModelFailure.class, () -> model.respond(connection, prompt));
+        assertEquals("AGENT_MODEL_TIMEOUT", failure.code());
+        assertTrue(ModelFailure.requiresRecovery(failure.code()));
     }
 }

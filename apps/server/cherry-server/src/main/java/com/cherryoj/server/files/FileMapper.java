@@ -22,9 +22,10 @@ public interface FileMapper {
     @Select("""
         SELECT content_type,size_bytes,sha256 FROM stored_file
         WHERE id=#{id} AND owner_id=#{owner} AND purpose=#{purpose}
+          AND (#{reference} IS NULL OR reference_id=#{reference})
           AND available AND (expires_at IS NULL OR expires_at>#{now})
         """)
-    Metadata find(String id, String owner, String purpose, Instant now);
+    Metadata find(String id, String owner, String purpose, Instant now, String reference);
 
     @Update("""
         UPDATE stored_file SET reference_id=#{reference},expires_at=NULL

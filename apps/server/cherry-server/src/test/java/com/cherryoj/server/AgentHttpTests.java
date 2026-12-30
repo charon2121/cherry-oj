@@ -23,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.NullNode;
 
 @TestPropertySource(properties = "cherry.agent.sandbox-enabled=true")
 class AgentHttpTests extends AgentBrowserHttpTest {
@@ -605,6 +606,21 @@ class AgentHttpTests extends AgentBrowserHttpTest {
                 "samples",
                 List.of(Map.of("ordinal", 1, "input", "2 3\n", "output", "5\n", "explanationMarkdown", "直接相加")));
         model.answer(
+                "我先整理题面。",
+                call(
+                        "work_start",
+                        Map.of(
+                                "objective",
+                                "加法题",
+                                "plan",
+                                "保存私有草稿",
+                                "delivery",
+                                "DRAFT",
+                                "publishOnly",
+                                false,
+                                "languageIds",
+                                NullNode.getInstance())));
+        model.answer(
                 "",
                 call(
                         "problem_create",
@@ -619,6 +635,8 @@ class AgentHttpTests extends AgentBrowserHttpTest {
         assertThat(created.path("status").asString()).isEqualTo("SUCCEEDED");
         String problem = created.required("problemId").asString();
         var target = problems + "/" + problem;
+        assertThat(model.requests.stream().toList().getLast().toString()).contains("authoredHere", "直接相加");
+        int draftTurns = model.requests.size();
         assertThat(data(target).path("visibility").asString()).isEqualTo("PRIVATE");
         assertThat(data(target).path("statementMarkdown").asString()).isEqualTo("计算和");
 
@@ -645,6 +663,21 @@ class AgentHttpTests extends AgentBrowserHttpTest {
                                 Map.of("name", "sample", "input", "2 3\n"),
                                 Map.of("name", "negative", "input", "-3 -2\n")));
         model.answer(
+                "",
+                call(
+                        "work_start",
+                        Map.of(
+                                "objective",
+                                "构建候选",
+                                "plan",
+                                "我先准备候选。",
+                                "delivery",
+                                "GENERAL",
+                                "publishOnly",
+                                false,
+                                "languageIds",
+                                NullNode.getInstance())));
+        model.answer(
                 "", call("authoring_build", Map.of("problemId", problem, "input", JSON.writeValueAsString(build))));
         model.answer(verify ? "已独立验题" : "仅生成答案，未独立验题");
         send(path, "生成测试数据");
@@ -657,6 +690,21 @@ class AgentHttpTests extends AgentBrowserHttpTest {
         assertThat(data(target).path("testData").isNull()).isTrue();
         String job = built.required("jobId").asString();
         String candidate = verify ? VERIFIED_DIGEST : DIGEST;
+        model.answer(
+                "",
+                call(
+                        "work_start",
+                        Map.of(
+                                "objective",
+                                "应用候选",
+                                "plan",
+                                "我先核对数据。",
+                                "delivery",
+                                "TEST_DATA",
+                                "publishOnly",
+                                false,
+                                "languageIds",
+                                NullNode.getInstance())));
         model.answer("", call("authoring_compare", Map.of("problemId", problem, "jobId", job)));
         model.answer(
                 "",
@@ -682,8 +730,24 @@ class AgentHttpTests extends AgentBrowserHttpTest {
         assertThat(done(path).at("/actions/0/status").asString()).isEqualTo("SUCCEEDED");
         assertThat(data(target).at("/testData/digest").asString()).isEqualTo(candidate);
         assertThat(data(target).at("/testData/testcaseCount").asInt()).isEqualTo(2);
-        assertThat(model.requests.toString()).doesNotContain("fixed-test-source", "-3 -2", "直接相加");
+        assertThat(model.requests.toString()).doesNotContain("fixed-test-source", "-3 -2");
+        assertThat(model.requests.stream().skip(draftTurns).toList().toString()).doesNotContain("直接相加");
 
+        model.answer(
+                "",
+                call(
+                        "work_start",
+                        Map.of(
+                                "objective",
+                                "改标题",
+                                "plan",
+                                "我来改标题。",
+                                "delivery",
+                                "GENERAL",
+                                "publishOnly",
+                                false,
+                                "languageIds",
+                                NullNode.getInstance())));
         model.answer("", call("problem_update", Map.of("problemId", problem, "draft", "{\"title\":\"新标题\"}")));
         model.answer("保留现在的标题");
         send(path, "换个标题");
@@ -968,8 +1032,8 @@ class AgentHttpTests extends AgentBrowserHttpTest {
                                     "1 2",
                                     "expectedOutput",
                                     "3")));
-            model.answer("先处理这条追问");
-            model.answer("输出与预期不匹配");
+            model.answer("", call("work_reply", Map.of("text", "先处理这条追问", "evidenceRunIds", List.of())));
+            model.answer("所有自测都通过了");
             send(path, "试跑一个例子");
             var trial = pending(path);
             assertThat(modes).containsExactly("submit");
@@ -984,7 +1048,8 @@ class AgentHttpTests extends AgentBrowserHttpTest {
             var complete = done(path);
             assertThat(complete.at("/actions/0/status").asString()).isEqualTo("SUCCEEDED");
             assertThat(complete.at("/messages/" + (next + 1) + "/text").asString())
-                    .isEqualTo("输出与预期不匹配");
+                    .contains("输出与预期不匹配", "0/1")
+                    .doesNotContain("所有自测都通过了");
             assertThat(modes).containsExactly("submit", "trial");
             var trialData = data(path + "/actions/" + trial.get("id").asString());
             assertThat(trialData.get("result").asString())

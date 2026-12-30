@@ -17,5 +17,5 @@ public interface AgentEvents {
 
     void publish(String owner, Event event);
 
-    Tools.Outcome jobResult(String problemId, String jobId);
+    Tools.Outcome jobResult(String tool, String problemId, String jobId);
 }

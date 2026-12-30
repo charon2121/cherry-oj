@@ -102,6 +102,10 @@ abstract class TaskBrowserHttpTest extends BrowserHttpTest {
     }
 
     void register(int endpoint) throws Exception {
+        register(endpoint, List.of("cpp"));
+    }
+
+    void register(int endpoint, List<String> languages) throws Exception {
         var body = Map.of(
                 "nodeId",
                 "standin",
@@ -110,7 +114,7 @@ abstract class TaskBrowserHttpTest extends BrowserHttpTest {
                 "endpoint",
                 "http://127.0.0.1:" + endpoint,
                 "languages",
-                List.of("cpp"),
+                languages,
                 "clockRatio",
                 10,
                 "parallelism",

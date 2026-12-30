@@ -5,6 +5,13 @@ import com.cherryoj.error.FailureKind;
 
 /** 模型未交付可用结果。保留可核实的用量，不携带服务商的正文或请求。 */
 public final class ModelFailure extends AgentException {
+    public static final String TIMEOUT = "AGENT_MODEL_TIMEOUT";
+    public static final String OUTPUT_LIMIT = "MODEL_OUTPUT_LIMIT";
+
+    public static boolean requiresRecovery(String code) {
+        return TIMEOUT.equals(code) || OUTPUT_LIMIT.equals(code);
+    }
+
     private final boolean retryable;
     private final int inputTokens;
     private final int outputTokens;

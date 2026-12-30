@@ -33,9 +33,9 @@ record PrivateFiles(FileStore store, FileMapper db, FileExpiry expiry, Clock clo
         return object;
     }
 
-    Optional<byte[]> get(String owner, String purpose, String contentType, UUID object, int maxBytes)
+    Optional<byte[]> get(String owner, String purpose, String contentType, UUID object, int maxBytes, String reference)
             throws IOException {
-        var file = db.find(object.toString(), owner, purpose, clock.instant());
+        var file = db.find(object.toString(), owner, purpose, clock.instant(), reference);
         if (file == null) return Optional.empty();
         if (!contentType.equals(file.contentType()) || file.sizeBytes() <= 0 || file.sizeBytes() > maxBytes)
             throw new IOException("文件元数据无效");

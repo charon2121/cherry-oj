@@ -148,6 +148,6 @@ class TestDataToolsTests {
         var input = new Tools.Input(scope, parse(batch(1)).args(), review(batch(1)), "action");
         assertThatThrownBy(() -> entry.handler().apply(input)).isInstanceOf(AgentException.class);
         assertThatThrownBy(() -> entry.handler().apply(input)).isInstanceOf(AgentException.class);
-        verify(data, never()).editDraft(any(), anyLong(), any(), any());
+        verify(data, never()).editDraft(any(), anyLong(), any(), any(), any());
     }
 }

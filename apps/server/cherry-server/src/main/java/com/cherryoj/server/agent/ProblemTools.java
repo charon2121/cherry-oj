@@ -4,6 +4,7 @@ import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.*;
 import static com.cherryoj.agent.Tools.Outcome.done;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentDtos;
 import com.cherryoj.agent.AgentEdits;
@@ -36,22 +37,12 @@ record ProblemTools(
     @Override
     public void register(Tools tools) {
         tools.add(
-                "language_list",
-                "查看语言",
-                "题目",
-                "查看平台登记的语言编号和显示名。",
-                false,
-                ATOMIC,
-                i -> null,
-                i -> done(
-                        "已读取语言目录",
-                        json.writeValueAsString(catalog.languageDirectory().items())));
-        tools.add(
                 "problem_search",
                 "查找公开题",
                 GROUP,
                 "按题名搜索公开题，空串表示最近更新的题目。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 i -> done(
@@ -74,6 +65,7 @@ record ProblemTools(
                 GROUP,
                 "按编号查状态、版本、样例数量、测试数据摘要和语言。仅公开题提供题面，永不提供驱动或隐藏数据。",
                 false,
+                Tools.Policy.of(READ, RELEASE),
                 ATOMIC,
                 i -> null,
                 this::read,
@@ -84,6 +76,7 @@ record ProblemTools(
                 GROUP,
                 "按两道公开题的 slug 比较题面、难度、知识点和样例。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 this::compare,
@@ -95,6 +88,7 @@ record ProblemTools(
                 "运营",
                 "按在用或归档、可见性与难度汇总题数和已有测试数据的题数。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 i -> done("已统计题库分布", json.writeValueAsString(admin.inventory())));
@@ -104,6 +98,7 @@ record ProblemTools(
                 "测试数据",
                 "校验文件完整性与执行容量，仅返回数量、总大小、指纹及检查结论。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 i -> done("已检查测试数据", json.writeValueAsString(admin.inspectTestData(i.text("problemId")))),
@@ -112,8 +107,9 @@ record ProblemTools(
                 "problem_check",
                 "检查公开条件",
                 GROUP,
-                "只核对公开条件，返回未通过的检查项代号和各语言就绪情况，不改变可见性。",
+                "核对工作台的公开条件，返回未通过的检查项代号和各语言就绪情况。工作台允许单门通过，交付必须另看 workspace 中全部目标。",
                 false,
+                Tools.Policy.of(READ, RELEASE),
                 EXTERNAL,
                 i -> null,
                 this::check,
@@ -124,6 +120,7 @@ record ProblemTools(
                 GROUP,
                 "新建一份私有草稿，需提供 slug、title、difficulty 和完整题面。返回新题编号与版本。",
                 true,
+                Tools.Policy.of(MUTATION, WORK, DELEGATE),
                 ATOMIC,
                 i -> {
                     content(i, null);
@@ -139,6 +136,7 @@ record ProblemTools(
                 GROUP,
                 "按编号局部修改在用私有题。省略的字段保持原值，数组需整组提供。",
                 true,
+                Tools.Policy.of(MUTATION, DELEGATE),
                 ATOMIC,
                 i -> {
                     var p = draft(i);
@@ -148,12 +146,15 @@ record ProblemTools(
                 this::update,
                 PROBLEM,
                 DRAFT);
+        var publicEdit = Tools.Policy.of(MUTATION, DELEGATE)
+                .when(bot -> bot.scope() == AgentScope.ALL && bot.tools().contains("problem_update_public"));
         tools.add(
                 "problem_update_public",
                 "修改公开题面",
                 GROUP,
                 "按编号局部修改在用公开题面，保存后立即生效。省略的字段保持原值，数组需整组提供。",
                 true,
+                publicEdit,
                 ATOMIC,
                 i -> {
                     var p = admin.getProblem(i.text("problemId"));
@@ -172,6 +173,7 @@ record ProblemTools(
                 GROUP,
                 "用原 problem_update_public 操作的 actionId 撤销本 Bot 对指定公开题面的修改。题目已有后续修改时不可撤销。",
                 true,
+                publicEdit,
                 ATOMIC,
                 this::revertBaseline,
                 this::revertPublic,
@@ -194,8 +196,7 @@ record ProblemTools(
         return p;
     }
 
-    private Outcome read(Input i) {
-        var p = admin.getProblem(i.text("problemId"));
+    ObjectNode overview(Problem p) {
         var data = baseline(p)
                 .put("visibility", p.visibility().name())
                 .put("status", p.status().name())
@@ -207,8 +208,16 @@ record ProblemTools(
         if (p.visibility() == Visibility.PUBLIC && p.status() == ProblemStatus.ACTIVE) {
             data.put("slug", p.slug())
                     .put("title", p.title())
-                    .put("difficulty", p.difficulty().name())
-                    .put("statementMarkdown", p.statementMarkdown())
+                    .put("difficulty", p.difficulty().name());
+        }
+        return data;
+    }
+
+    private Outcome read(Input i) {
+        var p = admin.getProblem(i.text("problemId"));
+        var data = overview(p);
+        if (p.visibility() == Visibility.PUBLIC && p.status() == ProblemStatus.ACTIVE) {
+            data.put("statementMarkdown", p.statementMarkdown())
                     .put("inputDescriptionMarkdown", p.inputDescriptionMarkdown())
                     .put("outputDescriptionMarkdown", p.outputDescriptionMarkdown())
                     .put("constraintsMarkdown", p.constraintsMarkdown())
@@ -257,7 +266,7 @@ record ProblemTools(
                     .filter(c -> !c.passed())
                     .forEach(c -> failed.add(c.code().name()));
         }
-        return done(check.ready() ? "公开条件已满足" : "存在未通过的公开条件", json.writeValueAsString(data));
+        return done("已核对工作台公开条件", json.writeValueAsString(data));
     }
 
     private Outcome create(Input i) {
@@ -365,6 +374,18 @@ record ProblemTools(
             }
             submitted.properties().forEach(e -> full.set(e.getKey(), e.getValue()));
             var result = valid(json.treeToValue(full, UpdateProblemRequest.class));
+            var language = p == null
+                    ? i.text("languageId")
+                    : p.allowedLanguages().getFirst().id();
+            if (p != null && (submitted.has("starterCode") || submitted.has("judgeTemplate"))) {
+                var ws = i.scope().run().workspace(json);
+                if (ws != null
+                        && ws.targetLanguageIds() != null
+                        && !ws.targetLanguageIds().isEmpty()
+                        && !ws.targetLanguageIds().contains(language)) throw invalid("首门语言不在目标范围内。请使用配置私有题语言工具修改目标语言。");
+            }
+            if ("cpp".equals(language))
+                CppDriverCheck.requireValid(CppDriverCheck.brokenLiteral(result.judgeTemplate()));
             if (p == null)
                 valid(new CreateProblemRequest(
                         result.slug(),

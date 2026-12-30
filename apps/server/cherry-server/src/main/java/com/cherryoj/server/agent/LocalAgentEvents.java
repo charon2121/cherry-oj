@@ -15,6 +15,7 @@ record LocalAgentEvents(
         UserAdministrationService accounts,
         AgentStream stream,
         ObjectProvider<AuthoringService> jobs,
+        ObjectProvider<DataVerificationTools> verification,
         @Value("${cherry.agent.sandbox-enabled:false}") boolean sandbox)
         implements AgentEvents {
     @Override
@@ -48,7 +49,8 @@ record LocalAgentEvents(
     }
 
     @Override
-    public Tools.Outcome jobResult(String problem, String job) {
+    public Tools.Outcome jobResult(String tool, String problem, String job) {
+        if (DataChecks.TOOL.equals(tool)) return verification.getObject().result(problem, job);
         return BuildResult.from(problem, jobs.getObject().get(problem, job));
     }
 }

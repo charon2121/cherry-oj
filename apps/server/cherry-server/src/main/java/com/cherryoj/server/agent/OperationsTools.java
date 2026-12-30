@@ -3,6 +3,7 @@ package com.cherryoj.server.agent;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.EXTERNAL;
 import static com.cherryoj.agent.Tools.Outcome.done;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentEvents;
 import com.cherryoj.agent.Tools;
@@ -37,6 +38,7 @@ record OperationsTools(
                 OPS,
                 "查看任务订阅连接、构建能力及在线节点数。连接状态不代表所有任务均健康。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 this::health);
@@ -46,6 +48,7 @@ record OperationsTools(
                 OPS,
                 "查看注册节点的在线状态、语言和最后心跳时间，不含内部地址。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 this::nodesStatus);
@@ -55,6 +58,7 @@ record OperationsTools(
                 OPS,
                 "聚合当前未完成的判题和出题任务数量。只统计业务状态，不触发重试。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 this::queues);
@@ -64,6 +68,7 @@ record OperationsTools(
                 OPS,
                 "最近 24 小时平台正式提交的状态及判题结果计数。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 i -> statistics(null));
@@ -73,6 +78,7 @@ record OperationsTools(
                 OPS,
                 "最近 24 小时指定题目的正式提交状态和判题结果计数。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 i -> statistics(i.text("problemId")),

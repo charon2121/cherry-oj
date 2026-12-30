@@ -3,17 +3,20 @@ package com.cherryoj.server.submissions;
 import static com.cherryoj.messaging.TaskMessage.Kind.AUTHORING;
 
 import com.cherryoj.agent.AgentRuntime;
+import com.cherryoj.agent.ConditionWaits;
 import com.cherryoj.messaging.*;
 import com.cherryoj.problem.application.AuthoringAttempts;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 
 record AuthoringTasks(
         TaskOutbox outbox,
         ObjectProvider<AuthoringAttempts> jobs,
         ObjectProvider<AgentRuntime> agents,
+        ApplicationEventPublisher events,
         @Value("${cherry.tasks.authoring-parallelism}") int concurrency)
         implements TaskHandler, AuthoringAttempts.Events {
     @Override
@@ -30,6 +33,7 @@ record AuthoringTasks(
     public void settled(String job, int attempt) {
         outbox.settle(AUTHORING, job, attempt);
         agents.ifAvailable(agent -> agent.jobFinished(job));
+        events.publishEvent(new ConditionWaits.JobChanged(job));
     }
 
     @Override

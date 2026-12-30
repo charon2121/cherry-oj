@@ -81,13 +81,29 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
         if (connection == null
                 || !connection.apiKey().matches("[!-~]{1,4096}")
                 || !connection.model().matches("[!-~]{1,128}")) throw AgentException.unavailable();
-        var endpoint = testEndpoint != null ? testEndpoint : ModelEndpoint.responses(connection.baseUrl());
+        var configured = ModelEndpoint.responses(connection.baseUrl());
+        var endpoint = testEndpoint != null ? testEndpoint : configured;
         var body = json.createObjectNode()
                 .put("model", connection.model())
                 .put("store", false)
                 .put("stream", true)
                 .put("instructions", prompt.instructions())
                 .put("max_output_tokens", prompt.outputLimit());
+        // 兼容网关可能转发到不同模型；只有官方端点上已确认支持的模型才附带该字段。
+        if ("api.deepseek.com".equals(configured.getHost())
+                && configured.getPort() == -1
+                && (connection.model().equals("deepseek-v4-pro")
+                        || connection.model().equals("deepseek-flash"))) {
+            switch (prompt.turn()) {
+                case DIALOGUE, COORDINATION, RECOVERY ->
+                    body.putObject("reasoning").put("effort", "none");
+                case AUTHORING -> body.putObject("reasoning").put("effort", "low");
+                case STANDARD -> {
+                    /* 保持供应商默认值。 */
+                }
+            }
+        }
+        if (prompt.turn() == AgentModel.Turn.COORDINATION) body.put("tool_choice", "required");
         body.set("input", json.valueToTree(prompt.input()));
         var functions = body.putArray("tools");
         for (var tool : prompt.tools()) {
@@ -211,7 +227,7 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
             case "server_error", "overloaded", "server_is_overloaded" ->
                 new ModelFailure("MODEL_BUSY", "模型服务繁忙，请稍后再试。", true, input, output);
             case "max_output_tokens" ->
-                new ModelFailure("MODEL_OUTPUT_LIMIT", "模型达到单次输出上限，请分步提问或缩短所需回复。", false, input, output);
+                new ModelFailure(ModelFailure.OUTPUT_LIMIT, "模型达到单次输出上限，未执行不完整的操作。", true, input, output);
             case "content_filter", "content_policy_violation" ->
                 new ModelFailure("MODEL_FILTERED", "模型服务限制了本次内容，请调整请求。", false, input, output);
             case "rate_limit_exceeded", "insufficient_quota" ->
@@ -279,6 +295,6 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
     }
 
     private AgentException timeout() {
-        return new AgentException(FailureKind.TIMEOUT, "AGENT_MODEL_TIMEOUT", "模型响应超时，已停止本轮。");
+        return new ModelFailure(ModelFailure.TIMEOUT, "模型响应超时，未执行本轮新操作。", true, 0, 0);
     }
 }

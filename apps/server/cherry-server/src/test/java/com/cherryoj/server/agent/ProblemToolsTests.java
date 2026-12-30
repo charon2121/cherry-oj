@@ -40,7 +40,8 @@ class ProblemToolsTests {
                 10,
                 100000,
                 1,
-                Instant.EPOCH);
+                Instant.EPOCH,
+                true);
     }
 
     @Test

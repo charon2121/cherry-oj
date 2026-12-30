@@ -2,6 +2,7 @@ package com.cherryoj.server.files;
 
 import com.cherryoj.agent.AgentAvatars;
 import com.cherryoj.agent.AgentException;
+import com.cherryoj.error.FailureKind;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,7 +25,21 @@ public final class AvatarFiles implements AgentAvatars {
     }
 
     public Optional<byte[]> get(String owner, UUID id) throws IOException {
-        return files.get(owner, PURPOSE, TYPE, id, MAX_BYTES);
+        return files.get(owner, PURPOSE, TYPE, id, MAX_BYTES, null);
+    }
+
+    @Override
+    public String copy(String owner, String sourceBotId, String fileId) {
+        // 和普通上传一样，先独立登记回收期限。若绑定或创建 Bot 回滚，磁盘文件仍会被回收。
+        try {
+            byte[] image = files.get(owner, PURPOSE, TYPE, UUID.fromString(fileId), MAX_BYTES, sourceBotId)
+                    .orElseThrow(() -> AgentException.conflict("原头像已变化，请重新核对。"));
+            return files.put(owner, PURPOSE, TYPE, image).toString();
+        } catch (IOException error) {
+            var failure = new AgentException(FailureKind.UNAVAILABLE, "SERVICE_UNAVAILABLE", "暂时无法复制头像，请稍后重试。");
+            failure.initCause(error);
+            throw failure;
+        }
     }
 
     @Override

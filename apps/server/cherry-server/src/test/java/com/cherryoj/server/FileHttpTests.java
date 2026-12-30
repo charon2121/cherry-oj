@@ -144,6 +144,52 @@ class FileHttpTests extends BrowserHttpTest {
         assertThat(reference(second)).isEqualTo(id);
     }
 
+    @Test
+    void copiedAvatarsHaveIndependentBindingsAndSurviveDeletionOfTheSource() throws Exception {
+        String first = upload(admin, image(512), 200);
+        var source = admin.post(BOTS, bot(first), 200).required("data");
+        String id = source.required("id").asString();
+        var copy = admin.post(BOTS + "/" + id + "/copy", Map.of("version", 0, "name", "副本"), 200)
+                .required("data");
+        String second = copy.required("avatarFileId").asString();
+        assertThat(second).isNotEqualTo(first);
+        assertThat(reference(first)).isEqualTo(id);
+        assertThat(reference(second)).isEqualTo(copy.required("id").asString());
+        var files = storage.resolve("files");
+        assertThat(Files.readAllBytes(files.resolve(second))).isEqualTo(Files.readAllBytes(files.resolve(first)));
+
+        var conversation = "/api/admin/agent/conversations/"
+                + source.required("conversationId").asString();
+        long revision =
+                admin.get(conversation, 200).at("/data/conversation/revision").asLong();
+        admin.request("DELETE", BOTS + "/" + id + "?version=0&revision=" + revision, null, 204);
+        assertThat(reference(first)).isNull();
+        assertThat(reference(second)).isEqualTo(copy.required("id").asString());
+        assertThat(jdbc.queryForObject(
+                        "SELECT expires_at IS NOT NULL FROM stored_file WHERE id=?", Boolean.class, first))
+                .isTrue();
+        assertThat(files.resolve(second)).exists();
+    }
+
+    @Test
+    void staleCopyIsRejectedBeforeFileIoAndBrokenAvatarsDoNotCreatePartialBots() throws Exception {
+        String file = upload(admin, image(512), 200);
+        String id = admin.post(BOTS, bot(file), 200).at("/data/id").asString();
+        var bytes = storage.resolve("files").resolve(file);
+        byte[] damaged = Files.readAllBytes(bytes);
+        damaged[0] ^= 1;
+        Files.write(bytes, damaged);
+        String path = BOTS + "/" + id + "/copy";
+        admin.post(path, Map.of("version", 1, "name", "失效副本"), 409);
+        admin.post(path, Map.of("version", 0, "name", "损坏副本"), 503);
+        assertThat(reference(file)).isEqualTo(id);
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM agent_bot WHERE owner_id=? AND name IN ('失效副本','损坏副本')",
+                        Integer.class,
+                        admin.id))
+                .isZero();
+    }
+
     private String reference(String id) {
         return jdbc.queryForObject("SELECT reference_id FROM stored_file WHERE id=?", String.class, id);
     }

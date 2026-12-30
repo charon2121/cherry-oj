@@ -15,7 +15,7 @@ import tools.jackson.databind.node.ObjectNode;
 /** 请求和通知走真实模块，出题器仅返回固定文件，模型根据回执申请应用。 */
 @TestPropertySource(properties = "cherry.agent.sandbox-enabled=true")
 class AgentGenerationHttpTests extends AgentBrowserHttpTest {
-    private ObjectNode plan(String target) {
+    static ObjectNode plan(String target) {
         var args = JSON.createObjectNode()
                 .put("problemId", target.substring(ROOT.length() + 1))
                 .put("generatorSource", "hidden-generator-code")

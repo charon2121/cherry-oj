@@ -17,7 +17,61 @@ import tools.jackson.databind.JsonNode;
 
 @TestPropertySource(properties = "cherry.agent.sandbox-enabled=false")
 class AgentTestDataHttpTests extends AgentBrowserHttpTest {
+    @Test
+    void verificationProgramsAreEditableWithoutGrantingExecution() throws Exception {
+        var path = readySum("verify-off");
+        var base = path + "/test-data/verification";
+        assertThat(data(base).path("enabled").asBoolean()).isFalse();
+        admin.request("PUT", base + "/programs/INPUT", Map.of("version", 0, "source", "int main(){}"), 200);
+        var body = JSON.createObjectNode()
+                .put("clientRequestId", java.util.UUID.randomUUID().toString())
+                .put("kind", "INPUT")
+                .put("version", 1)
+                .putNull("candidateJobId")
+                .put("testDataDigest", data(path).at("/testData/digest").asString());
+        body.putArray("names");
+        admin.post(base + "/runs", body, 503);
+        assertThat(data(base).path("runs")).isEmpty();
+    }
+
     private record Change(String op, String name, String input, String output) {}
+
+    @Test
+    void aMissingSandboxPreventsBotDeliveryButDoesNotChangeManualPublication() throws Exception {
+        String id = coreFixture("no-sandbox", 31555);
+        String chat = assistant("AUTONOMOUS", "problem_check", "problem_verify_driver", "problem_publish");
+        model.answer(
+                "",
+                call(
+                        "work_start",
+                        Map.of(
+                                "objective",
+                                "发布",
+                                "plan",
+                                "我来检查。",
+                                "delivery",
+                                "PUBLISHED",
+                                "publishOnly",
+                                false,
+                                "languageIds",
+                                List.of("cpp"))));
+        model.answer("", call("problem_check", Map.of("problemId", id)));
+        model.answer("已上线。");
+        send(chat, "发布核心代码题");
+        var result = done(chat);
+        assertThat(result.at("/runs/0/status").asString()).isEqualTo("FAILED");
+        assertThat(result.at("/runs/0/workspace/languages/0/driverVerification/status")
+                        .asString())
+                .isEqualTo("BLOCKED");
+        assertThat(result.path("messages").toString()).contains("隔离沙箱").doesNotContain("已上线");
+        var path = ROOT + "/" + id;
+        var draft = data(path);
+        assertThat(draft.path("visibility").asString()).isEqualTo("PRIVATE");
+        admin.post(
+                path + "/publish", Map.of("rowVersion", draft.path("rowVersion").asLong()), 200);
+        assertThat(data(path).path("visibility").asString()).isEqualTo("PUBLIC");
+        register(31555);
+    }
 
     private String assistant(String mode, String... grants) throws Exception {
         var req = config(grants);
@@ -102,7 +156,7 @@ class AgentTestDataHttpTests extends AgentBrowserHttpTest {
         model.answer("草稿已保存，尚未运行");
         send(path, "请写程序生成测试数据");
         var state = done(path);
-        assertThat(offeredTools()).containsExactly("artifact_create");
+        assertThat(offeredTools()).containsExactly("work_start", "artifact_create");
         assertThat(model.requests.iterator().next().required("instructions").asString())
                 .contains("草稿，尚未运行");
         assertThat(state.at("/artifacts/0/title").asString()).contains("尚未运行");

@@ -28,7 +28,7 @@ final class TaskDatabase {
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         outbox = new TaskOutbox(jdbc, new UuidV7(Clock.systemUTC(), new SecureRandom()), tx.getTransactionManager());
         Flyway.configure().dataSource(source).load().migrate();
-        assertEquals(38, count("""
+        assertEquals(40, count("""
                 SELECT COUNT(*) FROM information_schema.tables
                  WHERE table_schema=DATABASE() AND table_name <> 'flyway_schema_history'
                 """));

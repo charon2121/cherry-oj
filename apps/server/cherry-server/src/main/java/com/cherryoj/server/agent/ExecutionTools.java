@@ -3,6 +3,7 @@ package com.cherryoj.server.agent;
 import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.EXTERNAL;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentEvents;
 import com.cherryoj.agent.Tools;
@@ -49,6 +50,7 @@ record ExecutionTools(
                 GROUP,
                 "对可作答的公开题用自带输入进行一次沙箱运行。返回执行状态、耗时、内存和与所给期望输出逐字比较的结果，不产生正式提交。",
                 true,
+                Tools.Policy.of(DELEGATE),
                 EXTERNAL,
                 i -> trial(i).baseline(),
                 this::run,
@@ -63,6 +65,7 @@ record ExecutionTools(
                 GROUP,
                 "读取生效的基准、推导或覆盖限制，不读取历史代码。",
                 false,
+                Tools.Policy.of(READ, RELEASE),
                 EXTERNAL,
                 i -> null,
                 this::readLimits,
@@ -74,6 +77,7 @@ record ExecutionTools(
                 GROUP,
                 "在私有题当前测试数据上运行生成的标程，成功后将实际变更运行限制。",
                 true,
+                Tools.Policy.of(MUTATION),
                 EXTERNAL,
                 this::reviewCalibration,
                 this::calibrate,
@@ -178,7 +182,8 @@ record ExecutionTools(
                 calibration(i),
                 i.owner(),
                 null,
-                json.readValue(i.baseline(), DraftApproval.class));
+                json.readValue(i.baseline(), DraftApproval.class),
+                i.guard());
         var data = json.createObjectNode()
                 .put("id", result.id())
                 .put("status", result.status().name());

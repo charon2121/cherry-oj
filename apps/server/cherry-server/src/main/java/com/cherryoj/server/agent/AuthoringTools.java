@@ -3,6 +3,7 @@ package com.cherryoj.server.agent;
 import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.*;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentDtos.Tool;
 import com.cherryoj.agent.AgentEvents;
@@ -39,6 +40,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                         true),
                 TestDataTools.schemas(json).required("testdata_generate"),
                 canBuild,
+                Tools.Policy.of(DELEGATE),
                 ATOMIC,
                 i -> reviewBuild(i, generatePlan(i)),
                 i -> build(i, generatePlan(i)));
@@ -49,6 +51,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 GROUP,
                 "在受信沙箱中运行私有题 BUILD。仅生成答案不代表独立验证。任务完成会自动返回本轮，请勿轮询。",
                 true,
+                Tools.Policy.of(DELEGATE),
                 ATOMIC,
                 i -> reviewBuild(i, existingPlan(i)),
                 i -> build(i, existingPlan(i)),
@@ -63,6 +66,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 GROUP,
                 "读取已有构建任务的状态、验题结论、点数和候选指纹。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 this::result,
@@ -74,6 +78,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 GROUP,
                 "核对候选与当前题目的版本、数据指纹和差异数量，不读取文件原文。",
                 false,
+                Tools.Policy.of(READ),
                 EXTERNAL,
                 i -> null,
                 this::compare,
@@ -85,6 +90,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                 GROUP,
                 "将已核对的同题候选应用到在用私有题。数据有变化时原限制将失效。",
                 true,
+                Tools.Policy.of(MUTATION),
                 EXTERNAL,
                 this::reviewApply,
                 this::apply,
@@ -191,7 +197,7 @@ record AuthoringTools(ProblemTools problems, AuthoringService jobs, AgentEvents 
                         json.readTree(i.baseline()).required("rowVersion").asLong())
                 .put("testDataDigest", i.text("testDataDigest"))
                 .put("mode", i.text("mode"));
-        var data = jobs.apply(problem, job, body, i.owner());
+        var data = jobs.apply(problem, job, body, i.owner(), i.guard());
         return new Outcome(
                 "已应用测试数据",
                 "testDataDigest=" + data.digest() + " testcaseCount=" + data.testcaseCount(),

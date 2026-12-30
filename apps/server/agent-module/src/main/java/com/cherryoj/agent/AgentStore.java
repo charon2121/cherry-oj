@@ -5,6 +5,7 @@ import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.AgentRows.*;
 
 import com.cherryoj.agent.persistence.AgentMapper;
+import com.cherryoj.agent.persistence.ConditionMapper;
 import com.cherryoj.contract.States;
 import com.cherryoj.contract.States.AgentActionStatus;
 import com.cherryoj.contract.States.AgentEventType;
@@ -23,14 +24,22 @@ import tools.jackson.databind.ObjectMapper;
 /** 每个会话的状态转换都持有同一行锁。外部执行和通知浏览器不占用事务。 */
 public final class AgentStore {
     final AgentMapper db;
+    final ConditionMapper conditions;
     final AgentEvents events;
     final ObjectMapper json;
     private final Clock clock;
     private final UuidV7 ids;
     private final Map<String, Runnable> interrupts = new ConcurrentHashMap<>();
 
-    public AgentStore(AgentMapper db, AgentEvents events, ObjectMapper json, Clock clock, UuidV7 ids) {
+    public AgentStore(
+            AgentMapper db,
+            ConditionMapper conditions,
+            AgentEvents events,
+            ObjectMapper json,
+            Clock clock,
+            UuidV7 ids) {
         this.db = db;
+        this.conditions = conditions;
         this.events = events;
         this.json = json;
         this.clock = clock;
@@ -122,27 +131,52 @@ public final class AgentStore {
 
     void schedule(String chat) {
         var active = db.active(chat);
-        if (active.stream().anyMatch(r -> r.status() == AgentRunStatus.RUNNING)) return;
+        // 前台只接收对话或修改工作要求。它可以与已经发出的模型请求并行，
+        // 但在其决定落库前，不派发下一步业务操作。
         for (var work : active) {
-            if (work.status() != AgentRunStatus.READY) continue;
-            String step = id();
-            db.state(work.id(), AgentRunStatus.RUNNING, now());
-            db.addStep(
-                    step,
-                    chat,
-                    work.id(),
-                    Kind.MODEL,
-                    null,
-                    null,
-                    null,
-                    null,
-                    AgentActionStatus.READY,
-                    "等待模型",
-                    null,
-                    now());
-            events.enqueue(step, 1, now());
+            if (!work.dialogue()) continue;
+            if (work.status() == AgentRunStatus.READY) dispatchModel(work);
             return;
         }
+        if (active.stream().anyMatch(r -> r.status() == AgentRunStatus.RUNNING) || db.executingTool(chat)) return;
+        var tool = db.nextTool(chat);
+        if (tool != null) {
+            db.hold(tool, false);
+            events.enqueue(tool, 1, now());
+            return;
+        }
+        active.stream()
+                .filter(r -> r.status() == AgentRunStatus.READY)
+                .findFirst()
+                .ifPresent(this::dispatchModel);
+    }
+
+    private void dispatchModel(Work work) {
+        String step = id();
+        db.state(work.id(), AgentRunStatus.RUNNING, now());
+        db.addStep(
+                step,
+                work.conversationId(),
+                work.id(),
+                Kind.MODEL,
+                null,
+                null,
+                null,
+                null,
+                AgentActionStatus.READY,
+                "等待模型",
+                null,
+                now());
+        events.enqueue(step, 1, now());
+    }
+
+    void revise(Work target, Workspace next, boolean publishOnly) {
+        String chat = target.conversationId();
+        for (var work : db.active(chat)) {
+            if (!work.rootId().equals(target.id())) continue;
+            cancelWork(work, "要求已更新，原计划失效。");
+        }
+        db.revise(target.id(), json.writeValueAsString(next), publishOnly, now());
     }
 
     void advance(String chat, String run) {
@@ -190,9 +224,50 @@ public final class AgentStore {
         changed(owner, chat);
     }
 
+    void stopWork(String chat, String reason) {
+        for (var work : db.active(chat)) cancelWork(work, reason);
+    }
+
+    /** 先通知仍在旧聊天的页面。清空时迁移有效提醒，保留原有的队列通知、时间和订阅频率。 */
+    void removeHistory(BotRow bot, String replacement) {
+        String chat = bot.conversationId();
+        stopWork(chat, "原聊天已清除。");
+        var pending = db.triggers(chat);
+        if (replacement == null) {
+            for (var trigger : pending) {
+                if (trigger.kind() == AgentTriggerKind.ONCE) events.settle(trigger.id(), 1);
+            }
+        }
+        changed(bot.ownerId(), chat);
+        db.deleteMessages(chat);
+        db.deleteArtifacts(chat);
+        db.deleteSteps(chat);
+        db.deleteTriggers(chat);
+        db.unlinkChildren(chat);
+        db.deleteRuns(chat);
+        db.deleteConversation(bot.id(), chat);
+        if (replacement != null) {
+            db.addConversation(replacement, bot.id(), now());
+            for (var trigger : pending) saveTrigger(replacement, trigger);
+            changed(bot.ownerId(), replacement);
+        }
+    }
+
+    void waiting(Work work, Waiting value) {
+        var workspace = require(work.workspace(json));
+        db.workspace(work.id(), json.writeValueAsString(workspace.withWaiting(value)), now());
+    }
+
+    void clearWait(Work work, Step step) {
+        conditions.remove(step.id());
+        waiting(work, null);
+    }
+
     private void cancelWork(Work work, String reason) {
         db.state(work.id(), AgentRunStatus.CANCELLED, now());
         for (var step : db.outstanding(work.id())) {
+            if (step.status() == AgentActionStatus.WAITING && EnvironmentTools.WAIT.equals(step.tool()))
+                clearWait(work, step);
             db.finish(step.id(), AgentActionStatus.CANCELLED, null, reason, null, now());
             events.settle(step.id(), step.attemptNo());
             interrupt(step.id());
@@ -216,13 +291,29 @@ public final class AgentStore {
                 throw invalid("提醒时间应在未来一年内。");
         } else if (due != null) throw invalid("节点订阅不需要提醒时间。");
         String id = id();
-        db.addTrigger(id, chat, version, request, now());
-        if (request.kind() == AgentTriggerKind.ONCE) {
-            db.addStep(
-                    id, chat, null, Kind.ALARM, null, null, null, null, AgentActionStatus.READY, "等待提醒", null, now());
-            events.enqueue(id, 1, due);
-        }
+        var alarm = new Alarm(id, chat, version, request.kind(), request.instruction(), due, null, now());
+        saveTrigger(chat, alarm);
+        if (request.kind() == AgentTriggerKind.ONCE) events.enqueue(id, 1, due);
         return db.trigger(chat, id).view();
+    }
+
+    private void saveTrigger(String chat, Alarm alarm) {
+        db.addTrigger(chat, alarm);
+        if (alarm.kind() == AgentTriggerKind.ONCE) {
+            db.addStep(
+                    alarm.id(),
+                    chat,
+                    null,
+                    Kind.ALARM,
+                    null,
+                    null,
+                    null,
+                    null,
+                    AgentActionStatus.READY,
+                    "等待提醒",
+                    null,
+                    now());
+        }
     }
 
     void removeTrigger(String chat, String id) {

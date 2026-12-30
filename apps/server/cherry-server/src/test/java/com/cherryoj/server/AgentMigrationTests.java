@@ -67,7 +67,7 @@ class AgentMigrationTests {
                 .isOne();
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*) FROM agent_bot b JOIN agent_conversation c ON b.id=c.bot_id
-                WHERE b.id='bot' AND b.connection_id IS NULL
+                WHERE b.id='bot' AND b.connection_id IS NULL AND b.enabled=TRUE
                 """, Long.class)).isOne();
         assertThatThrownBy(() -> jdbc.update(chat)).hasRootCauseInstanceOf(SQLException.class);
         assertThat(jdbc.update(insert, "AGENT", 1)).isOne();

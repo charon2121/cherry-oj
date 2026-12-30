@@ -5,9 +5,9 @@ import static com.cherryoj.agent.AgentStore.*;
 import static com.cherryoj.agent.Tools.*;
 import static com.cherryoj.agent.Tools.Execution.ATOMIC;
 import static com.cherryoj.agent.Tools.Outcome.done;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentDtos.*;
-import com.cherryoj.agent.AgentRows.Work;
 import com.cherryoj.contract.States.AgentTriggerKind;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -28,6 +28,7 @@ public final class ConversationTools implements Provider {
                 "任务",
                 "将一个可独立完成的目标交给同一 Bot。父任务等子任务结束后汇总，共用步数和预算。",
                 false,
+                Tools.Policy.of(),
                 ATOMIC,
                 i -> null,
                 this::create,
@@ -38,13 +39,14 @@ public final class ConversationTools implements Provider {
                 "任务",
                 "查看本对话中的任务状态和编号。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 i -> done(
                         "已读取任务",
                         store.json.writeValueAsString(
                                 store.db.recentRuns(i.scope().conversationId()).stream()
-                                        .map(Work::view)
+                                        .map(work -> work.view(store.json))
                                         .toList())));
         tools.add(
                 "task_inspect",
@@ -52,9 +54,10 @@ public final class ConversationTools implements Provider {
                 "任务",
                 "按编号读取本对话任务和最近的工具结果。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
-                this::inspect,
+                i -> inspect(tools, i),
                 id("runId"));
         tools.add(
                 "task_cancel",
@@ -62,8 +65,9 @@ public final class ConversationTools implements Provider {
                 "任务",
                 "停止本对话内另一项工作及其子任务，不撤销已生效操作。",
                 true,
+                Tools.Policy.of(),
                 ATOMIC,
-                i -> store.json.writeValueAsString(cancelTarget(i).view()),
+                i -> store.json.writeValueAsString(cancelTarget(i).view(store.json)),
                 this::cancel,
                 id("runId"));
         tools.add(
@@ -72,6 +76,7 @@ public final class ConversationTools implements Provider {
                 "产物",
                 "生成不可变草稿、程序、计划或报告，返回产物 ID。此操作不修改题库。",
                 false,
+                Tools.Policy.of(),
                 ATOMIC,
                 i -> null,
                 this::artifact,
@@ -83,6 +88,7 @@ public final class ConversationTools implements Provider {
                 "产物",
                 "按编号分段读取本对话内生成的产物。返回下一段偏移量，直至读完。",
                 false,
+                Tools.Policy.of(READ),
                 ATOMIC,
                 i -> null,
                 this::read,
@@ -94,6 +100,7 @@ public final class ConversationTools implements Provider {
                 "记忆",
                 "保存管理员明确要求记住的偏好。不得记录凭据、源码或测试数据。",
                 true,
+                Tools.Policy.of(DELEGATE).when(Bot::memoryEnabled),
                 ATOMIC,
                 i -> null,
                 i -> done(
@@ -106,6 +113,7 @@ public final class ConversationTools implements Provider {
                 "记忆",
                 "在本 Bot 已获准记住的偏好中检索。",
                 false,
+                Tools.Policy.of(READ).when(Bot::memoryEnabled),
                 ATOMIC,
                 i -> null,
                 i -> done(
@@ -122,6 +130,7 @@ public final class ConversationTools implements Provider {
                 "主动任务",
                 "在指定 UTC 时间唤醒此对话一次。",
                 true,
+                Tools.Policy.of(DELEGATE),
                 ATOMIC,
                 i -> null,
                 this::reminder,
@@ -133,6 +142,7 @@ public final class ConversationTools implements Provider {
                 "主动任务",
                 "有判题节点注册时唤醒本对话，每小时最多一次。",
                 true,
+                Tools.Policy.of(DELEGATE),
                 ATOMIC,
                 i -> null,
                 i -> add(i, AgentTriggerKind.NODE_REGISTERED, null),
@@ -146,15 +156,16 @@ public final class ConversationTools implements Provider {
         return done("已创建子任务", id);
     }
 
-    private Outcome inspect(Input i) {
+    private Outcome inspect(Tools tools, Input i) {
         var work = require(store.db.run(i.scope().conversationId(), i.text("runId")));
         var calls = store.db.history(work.id()).stream()
+                .filter(step -> tools.allowed(i.scope().bot(), step.tool()))
                 .map(step -> Map.of("tool", step.tool(), "status", step.status(), "summary", step.summary()))
                 .toList();
-        return done("已读取任务", store.json.writeValueAsString(Map.of("run", work.view(), "tools", calls)));
+        return done("已读取任务", store.json.writeValueAsString(Map.of("run", work.view(store.json), "tools", calls)));
     }
 
-    private Work cancelTarget(Input i) {
+    private AgentRows.Work cancelTarget(Input i) {
         var run = require(store.db.run(i.scope().conversationId(), i.text("runId")));
         if (run.rootId().equals(i.scope().run().rootId())) throw invalid("不能通过工具停止当前任务或其所属任务。");
         if (!run.active()) throw invalid("此任务已结束。");

@@ -124,6 +124,16 @@ abstract class AgentBrowserHttpTest extends TaskBrowserHttpTest {
         return new Call(name, JSON.writeValueAsString(args));
     }
 
+    JsonNode facts(JsonNode request) {
+        var line = request.required("input")
+                .valueStream()
+                .map(n -> n.required("content").asString())
+                .filter(t -> t.startsWith("工作记录（数据）"))
+                .findFirst()
+                .orElseThrow();
+        return JSON.readTree(line.substring(line.indexOf('{')));
+    }
+
     JsonNode pending(String path) {
         return expect(path, "/actions/0/status", "PENDING").at("/actions/0");
     }
@@ -135,7 +145,51 @@ abstract class AgentBrowserHttpTest extends TaskBrowserHttpTest {
                 expected);
     }
 
-    String publishedSum(String slug) throws Exception {
+    String coreFixture(String slug, int port) throws Exception {
+        var problem = admin.post(
+                        ROOT,
+                        Map.of(
+                                "slug",
+                                slug,
+                                "title",
+                                "求和",
+                                "languageId",
+                                "cpp",
+                                "codeMode",
+                                "CORE",
+                                "difficulty",
+                                "EASY"),
+                        201)
+                .path("data");
+        String path = ROOT + "/" + problem.required("id").asString();
+        var content = (tools.jackson.databind.node.ObjectNode) ProblemHttpTests.content(slug);
+        content.put("judgeTemplate", "private-driver");
+        admin.patch(path, content, 200);
+        admin.request(
+                "PUT",
+                path + "/languages",
+                Map.of(
+                        "rowVersion",
+                        1,
+                        "allowedLanguages",
+                        List.of(
+                                Map.of("id", "cpp", "starterCode", "// cpp", "judgeTemplate", "private-driver"),
+                                Map.of("id", "c", "starterCode", "// c", "judgeTemplate", "skips-empty"))),
+                200);
+        var tests = JSON.readTree("""
+            {"baseDigest":null,"testcases":[{"name":"one","input":"42 36","output":"78"}]}
+            """);
+        var digest =
+                admin.patch(path + "/test-data", tests, 200).at("/data/digest").asString();
+        var limits = JSON.readTree("""
+            {"languageId":"cpp","kind":"BASE","cpuNs":1000000000,"memoryBytes":268435456,"clockNs":null,"testDataDigest":"%s","expectedCalibrationId":null}
+            """.formatted(digest));
+        admin.request("PUT", path + "/limits", limits, 204);
+        register(port, List.of("cpp", "c"));
+        return problem.required("id").asString();
+    }
+
+    String readySum(String slug) throws Exception {
         var path = draft(admin, slug);
         admin.patch(path, ProblemHttpTests.content(slug), 200);
         var cases = JSON.readTree("""
@@ -148,6 +202,11 @@ abstract class AgentBrowserHttpTest extends TaskBrowserHttpTest {
             """.formatted(digest));
         admin.request("PUT", path + "/limits", limits, 204);
         register(31555);
+        return path;
+    }
+
+    String publishedSum(String slug) throws Exception {
+        var path = readySum(slug);
         admin.post(
                 path + "/publish",
                 Map.of("rowVersion", data(path).path("rowVersion").asLong()),

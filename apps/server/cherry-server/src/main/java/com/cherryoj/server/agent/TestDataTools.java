@@ -2,6 +2,7 @@ package com.cherryoj.server.agent;
 
 import static com.cherryoj.agent.AgentException.*;
 import static com.cherryoj.agent.Tools.Execution.EXTERNAL;
+import static com.cherryoj.agent.Tools.Trait.*;
 
 import com.cherryoj.agent.AgentDtos.Tool;
 import com.cherryoj.agent.Tools;
@@ -48,6 +49,7 @@ record TestDataTools(TestDataService data, ObjectMapper json) implements Tools.P
                         false),
                 schemas.required("testdata_list"),
                 () -> true,
+                Tools.Policy.of(READ, RELEASE),
                 EXTERNAL,
                 i -> null,
                 this::list);
@@ -64,6 +66,7 @@ record TestDataTools(TestDataService data, ObjectMapper json) implements Tools.P
                         true),
                 schemas.required("testdata_edit"),
                 () -> true,
+                Tools.Policy.of(MUTATION, DELEGATE),
                 EXTERNAL,
                 this::review,
                 this::edit);
@@ -107,7 +110,7 @@ record TestDataTools(TestDataService data, ObjectMapper json) implements Tools.P
         if (version != current.rowVersion()) throw conflict("题目已经变化，请重新核对。");
         var request = new EditTestDataRequest(current.digest(), plan(current, i));
         String id = i.text("problemId");
-        var saved = data.editDraft(id, version, request, i.owner());
+        var saved = data.editDraft(id, version, request, i.owner(), i.guard());
         boolean changed = !saved.digest().equals(current.digest());
         var result = json.createObjectNode()
                 .put("testcaseCount", saved.testcaseCount())

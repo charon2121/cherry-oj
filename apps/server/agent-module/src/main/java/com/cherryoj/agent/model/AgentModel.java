@@ -17,7 +17,15 @@ public interface AgentModel {
 
     record Function(String name, String description, JsonNode parameters) {}
 
-    record Prompt(String instructions, List<Line> input, List<Function> tools, int outputLimit) {}
+    enum Turn {
+        DIALOGUE,
+        COORDINATION,
+        AUTHORING,
+        RECOVERY,
+        STANDARD
+    }
+
+    record Prompt(String instructions, List<Line> input, List<Function> tools, int outputLimit, Turn turn) {}
 
     record Call(String name, String arguments) {}
 

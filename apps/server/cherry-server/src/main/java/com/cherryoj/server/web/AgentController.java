@@ -7,6 +7,7 @@ import com.cherryoj.server.agent.AgentStream;
 import com.cherryoj.server.web.api.ApiSuccess;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 final class AgentController {
     private static final String CHAT = "/conversations/{conversationId}";
     private static final String CONNECTION = "/connections/{connectionId}";
-    private static final String MEMORY = "/bots/{botId}/memories";
+    private static final String BOT = "/bots/{botId}";
+    private static final String MEMORY = BOT + "/memories";
     private final AgentService service;
     private final AgentConnections connections;
     private final AgentStream stream;
@@ -111,13 +113,51 @@ final class AgentController {
         return ApiSuccess.of(service.createBot(owner, body), requestId);
     }
 
-    @PutMapping("/bots/{botId}")
+    @PutMapping(BOT)
     ApiSuccess<Bot> updateBot(
             @RequestAttribute(BrowserSessions.ADMIN) String owner,
             @RequestHeader(BrowserRequests.HEADER) String requestId,
             @RequestBody BotUpdate body,
             @PathVariable String botId) {
         return ApiSuccess.of(service.updateBot(owner, botId, body), requestId);
+    }
+
+    @PutMapping(BOT + "/enabled")
+    ApiSuccess<Bot> setEnabled(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String botId,
+            @Valid @RequestBody BotEnabled body) {
+        return ApiSuccess.of(service.setEnabled(owner, botId, body), requestId);
+    }
+
+    @PostMapping(BOT + "/copy")
+    ApiSuccess<Bot> copyBot(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String botId,
+            @Valid @RequestBody BotCopy body) {
+        return ApiSuccess.of(service.copyBot(owner, botId, body), requestId);
+    }
+
+    @DeleteMapping(BOT + "/history")
+    ApiSuccess<Bot> clearHistory(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @RequestHeader(BrowserRequests.HEADER) String requestId,
+            @PathVariable String botId,
+            @RequestParam @Min(0) long version,
+            @RequestParam @Min(0) long revision) {
+        return ApiSuccess.of(service.clearHistory(owner, botId, version, revision), requestId);
+    }
+
+    @DeleteMapping(BOT)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteBot(
+            @RequestAttribute(BrowserSessions.ADMIN) String owner,
+            @PathVariable String botId,
+            @RequestParam @Min(0) long version,
+            @RequestParam @Min(0) long revision) {
+        service.deleteBot(owner, botId, version, revision);
     }
 
     @GetMapping(MEMORY)

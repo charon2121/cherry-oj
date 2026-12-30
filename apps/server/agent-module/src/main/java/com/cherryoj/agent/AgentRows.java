@@ -45,7 +45,8 @@ public final class AgentRows {
             int tokenBudget,
             long version,
             long policyVersion,
-            Instant updatedAt) {
+            Instant updatedAt,
+            boolean enabled) {
         Bot view(ObjectMapper json) {
             return new Bot(
                     id,
@@ -62,7 +63,8 @@ public final class AgentRows {
                     maxSteps,
                     tokenBudget,
                     version,
-                    updatedAt);
+                    updatedAt,
+                    enabled);
         }
     }
 
@@ -78,17 +80,42 @@ public final class AgentRows {
             int inputTokens,
             int outputTokens,
             Instant createdAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            boolean dialogue,
+            Long inputSequence,
+            String workspaceJson,
+            int corrections,
+            String issue,
+            boolean publishOnly,
+            Instant revisedAt,
+            boolean authoringInterrupted) {
         public boolean active() {
             return status == AgentRunStatus.READY
                     || status == AgentRunStatus.RUNNING
                     || status == AgentRunStatus.WAITING;
         }
 
-        Run view() {
-            return new Run(id, parentId, objective, status, steps, inputTokens, outputTokens, createdAt, updatedAt);
+        public Workspace workspace(ObjectMapper json) {
+            return workspaceJson == null ? null : json.readValue(workspaceJson, Workspace.class);
+        }
+
+        Run view(ObjectMapper json) {
+            return new Run(
+                    id,
+                    parentId,
+                    objective,
+                    status,
+                    steps,
+                    inputTokens,
+                    outputTokens,
+                    createdAt,
+                    updatedAt,
+                    workspace(json));
         }
     }
+
+    public record DriverAttempt(
+            String languageId, String fingerprint, AgentActionStatus status, String result, int attempts) {}
 
     public record Step(
             String id,

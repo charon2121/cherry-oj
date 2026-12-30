@@ -131,7 +131,8 @@ class TaskHttpTests extends TaskBrowserHttpTest {
                 10,
                 100000,
                 1,
-                java.time.Instant.EPOCH);
+                java.time.Instant.EPOCH,
+                true);
         assertThat(tools.functions(assistant)).extracting(f -> f.name()).containsExactly("problem_read");
         assertThatThrownBy(() -> tools.authorize(assistant, "authoring_build")).isInstanceOf(AgentException.class);
         var admin = owner();

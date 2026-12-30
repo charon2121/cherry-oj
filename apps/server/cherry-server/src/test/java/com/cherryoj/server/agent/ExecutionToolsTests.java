@@ -40,7 +40,8 @@ class ExecutionToolsTests {
                 10,
                 100000,
                 1,
-                Instant.EPOCH);
+                Instant.EPOCH,
+                true);
 
         assertThat(tools.catalog())
                 .filteredOn(t -> t.name().equals("code_run"))

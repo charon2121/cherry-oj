@@ -12,7 +12,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 只监听回环，逐轮给定最终结果。浏览器和消费者仍走生产的 HTTP 流解析及队列。 */
 public final class LocalResponses implements AgentModel, AutoCloseable {
-    public record Answer(String text, List<Call> calls, CountDownLatch gate, boolean disconnect) {}
+    public record Answer(String text, List<Call> calls, CountDownLatch gate, boolean disconnect, boolean truncated) {}
 
     public final Queue<JsonNode> requests = new ConcurrentLinkedQueue<>();
     public final Queue<String> addresses = new ConcurrentLinkedQueue<>();
@@ -51,6 +51,12 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
                             "message",
                             "content",
                             List.of(Map.of("type", "output_text", "text", answer.text()))));
+                }
+                if (answer.truncated()) {
+                    write(stream, """
+                        {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":19,"output_tokens":101}}}
+                        """.strip());
+                    return;
                 }
                 if (answer.disconnect()) {
                     write(stream, """
@@ -96,22 +102,26 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     }
 
     public void answer(String text, Call... calls) {
-        answers.add(request -> new Answer(text, List.of(calls), null, false));
+        answers.add(request -> new Answer(text, List.of(calls), null, false, false));
     }
 
     /** 依赖上一步工具返回的编号时，模拟模型从本轮收到的工作记录构造下一次调用。 */
     public void followUp(java.util.function.Function<JsonNode, Call> tool) {
-        answers.add(request -> new Answer("", List.of(tool.apply(request)), null, false));
+        answers.add(request -> new Answer("", List.of(tool.apply(request)), null, false, false));
     }
 
     public CountDownLatch pause(String text, Call... calls) {
         var gate = new CountDownLatch(1);
-        answers.add(request -> new Answer(text, List.of(calls), gate, false));
+        answers.add(request -> new Answer(text, List.of(calls), gate, false, false));
         return gate;
     }
 
+    public void truncate() {
+        answers.add(request -> new Answer("超长响应的部分内容", List.of(), null, false, true));
+    }
+
     public void disconnect() {
-        answers.add(request -> new Answer("断流前的片段", List.of(), null, true));
+        answers.add(request -> new Answer("断流前的片段", List.of(), null, true, false));
     }
 
     public void reset() {
