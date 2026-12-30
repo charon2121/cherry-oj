@@ -1,5 +1,6 @@
 import {
   Button,
+  cn,
   Disclosure,
   FieldError,
   Input,
@@ -56,6 +57,7 @@ import { ProblemCandidateFiles } from './problem-candidate-files';
 import { ProblemMaterialsEditor } from './problem-materials-editor';
 import { ConfirmationDialog, formatBytes } from './problem-workbench-dialogs';
 import { SafeMarkdown } from './safe-markdown';
+import { TestDataVerification } from './test-data-verification';
 
 type ApplyMode = NonNullable<ProblemAuthoringApplyRequest['mode']>;
 
@@ -536,6 +538,7 @@ export function ProblemAuthoringDialog({
 
   function handleSave(event: KeyboardEvent<HTMLElement>) {
     if (
+      (event.target instanceof Node && !event.currentTarget.contains(event.target)) ||
       event.defaultPrevented ||
       event.altKey ||
       event.shiftKey ||
@@ -563,6 +566,11 @@ export function ProblemAuthoringDialog({
       任务记录
       <Tabs.Indicator />
     </Tabs.Tab>
+  );
+  // 弹窗内由各标签页独立滚动，借用弹窗边距给滚动条留位。嵌入工作台时保留原宽度。
+  const scrollPanel = cn(
+    'mt-0 min-h-0 min-w-0 overflow-y-auto p-0 text-sm',
+    inline ? 'px-1' : '-me-3 w-auto ps-1 pe-4 [scrollbar-gutter:stable]',
   );
   const tools = (
     <Tabs
@@ -632,10 +640,7 @@ export function ProblemAuthoringDialog({
         </p>
       ) : null}
 
-      <Tabs.Panel
-        id="materials"
-        className="mt-0 grid min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto p-0 px-1 text-sm"
-      >
+      <Tabs.Panel id="materials" className={cn(scrollPanel, 'grid grid-cols-1 gap-4')}>
         {programDirty && (
           <Typography type="body-sm" color="muted">
             请先在程序区保存或放弃标程草稿，再修改出题材料。
@@ -762,7 +767,7 @@ export function ProblemAuthoringDialog({
         )}
       </Tabs.Panel>
 
-      <Tabs.Panel id="answers" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+      <Tabs.Panel id="answers" className={scrollPanel}>
         {formError && (
           <p role="status" className="min-w-0 text-sm">
             {formError}
@@ -783,7 +788,7 @@ export function ProblemAuthoringDialog({
           loading={create.isPending}
         />
       </Tabs.Panel>
-      <Tabs.Panel id="build" className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm">
+      <Tabs.Panel id="build" className={scrollPanel}>
         {formError && (
           <p role="status" className="text-muted min-w-0 text-sm">
             {formError}
@@ -813,11 +818,7 @@ export function ProblemAuthoringDialog({
         />
       </Tabs.Panel>
 
-      <Tabs.Panel
-        id="proposal"
-        inert={create.isPending}
-        className="mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm"
-      >
+      <Tabs.Panel id="proposal" inert={create.isPending} className={scrollPanel}>
         <div className="grid min-w-0 gap-3">
           <TextField
             value={knowledgePoint}
@@ -900,11 +901,7 @@ export function ProblemAuthoringDialog({
 
       <Tabs.Panel
         id="jobs"
-        className={
-          inline
-            ? 'mt-0 min-w-0 overflow-visible p-0 px-1 text-sm'
-            : 'mt-0 min-h-0 min-w-0 overflow-y-auto p-0 px-1 text-sm'
-        }
+        className={inline ? 'mt-0 min-w-0 overflow-visible p-0 px-1 text-sm' : scrollPanel}
       >
         <div className="grid min-w-0 grid-cols-1 gap-3 [&_:focus]:scroll-mb-24">
           {jobs.isPending ? (
@@ -1013,6 +1010,16 @@ export function ProblemAuthoringDialog({
                   <Typography type="body-sm" className="text-warning-soft-foreground min-w-0">
                     {generation.result}
                   </Typography>
+                )}
+                {canPreview && result?.testDataDigest && (
+                  <TestDataVerification
+                    problemId={problem.id}
+                    candidateJobId={job.id}
+                    digest={result.testDataDigest}
+                    count={candidateCount}
+                    names={[]}
+                    disabled={!canApply}
+                  />
                 )}
               </div>
               {canPreview && (

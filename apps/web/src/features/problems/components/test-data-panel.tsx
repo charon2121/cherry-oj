@@ -87,6 +87,7 @@ import { TestDataConfirmation } from './test-data-confirmation';
 import { type FileListPosition, TestDataFileList } from './test-data-file-list';
 import { TestDataFilePane } from './test-data-file-pane';
 import { TestDataMoveDialog } from './test-data-move-dialog';
+import { TestDataVerification } from './test-data-verification';
 
 export type TestDataActivity = 'reading' | 'saving';
 
@@ -999,6 +1000,19 @@ export function TestDataPanel({
                     {!emptyList && (
                       <TestDataFileActions {...actions} empty={false} zipTrigger={zipTrigger} />
                     )}
+                    <TestDataVerification
+                      problemId={problem.id}
+                      digest={savedDigest}
+                      count={problem.testData?.testcaseCount ?? 0}
+                      names={chosen.map((test) => test.name)}
+                      disabled={busy}
+                      readOnly={problem.status === 'ARCHIVED'}
+                      blocked={
+                        dirty || pendingInputs.length
+                          ? '先保存或放弃测试数据修改，再运行验证。'
+                          : blockedReason
+                      }
+                    />
                     {answerDraft && !generationBlock && (
                       <Button
                         ref={generateTrigger}

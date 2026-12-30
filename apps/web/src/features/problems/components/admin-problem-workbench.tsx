@@ -417,16 +417,25 @@ function WorkbenchEditor({
       savingFrom.current ??= stage;
       return;
     }
-    if (!savingFrom.current || calibration.readingLimits) return;
-    const origin = savingFrom.current;
+    if (!savingFrom.current) return;
+    if (
+      savingFrom.current !== stage ||
+      dataState ||
+      readFailed ||
+      document.activeElement !== document.body
+    ) {
+      savingFrom.current = undefined;
+      return;
+    }
+    // 首次保存可能先结束，再收到题目详情和首份限制。此时选择框仍不可用，保留焦点交接。
+    if (calibration.readingLimits || (stage === 'calibration' && !problem.testData)) return;
     savingFrom.current = undefined;
-    if (origin !== stage || dataState || document.activeElement !== document.body) return;
     if (stage === 'calibration') calibrationLanguage.current?.focus({ preventScroll: true });
     if (stage === 'publish')
       document
         .querySelector<HTMLElement>('[data-publication-summary]')
         ?.focus({ preventScroll: true });
-  }, [dataState, stage, calibration.readingLimits]);
+  }, [dataState, stage, readFailed, problem.testData, calibration.readingLimits]);
   const dependencyBlock = unsavedReason ?? dataBlock?.reason;
   const override = calibration.override;
   const revokeBlocked =

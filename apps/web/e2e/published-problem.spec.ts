@@ -1,6 +1,11 @@
 import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
-import type { EditTestDataRequest, TestData } from '../src/generated/api/types.gen.js';
+import type {
+  EditTestDataRequest,
+  SaveVerificationProgram,
+  StartVerificationRun,
+  TestData,
+} from '../src/generated/api/types.gen.js';
 
 const problemId = '5f16b8c1-9c31-4d46-a2aa-9ba02cf65772';
 const time = '2026-10-07T01:00:00Z';
@@ -2001,6 +2006,192 @@ function privateProblem(names: string[], hash: string) {
   });
 }
 
+test('data verification on public files allows offline edits without losing drafts on a stale save', async ({
+  page,
+}) => {
+  const state = {
+    problem: { ...privateProblem(['01'], digest), visibility: 'PUBLIC', publishedAt: time },
+    requests: [],
+  };
+  await mockBackend(page, state);
+  const url = '**/api/admin/problems/' + problemId + '/test-data/verification';
+  let source = '';
+  let version = 0;
+  await page.route(url, (route) =>
+    success(route, {
+      enabled: false,
+      programs: version ? [{ source, version, kind: 'ORACLE', updatedAt: time }] : [],
+      runs: [],
+    }),
+  );
+  await page.route(url + '/programs/ORACLE', async (route) => {
+    const req = route.request();
+    expect(req.method()).toBe('PUT');
+    expect(req.headers()['x-expected-user-id']).toBe(problemId);
+    expect(req.headers()['x-csrf-token']).toBeTruthy();
+    const args = req.postDataJSON() as SaveVerificationProgram;
+    expect(args.version).toBe(version);
+    if (version === 1) {
+      version++;
+      source = 'int main(){return 42;}';
+      return route.fulfill({
+        status: 409,
+        contentType: 'application/problem+json',
+        headers: { 'X-Request-Id': requestId },
+        json: {
+          type: 'about:blank',
+          title: '程序已变化',
+          status: 409,
+          code: 'AUTHORING_INPUT_CHANGED',
+          meta: { requestId },
+        },
+      });
+    }
+    source = args.source;
+    version++;
+    return success(route, { source, version, kind: 'ORACLE', updatedAt: time });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+  await page.getByRole('button', { name: '验证数据', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '验证数据' });
+  await expect(dialog).toContainText('未启用受信沙箱');
+  const editor = dialog.locator('.monaco-editor .view-lines');
+  await editor.click({ position: { x: 3, y: 4 } });
+  await page.keyboard.insertText('int main(){return 0;}');
+  await expect(dialog.getByRole('button', { name: '保存并运行' })).toBeDisabled();
+  const save = dialog.getByRole('button', { name: '保存程序' });
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(dialog).toContainText('C++ · v1');
+  await expect(save).toBeDisabled();
+  await editor.click({ position: { x: 3, y: 4 } });
+  await page.keyboard.insertText('// local');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('本地修改已保留');
+  await expect(editor).toContainText('local');
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: '放弃修改，读取新版' }).click();
+  await expect(editor).toContainText('42');
+  await expect(dialog).toContainText('C++ · v2');
+  await expect(dialog.getByRole('button', { name: '运行验证' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(state.requests).toHaveLength(0);
+});
+
+test('data verification uses the checked files, preserves drafts and shows the actual receipt at phone width', async ({
+  page,
+}, testInfo) => {
+  const state = { problem: privateProblem(['01', '02'], digest), requests: [] };
+  await mockBackend(page, state);
+  const url = '**/api/admin/problems/' + problemId + '/test-data/verification';
+  const id = 'c18fc556-5208-44f0-b359-1a3cb68eb15a';
+  const program = { kind: 'ORACLE', version: 1, source: 'int main() {}', updatedAt: time };
+  const run = {
+    id,
+    kind: 'ORACLE',
+    target: 'CURRENT',
+    candidateJobId: null,
+    version: 1,
+    testDataDigest: digest,
+    status: 'FAILED',
+    counts: { total: 1, executed: 1, passed: 0, unconfirmed: 0, skipped: 0 },
+    reason: null,
+    stale: false,
+    createdAt: time,
+  };
+  let started = false;
+  let key = '';
+  let tries = 0;
+  await page.route(url, (route) =>
+    success(route, { enabled: true, programs: [program], runs: started ? [run] : [] }),
+  );
+  await page.route(url + '/runs', async (route) => {
+    const req = route.request();
+    expect(req.headers()['x-expected-user-id']).toBe(problemId);
+    expect(req.headers()['x-csrf-token']).toBeTruthy();
+    const args = req.postDataJSON() as StartVerificationRun;
+    expect(args).toMatchObject({
+      names: ['02'],
+      version: 1,
+      kind: 'ORACLE',
+      testDataDigest: digest,
+      candidateJobId: null,
+    });
+    if (!key) {
+      key = args.clientRequestId;
+      return route.abort();
+    }
+    expect(args.clientRequestId).toBe(key);
+    started = true;
+    await success(route, { ...run, status: 'QUEUED', counts: { ...run.counts, executed: 0 } });
+  });
+  await page.route(url + '/runs/' + id, (route) => {
+    const inProgress = tries++ === 0;
+    return success(route, {
+      run: inProgress ? { ...run, status: 'RUNNING', counts: { ...run.counts, executed: 0 } } : run,
+      source: program.source,
+      points: inProgress
+        ? []
+        : [
+            {
+              name: '02',
+              verdict: 'MISMATCH',
+              reason: null,
+              expected: '1 3 2 4',
+              actual: '1 3 4 2',
+              truncated: false,
+            },
+          ],
+    });
+  });
+  await page.goto('/admin/problems/' + problemId + '?panel=test-data');
+  await page.getByRole('checkbox', { name: '选择测试点 02' }).press('Space');
+  await page.getByRole('button', { name: '验证所选' }).click();
+  const dialog = page.getByRole('dialog', { name: '验证数据' });
+  await expect(dialog.getByText('已选 1 组')).toBeVisible();
+  await expect(dialog.locator('[data-slot="code-editor"]')).toHaveAttribute('data-state', 'ready');
+  await testInfo.attach('verification-editor', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+  await dialog.getByRole('tab', { name: '检查输入' }).click();
+  const editor = dialog.locator('.monaco-editor .view-lines');
+  await editor.click({ position: { x: 4, y: 4 } });
+  await page.keyboard.insertText('int main() {return 1;}');
+  await expect(dialog.getByRole('button', { name: '保存并运行' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page
+    .getByRole('dialog', { name: '放弃未保存的验证程序？' })
+    .getByRole('button', { name: '取消' })
+    .click();
+  await dialog.getByRole('tab', { name: '核对答案' }).click();
+  await dialog.getByRole('button', { name: '运行验证' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await dialog.getByRole('button', { name: '运行验证' }).click();
+  const report = page.getByRole('dialog', { name: '验证报告' });
+  await expect(report.getByText(/可以关闭窗口/)).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 590 });
+  await expect(report.getByText('答案不符')).toBeVisible();
+  await expect(report.getByText('1 3 4 2')).toBeVisible();
+  await expect(report.getByText('实际执行 1 组')).toBeVisible();
+  await testInfo.attach('verification-report', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+  expect(await report.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await report.getByRole('button', { name: '返回验证记录' }).click();
+  await expect(
+    page.getByRole('dialog', { name: '验证记录' }).getByText('通过 0 组', { exact: false }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '返回程序' }).click();
+  await dialog.getByRole('tab', { name: /检查输入/ }).click();
+  await expect(editor).toContainText('return');
+  await dialog.getByRole('button', { name: '关闭验证窗口' }).click();
+  await page.getByRole('button', { name: '放弃修改', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.requests).toHaveLength(0);
+});
+
 for (const [source, mode] of [
   ['ANSWERS_ONLY', 'APPEND'],
   ['ANSWERS_ONLY', 'REPLACE'],
@@ -2142,6 +2333,62 @@ for (const [source, mode] of [
       await expect(tool).toContainText('标程运行完成');
       await expect(tool).not.toContainText(/验题通过|验题完成|候选答案/);
       await expect(tool.getByRole('button', { name: /更新输出/ })).toHaveCount(0);
+      if (append) {
+        const url = '**/api/admin/problems/' + problemId + '/test-data/verification';
+        const program = { kind: 'ORACLE', version: 1, source: 'int main() {}', updatedAt: time };
+        const run = {
+          id: '9940b011-5985-4250-8139-56aed907ce1a',
+          kind: 'ORACLE',
+          version: 1,
+          target: 'CANDIDATE',
+          candidateJobId: job.id,
+          testDataDigest: candidate,
+          status: 'SUCCEEDED',
+          counts: { total: 1, executed: 1, passed: 1, unconfirmed: 0, skipped: 0 },
+          stale: false,
+          reason: null,
+          createdAt: time,
+        };
+        await page.route(url, (route) =>
+          success(route, { enabled: true, programs: [program], runs: [] }),
+        );
+        await page.route(url + '/runs', (route) => {
+          expect(route.request().postDataJSON()).toMatchObject({
+            candidateJobId: job.id,
+            testDataDigest: candidate,
+            names: [],
+            version: 1,
+          });
+          return success(route, run);
+        });
+        await page.route(url + '/runs/' + run.id, (route) =>
+          success(route, {
+            run,
+            source: program.source,
+            points: [
+              {
+                name: 'generated',
+                verdict: 'PASSED',
+                reason: null,
+                expected: null,
+                actual: null,
+                truncated: false,
+              },
+            ],
+          }),
+        );
+        const verify = tool.getByRole('button', { name: '验证候选' });
+        await verify.click();
+        const dialog = page.getByRole('dialog', { name: '验证数据' });
+        await dialog.getByRole('button', { name: '运行验证' }).click();
+        const report = page.getByRole('dialog', { name: '验证报告' });
+        await expect(report).toContainText('全部通过');
+        await expect(report).toContainText('候选数据');
+        await page.keyboard.press('Escape');
+        await expect(report).toHaveCount(0);
+        await expect(verify).toBeFocused();
+        expect(applications).toEqual([]);
+      }
     }
     if (update) {
       await expect(tool.getByText('manual.out 已变化', { exact: false })).toBeVisible();
