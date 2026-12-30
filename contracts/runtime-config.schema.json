@@ -53,7 +53,7 @@
         "queueSize": {"$ref": "judge-node.schema.json#/$defs/Registration/properties/queueSize"},
         "heartbeatInterval": {"$ref": "#/$defs/heartbeat"},
         "port": {"$ref": "#/$defs/localPort", "default": 5051},
-        "languages": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["cpp", "c", "java"]}, "description": "开发镜像中已安装的目录语言。原生节点只从发布清单识别语言。"},
+        "languages": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["cpp", "c", "java", "pypy"]}, "description": "开发镜像中已安装的目录语言。原生节点只从发布清单识别语言。"},
         "cpus": {"type": "number", "minimum": 0.01, "maximum": 256, "multipleOf": 0.01},
         "memoryBytes": {"type": "integer", "minimum": 6291456, "maximum": 9223372036854775807},
         "storeBytes": {"type": "integer", "minimum": 67108864, "maximum": 9223372036854775807},

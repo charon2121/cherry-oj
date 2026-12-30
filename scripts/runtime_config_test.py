@@ -46,6 +46,12 @@ class RuntimeConfigTest(unittest.TestCase):
             del os.environ["CHERRY_CONFIG"]
             self.assertEqual(load_config().compose(), {"JUDGE_QUEUE_SIZE": "64"})
 
+    def test_local_judge_supports_the_whole_development_catalog(self) -> None:
+        key = "CHERRY_OJ_JUDGE_NODE_LANGUAGES"
+        languages = "cpp,c,java,pypy"
+        self.assertEqual(self.load(f"{key}={languages}").compose()[key], languages)
+        self.assertEqual(load_config(ROOT / ".env.example").compose()[key], languages)
+
     def test_duplicate_unknown_empty_and_secret_values_are_rejected_without_echo(self) -> None:
         for raw in ('{}', '{"version":1}', 'CHERRY_WEB_PORT=8888', 'JUDGE_PORT=5051\nJUDGE_PORT=5051',
                     'JUDGE_CPUS=NaN', 'JUDGE_PORT=', 'CHERRY_SUBMISSION_ACCEPTING=1',
@@ -83,7 +89,7 @@ class RuntimeConfigTest(unittest.TestCase):
             "JUDGE_PORT": (0, 65536, 8080, 5174, 9080), "JUDGE_CPUS": (0, 0.001, "false", "1e1"),
             "JUDGE_MEMORY_LIMIT": (-1, 1024), "JUDGE_PIDS_LIMIT": (0, "0x11"),
             "JUDGE_STORE_SIZE": ("63m", "256MB", "3g"), "JUDGE_WORKSPACE_SIZE": ("0g", "999999999999g"),
-            "CHERRY_OJ_JUDGE_NODE_LANGUAGES": ("c,c", "c,", "pypy", ""),
+            "CHERRY_OJ_JUDGE_NODE_LANGUAGES": ("c,c", "c,", "python", ""),
             "JVM_MAX_HEAP": ("0m", "-Xmx1g", "1G"), "JVM_PROCESSORS": (0, 257),
             "SERVER_HEALTH_RETRIES": (0, -2), "JUDGE_HEALTH_TIMEOUT": ("1", "0s"),
         }.items():

@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM eclipse-temurin:21.0.13_9-jdk-noble AS java-toolchain
 
 # judge 在本进程内执行用户代码（Compose 用零隔离的 devhost 后端，只用于可信代码开发），
-# 因此运行时镜像携带 C/C++、Python 3 与 Java 21 工具链。
+# 因此运行时镜像携带 C/C++、Python 3、PyPy 和 Java 21 工具链。
 # 不可信代码的隔离执行见 deploy/sandbox-linux。
 FROM debian:bookworm-slim AS judge
 RUN apt-get update \
@@ -25,6 +25,7 @@ RUN apt-get update \
         ca-certificates \
         curl \
         g++ \
+        pypy3 \
         python3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 cherry \

@@ -35,7 +35,7 @@ services:
       CHERRY_OJ_JUDGE_TESTDATA_WORK_ROOT: /var/lib/cherry-oj/testdata
       CHERRY_OJ_JUDGE_NODE_ENABLED: "true"
       # 开发环境没有部署清单与包锁，节点声明的语言写在这里，启动时逐门冒烟实测；逗号分隔。
-      CHERRY_OJ_JUDGE_NODE_LANGUAGES: ${CHERRY_OJ_JUDGE_NODE_LANGUAGES:-cpp,c,java}
+      CHERRY_OJ_JUDGE_NODE_LANGUAGES: ${CHERRY_OJ_JUDGE_NODE_LANGUAGES:-cpp,c,java,pypy}
       CHERRY_OJ_JUDGE_NODE_ID: ${JUDGE_NODE_ID:-judge-local-1}
       CHERRY_OJ_JUDGE_NODE_CONTROL_PLANE_URL: http://host.docker.internal:${CHERRY_SERVER_PORT:-9080}
       CHERRY_OJ_JUDGE_NODE_ADVERTISE_URL: http://127.0.0.1:${JUDGE_PORT:-5051}

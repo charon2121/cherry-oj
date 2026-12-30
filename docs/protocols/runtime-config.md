@@ -29,7 +29,7 @@ python3 scripts/runtime_config.py show --config config/linux.env.example
 | Spring 业务变量 | [示例](../../.env.example)中登录、自测、接收提交、消费并发、上传、题包、超时与租约按原名传给单体。省略时沿用 [Spring 默认值](../../apps/server/cherry-server/src/main/resources/application.yaml) |
 | `CHERRY_FORMAL_PARALLELISM`、`CHERRY_AUTHORING_PARALLELISM`、`CHERRY_AGENT_PARALLELISM` | 正式提交、出题、助手的消费并发。与自测上限和节点容量分别生效。`CHERRY_SUBMISSION_ACCEPTING=false` 仅暂停新提交，任务系统未启用时不能通过此项开启 |
 | `JUDGE_PARALLELISM`、`JUDGE_QUEUE_SIZE` | 执行与排队容量，Go 按实际值注册。本地默认 2、8 |
-| `CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL`、`CHERRY_OJ_JUDGE_NODE_LANGUAGES` | 本地默认 3s 和 cpp,c,java。节点启动时核对工具链，按心跳和租约三分之一中较短者续租 |
+| `CHERRY_OJ_JUDGE_NODE_HEARTBEAT_INTERVAL`、`CHERRY_OJ_JUDGE_NODE_LANGUAGES` | 本地默认 3s 和 cpp,c,java,pypy。开发镜像的 pypy 使用 Debian pypy3，独立于原生 Linux 工具链。节点启动时核对工具链，按心跳和租约三分之一中较短者续租 |
 | `JUDGE_CPUS`、`JUDGE_MEMORY_LIMIT`、`JUDGE_PIDS_LIMIT`、`ENGINE_LOG_LEVEL` | 判题容器 CPU、总内存、进程数和 Go 日志级别。不会改变单次执行的硬上限 |
 | `JUDGE_STORE_SIZE`、`JUDGE_WORKSPACE_SIZE` | 前者同时用于 Docker 临时盘与 Go 的 `CHERRY_OJ_EXECUTION_STORE_MAX_TOTAL_BYTES`，最少 64 MiB。后者为编译和运行工作区。Docker 容量用字节数或正整数加 k、m、g，按 1024 进位。Go 文件配置仍用整数字节 |
 | `*_HEALTH_*`、`*_STOP_GRACE_PERIOD` | 每个容器独立使用相应健康检查和停机参数，详见示例 |
