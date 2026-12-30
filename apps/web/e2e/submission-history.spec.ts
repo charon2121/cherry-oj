@@ -812,6 +812,30 @@ test.describe('history calendar boundaries', () => {
   });
 });
 
+test('the entire PyPy display name fits in the personal history at wide and compact widths', async ({
+  page,
+}) => {
+  const { auth, attempts } = await manyAttempts(page);
+  const displayName = 'Python 3 (PyPy)';
+  auth.directory.push({ id: 'pypy', displayName });
+  attempts[0]!.languageId = 'pypy';
+  await page.goto('/submissions');
+  const cell = page.getByRole('region', { name: '我的提交记录' }).getByTitle(displayName).first();
+  await expect(cell).toBeVisible();
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const size = await cell.evaluate((node) => ({
+      clipped: node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight,
+      height: node.clientHeight,
+      lineHeight: parseFloat(getComputedStyle(node).lineHeight),
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+    }));
+    expect(size.clipped, 'language at ' + width).toBe(false);
+    expect(size.overflow, 'layout at ' + width).toBe(false);
+    if (width >= 1280) expect(size.height).toBeLessThanOrEqual(size.lineHeight + 1);
+  }
+});
+
 test('@core personal history uses the authenticated API and preserves search and ownership', async ({
   page,
 }) => {

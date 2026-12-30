@@ -50,7 +50,7 @@ export function HistoryRows({
   const layout = cn(
     grid,
     personal &&
-      '@min-[60rem]/records:grid-cols-[minmax(0,1fr)_10rem_5rem_6rem_6.5rem_6rem_5rem_1rem]',
+      '@min-[60rem]/records:grid-cols-[minmax(0,1fr)_10rem_5rem_8rem_6.5rem_6rem_5rem_1rem]',
   );
   return (
     <section aria-label={personal ? '我的提交记录' : '本题提交记录'} className="@container/records">
@@ -119,7 +119,7 @@ export function HistoryRows({
                       </span>
                       <span
                         title={language}
-                        className="text-muted col-start-1 truncate text-xs @min-[34rem]/records:col-auto @min-[34rem]/records:text-sm"
+                        className="text-muted col-start-1 line-clamp-2 min-w-0 text-xs text-balance wrap-anywhere @min-[34rem]/records:col-auto @min-[34rem]/records:text-sm"
                       >
                         {language}
                       </span>
