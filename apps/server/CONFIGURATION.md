@@ -12,7 +12,7 @@ Compose 和开发脚本按服务传入配置，裸 JAR 读取进程环境并使�
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 [V1–V12 迁移](../../docs/database-design.md#模块化单体的目标库) |
+| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 [V1–V18 迁移](../../docs/database-design.md#模块化单体的目标库) |
 | `CHERRY_SERVER_FILES_ROOT` | 私有上传文件根目录，默认 `./data/cherry-server/files`。根 Compose 使用 `state` 卷中的 `/state/files`，开发脚本工作区使用独立卷 `private-files` |
 | `CHERRY_SERVER_TEST_DATA_ROOT` | 测试数据根目录，默认 `./data/cherry-server/testdata`。同一实例每次启动使用同一目录，接入判题节点时将该目录只读挂载给节点 |
 | `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。关闭后同时禁用常规自测和助手自测工具，不影响标定、正式判题和历史查询 |
@@ -56,19 +56,20 @@ Bot 头像仅保存裁剪后重新编码的 PNG，上传后未使用及更换后
 
 1. 在后台「AI 助手 → 添加模型」或 Bot 设置中填写公网 HTTPS Base URL、API Key 与模型标识。预填的 `https://api.openai.com/v1` 和 `gpt-4.1-mini` 都可修改。
    显示名称默认使用模型标识。若标识超过 60 个字符，请另填一个较短的显示名称。
-   服务需支持 OpenAI Responses、流式输出和严格函数调用。保存仅做本地校验，无需重启，也不会向服务商发请求。
+   服务需支持 OpenAI Responses、流式输出、严格函数调用及工作中追问所需的 `tool_choice=required`。保存仅做本地校验，无需重启，也不会向服务商发请求。
 2. 首个模型自动成为默认模型。每位管理员可在「模型管理」中维护最多 32 个连接。Bot 可以跟随默认模型或固定使用其中一个。
    添加同一地址的模型时可复制本人的已有密钥，复制后分别加密保存，后续更新互不影响。更换地址需重新填写密钥。
 3. 切换默认模型或修改连接时，实际服务地址发生变化的 Bot 会停止未完成的任务，并撤销待审批操作、提醒和订阅。
    删除固定使用中的连接前须先调整相关 Bot。存在其他连接时，删除默认模型前须先指定新的默认模型。
 
-V10 自动将数据库中已有的个人连接设为默认模型，保留原密文与目录版本。升级前的 Bot 跟随默认模型。V12 为已有 Bot 保留协作模式和私有题写入范围。
+V10 自动将数据库中已有的个人连接设为默认模型，保留原密文与目录版本。升级前的 Bot 跟随默认模型。V12 为已有 Bot 保留协作模式和私有题写入范围。V13 增加启停状态，原有 Bot 保持启用。V14、V15 保存对话工作区及其执行范围，不为旧 Bot 增加运行限制或发布权限。V16 记录同一出题工作的[模型恢复状态](../../docs/protocols/agent.md)，无需配置开关。
+V17 保存独立数据验证程序和作业，V18 为条件等待增加索引表。升级后在 Bot 设置的「环境感知」中逐项授权，同时勾选相应的[领域读取权限](../../docs/protocols/agent.md#环境感知)。例如等待语言上线需要「等待条件」和语言目录或节点查询权限。无需额外队列。
 
 | 配置 | 用途 |
 |---|---|
 | `CHERRY_SERVER_TASKS_ENABLED` | 需为 `true` 并按[异步任务配置](#独立单体的异步任务)接入 RabbitMQ。任务服务会订阅 `agent.v1`，即使模型尚未开启 |
 | `CHERRY_AGENT_KEY_FILE` | 仅指定用于加密的主密钥文件路径。默认 `./data/cherry-server/private/agent.key`，首次保存时自动创建。根 Compose 使用 `/state/agent.key`，开发脚本工作区使用独立卷 `agent-keys` |
-| `CHERRY_AGENT_SANDBOX_ENABLED` | 默认 `false`。仅在所有可达执行路径都经过原生 Linux sandbox 时开启。包括自测、标定和 problem-build 调用的节点。构建还须按上表配置出题器。禁止在本地直接执行模式开启 |
+| `CHERRY_AGENT_SANDBOX_ENABLED` | 默认 `false`。仅在所有可达执行路径都经过原生 Linux sandbox 时开启。包括自测、管理员及 Bot 的独立数据验证、驱动验证、标定和 problem-build 调用的节点。独立验证使用 C++ 节点和出题队列，构建还须按上表配置出题器。禁止在本地直接执行模式开启，关闭时管理员仍可保存程序和查看报告 |
 
 **备份和恢复**。主密钥是 32 字节原始二进制文件，需位于支持 POSIX 权限的私有目录，文件权限 `0600` 或 `0400`。
 不能使用符号链接，直接父目录不能允许组或其他用户写入。多实例必须使用同一份主密钥。应在独立的安全位置备份，不放进数据库、判题数据目录、镜像或应用发布包。
