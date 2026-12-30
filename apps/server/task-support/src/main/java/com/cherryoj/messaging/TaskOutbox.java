@@ -124,6 +124,14 @@ public final class TaskOutbox {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    List<UUID> open(Kind kind, String task) {
+        return jdbc.query(
+                "SELECT BIN_TO_UUID(event_id) FROM task_outbox WHERE kind=? AND task_id=UUID_TO_BIN(?) AND settled_at IS NULL",
+                (row, n) -> UUID.fromString(row.getString(1)),
+                kind.name(),
+                task);
+    }
+
     List<UUID> recover() {
         return deliveryRead.execute(status -> jdbc.query(
                 "SELECT BIN_TO_UUID(event_id) FROM task_outbox WHERE settled_at IS NULL FOR SHARE",

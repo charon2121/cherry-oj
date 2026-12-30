@@ -4,6 +4,7 @@ import com.rabbitmq.client.ConnectionFactory;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -74,6 +75,24 @@ public final class TaskDelivery implements AutoCloseable {
 
     private void signal(UUID id) {
         if (!closed) control.execute(() -> notifyEvent(id, false));
+    }
+
+    /** 提交后按业务键唤醒已有事件，不在业务事务线程做查询，不额外投递已确认的消息。 */
+    public void recheck(TaskMessage.Kind kind, Supplier<List<String>> affected) {
+        if (!closed) timers.execute(() -> signalExisting(kind, affected));
+    }
+
+    private void signalExisting(TaskMessage.Kind kind, Supplier<List<String>> affected) {
+        if (closed) return;
+        try {
+            for (String task : affected.get()) outbox.open(kind, task).forEach(this::signal);
+        } catch (RuntimeException error) {
+            LOG.warn(
+                    "tasks.recheck.failed kind={} type={}",
+                    kind,
+                    error.getClass().getSimpleName());
+            if (!closed) timers.schedule(() -> signalExisting(kind, affected), 2, TimeUnit.SECONDS);
+        }
     }
 
     private void connect() {
