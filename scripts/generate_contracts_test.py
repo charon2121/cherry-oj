@@ -9,13 +9,49 @@ from pathlib import Path
 from unittest.mock import patch
 
 from generate_contracts import (
-    NOTICE, ROOT, generated_files, load, obsolete_java_files, state_files, state_values, verdict_files,
+    NOTICE, ROOT, agent_work_parameters, driver_limits, generated_files, load, obsolete_java_files, state_files, state_values,
+    verification_parameters, verdict_files,
 )
 from limit_contracts import limit_files
 from problem_contracts import problem_files
 
 
 class GeneratedContractsTest(unittest.TestCase):
+    def test_environment_tools_use_closed_schemas_and_preserve_plain_replies(self) -> None:
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        tools = agent_work_parameters(web)
+        reply = tools["work_reply"]
+        self.assertEqual(["text", "evidenceRunIds"], reply["required"])
+        self.assertFalse(reply["additionalProperties"])
+        text = reply["properties"]["text"]
+        self.assertEqual(("string", 0, 16000), (text["type"], text.get("minLength", 0), text["maxLength"]))
+        evidence = reply["properties"]["evidenceRunIds"]
+        self.assertEqual(("array", 0, 8), (evidence["type"], evidence["minItems"], evidence["maxItems"]))
+        self.assertTrue(evidence["uniqueItems"])
+        self.assertEqual(tools["work_update"]["properties"]["runId"], evidence["items"])
+        for method in ("resource_list", "resource_inspect", "resource_compare",
+                       "resource_relations", "environment_changes"):
+            self.assertEqual(tools["resource_list"], tools[method])
+        for method in ("resource_list", "evidence_read", "environment_describe", "condition_wait"):
+            self.assertFalse(tools[method]["additionalProperties"])
+            self.assertNotIn("$ref", str(tools[method]))
+        timeout = tools["condition_wait"]["properties"]["timeoutSeconds"]
+        self.assertEqual((1, 86400), (timeout["minimum"], timeout["maximum"]))
+        web["AgentResourceArguments"]["required"].remove("offset")
+        with self.assertRaisesRegex(ValueError, "严格工具定义"):
+            agent_work_parameters(web)
+
+    def test_oracle_and_driver_consume_the_same_examples(self) -> None:
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        self.assertNotIn("x-max-utf8-bytes", str(verification_parameters(web)))
+        params = web["AgentTestDataVerifyArguments"]["properties"]
+        params["cases"]["maxItems"] -= 1
+        with self.assertRaisesRegex(ValueError, "自编对照"):
+            verification_parameters(web)
+        params["source"]["maxLength"] += 1
+        with self.assertRaisesRegex(ValueError, "程序上限"):
+            verification_parameters(web)
+
     def test_agent_case_schema_must_follow_the_problem_editor(self) -> None:
         for schema, key in (("AgentTestDataListArguments", "problemId"),
                             ("AgentTestDataEditArguments", "baseDigest"),
@@ -26,6 +62,23 @@ class GeneratedContractsTest(unittest.TestCase):
                     api if name == "web-api.openapi.json" else load(name))):
                 with self.assertRaisesRegex(ValueError, "助手与工作台"):
                     state_files()
+
+    def test_driver_probes_and_result_counts_stay_in_sync(self) -> None:
+        web = load("web-api.openapi.json")["components"]["schemas"]
+        cases = web["AgentVerifyDriverArguments"]["properties"]["cases"]
+        cases["maxItems"] += 1
+        with self.assertRaisesRegex(ValueError, "计数上限"):
+            driver_limits(web)
+        for key in ("total", "passed"):
+            web["AgentDriverVerification"]["properties"][key]["maximum"] += 2
+        with self.assertRaisesRegex(ValueError, "计数上限"):
+            driver_limits(web)
+        for value in web["VerificationCounts"]["properties"].values():
+            value["maximum"] += 2
+        self.assertEqual(driver_limits(web)["cases"], cases["maxItems"])
+        cases["items"]["properties"]["input"]["x-max-utf8-bytes"] += 1
+        with self.assertRaisesRegex(ValueError, "期望输出"):
+            driver_limits(web)
 
     def test_java_outputs_belong_to_active_modules_and_match_their_packages(self) -> None:
         modules = ET.parse(ROOT / "apps/server/pom.xml").findall("{*}modules/{*}module")

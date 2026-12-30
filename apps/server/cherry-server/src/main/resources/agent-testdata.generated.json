@@ -18,6 +18,95 @@
       }
     }
   },
+  "testdata_verify": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "problemId",
+      "kind",
+      "version",
+      "source",
+      "candidateJobId",
+      "names",
+      "cases"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "INPUT",
+          "ORACLE",
+          "CUSTOM"
+        ],
+        "description": "INPUT 检查原输入。ORACLE 由原输入独立计算答案并按判题规则比对。CUSTOM 先读两个字节数及换行，再读取原输入和已有答案。INPUT 与 CUSTOM 输出 OK 或 FAIL，可在同一行空格后说明原因。"
+      },
+      "version": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 65536,
+        "minLength": 1,
+        "description": "完整的 C++ 程序，UTF-8 最多 64 KiB。"
+      },
+      "candidateJobId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "names": {
+        "type": "array",
+        "maxItems": 1000,
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+        },
+        "description": "按数据原顺序运行，空数组为全部。"
+      },
+      "cases": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "自编边界用例，每侧最多 16 KiB UTF-8。",
+          "required": [
+            "input",
+            "expected"
+          ],
+          "properties": {
+            "input": {
+              "type": "string",
+              "maxLength": 16384
+            },
+            "expected": {
+              "type": "string",
+              "maxLength": 16384
+            }
+          }
+        }
+      }
+    },
+    "description": "仅在用私有题。version 与本次独立 C++ 源码 source 二选一。默认使用当前数据，候选传 candidateJobId，自编对照传 cases 且 names 为空。验证驱动前先用 ORACLE 独立计算同一批自编对照，不能调用驱动或照抄期望。"
+  },
   "testdata_edit": {
     "type": "object",
     "additionalProperties": false,

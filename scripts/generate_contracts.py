@@ -157,6 +157,10 @@ WEB_ENUMS = {
     "ComparisonStatus": "ProblemPackageComparison.status",
     "AgentAutonomy": "AgentBot.autonomy", "AgentScope": "AgentBot.scope",
     "AgentAvatar": "AgentBot.avatar", "AgentRole": "AgentMessage.role",
+    "AgentDelivery": "AgentDelivery",
+    "AgentDriverStatus": "AgentDriverStatus",
+    "VerificationKind": "VerificationKind", "VerificationTarget": "VerificationTarget",
+    "VerificationVerdict": "VerificationVerdict",
     "AgentRunStatus": "AgentRun.status", "AgentActionStatus": "AgentAction.status",
     "AgentTriggerKind": "AgentTrigger.kind", "AgentEventType": "AgentEvent.type",
 }
@@ -233,7 +237,9 @@ def test_data_headers(api: dict[str, Any]) -> list[str]:
     if digest != api["components"]["schemas"]["SetProblemLimitsRequest"]["properties"]["testDataDigest"]["pattern"]:
         raise ValueError("测试数据与手动限制的指纹格式不一致")
     web = api["components"]["schemas"]
-    for tool in ("AgentTestDataListArguments", "AgentTestDataEditArguments", "AgentTestDataGenerateArguments"):
+    for tool in ("AgentTestDataListArguments", "AgentTestDataEditArguments", "AgentTestDataGenerateArguments",
+                 "AgentTestDataVerifyArguments", "AgentSetLanguagesArguments", "AgentVerifyDriverArguments", "AgentSetLimitsArguments",
+                 "AgentPublishArguments"):
         if web[tool]["properties"]["problemId"]["pattern"] != uuid:
             raise ValueError("助手与工作台的题目编号格式不一致")
     listing = web["AgentTestDataListResult"]["properties"]
@@ -252,6 +258,90 @@ def test_data_headers(api: dict[str, Any]) -> list[str]:
             f"    public static final int REUSE_MAX_LENGTH = {reuse['maxLength']};"]
 
 
+def agent_work_parameters(web: dict[str, Any]) -> dict[str, Any]:
+    """内联模型参数中包括数组元素在内的契约引用。"""
+    def inline(value: Any) -> Any:
+        if isinstance(value, list):
+            return [inline(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "$ref" in value:
+            return inline(web[value["$ref"].removeprefix("#/components/schemas/")])
+        # 扩展注释由服务端按 UTF-8 字节校验，不传给模型的严格 JSON Schema 解析器。
+        return {key: inline(item) for key, item in value.items() if not key.startswith("x-")}
+
+    parameters = {}
+    for name, schema in (("work_start", "AgentWorkStartArguments"),
+                         ("work_update", "AgentWorkUpdateArguments"),
+                         ("work_reply", "AgentWorkReplyArguments"),
+                         ("work_progress", "AgentWorkProgressArguments"),
+                         ("problem_set_languages", "AgentSetLanguagesArguments"),
+                         ("problem_verify_driver", "AgentVerifyDriverArguments"),
+                         ("problem_set_limits", "AgentSetLimitsArguments"),
+                         ("resource_list", "AgentResourceArguments"),
+                         ("resource_inspect", "AgentResourceArguments"),
+                         ("resource_relations", "AgentResourceArguments"),
+                         ("resource_compare", "AgentResourceArguments"),
+                         ("environment_changes", "AgentResourceArguments"),
+                         ("environment_describe", "AgentEnvironmentDescribeArguments"),
+                         ("evidence_read", "AgentEvidenceReadArguments"),
+                         ("condition_wait", "AgentConditionWaitArguments"),
+                         ("problem_publish", "AgentPublishArguments")):
+        tool = web[schema]
+        properties = dict(tool["properties"])
+        if set(properties) != set(tool["required"]) or tool["additionalProperties"]:
+            raise ValueError(f"{name} 必须是严格工具定义")
+        for key, prop in properties.items():
+            if name == "problem_set_limits" and key != "problemId" and prop != field(web, "SetProblemLimitsRequest." + key):
+                raise ValueError(f"助手与工作台的手动限制字段 {key} 不一致")
+        parameters[name] = inline(tool)
+    return parameters
+
+
+def verification_parameters(web: dict[str, Any]) -> dict[str, Any]:
+    """模型使用严格子集，字节数与名称去重在服务端继续校验。"""
+    schema = web["AgentTestDataVerifyArguments"]
+    params = schema["properties"]
+    if set(params) != set(schema["required"]) or schema["additionalProperties"]:
+        raise ValueError("testdata_verify 必须是严格工具定义")
+    if (params["kind"]["enum"] != web["VerificationKind"]["enum"]
+            or params["names"] != field(web, "StartVerificationRun.names")
+            or params["source"] != {**field(web, "SaveVerificationProgram.source"), "type": ["string", "null"]}):
+        raise ValueError("助手与工作台的验证方式、文件选择和程序上限必须一致")
+    if params["cases"] != {**field(web, "AgentVerifyDriverArguments.cases"), "type": ["array", "null"]}:
+        raise ValueError("验证数据和验证驱动的自编对照不一致")
+
+    def strict(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: strict(v) for key, v in value.items() if not key.startswith("x-") and key != "uniqueItems"}
+        if isinstance(value, list):
+            return [strict(item) for item in value]
+        return value
+
+    return strict(schema)
+
+
+def driver_limits(web: dict[str, Any]) -> dict[str, int]:
+    """每组边界和正式数据都应分别验证一次正确解和错解。"""
+    args = web["AgentVerifyDriverArguments"]["properties"]
+    results = web["AgentDriverVerification"]["properties"]
+    cases = args["cases"]
+    case = cases["items"]["properties"]
+    if case["input"] != case["expected"]:
+        raise ValueError("驱动边界用例输入和期望输出的限制应一致")
+    if args["referenceSource"]["maxLength"] != args["wrongSource"]["maxLength"]:
+        raise ValueError("驱动的正确解和错解长度上限应一致")
+    formal = field(web, "TestData.testcaseCount")["maximum"]
+    checks = 2 * (formal + cases["maxItems"])
+    if (field(web, "AgentWorkspace.testcaseCount")["maximum"] != formal
+            or any(results[key]["maximum"] != checks for key in ("total", "passed"))
+            or any(prop["maximum"] != checks for prop in web["VerificationCounts"]["properties"].values())):
+        raise ValueError("驱动验证计数上限必须覆盖两份解的全部测试点")
+    return {"attempts": results["attempts"]["maximum"], "checks": checks, "formal": formal,
+            "cases": cases["maxItems"], "caseBytes": case["input"]["x-max-utf8-bytes"],
+            "sourceLength": args["referenceSource"]["maxLength"], "reasonLength": results["reason"]["maxLength"]}
+
+
 def state_files() -> dict[str, str]:
     states, pattern = state_values()
     api = load("web-api.openapi.json")
@@ -259,10 +349,13 @@ def state_files() -> dict[str, str]:
     output = limit_files(web, states["CalibrationKind"], NOTICE) | problem_files(web, NOTICE)
     # 模型接收的结构化参数与管理端审批页使用同一份定义，运行时只打包工具参数。
     parameters = {"testdata_list": web["AgentTestDataListArguments"],
+                  "testdata_verify": verification_parameters(web),
                   "testdata_edit": web["AgentTestDataEditArguments"],
                   "testdata_generate": generator_parameters(web, load("problem-authoring.schema.json")["$defs"])}
     output["apps/server/cherry-server/src/main/resources/agent-testdata.generated.json"] = (
         json.dumps(parameters, indent=2, ensure_ascii=False) + "\n")
+    output["apps/server/agent-module/src/main/resources/agent-work.generated.json"] = (
+        json.dumps(agent_work_parameters(web), indent=2, ensure_ascii=False) + "\n")
     default_sort = web["ProblemSort"]["default"]
     if default_sort not in states["Sort"]:
         raise ValueError("题目默认排序必须属于 ProblemSort")
@@ -278,12 +371,18 @@ def state_files() -> dict[str, str]:
         'var languageID = regexp.MustCompile("^" + LanguageIDExpr + "$")\n\n'
         'func ValidLanguageID(id string) bool { return languageID.MatchString(id) }\n'
     )
+    driver = driver_limits(web)
     ts = [f"// {NOTICE}", f"export const errorCodePattern = new RegExp({json.dumps(pattern)});",
+          f"export const driverLimits = {json.dumps(driver)} as const;",
           f"export const languageIdPattern = new RegExp({language_pattern});"]
     java = [f"// {NOTICE}", "package com.cherryoj.contract;", "", "public final class States {",
             "    private States() {}", "", f"    public static final String ERROR_CODE_PATTERN = {json.dumps(pattern)};",
             f"    public static final String LANGUAGE_ID_PATTERN = {language_pattern};",
             *test_data_headers(api),
+            f"    public static final int DRIVER_ATTEMPT_LIMIT = {driver['attempts']};",
+            f"    public static final int DRIVER_CASE_LIMIT = {driver['cases']};",
+            f"    public static final int DRIVER_CHECK_LIMIT = {driver['checks']};",
+            f"    public static final int DRIVER_CASE_BYTES = {driver['caseBytes']};",
             f'    public static final String USER_STATUS_PATTERN = "^({"|".join(states["UserStatus"])})$";']
     for name, values in states.items():
         ts.append(f"export const {name[0].lower() + name[1:]}Values = {json.dumps(values)} as const;")

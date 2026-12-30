@@ -59,9 +59,9 @@ Web 的完整 API 类型仍由 `apps/web` 下的 `npm run generate:api` 生成�
 | 16 | 运行限制推导 | 判题模块推导；题目模块、提交模块消费 | 基准限制（手动设置或标程标定） + `contracts/languages.json` 的 `limitModel` 推导各语言绝对限制，随 JudgeInput 冻结；同题多语言配置、标定管理与就绪语言查询 | [`limits.md`](./limits.md) |
 | 17 | 语言运行约定 | 题目、提交与判题模块、judge 与工具链 | 语言 id、文件组织、运行命令、错误与预算语义 | 字段：[`languages.json`](../../contracts/languages.json)；运行：[`languages.md`](./languages.md) |
 | 18 | 应用发布与升级 | 构建器、运维工具 ↔ systemd 与 Nginx | 应用归档、release.json、deployment.json、升级回滚与中断恢复 | [`app-release.md`](./app-release.md) |
-| 19 | 自动出题 | 管理端 ↔ cherry-server ↔ problem-build | 管理任务经 HTTP 提交与查询，执行器读取冻结输入并写报告和 ZIP | [`problem-authoring.md`](./problem-authoring.md) |
+| 19 | 自动出题与数据验证 | 管理端 ↔ cherry-server ↔ problem-build 或 Go judge | 管理任务经 HTTP 提交与查询。构建器写报告和 ZIP，独立验证直接使用隔离试运行 | [`problem-authoring.md`](./problem-authoring.md) |
 | 20 | 题目导出格式 v1 | Cherry OJ 导出方 ↔ 导入方或校验工具 | 单题 UTF-8 JSON，包括出题材料与当前测试数据 | [字段契约](../../contracts/problem-package.schema.json) · [文件与复现规则](./problem-package.md) |
-| 21 | AI 助手 | 管理端 ↔ cherry-server ↔ 兼容 OpenAI Responses 的模型服务 | 个人模型连接、联系人、头像文件、HTTP、SSE、工具调用与确认 | [Web API](../../contracts/web-api.openapi.json) · [对话与安全边界](./agent.md) |
+| 21 | AI 助手 | 管理端 ↔ cherry-server ↔ 兼容 OpenAI Responses 的模型服务 | 个人模型连接、联系人、头像文件、HTTP、SSE、工具调用与确认 | [Web API](../../contracts/web-api.openapi.json) · [对话与安全边界](./agent.md) · [环境感知](./agent.md#环境感知) |
 | 22 | 环境配置 v2 | Compose、开发启动器、应用环境与原生节点渲染器 | 非敏感 `.env`、按服务投递参数 | [字段契约](../../contracts/runtime-config.schema.json) · [配置映射与校验](./runtime-config.md) |
 
 `contracts/` 中的**数据模型与词表**也用于跨模块校验：

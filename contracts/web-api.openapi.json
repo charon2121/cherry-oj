@@ -2552,7 +2552,7 @@
           "AdminProblems"
         ],
         "operationId": "listProblemAuthoringJobs",
-        "description": "仅 ADMIN。按最近创建倒序返回这道题最近 50 个任务。",
+        "description": "仅 ADMIN。按最近创建倒序返回这道题最近 50 个构建或提案任务。数据验证使用独立入口。",
         "responses": {
           "200": {
             "description": "成功。",
@@ -4463,6 +4463,317 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteAgentBot",
+        "summary": "按 Bot 和会话版本永久删除本人 Bot、聊天、产物、操作详情、记忆与触发器，解绑头像。保留题库、模型连接和业务审计。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "按 Bot 和会话版本永久删除本人 Bot、聊天、产物、操作详情、记忆与触发器，解绑头像。保留题库、模型连接和业务审计。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
+      }
+    },
+    "/api/admin/agent/bots/{botId}/enabled": {
+      "put": {
+        "operationId": "setAgentBotEnabled",
+        "summary": "按版本停用或恢复本人 Bot。停用时终止未完成任务和审批，暂停触发器。恢复不补发过期提醒。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按版本停用或恢复本人 Bot。停用时终止未完成任务和审批，暂停触发器。恢复不补发过期提醒。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBotSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBotEnabled"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agent/bots/{botId}/copy": {
+      "post": {
+        "operationId": "copyAgentBot",
+        "summary": "按版本复制本人 Bot 的配置与头像。副本独立启用，不带历史、记忆、任务及触发器。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按版本复制本人 Bot 的配置与头像。副本独立启用，不带历史、记忆、任务及触发器。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBotSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBotCopy"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/agent/bots/{botId}/history": {
+      "delete": {
+        "operationId": "clearAgentBotHistory",
+        "summary": "按 Bot 和会话版本停止任务、清空聊天及产物和操作详情，返回带新会话编号的 Bot。保留设置、记忆与触发器。",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按 Bot 和会话版本停止任务、清空聊天及产物和操作详情，返回带新会话编号的 Bot。保留设置、记忆与触发器。",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBotSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiProblemResponse"
+          }
+        }
       }
     },
     "/api/admin/agent/bots/{botId}/memories": {
@@ -5947,6 +6258,517 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AgentVersion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/test-data/verification": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "getVerificationOverview",
+        "description": "仅 ADMIN，no-store。查看本题的验证程序和最近 50 个验证任务。受信执行器未启用时仍可保存程序和查看历史。",
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationOverviewSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：JSON 格式无效。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN 或 CSRF 校验失败。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/test-data/verification/programs/{kind}": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "kind",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/VerificationKind"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "saveVerificationProgram",
+        "description": "仅 ADMIN，no-store。按题和类型保存独立程序。在用题可写，旧版本返回 409。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveVerificationProgram"
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "description": "VALIDATION_FAILED：JSON 格式无效。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN 或 CSRF 校验失败。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationProgramSuccess"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/test-data/verification/runs": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "startVerificationRun",
+        "description": "仅 ADMIN，no-store。只读验证在用题当前数据或未应用的私有题候选。冻结程序与数据指纹，重复请求返回同一任务。仅受信沙箱。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedAdminId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartVerificationRun"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationRunSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：JSON 格式无效。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN 或 CSRF 校验失败。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "AUTHORING_QUEUE_FULL：同时排队或运行的任务达到限制。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/problems/{problemId}/test-data/verification/runs/{runId}": {
+      "parameters": [
+        {
+          "name": "problemId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "runId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "AdminProblems"
+        ],
+        "operationId": "getVerificationReport",
+        "description": "仅 ADMIN，no-store。查看逐组报告和当次程序。过期结果仍可查。差异最多每侧 1024 个字符。",
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationReportSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_FAILED：JSON 格式无效。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN 或 CSRF 校验失败。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PROBLEM_NOT_FOUND 或 AUTHORING_JOB_NOT_FOUND。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROW_VERSION_CONFLICT、RESOURCE_STATE_CONFLICT、AUTHORING_INPUT_CHANGED 或 AUTHORING_ARTIFACT_CHANGED。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE：请求正文超过 8 MiB。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "VALIDATION_FAILED：字段或交叉约束不合法。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AUTHORING_UNAVAILABLE：部署未启用构建执行器或模型，或产物暂不可用。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
               }
             }
           }
@@ -9019,7 +9841,8 @@
             "type": "string",
             "enum": [
               "BUILD",
-              "PROPOSAL"
+              "PROPOSAL",
+              "VERIFY"
             ]
           },
           "status": {
@@ -9965,6 +10788,42 @@
           }
         }
       },
+      "AgentBotEnabled": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "enabled"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AgentBotCopy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "name"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      },
       "AgentBot": {
         "type": "object",
         "additionalProperties": false,
@@ -9983,7 +10842,8 @@
           "conversationId",
           "connectionId",
           "autonomy",
-          "scope"
+          "scope",
+          "enabled"
         ],
         "properties": {
           "id": {
@@ -10061,7 +10921,8 @@
           },
           "conversationId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "当前唯一聊天。清空历史后换用新的会话编号。"
           },
           "connectionId": {
             "type": [
@@ -10088,6 +10949,10 @@
             ],
             "default": "PRIVATE",
             "description": "题目修改范围，ALL 仍须授予对应工具。"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "停用时保留设置和历史，禁止发送消息、审批执行和新建触发器。"
           }
         }
       },
@@ -10296,6 +11161,514 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/AgentWorkspace"
+          }
+        }
+      },
+      "AgentDelivery": {
+        "type": "string",
+        "enum": [
+          "GENERAL",
+          "DRAFT",
+          "TEST_DATA",
+          "READY",
+          "PUBLISHED"
+        ],
+        "description": "普通工作、私有草稿、已保存正式测试点、通过公开检查、已公开且可作答。"
+      },
+      "AgentWorkspace": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "后台工作的计划和最近核对结果。ready 要求公开检查通过且目标语言全部就绪，不代表独立验题或正式提交通过。",
+        "required": [
+          "version",
+          "plan",
+          "requirements",
+          "progress",
+          "delivery",
+          "problemId",
+          "testcaseCount",
+          "limitsReady",
+          "ready",
+          "published",
+          "checkedAt",
+          "targetLanguageIds",
+          "languages"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "plan": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "requirements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            }
+          },
+          "progress": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/AgentDelivery"
+          },
+          "problemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "testcaseCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "limitsReady": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "checkedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "targetLanguageIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/LanguageId"
+            },
+            "description": "null 表示等待确定新题或已有题的语言范围，确定后固定到本轮。"
+          },
+          "languages": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/AgentWorkspaceLanguage"
+            },
+            "description": "仅目标语言的最近核对结果。尚未核对时为空。"
+          },
+          "dataVerification": {
+            "$ref": "#/components/schemas/AgentVerificationResult"
+          },
+          "sourceSequences": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "waiting": {
+            "$ref": "#/components/schemas/AgentWaiting"
+          }
+        }
+      },
+      "AgentWorkspaceLanguage": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "单门语言的配置、运行限制、在线和作答状态。未就绪时说明原因，不含代码。",
+        "required": [
+          "languageId",
+          "displayName",
+          "configured",
+          "limitsReady",
+          "online",
+          "ready",
+          "reason"
+        ],
+        "properties": {
+          "languageId": {
+            "$ref": "#/components/schemas/LanguageId"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "limitsReady": {
+            "type": "boolean"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1024
+          },
+          "driverVerification": {
+            "$ref": "#/components/schemas/AgentDriverVerification"
+          }
+        }
+      },
+      "AgentDriverStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "PASSED",
+          "FAILED",
+          "BLOCKED"
+        ]
+      },
+      "AgentDriverVerification": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "同一 Bot 对该语言当前版本的驱动验证。attempts 为本次工作修订轮次，passed / total 按两种解在正式和边界测试中符合预期的逐点结果计数。",
+        "required": [
+          "status",
+          "attempts",
+          "passed",
+          "total",
+          "reason"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AgentDriverStatus"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "edge": {
+            "$ref": "#/components/schemas/VerificationCounts"
+          },
+          "formal": {
+            "$ref": "#/components/schemas/VerificationCounts"
+          }
+        }
+      },
+      "AgentVerifyDriverArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "在受信沙箱验证在用私有 CORE 题，代码只含用户需要填写的部分。全套正式数据和自编边界用例都运行两种解。 获 testdata_verify 授权时，同一工作修订下本批 cases 须先通过独立 ORACLE 验证。",
+        "required": [
+          "problemId",
+          "languageId",
+          "referenceSource",
+          "wrongSource",
+          "cases"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "languageId": {
+            "$ref": "#/components/schemas/LanguageId"
+          },
+          "referenceSource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "与初始代码签名一致、应在每一组得到 AC 的正确解。"
+          },
+          "wrongSource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "同签名、能正常运行但每组都得到 WA 的错解。包括空输入等边界也应返回明确错误的结果。"
+          },
+          "cases": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "自编边界用例，每侧最多 16 KiB UTF-8。",
+              "required": [
+                "input",
+                "expected"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string",
+                  "maxLength": 16384,
+                  "x-max-utf8-bytes": 16384
+                },
+                "expected": {
+                  "type": "string",
+                  "maxLength": 16384,
+                  "x-max-utf8-bytes": 16384
+                }
+              }
+            }
+          }
+        }
+      },
+      "AgentWorkStartArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "objective",
+          "plan",
+          "delivery",
+          "publishOnly",
+          "languageIds"
+        ],
+        "properties": {
+          "objective": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "plan": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/AgentDelivery"
+          },
+          "publishOnly": {
+            "type": "boolean",
+            "description": "仅在明确要求按现状核对和发布已有题目时为 true，必须选择 PUBLISHED。需要新建或修改时为 false。"
+          },
+          "languageIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/LanguageId"
+            },
+            "description": "没有指定时填 null，新题默认全部可用语言，已有题保持原范围。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。"
+          }
+        }
+      },
+      "AgentWorkUpdateArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "requirement",
+          "publishOnly",
+          "languageIds"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "requirement": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "publishOnly": {
+            "type": "boolean",
+            "description": "用户要求保留现有内容、直接核对并上线时为 true。只能收紧范围，false 不能解除既有锁定。"
+          },
+          "languageIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/LanguageId"
+            },
+            "description": "未改变语言范围时填 null，沿用原目标。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。"
+          }
+        }
+      },
+      "AgentWorkReplyArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "evidenceRunIds"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 16000,
+            "description": "普通交谈填写非空答复。引用工作事实时填空字符串，由服务端按实际回执答复。"
+          },
+          "evidenceRunIds": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "普通交谈填 []。引用工作事实时填写本会话中对应的工作编号，不得使用题目、作业或消息编号。"
+          }
+        }
+      },
+      "AgentWorkProgressArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plan",
+          "progress"
+        ],
+        "properties": {
+          "plan": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "progress": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      },
+      "AgentSetLanguagesArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "按语言增量配置在用私有题，保留原顺序和未指定配置。不得重复或删除，受工具参数总长度限制。",
+        "required": [
+          "problemId",
+          "languages"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "languages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "languageId",
+                "starterCode",
+                "judgeTemplate"
+              ],
+              "properties": {
+                "languageId": {
+                  "$ref": "#/components/schemas/LanguageId"
+                },
+                "starterCode": {
+                  "type": "string",
+                  "maxLength": 1048576,
+                  "description": "可供作答的初始代码，CORE 提供方法签名和必要类型。"
+                },
+                "judgeTemplate": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "maxLength": 1048576,
+                  "x-max-utf8-bytes": 1048576,
+                  "description": "CORE 必须为完整驱动，按目录文件名引用用户代码。ACM 必须为 null。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AgentSetLimitsArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "仅在用私有题。题目版本、数据指纹与当前限制由服务端绑定。",
+        "required": [
+          "problemId",
+          "languageId",
+          "kind",
+          "cpuNs",
+          "memoryBytes",
+          "clockNs"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "languageId": {
+            "$ref": "#/components/schemas/LanguageId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CalibrationKind"
+          },
+          "cpuNs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "clockNs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          }
+        }
+      },
+      "AgentPublishArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "仅在用私有题。绑定题目版本、数据指纹和当前限制，重查公开条件。",
+        "required": [
+          "problemId"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
           }
         }
       },
@@ -10573,7 +11946,7 @@
         }
       },
       "AgentActionDetail": {
-        "description": "arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。",
+        "description": "arguments、baseline 和 result 保持原字符串封装。testdata_list 和 testdata_edit 的有效 JSON 内容分别见 AgentTestDataList* 和 AgentTestDataEdit*。失败时参数可能无效。 testdata_generate 的 arguments 见 AgentTestDataGenerateArguments，基线与结果沿用 BUILD。 testdata_verify 的参数与安全结果见 AgentTestDataVerifyArguments、AgentVerificationResult。",
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -11326,6 +12699,779 @@
           }
         },
         "description": "testdata_generate 仅在授权且有隔离执行环境时调用。固定使用 GENERATE_CASES 模式，沿用工具参数总长度限制。生成的候选需另行审批应用。"
+      },
+      "VerificationKind": {
+        "type": "string",
+        "enum": [
+          "INPUT",
+          "ORACLE",
+          "CUSTOM"
+        ],
+        "description": "INPUT 检查原输入。ORACLE 由原输入独立计算答案并按判题规则比对。CUSTOM 先读两个字节数及换行，再读取原输入和已有答案。INPUT 与 CUSTOM 输出 OK 或 FAIL，可在同一行空格后说明原因。"
+      },
+      "VerificationTarget": {
+        "type": "string",
+        "enum": [
+          "CURRENT",
+          "CANDIDATE",
+          "EXAMPLES"
+        ]
+      },
+      "VerificationVerdict": {
+        "type": "string",
+        "enum": [
+          "PASSED",
+          "REJECTED",
+          "MISMATCH",
+          "FORMAT_ERROR",
+          "COMPILE_ERROR",
+          "TIMEOUT",
+          "MEMORY_LIMIT",
+          "OUTPUT_LIMIT",
+          "RUNTIME_ERROR",
+          "PROTOCOL_ERROR",
+          "NODE_ERROR",
+          "SKIPPED"
+        ]
+      },
+      "VerificationCounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "executed",
+          "passed",
+          "unconfirmed",
+          "skipped"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "executed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "passed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "unconfirmed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2016
+          }
+        },
+        "description": "终态时计划数等于实际有执行回执数、无法确认数与未执行数之和。通过数包含在实际执行数内。"
+      },
+      "VerificationProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "version",
+          "source",
+          "updatedAt"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/VerificationKind"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1,
+            "x-max-utf8-bytes": 65536,
+            "description": "完整的 C++ 程序，UTF-8 最多 64 KiB。"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SaveVerificationProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "source"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483646
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1,
+            "x-max-utf8-bytes": 65536,
+            "description": "完整的 C++ 程序，UTF-8 最多 64 KiB。"
+          }
+        },
+        "description": "首次写入传 0，以后传已读取的版本。"
+      },
+      "StartVerificationRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clientRequestId",
+          "kind",
+          "version",
+          "testDataDigest",
+          "names",
+          "candidateJobId"
+        ],
+        "properties": {
+          "clientRequestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VerificationKind"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "testDataDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            },
+            "uniqueItems": true,
+            "description": "按数据原顺序运行，空数组为全部。"
+          },
+          "candidateJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "VerificationRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "version",
+          "target",
+          "candidateJobId",
+          "testDataDigest",
+          "status",
+          "counts",
+          "stale",
+          "reason",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VerificationKind"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "target": {
+            "$ref": "#/components/schemas/VerificationTarget"
+          },
+          "candidateJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "testDataDigest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "counts": {
+            "$ref": "#/components/schemas/VerificationCounts"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VerificationPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "verdict",
+          "reason",
+          "expected",
+          "actual",
+          "truncated"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/VerificationVerdict"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1024
+          },
+          "actual": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1024
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "VerificationReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run",
+          "source",
+          "points"
+        ],
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/VerificationRun"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1,
+            "x-max-utf8-bytes": 65536,
+            "description": "完整的 C++ 程序，UTF-8 最多 64 KiB。"
+          },
+          "points": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/VerificationPoint"
+            }
+          }
+        }
+      },
+      "VerificationOverview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled",
+          "programs",
+          "runs"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "programs": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/VerificationProgram"
+            }
+          },
+          "runs": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/VerificationRun"
+            }
+          }
+        }
+      },
+      "AgentTestDataVerifyArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "problemId",
+          "kind",
+          "version",
+          "source",
+          "candidateJobId",
+          "names",
+          "cases"
+        ],
+        "properties": {
+          "problemId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "INPUT",
+              "ORACLE",
+              "CUSTOM"
+            ],
+            "description": "INPUT 检查原输入。ORACLE 由原输入独立计算答案并按判题规则比对。CUSTOM 先读两个字节数及换行，再读取原输入和已有答案。INPUT 与 CUSTOM 输出 OK 或 FAIL，可在同一行空格后说明原因。"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 65536,
+            "minLength": 1,
+            "x-max-utf8-bytes": 65536,
+            "description": "完整的 C++ 程序，UTF-8 最多 64 KiB。"
+          },
+          "candidateJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "names": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,123}$"
+            },
+            "uniqueItems": true,
+            "description": "按数据原顺序运行，空数组为全部。"
+          },
+          "cases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "自编边界用例，每侧最多 16 KiB UTF-8。",
+              "required": [
+                "input",
+                "expected"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string",
+                  "maxLength": 16384,
+                  "x-max-utf8-bytes": 16384
+                },
+                "expected": {
+                  "type": "string",
+                  "maxLength": 16384,
+                  "x-max-utf8-bytes": 16384
+                }
+              }
+            }
+          }
+        },
+        "description": "仅在用私有题。version 与本次独立 C++ 源码 source 二选一。默认使用当前数据，候选传 candidateJobId，自编对照传 cases 且 names 为空。验证驱动前先用 ORACLE 独立计算同一批自编对照，不能调用驱动或照抄期望。"
+      },
+      "AgentVerificationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "kind",
+          "target",
+          "passed",
+          "stale",
+          "counts",
+          "failedOrdinals",
+          "reason"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VerificationKind"
+          },
+          "target": {
+            "$ref": "#/components/schemas/VerificationTarget"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/VerificationCounts"
+          },
+          "failedOrdinals": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/AgentVerificationCoverage"
+          }
+        },
+        "description": "仅自编对照返回失败组序号，从 1 开始。无源码、输入输出、程序诊断或失败原文。"
+      },
+      "VerificationOverviewSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationOverview"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "VerificationProgramSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationProgram"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "VerificationRunSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationRun"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "VerificationReportSuccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationReport"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiMeta"
+          }
+        }
+      },
+      "AgentWaiting": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "deadline"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AgentVerificationCoverage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "originalTotal",
+          "originalOrdinals",
+          "changedOrdinals",
+          "verdictCounts",
+          "unchangedRounds",
+          "fullBatch"
+        ],
+        "properties": {
+          "originalTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "originalOrdinals": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8
+            }
+          },
+          "changedOrdinals": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            }
+          },
+          "verdictCounts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "unchangedRounds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fullBatch": {
+            "type": "boolean"
+          }
+        },
+        "description": "originalOrdinals 对应本批各项在首次自编对照中的序号，0 为无法唯一匹配。changedOrdinals 为相对首次已更改预期的原序号。子集不能作为原始整批通过的依据。"
+      },
+      "AgentEnvironmentDescribeArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "AgentResourceArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "problemId",
+          "query",
+          "compareId",
+          "offset"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "PROBLEM",
+              "LANGUAGE",
+              "LIMIT",
+              "TEST_DATA",
+              "BUILD",
+              "VERIFICATION_PROGRAM",
+              "VERIFICATION_REPORT",
+              "NODE",
+              "QUEUE",
+              "SUBMISSION_STATS",
+              "TASK",
+              "ARTIFACT",
+              "MEMORY"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "problemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "compareId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        }
+      },
+      "AgentEvidenceReadArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "actionId",
+          "offset"
+        ],
+        "properties": {
+          "actionId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65536
+          }
+        }
+      },
+      "AgentConditionWaitArguments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "condition",
+          "languageId",
+          "problemId",
+          "jobId",
+          "timeoutSeconds"
+        ],
+        "properties": {
+          "condition": {
+            "type": "string",
+            "enum": [
+              "LANGUAGE_ONLINE",
+              "LANGUAGE_AVAILABLE",
+              "BUILD_FINISHED",
+              "VERIFICATION_FINISHED"
+            ]
+          },
+          "languageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "problemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "timeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          }
+        }
       }
     }
   }

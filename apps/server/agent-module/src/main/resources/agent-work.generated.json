@@ -1,0 +1,724 @@
+{
+  "work_start": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "objective",
+      "plan",
+      "delivery",
+      "publishOnly",
+      "languageIds"
+    ],
+    "properties": {
+      "objective": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "plan": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "delivery": {
+        "type": "string",
+        "enum": [
+          "GENERAL",
+          "DRAFT",
+          "TEST_DATA",
+          "READY",
+          "PUBLISHED"
+        ],
+        "description": "普通工作、私有草稿、已保存正式测试点、通过公开检查、已公开且可作答。"
+      },
+      "publishOnly": {
+        "type": "boolean",
+        "description": "仅在明确要求按现状核对和发布已有题目时为 true，必须选择 PUBLISHED。需要新建或修改时为 false。"
+      },
+      "languageIds": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "description": "没有指定时填 null，新题默认全部可用语言，已有题保持原范围。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。"
+      }
+    }
+  },
+  "work_update": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "runId",
+      "requirement",
+      "publishOnly",
+      "languageIds"
+    ],
+    "properties": {
+      "runId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "requirement": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "publishOnly": {
+        "type": "boolean",
+        "description": "用户要求保留现有内容、直接核对并上线时为 true。只能收紧范围，false 不能解除既有锁定。"
+      },
+      "languageIds": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "maxItems": 32,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "description": "未改变语言范围时填 null，沿用原目标。明确要求全部可用语言填 []，只有用户指定具体语言时才填完整目标编号列表。"
+      }
+    }
+  },
+  "work_reply": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "text",
+      "evidenceRunIds"
+    ],
+    "properties": {
+      "text": {
+        "type": "string",
+        "maxLength": 16000,
+        "description": "普通交谈填写非空答复。引用工作事实时填空字符串，由服务端按实际回执答复。"
+      },
+      "evidenceRunIds": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 8,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "description": "普通交谈填 []。引用工作事实时填写本会话中对应的工作编号，不得使用题目、作业或消息编号。"
+      }
+    }
+  },
+  "work_progress": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "plan",
+      "progress"
+    ],
+    "properties": {
+      "plan": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "progress": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      }
+    }
+  },
+  "problem_set_languages": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "按语言增量配置在用私有题，保留原顺序和未指定配置。不得重复或删除，受工具参数总长度限制。",
+    "required": [
+      "problemId",
+      "languages"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "languages": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 32,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "languageId",
+            "starterCode",
+            "judgeTemplate"
+          ],
+          "properties": {
+            "languageId": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+            },
+            "starterCode": {
+              "type": "string",
+              "maxLength": 1048576,
+              "description": "可供作答的初始代码，CORE 提供方法签名和必要类型。"
+            },
+            "judgeTemplate": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "maxLength": 1048576,
+              "description": "CORE 必须为完整驱动，按目录文件名引用用户代码。ACM 必须为 null。"
+            }
+          }
+        }
+      }
+    }
+  },
+  "problem_verify_driver": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "在受信沙箱验证在用私有 CORE 题，代码只含用户需要填写的部分。全套正式数据和自编边界用例都运行两种解。 获 testdata_verify 授权时，同一工作修订下本批 cases 须先通过独立 ORACLE 验证。",
+    "required": [
+      "problemId",
+      "languageId",
+      "referenceSource",
+      "wrongSource",
+      "cases"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "languageId": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      },
+      "referenceSource": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "与初始代码签名一致、应在每一组得到 AC 的正确解。"
+      },
+      "wrongSource": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 65536,
+        "description": "同签名、能正常运行但每组都得到 WA 的错解。包括空输入等边界也应返回明确错误的结果。"
+      },
+      "cases": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "自编边界用例，每侧最多 16 KiB UTF-8。",
+          "required": [
+            "input",
+            "expected"
+          ],
+          "properties": {
+            "input": {
+              "type": "string",
+              "maxLength": 16384
+            },
+            "expected": {
+              "type": "string",
+              "maxLength": 16384
+            }
+          }
+        }
+      }
+    }
+  },
+  "problem_set_limits": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "仅在用私有题。题目版本、数据指纹与当前限制由服务端绑定。",
+    "required": [
+      "problemId",
+      "languageId",
+      "kind",
+      "cpuNs",
+      "memoryBytes",
+      "clockNs"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "languageId": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "BASE",
+          "OVERRIDE"
+        ]
+      },
+      "cpuNs": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "memoryBytes": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "clockNs": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1
+      }
+    }
+  },
+  "resource_list": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type",
+      "id",
+      "problemId",
+      "query",
+      "compareId",
+      "offset"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "PROBLEM",
+          "LANGUAGE",
+          "LIMIT",
+          "TEST_DATA",
+          "BUILD",
+          "VERIFICATION_PROGRAM",
+          "VERIFICATION_REPORT",
+          "NODE",
+          "QUEUE",
+          "SUBMISSION_STATS",
+          "TASK",
+          "ARTIFACT",
+          "MEMORY"
+        ]
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "query": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "compareId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    }
+  },
+  "resource_inspect": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type",
+      "id",
+      "problemId",
+      "query",
+      "compareId",
+      "offset"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "PROBLEM",
+          "LANGUAGE",
+          "LIMIT",
+          "TEST_DATA",
+          "BUILD",
+          "VERIFICATION_PROGRAM",
+          "VERIFICATION_REPORT",
+          "NODE",
+          "QUEUE",
+          "SUBMISSION_STATS",
+          "TASK",
+          "ARTIFACT",
+          "MEMORY"
+        ]
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "query": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "compareId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    }
+  },
+  "resource_relations": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type",
+      "id",
+      "problemId",
+      "query",
+      "compareId",
+      "offset"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "PROBLEM",
+          "LANGUAGE",
+          "LIMIT",
+          "TEST_DATA",
+          "BUILD",
+          "VERIFICATION_PROGRAM",
+          "VERIFICATION_REPORT",
+          "NODE",
+          "QUEUE",
+          "SUBMISSION_STATS",
+          "TASK",
+          "ARTIFACT",
+          "MEMORY"
+        ]
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "query": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "compareId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    }
+  },
+  "resource_compare": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type",
+      "id",
+      "problemId",
+      "query",
+      "compareId",
+      "offset"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "PROBLEM",
+          "LANGUAGE",
+          "LIMIT",
+          "TEST_DATA",
+          "BUILD",
+          "VERIFICATION_PROGRAM",
+          "VERIFICATION_REPORT",
+          "NODE",
+          "QUEUE",
+          "SUBMISSION_STATS",
+          "TASK",
+          "ARTIFACT",
+          "MEMORY"
+        ]
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "query": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "compareId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    }
+  },
+  "environment_changes": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "type",
+      "id",
+      "problemId",
+      "query",
+      "compareId",
+      "offset"
+    ],
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "PROBLEM",
+          "LANGUAGE",
+          "LIMIT",
+          "TEST_DATA",
+          "BUILD",
+          "VERIFICATION_PROGRAM",
+          "VERIFICATION_REPORT",
+          "NODE",
+          "QUEUE",
+          "SUBMISSION_STATS",
+          "TASK",
+          "ARTIFACT",
+          "MEMORY"
+        ]
+      },
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "query": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "compareId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      }
+    }
+  },
+  "environment_describe": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {}
+  },
+  "evidence_read": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "actionId",
+      "offset"
+    ],
+    "properties": {
+      "actionId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65536
+      }
+    }
+  },
+  "condition_wait": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "condition",
+      "languageId",
+      "problemId",
+      "jobId",
+      "timeoutSeconds"
+    ],
+    "properties": {
+      "condition": {
+        "type": "string",
+        "enum": [
+          "LANGUAGE_ONLINE",
+          "LANGUAGE_AVAILABLE",
+          "BUILD_FINISHED",
+          "VERIFICATION_FINISHED"
+        ]
+      },
+      "languageId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 32
+      },
+      "problemId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "jobId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 36
+      },
+      "timeoutSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 86400
+      }
+    }
+  },
+  "problem_publish": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "仅在用私有题。绑定题目版本、数据指纹和当前限制，重查公开条件。",
+    "required": [
+      "problemId"
+    ],
+    "properties": {
+      "problemId": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      }
+    }
+  }
+}
