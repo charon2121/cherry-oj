@@ -84,6 +84,13 @@
 }
 
 @layer components {
+  /* 覆盖式滚动条不占布局宽度。把滚动边沿移进弹窗留白，等量补回内距以保持表单对齐。 */
+  .modal__body--scroll-inside,
+  .alert-dialog__body {
+    @apply -me-4 pe-4;
+    scrollbar-gutter: stable;
+  }
+
   /* HeroUI 在校验文字、标签和必填星号上直接使用危险色。仅在这些部件内使用适合表面底色的文字色。 */
   .label,
   .field-error,
