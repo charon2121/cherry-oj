@@ -293,6 +293,20 @@ Vitest 在测试进程中关闭 Node 自带的 Web Storage，让 jsdom 为每个
 
 纯版本维护通常由技术负责人审核；如果变更会影响路由行为、页面状态、视觉组件、可访问性或用户链路，产品负责人应审核对应结果，而不是 npm 包名本身。
 
+## 锁定上游依赖的安全修复
+
+`package.json` 的 `overrides` 只作用于表中的父包版本。上游更新时，先检查它能否自行解析到修复版，
+再移除对应覆盖并重新生成锁文件。保留 `npm ci` 的安装脚本白名单，不使用强制降级或忽略 peer 依赖的选项。
+
+| 父包                                                             | 受影响的依赖                       | 复核入口                                                             |
+| ---------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------- |
+| `monaco-editor@0.56.0`                                           | `dompurify`                        | 构建后运行 `e2e/problem-workspace.spec.ts`，核对编辑器加载和草稿恢复 |
+| `@hey-api/json-schema-ref-parser@1.4.4`、`@hey-api/shared@0.5.0` | `js-yaml`、`cross-spawn`、`semver` | `npm run generate:api:check` 逐文件校验生成结果                      |
+| `@joshwooding/vite-plugin-react-docgen-typescript@0.7.0`         | `glob` 从 13 升至 14               | `npm run storybook:build` 验证组件文档构建                           |
+
+在 `apps/web` 运行 `npm ci`、`npm ls --all` 和 `npm audit`，核对干净安装、实际解析的版本和完整依赖树。
+`npm audit --omit=dev` 可单独查看非开发依赖，不能替代完整审计。
+
 ## 新增、升级或删除依赖前
 
 1. 先在本文件中找到现有职责，确认没有重复工具。
