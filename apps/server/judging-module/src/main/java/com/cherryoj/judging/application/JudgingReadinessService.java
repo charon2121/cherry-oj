@@ -59,6 +59,11 @@ public class JudgingReadinessService {
         this.readTransactions.setReadOnly(true);
     }
 
+    /** 用于选择新题的目标语言。交付时仍要按实际测试数据重新做整题检查。 */
+    public Set<String> onlineLanguages() {
+        return nodes.onlineLanguages(now());
+    }
+
     public Readiness readiness(
             String problemId,
             String languageId,

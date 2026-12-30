@@ -11,6 +11,7 @@ import java.util.function.Predicate;
  * 当前地址由数据库选定。交付和回收同一道题的数据时，调用方持有相同的题目行锁。
  */
 public interface TestDataStore {
+    long MAX_ANSWER_BYTES = 1L << 20;
 
     Prepared prepare(String problemId, InputStream zip) throws AssetException;
 
@@ -58,7 +59,7 @@ public interface TestDataStore {
         public String executionProblem() {
             for (var item : testcases) {
                 if (item.input().sizeBytes() > (64L << 20)) return "测试数据「" + item.name() + ".in」超过标准输入上限 64 MiB。";
-                if (item.output().sizeBytes() > (1L << 20)) return "标准答案「" + item.name() + ".out」超过标准输出上限 1 MiB。";
+                if (item.output().sizeBytes() > MAX_ANSWER_BYTES) return "标准答案「" + item.name() + ".out」超过标准输出上限 1 MiB。";
             }
             return null;
         }

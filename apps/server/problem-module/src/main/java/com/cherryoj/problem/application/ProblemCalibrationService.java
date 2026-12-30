@@ -83,6 +83,16 @@ public class ProblemCalibrationService {
             String admin,
             String traceparent,
             DraftApproval approval) {
+        return calibrate(problemId, request, admin, traceparent, approval, () -> {});
+    }
+
+    public AdminProblemDtos.LanguageCalibration calibrate(
+            String problemId,
+            CalibrateProblemRequest request,
+            String admin,
+            String traceparent,
+            DraftApproval approval,
+            Runnable guard) {
         try (var lease = writes.claim(problemId)) {
             PublicationSnapshot local = transactions.execute(status -> {
                 var loaded = readiness.load(problemId, false);
@@ -106,6 +116,7 @@ public class ProblemCalibrationService {
                     traceparent,
                     () -> {
                         if (approval == null) return true;
+                        guard.run();
                         // 跑标程不阻塞后台编辑。生效事务内再锁定题目，防止迟到的结果覆盖已变更或公开的版本。
                         var current = readiness.load(problemId, true);
                         return !Thread.currentThread().isInterrupted()
@@ -141,6 +152,28 @@ public class ProblemCalibrationService {
                     detail));
             return calibration(result);
         }
+    }
+
+    /** 与实际生效操作共用事务。在题目锁内重读，防止确认后换题面、改数据或替换限制。 */
+    public void setDraftLimits(
+            String problemId, LimitRequests.SetProblemLimitsRequest request, String admin, DraftApproval expected) {
+        transactions.executeWithoutResult(tx -> {
+            requireApproval(problemId, admin, expected);
+            setLimits(problemId, request, admin, null);
+        });
+    }
+
+    public void checkPublicationApproval(String problemId, String admin, DraftApproval expected) {
+        transactions.executeWithoutResult(tx -> {
+            try (var lease = writes.claim(problemId)) {
+                requireApproval(problemId, admin, expected);
+                lease.verify();
+            }
+        });
+    }
+
+    private void requireApproval(String problemId, String admin, DraftApproval expected) {
+        if (!review(problemId, admin, readiness.load(problemId, true)).equals(expected)) throw conflict();
     }
 
     public void setLimits(

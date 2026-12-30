@@ -16,6 +16,8 @@ import com.cherryoj.problem.api.AdminProblemDtos.ProblemSummary;
 import com.cherryoj.problem.api.ProblemApiException;
 import com.cherryoj.problem.api.ProblemRequests;
 import com.cherryoj.problem.api.ProblemRequests.CreateProblemRequest;
+import com.cherryoj.problem.api.ProblemRequests.ProblemLanguageInput;
+import com.cherryoj.problem.api.ProblemRequests.ReplaceProblemLanguagesRequest;
 import com.cherryoj.problem.api.ProblemRequests.UpdateProblemRequest;
 import com.cherryoj.problem.api.PublicProblemDtos;
 import com.cherryoj.problem.api.TestDataDtos;
@@ -27,6 +29,7 @@ import com.cherryoj.problem.persistence.AdminProblemRows.ProblemRow;
 import com.cherryoj.problem.persistence.AdminProblemRows.SampleRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,21 +78,35 @@ public class AdminProblemService {
         }
         String query = normalizeSearch(q);
         long total = mapper.countProblems(query, status, visibility);
-        List<ProblemSummary> items =
-                mapper.listProblems(query, status, visibility, (long) (page - 1) * size, size).stream()
-                        .map(row -> new ProblemSummary(
-                                row.id(),
-                                row.slug(),
-                                row.title(),
-                                row.visibility(),
-                                row.status(),
-                                row.difficulty(),
-                                row.testDataLocation() != null,
-                                row.updatedAt(),
-                                row.publishedAt(),
-                                row.rowVersion()))
-                        .toList();
+        var items = summaries(query, status, visibility, (long) (page - 1) * size, size);
         return new ProblemPage(items, page, size, total, total == 0 ? 0 : (int) ((total + size - 1) / size));
+    }
+
+    /** 私有目录不接受关键词，避免从命中情况推断未授权的题名。 */
+    public List<ProblemSummary> activeDirectory(Visibility visibility, String query, int offset, int limit) {
+        if (visibility == null
+                || visibility != Visibility.PUBLIC && query != null
+                || offset < 0
+                || limit < 1
+                || limit > 100) throw validation("目录查询参数无效。");
+        return summaries(normalizeSearch(query), ProblemStatus.ACTIVE, visibility, offset, limit);
+    }
+
+    private List<ProblemSummary> summaries(
+            String query, ProblemStatus status, Visibility visibility, long offset, int size) {
+        return mapper.listProblems(query, status, visibility, offset, size).stream()
+                .map(row -> new ProblemSummary(
+                        row.id(),
+                        row.slug(),
+                        row.title(),
+                        row.visibility(),
+                        row.status(),
+                        row.difficulty(),
+                        row.testDataLocation() != null,
+                        row.updatedAt(),
+                        row.publishedAt(),
+                        row.rowVersion()))
+                .toList();
     }
 
     public List<com.cherryoj.problem.api.AdminProblemDtos.InventoryEntry> inventory() {
@@ -248,11 +265,62 @@ public class AdminProblemService {
         return getProblem(problemId);
     }
 
+    /** 语言变更不要求已有测试数据。只持久化版本与摘要，不把原驱动或前缀交给助手。 */
+    public record LanguageApproval(long rowVersion, String languageDigest) {}
+
+    @Transactional(readOnly = true)
+    public LanguageApproval reviewLanguages(String problemId, List<ProblemLanguageInput> changes) {
+        var current = readiness.requireProblem(problemId, false);
+        return languageApproval(current, mapper.findLanguages(problemId), changes, false);
+    }
+
+    private LanguageApproval languageApproval(
+            ProblemRow problem, List<LanguageRow> previous, List<ProblemLanguageInput> changes, boolean lock) {
+        if (problem.status() != ProblemStatus.ACTIVE || problem.visibility() != Visibility.PRIVATE)
+            throw state("只允许修改在用私有题的语言配置。");
+        var ids = new LinkedHashSet<String>();
+        for (var change : changes) {
+            if (!ids.add(change.id())) throw validation("语言配置不能重复。");
+            validateJudgeTemplate(problem.codeMode(), change.judgeTemplate());
+            if (problem.codeMode() == CodeMode.CORE && !hasContent(change.judgeTemplate()))
+                throw validation("请为每门核心代码语言提供完整驱动。");
+        }
+        if (ids.isEmpty()) throw validation("至少需要配置一门语言。");
+        previous.forEach(row -> ids.add(row.languageId()));
+        if (ids.size() > ProblemRequests.MAX_LANGUAGES) throw validation("合并后的语言数量超过上限。");
+        var prefixes = mapper.findLanguagePrefixes(List.copyOf(ids), lock);
+        if (prefixes.size() != ids.size()) throw validation("平台没有这门语言。");
+        var digest = Sha256.newDigest();
+        for (var row : previous) digest.update(json.writeValueAsBytes(row));
+        for (var id : ids) digest.update(json.writeValueAsBytes(prefixes.get(id)));
+        return new LanguageApproval(
+                problem.rowVersion(), java.util.HexFormat.of().formatHex(digest.digest()));
+    }
+
     @Transactional
-    public Problem replaceLanguages(
-            String problemId, ProblemRequests.ReplaceProblemLanguagesRequest request, String actorUserId) {
+    public Problem upsertDraftLanguages(
+            String problemId, List<ProblemLanguageInput> changes, LanguageApproval expected, String actorUserId) {
+        var current = lockEditable(problemId, expected.rowVersion());
+        var previous = mapper.findLanguages(problemId);
+        if (!expected.equals(languageApproval(current, previous, changes, true))) throw conflict();
+        var merged = new LinkedHashMap<String, ProblemLanguageInput>();
+        for (var row : previous)
+            merged.put(
+                    row.languageId(),
+                    new ProblemLanguageInput(row.languageId(), row.starterCode(), row.judgeTemplate()));
+        if (changes.stream().allMatch(change -> change.equals(merged.get(change.id())))) return getProblem(problemId);
+        changes.forEach(change -> merged.put(change.id(), change));
+        return saveLanguages(problemId, current, List.copyOf(merged.values()), actorUserId);
+    }
+
+    @Transactional
+    public Problem replaceLanguages(String problemId, ReplaceProblemLanguagesRequest request, String actorUserId) {
         ProblemRow current = lockEditable(problemId, request.rowVersion());
-        var inputs = request.allowedLanguages();
+        return saveLanguages(problemId, current, request.allowedLanguages(), actorUserId);
+    }
+
+    private Problem saveLanguages(
+            String problemId, ProblemRow current, List<ProblemLanguageInput> inputs, String actorUserId) {
         if (inputs == null || inputs.isEmpty() || inputs.size() > ProblemRequests.MAX_LANGUAGES) {
             throw validation("题目需要配置 1–" + ProblemRequests.MAX_LANGUAGES + " 门语言。");
         }
@@ -268,7 +336,7 @@ public class AdminProblemService {
         var previous = mapper.findLanguages(problemId).stream()
                 .collect(java.util.stream.Collectors.toMap(LanguageRow::languageId, value -> value));
         LocalDateTime now = DatabaseTime.utcMicros(clock);
-        if (mapper.touchProblem(problemId, now, request.rowVersion()) != 1) throw conflict();
+        if (mapper.touchProblem(problemId, now, current.rowVersion()) != 1) throw conflict();
         mapper.preserveRemovedLanguageMaterials(problemId, List.copyOf(seen));
         mapper.deleteLanguages(problemId);
         int order = 0;

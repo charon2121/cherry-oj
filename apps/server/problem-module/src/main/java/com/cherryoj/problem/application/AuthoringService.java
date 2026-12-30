@@ -144,14 +144,45 @@ public class AuthoringService {
         return new JobList(jobs.list(problemId).stream().map(JobSummary::from).toList(), capabilities());
     }
 
+    public List<JobSummary> builds(String problemId, int offset, int limit) {
+        if (offset < 0 || limit < 1 || limit > 50) throw new IllegalArgumentException("Invalid build range");
+        return jobs.builds(problemId, offset, limit).stream()
+                .map(JobSummary::from)
+                .toList();
+    }
+
+    public long draftVersion(String id) {
+        var row = problem(id, false);
+        requireDraft(row, row.rowVersion());
+        return row.rowVersion();
+    }
+
     public Capabilities capabilities() {
         return new Capabilities(settings.buildEnabled(), settings.modelEnabled());
     }
 
+    public record Backlog(JobKind kind, JobStatus status, JobStage stage, long total, Instant oldestCreatedAt) {}
+
+    public List<Backlog> backlog() {
+        return jobs.pendingCounts().stream()
+                .map(row -> new Backlog(
+                        row.kind(),
+                        row.status(),
+                        row.stage(),
+                        row.total(),
+                        row.oldest().toInstant(ZoneOffset.UTC)))
+                .toList();
+    }
+
     public Map<JobStatus, Long> pendingCounts() {
         var counts = new java.util.EnumMap<JobStatus, Long>(JobStatus.class);
-        for (var row : jobs.pendingCounts()) counts.put(row.status(), row.total());
+        for (var row : jobs.pendingCounts()) counts.merge(row.status(), row.total(), Long::sum);
         return counts;
+    }
+
+    /** 等待条件只需要状态，不加载源码、报告和验证快照。 */
+    public JobStatus conditionStatus(String problemId, String id, JobKind kind) {
+        return jobs.conditionStatus(problemId, id, kind);
     }
 
     public JobDetail get(String problemId, String id) {
@@ -190,6 +221,7 @@ public class AuthoringService {
             var kind = parseEnum(JobKind.class, kindText, "任务类型无效。");
             var request = switch (kind) {
                 case BUILD -> inputs.build(body, snapshot);
+                case VERIFY -> throw invalid("请从测试数据验证入口创建任务。");
                 case PROPOSAL -> inputs.proposal(body, snapshot, id -> previousProposal(problemId, id));
             };
             String requestDigest = request.requestDigest();
@@ -234,6 +266,19 @@ public class AuthoringService {
 
     private JobDetail enqueue(
             ProblemRow draft, String actor, Frozen request, String requestDigest, boolean fromPackage) {
+        return get(draft.id(), register(draft, actor, request, requestDigest, fromPackage));
+    }
+
+    boolean queueEnabled() {
+        return notifications.isPresent();
+    }
+
+    String enqueueVerification(ProblemRow problem, String actor, String requestId, String snapshot, String payload) {
+        requireQueueCapacity();
+        return register(problem, actor, new Frozen(JobKind.VERIFY, snapshot, payload), requestId, false);
+    }
+
+    private String register(ProblemRow draft, String actor, Frozen request, String requestDigest, boolean fromPackage) {
         String id = ids.next().toString();
         jobs.insert(
                 id,
@@ -253,7 +298,7 @@ public class AuthoringService {
                 fromPackage
                         ? Map.of("jobId", id, "kind", kind, "source", "PACKAGE")
                         : Map.of("jobId", id, "kind", kind));
-        return get(draft.id(), id);
+        return id;
     }
 
     public PackageComparison comparison(String problemId, String id) {
@@ -270,6 +315,25 @@ public class AuthoringService {
 
     // 成功入库、比对、逐组查看和应用共用同一组冻结任务与归档检查。
     private Review review(String problemId, String id, String requestedDigest, int ordinal) {
+        return review(problemId, id, requestedDigest, ordinal, null);
+    }
+
+    List<String> verificationCandidate(
+            String problemId,
+            String id,
+            String digest,
+            java.util.function.Consumer<com.cherryoj.problem.storage.TestDataStore.Prepared> reader) {
+        var result = review(problemId, id, digest, 0, reader);
+        if (result.comparison().status() == ComparisonStatus.STALE) throw inputChanged();
+        return result.candidate().names();
+    }
+
+    private Review review(
+            String problemId,
+            String id,
+            String requestedDigest,
+            int ordinal,
+            java.util.function.Consumer<com.cherryoj.problem.storage.TestDataStore.Prepared> reader) {
         return transactions.execute(tx -> {
             var draft = problem(problemId, true);
             var job = require(jobs.lock(problemId, id));
@@ -303,6 +367,11 @@ public class AuthoringService {
                     (prepared, preview) -> {
                         if (!PackageBuildEnvironment.matches(settings, frozen)) return stale;
                         var comparison = PackageComparison.between(baseline, prepared.info());
+                        if (reader != null) {
+                            reader.accept(prepared);
+                            return new Review(
+                                    comparison, new Candidate(actual, expectedArtifact.order(), 0, null, null));
+                        }
                         if (requestedDigest == null) return new Review(comparison, null);
                         if (preview == null)
                             throw new ProblemApiException(FailureKind.MALFORMED, "INVALID_QUERY", "测试点序号超出候选范围。");
@@ -363,6 +432,10 @@ public class AuthoringService {
     }
 
     public TestData apply(String problemId, String id, JsonNode body, String actor) {
+        return apply(problemId, id, body, actor, () -> {});
+    }
+
+    public TestData apply(String problemId, String id, JsonNode body, String actor, Runnable guard) {
         fields(body, "rowVersion", "testDataDigest", "mode");
         ApplyMode mode = applyMode(body);
         long rowVersion = integer(body, "rowVersion", 0, Long.MAX_VALUE);
@@ -388,6 +461,7 @@ public class AuthoringService {
                 expectedArtifact,
                 mode,
                 draft -> {
+                    guard.run();
                     var current = require(jobs.lock(problemId, id));
                     if (!expectedArtifact.equals(checkArtifact(current, digest, rowVersion)))
                         throw AuthoringArtifact.changed();
@@ -474,14 +548,27 @@ public class AuthoringService {
         }
     }
 
-    private ProblemRow problem(String id, boolean lock) {
+    boolean candidateCurrent(ProblemRow row, String jobId, String digest) {
+        var job = jobs.get(row.id(), jobId);
+        if (job == null
+                || !job.hasResult(JobKind.BUILD)
+                || job.appliedAt() != null
+                || job.rowVersion() != row.rowVersion()) return false;
+        var input = json.readTree(job.inputJson());
+        return (!input.has("runner")
+                        || Objects.equals(input.path("baselineDigest").stringValue(null), digest))
+                && materialsMatch(row, job, input)
+                && PackageBuildEnvironment.matches(settings, input);
+    }
+
+    ProblemRow problem(String id, boolean lock) {
         var row = lock ? problems.findProblemForUpdate(id) : problems.findProblem(id);
         if (row == null) throw new ProblemApiException(FailureKind.NOT_FOUND, "PROBLEM_NOT_FOUND", "题目不存在。");
         return row;
     }
 
     private static Job require(Job job) {
-        if (job == null)
+        if (job == null || job.kind() == JobKind.VERIFY)
             throw new ProblemApiException(FailureKind.NOT_FOUND, "AUTHORING_JOB_NOT_FOUND", "找不到这道题的出题任务。");
         return job;
     }

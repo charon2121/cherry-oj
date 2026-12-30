@@ -9,6 +9,7 @@ import com.cherryoj.judging.persistence.JudgeNodeRepository.Reservation;
 import com.cherryoj.judging.trial.CustomRunProperties;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -49,6 +50,29 @@ public class JudgeNodeRouter {
 
     public boolean hasOnline(String languageId) {
         return !nodes.online(languageId, now()).isEmpty();
+    }
+
+    /** 与实际派发使用同一候选规则。只读，不预留、不推进轮换。 */
+    public boolean canDispatch(String languageId, Workload workload) {
+        return canDispatch(languageId, workload, now());
+    }
+
+    private boolean canDispatch(String languageId, Workload workload, LocalDateTime at) {
+        return nodes.candidates(languageId, at).stream().anyMatch(c -> c.hasSpace(workload == Workload.TRIAL));
+    }
+
+    public record Capacity(boolean available, Instant nextChange) {}
+
+    public Capacity capacity(String languageId, Workload workload) {
+        // 用同一时间判断占用与到期。两次读取之间刚过期的租约仍会触发一次立即复核。
+        var at = now();
+        if (canDispatch(languageId, workload, at)) return new Capacity(true, null);
+        var next = nodes.nextChange(languageId, at);
+        return new Capacity(false, next == null ? null : next.toInstant(ZoneOffset.UTC));
+    }
+
+    public Set<String> languages(String nodeId) {
+        return nodes.languages(nodeId);
     }
 
     /** 优先避开本任务已经尝试的节点。全部满载或冷却时让调用方走原有的繁忙或退避流程。 */

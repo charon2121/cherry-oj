@@ -1,6 +1,7 @@
 package com.cherryoj.judging.persistence;
 
 import com.cherryoj.judging.api.JudgeNodeDtos.Registration;
+import com.cherryoj.judging.api.NodeAvailability;
 import com.cherryoj.judging.formal.FormalProperties;
 import java.time.Clock;
 import java.time.Duration;
@@ -9,6 +10,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Isolation;
@@ -21,7 +23,11 @@ public class JudgeNodeRepository {
     private final long wallRatio;
     private final Clock clock;
 
-    public JudgeNodeRepository(JdbcTemplate jdbc, FormalProperties formal, Clock clock) {
+    private final ApplicationEventPublisher events;
+
+    public JudgeNodeRepository(
+            JdbcTemplate jdbc, FormalProperties formal, Clock clock, ApplicationEventPublisher events) {
+        this.events = events;
         this.wallRatio = formal.wallRatio();
         this.clock = clock;
         this.jdbc = jdbc;
@@ -102,6 +108,7 @@ public class JudgeNodeRepository {
                 r.nodeId(),
                 r.sessionId(),
                 now);
+        events.publishEvent(new NodeAvailability(r.nodeId()));
     }
 
     public boolean knownSession(String id, String session) {
@@ -113,15 +120,36 @@ public class JudgeNodeRepository {
                 != 0;
     }
 
-    public boolean heartbeat(String id, LocalDateTime now, LocalDateTime expiry) {
-        return jdbc.update(
+    public boolean heartbeat(String id, LocalDateTime now, LocalDateTime expiry, boolean recovered) {
+        boolean updated = jdbc.update(
                         "UPDATE judge_node SET lease_expires_at=?,updated_at=? WHERE node_id=? AND clock_ratio=?",
                         expiry,
                         now,
                         id,
                         wallRatio)
                 == 1;
+        if (updated && recovered) events.publishEvent(new NodeAvailability(id));
+        return updated;
     }
+
+    public Set<String> languages(String nodeId) {
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT lang.language_id
+                FROM judge_node n
+                CROSS JOIN JSON_TABLE(n.languages_json, '$[*]' COLUMNS(language_id VARCHAR(32) PATH '$')) lang
+                WHERE n.node_id=?
+                """, String.class, nodeId));
+    }
+
+    public LocalDateTime nextChange(String languageId, LocalDateTime now) {
+        return jdbc.queryForObject("""
+                SELECT MIN(CASE WHEN n.cooldown_until>? THEN n.cooldown_until ELSE d.expires_at END)
+                FROM judge_node n LEFT JOIN judge_node_dispatch d
+                  ON d.node_id=n.node_id AND d.session_id=n.session_id AND d.expires_at>?
+                WHERE n.lease_expires_at>? AND n.clock_ratio=? AND JSON_CONTAINS(n.languages_json, JSON_QUOTE(?))
+                """, LocalDateTime.class, now, now, now, wallRatio, languageId);
+    }
+
     /** 管理端总览：全部已登记节点，含已离线的，按 nodeId 排序。 */
     public List<Registered> registered() {
         return jdbc.query(
@@ -218,7 +246,8 @@ public class JudgeNodeRepository {
                     token,
                     now);
         }
-        jdbc.update("DELETE FROM judge_node_dispatch WHERE token=UUID_TO_BIN(?)", token);
+        if (jdbc.update("DELETE FROM judge_node_dispatch WHERE token=UUID_TO_BIN(?)", token) == 1)
+            events.publishEvent(new NodeAvailability(slot.node().nodeId()));
     }
 
     private LocalDateTime now() {

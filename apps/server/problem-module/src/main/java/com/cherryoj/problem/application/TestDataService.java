@@ -134,6 +134,15 @@ public class TestDataService {
     /** 助手的授权同时绑定题面和数据。复制文件放在事务外，提交时在同一行锁内复核两者。 */
     public TestData editDraft(
             String problemId, long rowVersion, TestDataDtos.EditTestDataRequest request, String actorUserId) {
+        return editDraft(problemId, rowVersion, request, actorUserId, () -> {});
+    }
+
+    public TestData editDraft(
+            String problemId,
+            long rowVersion,
+            TestDataDtos.EditTestDataRequest request,
+            String actorUserId,
+            Runnable guard) {
         var problem = requireProblem(problemId, false);
         requireDraft(problem);
         if (problem.rowVersion() != rowVersion) throw changed();
@@ -144,6 +153,7 @@ public class TestDataService {
                     null,
                     new Baseline(request.baseDigest(), false),
                     locked -> {
+                        guard.run();
                         requireDraft(locked);
                         if (locked.rowVersion() != rowVersion) throw changed();
                         return null;

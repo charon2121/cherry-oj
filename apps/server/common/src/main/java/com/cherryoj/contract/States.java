@@ -12,6 +12,10 @@ public final class States {
     public static final String REUSE_LIMITS =
             "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,31}$";
     public static final int REUSE_MAX_LENGTH = 1183;
+    public static final int DRIVER_ATTEMPT_LIMIT = 3;
+    public static final int DRIVER_CASE_LIMIT = 8;
+    public static final int DRIVER_CHECK_LIMIT = 2016;
+    public static final int DRIVER_CASE_BYTES = 16384;
     public static final String USER_STATUS_PATTERN = "^(ACTIVE|DISABLED)$";
 
     public enum Difficulty {
@@ -143,7 +147,8 @@ public final class States {
 
     public enum JobKind {
         BUILD,
-        PROPOSAL
+        PROPOSAL,
+        VERIFY
     }
 
     public enum JobStatus {
@@ -219,6 +224,48 @@ public final class States {
         USER,
         ASSISTANT,
         SYSTEM
+    }
+
+    public enum AgentDelivery {
+        GENERAL,
+        DRAFT,
+        TEST_DATA,
+        READY,
+        PUBLISHED
+    }
+
+    public enum AgentDriverStatus {
+        PENDING,
+        PASSED,
+        FAILED,
+        BLOCKED
+    }
+
+    public enum VerificationKind {
+        INPUT,
+        ORACLE,
+        CUSTOM
+    }
+
+    public enum VerificationTarget {
+        CURRENT,
+        CANDIDATE,
+        EXAMPLES
+    }
+
+    public enum VerificationVerdict {
+        PASSED,
+        REJECTED,
+        MISMATCH,
+        FORMAT_ERROR,
+        COMPILE_ERROR,
+        TIMEOUT,
+        MEMORY_LIMIT,
+        OUTPUT_LIMIT,
+        RUNTIME_ERROR,
+        PROTOCOL_ERROR,
+        NODE_ERROR,
+        SKIPPED
     }
 
     public enum AgentRunStatus {

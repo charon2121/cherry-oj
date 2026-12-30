@@ -163,9 +163,15 @@ public class ProblemPublicationService {
     }
 
     public Problem publish(String problemId, long rowVersion, String admin) {
+        return publish(problemId, rowVersion, admin, null);
+    }
+
+    public Problem publish(
+            String problemId, long rowVersion, String admin, java.util.function.Consumer<PublishCheck> guard) {
         PublicationSnapshot before = transactions.execute(status -> readiness.load(problemId, false));
         requireActive(before.problem());
         if (before.problem().visibility() == Visibility.PUBLIC) {
+            if (guard != null) throw conflict();
             return adminProblems.getProblem(problemId);
         }
         if (before.problem().rowVersion() != rowVersion) throw conflict();
@@ -173,6 +179,7 @@ public class ProblemPublicationService {
         PublishCheck check = publishCheck(before, admin);
         var verified = readiness.verifyData(before);
         var failure = transactions.execute(status -> {
+            if (guard != null) guard.accept(check);
             PublicationSnapshot locked = readiness.load(problemId, true);
             requireActive(locked.problem());
             if (locked.problem().rowVersion() != rowVersion) throw conflict();

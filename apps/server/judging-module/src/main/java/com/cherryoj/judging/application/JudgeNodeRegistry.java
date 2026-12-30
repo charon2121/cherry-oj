@@ -64,9 +64,9 @@ public class JudgeNodeRegistry {
             throw new JudgingApiException(FailureKind.NOT_FOUND, "NODE_NOT_REGISTERED", "Node registration required");
         if (!node.sessionId().equals(request.sessionId())) throw problem("NODE_IDENTITY_CONFLICT");
         var now = now();
-        if (!node.leaseExpiresAt().isAfter(now))
-            LoggerFactory.getLogger(getClass()).info("judge.node.recovered nodeId={}", node.nodeId());
-        if (!nodes.heartbeat(node.nodeId(), now, now.plus(leaseDuration))) {
+        boolean recovered = !node.leaseExpiresAt().isAfter(now);
+        if (recovered) LoggerFactory.getLogger(getClass()).info("judge.node.recovered nodeId={}", node.nodeId());
+        if (!nodes.heartbeat(node.nodeId(), now, now.plus(leaseDuration), recovered)) {
             throw new JudgingApiException(FailureKind.MALFORMED, "NODE_INVALID_REQUEST", "Node clock ratio mismatch");
         }
         return new Lease(node.nodeId(), leaseDuration.toNanos());

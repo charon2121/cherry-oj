@@ -69,18 +69,18 @@ final class TrialResultMapper {
                 effective);
     }
 
-    private static void checkFields(JsonNode value, Set<String> allowed) {
+    static void checkFields(JsonNode value, Set<String> allowed) {
         if (value == null || !value.isObject() || !allowed.containsAll(value.propertyNames())) throw unavailable();
     }
 
-    private static long nonnegative(JsonNode n, String field) {
+    static long nonnegative(JsonNode n, String field) {
         var v = n.path(field);
         if (v.isMissingNode()) return 0;
         if (!v.isIntegralNumber() || !v.canConvertToLong() || v.longValue() < 0) throw unavailable();
         return v.longValue();
     }
 
-    private static Output output(JsonNode n) {
+    static Output output(JsonNode n) {
         checkFields(n, JudgeResultFields.OUTPUT);
         if (!n.path("excerpt").isString() || !n.path("bytes").isIntegralNumber()) throw unavailable();
         if (n.has("truncated") && !n.get("truncated").isBoolean()) throw unavailable();

@@ -72,6 +72,7 @@ public final class AuthoringAttempts {
             }
             var initial = switch (current.kind()) {
                 case BUILD -> JobStage.INPUT;
+                case VERIFY -> JobStage.VALIDATOR;
                 case PROPOSAL -> JobStage.MODEL;
             };
             if (jobs.start(id, attempt, initial, now) != 1) throw new IllegalStateException("Authoring claim conflict");

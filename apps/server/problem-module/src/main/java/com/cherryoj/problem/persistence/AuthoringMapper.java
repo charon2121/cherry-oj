@@ -14,11 +14,11 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface AuthoringMapper {
-    record PendingCount(JobStatus status, long total) {}
+    record PendingCount(JobKind kind, JobStatus status, JobStage stage, long total, LocalDateTime oldest) {}
 
     @Select("""
-        SELECT status, COUNT(*) AS total FROM problem_authoring_job
-        WHERE status IN ('QUEUED','RUNNING') GROUP BY status
+        SELECT kind, status, stage, COUNT(*) AS total, MIN(created_at) AS oldest FROM problem_authoring_job
+        WHERE status IN ('QUEUED','RUNNING') GROUP BY kind,status,stage ORDER BY kind,status,stage
         """)
     List<PendingCount> pendingCounts();
 
@@ -85,10 +85,24 @@ public interface AuthoringMapper {
     int queuedCount();
 
     @Select("SELECT " + SUMMARY + """
-            FROM problem_authoring_job WHERE problem_id=UUID_TO_BIN(#{problemId})
+            FROM problem_authoring_job WHERE problem_id=UUID_TO_BIN(#{problemId}) AND kind<>'VERIFY'
             ORDER BY created_at DESC, id DESC LIMIT 50
             """)
     List<Summary> list(@Param("problemId") String problemId);
+
+    @Select("SELECT " + SUMMARY + """
+            FROM problem_authoring_job WHERE problem_id=UUID_TO_BIN(#{problemId}) AND kind='BUILD'
+            ORDER BY created_at DESC, id DESC LIMIT #{limit} OFFSET #{offset}
+            """)
+    List<Summary> builds(@Param("problemId") String problemId, @Param("offset") int offset, @Param("limit") int limit);
+
+    @Select("""
+            SELECT j.status FROM problem_authoring_job j JOIN problem p ON p.id=j.problem_id
+            WHERE j.id=UUID_TO_BIN(#{id}) AND j.problem_id=UUID_TO_BIN(#{problemId}) AND j.kind=#{kind}
+              AND (j.kind='BUILD' OR (j.kind='VERIFY' AND p.visibility='PRIVATE' AND p.status='ACTIVE'))
+            """)
+    JobStatus conditionStatus(
+            @Param("problemId") String problemId, @Param("id") String id, @Param("kind") JobKind kind);
 
     @Select("SELECT " + JOB
             + "FROM problem_authoring_job WHERE id=UUID_TO_BIN(#{id}) AND problem_id=UUID_TO_BIN(#{problemId})")

@@ -2,9 +2,14 @@ package com.cherryoj.judging.judge;
 
 import com.cherryoj.contract.JudgeVerdict;
 import com.cherryoj.contract.judging.ExecutionProfile.JudgeLimits;
+import java.util.List;
 
 public interface JudgeGateway {
     JudgeResult judge(String endpointRef, JudgeRequest request, String traceParent) throws JudgeCallException;
+
+    /** 仅供独立验证读取 trial 输出。正式提交始终走不含程序输出的 JudgeResult。 */
+    tools.jackson.databind.JsonNode verification(String endpoint, JudgeRequest request, java.time.Duration budget)
+            throws JudgeCallException;
 
     default JudgeResult judge(String endpoint, JudgeRequest request, String traceParent, java.time.Duration budget)
             throws JudgeCallException {
@@ -24,7 +29,23 @@ public interface JudgeGateway {
             String source,
             String solutionSource,
             JudgeLimits limits,
-            String mode) {}
+            String mode,
+            List<TrialCase> testcases) {
+        public JudgeRequest(
+                String submissionId,
+                String problemId,
+                String testDataLocation,
+                String languageId,
+                String source,
+                String solutionSource,
+                JudgeLimits limits,
+                String mode) {
+            this(submissionId, problemId, testDataLocation, languageId, source, solutionSource, limits, mode, null);
+        }
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record TrialCase(String input, String expected) {}
 
     /** 校验逐点判定的同时累计通过数。没有明细时不向外投影测试点计数。 */
     record CheckedTests(int passed, int executed) {
@@ -109,10 +130,12 @@ public interface JudgeGateway {
 
     final class JudgeCallException extends Exception {
         private final Fault fault;
+        private final boolean tooLarge;
 
         public JudgeCallException(int status) {
             super("JUDGE_HTTP_" + status);
             fault = Fault.http(status);
+            tooLarge = status == 413;
         }
 
         public JudgeCallException(String message) {
@@ -122,6 +145,11 @@ public interface JudgeGateway {
         public JudgeCallException(String message, Throwable cause) {
             super(message, cause);
             fault = cause instanceof InterruptedException ? Fault.CANCELLED : Fault.NODE;
+            tooLarge = false;
+        }
+
+        public boolean tooLarge() {
+            return tooLarge;
         }
 
         public Fault fault() {

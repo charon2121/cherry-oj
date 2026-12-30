@@ -46,12 +46,18 @@ final class AuthoringExecutor {
     }
 
     private final TestDataService testData;
+    private final VerificationExecution verification;
     private final AuthoringProperties settings;
     private final OpenAiProblemProposal model;
     private final ObjectMapper json;
 
     AuthoringExecutor(
-            TestDataService testData, AuthoringProperties settings, OpenAiProblemProposal model, ObjectMapper json) {
+            TestDataService testData,
+            AuthoringProperties settings,
+            OpenAiProblemProposal model,
+            ObjectMapper json,
+            VerificationExecution verification) {
+        this.verification = verification;
         this.testData = testData;
         this.settings = settings;
         this.model = model;
@@ -63,6 +69,7 @@ final class AuthoringExecutor {
             return switch (job.kind()) {
                 case PROPOSAL -> model.generate(job.inputJson(), running);
                 case BUILD -> build(job, running, progress);
+                case VERIFY -> verification.execute(job, running);
             };
         } catch (InterruptedException interrupted) {
             return Outcome.failure(JobError.AUTHORING_INTERRUPTED);

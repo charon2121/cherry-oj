@@ -55,10 +55,15 @@ public final class LanguageCatalog {
         return value.requiresCompilation();
     }
 
+    public LanguageFiles files(String languageId) {
+        Entry value = languages.get(languageId);
+        return value == null ? null : value.files();
+    }
+
     /** 没有用户文件的语言不支持 CORE；未知语言也不推测文件名。 */
     public LanguageFiles coreFiles(String languageId) {
-        Entry value = languages.get(languageId);
-        return value == null || value.files().solutionFile() == null ? null : value.files();
+        var files = files(languageId);
+        return files == null || files.solutionFile() == null ? null : files;
     }
 
     /** 没有参数的语言只能靠覆盖标定开放，不能推导。 */
