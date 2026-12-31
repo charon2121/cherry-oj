@@ -28,8 +28,9 @@
 | 私有文件 | V8 | `stored_file` |
 | AI 助手 | V6、V9、V10、V12、V13、V14、V15、V16、V18 | `agent_bot`、`agent_conversation`、`agent_message`、`agent_run`、`agent_step`、`agent_artifact`、`agent_memory`、`agent_trigger`、`agent_condition_wait` |
 | AI 助手（个人模型目录） | V7、V10 | `agent_connection`、`agent_model_profile` |
+| AI 助手（模型用量） | V19 | `agent_model_usage` |
 
-单体的 39 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)，合计 40 张表。
+单体的 40 张业务表与共用的 `task_outbox` 位于[同一业务库](./database-design.md#模块化单体的目标库)，合计 41 张表。
 `problem_authoring_queue` 的单行记录负责出题并发控制和租约，排队任务本身保存在 `problem_authoring_job`。
 `problem_verification_program` 按题目和验证类型保存当前版本，历史程序快照、所选数据指纹及报告保存在 VERIFY 任务中。
 
@@ -37,6 +38,7 @@ Bot 与模型目录按管理员隔离。`agent_connection` 保存目录版本和
 `agent_bot.connection_id` 为空时跟随默认连接，否则固定使用本人指定的连接。Bot 的执行模式和题目范围与工具授权共同决定可执行操作。
 
 一位 Bot 对应唯一聊天。记忆属于单个 Bot，消息、任务、步骤、产物和触发器受会话归属约束。`agent_step.id` 只标识一次决策、工具或唤醒步骤。
+`agent_model_usage` 按模型步骤和尝试号记录可核实的输入、输出 token 数。子任务的用量同时计入根任务，预算以 `agent_run` 的根任务汇总为准。
 启停状态由 `agent_bot.enabled` 保存。清空聊天时原编号退役，未取消的提醒和订阅转到新会话。删除 Bot 同时删除其个人数据，题目模块的操作审计独立保留。
 同一会话中的消息按序号读取，增量文字在回复完成前不进入消息历史。审批关联原步骤、参数和对象基线。
 

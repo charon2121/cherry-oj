@@ -25,7 +25,19 @@ public interface AgentModel {
         STANDARD
     }
 
-    record Prompt(String instructions, List<Line> input, List<Function> tools, int outputLimit, Turn turn) {}
+    /** 客户端收到有效用量就同步登记，不能等工具参数校验或对话处理成功。 */
+    @FunctionalInterface
+    interface Usage {
+        void record(int inputTokens, int outputTokens);
+    }
+
+    record Prompt(
+            String instructions,
+            List<Line> input,
+            List<Function> tools,
+            int outputLimit,
+            Turn turn,
+            @JsonIgnore Usage usage) {}
 
     record Call(String name, String arguments) {}
 

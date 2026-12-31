@@ -14,10 +14,10 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 
 ## 模块化单体的目标库
 
-一个 MySQL 8.4 业务库保存[各模块的 39 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
-`task_outbox`，共 40 张应用表。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
+一个 MySQL 8.4 业务库保存[各模块的 40 张业务表](./data-model.md#业务模块的数据边界)和一张共用的
+`task_outbox`，共 41 张应用表。模块独占各自的写入接口。应用层组合事务时，各模块使用同一个数据源和事务管理器。
 
-独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用 16 份 Flyway 迁移。
+独立运行的 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在自己的业务库使用 19 份 Flyway 迁移。
 [单体迁移目录](../apps/server/cherry-server/src/main/resources/db/migration)中的账号 V1 创建账号、登录会话和审计三张表，
 [题目 V2](../apps/server/cherry-server/src/main/resources/db/migration/V2__problems_and_authoring.sql) 增加题库、语言、出题和数据管理的 11 张表，
 [限制 V3](../apps/server/cherry-server/src/main/resources/db/migration/V3__node_registry_and_limits.sql) 增加节点、租约和限制相关的 6 张表。
@@ -40,6 +40,8 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 `V17__test_data_verification.sql` 允许 `problem_authoring_job` 存储 VERIFY 任务，新增 `problem_verification_program`。
 主键为题号和验证类型。程序按版本并发保存，源码最多 65,536 字节。运行快照和结果随任务保存，不回写原测试数据和运行限制。
 `V18__agent_condition_wait.sql` 用 `agent_condition_wait` 按语言或作业编号索引尚未结束的条件等待。主键引用原步骤，步骤删除时级联移除。截止时间随工作区保存，原任务的 Outbox 事件保留至唤醒、超时或取消。
+`V19__agent_model_usage.sql` 新增 `agent_model_usage`，以 `step_id` 和 `attempt_no` 为联合主键。尝试号为 1–3，`input_tokens` 和 `output_tokens` 各为 0–10,000,000 的整数。
+清空聊天或删除 Bot 时，用量明细随 `agent_step` 级联删除。迁移保留 `agent_run` 的历史汇总，不反推旧的尝试明细。
 
 ### 助手模型目录与执行策略
 
@@ -90,7 +92,7 @@ Migration 必须以本文为依据，但跨模块 DTO 的字段与可选性仍�
 
 ## 1. 范围与结论
 
-物理类型与约束以 [V1–V18 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
+物理类型与约束以 [V1–V19 迁移](../apps/server/cherry-server/src/main/resources/db/migration)为准。
 一套应用实例使用同一业务库、队列和文件根。测试与开发、部署环境相互隔离。
 
 ## 2. 全局物理约定

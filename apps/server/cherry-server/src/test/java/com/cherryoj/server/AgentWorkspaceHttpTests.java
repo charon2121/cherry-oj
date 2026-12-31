@@ -1255,6 +1255,7 @@ class AgentWorkspaceHttpTests extends AgentBrowserHttpTest {
         assertThat(state.path("actions")).hasSize(1);
         assertThat(state.at("/messages/1/text").asString()).isEqualTo("记住了");
         assertThat(state.at("/runs/0/outputTokens").asInt()).isEqualTo(146);
+        assertThat(state.at("/runs/0/inputTokens").asInt()).isEqualTo(109);
         assertThat(model.requests.toString()).contains("上一次响应中断", "相同操作已成功").doesNotContain("超长响应的部分内容");
     }
 

@@ -891,6 +891,10 @@ class AgentHttpTests extends AgentBrowserHttpTest {
         assertThat(state.at("/runs/0/parentId").asString())
                 .isEqualTo(state.at("/runs/1/id").asString());
         assertThat(state.at("/runs/1/steps").asInt()).isEqualTo(4);
+        assertThat(state.at("/runs/0/inputTokens").asInt()).isEqualTo(60);
+        assertThat(state.at("/runs/0/outputTokens").asInt()).isEqualTo(30);
+        assertThat(state.at("/runs/1/inputTokens").asInt()).isEqualTo(120);
+        assertThat(state.at("/runs/1/outputTokens").asInt()).isEqualTo(60);
         assertThat(state.path("artifacts")).hasSize(1);
         var artifact = state.at("/artifacts/0/id").asString();
         var request = Map.of("clientMessageId", UUID.randomUUID(), "text", "查看产物", "artifactId", artifact);
@@ -931,7 +935,13 @@ class AgentHttpTests extends AgentBrowserHttpTest {
             String stop = one + "/runs/" + message.path("runId").asString() + "/stop";
             admin.post(stop, null, 204);
             admin.post(stop, null, 204);
-            assertThat(done(one).at("/runs/0/status").asString()).isEqualTo("CANCELLED");
+            var late = model.receipts.element();
+            late.record(12, 17);
+            late.record(12, 17);
+            var stopped = done(one).at("/runs/0");
+            assertThat(stopped.required("status").asString()).isEqualTo("CANCELLED");
+            assertThat(stopped.required("inputTokens").asInt()).isEqualTo(12);
+            assertThat(stopped.required("outputTokens").asInt()).isEqualTo(17);
         } finally {
             gate.countDown();
         }
@@ -1190,6 +1200,33 @@ class AgentHttpTests extends AgentBrowserHttpTest {
     }
 
     @Test
+    void exhaustedBudgetSurvivesInterruptionBeforeReplyCommit(@Autowired com.cherryoj.agent.AgentRuntime runtime)
+            throws Exception {
+        var path = chat(bot("memory_save"));
+        var gate = model.pause("不能继续", call("memory_save", Map.of("text", "不能执行")));
+        try {
+            var run = send(path, "用完本次预算").required("runId").asString();
+            await().atMost(WAIT).until(() -> !model.requests.isEmpty());
+            String step =
+                    jdbc.queryForObject("SELECT id FROM agent_step WHERE run_id=? AND kind='MODEL'", String.class, run);
+            model.receipts.element().record(99000, 1000);
+            assertThat(jdbc.update(
+                            "UPDATE agent_step SET lease_until=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?", step))
+                    .isOne();
+            assertThat(runtime.recover(step, 1)).isNull();
+            var detail = done(path);
+            assertThat(detail.at("/runs/0/status").asString()).isEqualTo("FAILED");
+            assertThat(detail.at("/runs/0/steps").asInt()).isOne();
+            assertThat(detail.at("/runs/0/inputTokens").asInt()).isEqualTo(99000);
+            assertThat(detail.at("/runs/0/outputTokens").asInt()).isEqualTo(1000);
+            assertThat(detail.path("actions")).isEmpty();
+            assertThat(model.requests).hasSize(1);
+        } finally {
+            gate.countDown();
+        }
+    }
+
+    @Test
     void newInputDuringSecondAttemptSupersedesTheFirstDecision() throws Exception {
         var path = chat(bot("memory_save"));
         model.disconnect();
@@ -1227,9 +1264,10 @@ class AgentHttpTests extends AgentBrowserHttpTest {
         assertThat(state.path("messages")).hasSize(2);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void expiredLeaseRecoversOneAttemptAndLateDeliveryCannotOverwrite(
-            @Autowired com.cherryoj.agent.AgentRuntime runtime) throws Exception {
+            boolean receivedBeforeRecovery, @Autowired com.cherryoj.agent.AgentRuntime runtime) throws Exception {
         var path = chat(bot("memory_save"));
         var gate = model.pause("迟到的旧结果", call("memory_save", Map.of("text", "不应生效")));
         try {
@@ -1238,6 +1276,8 @@ class AgentHttpTests extends AgentBrowserHttpTest {
             String step =
                     jdbc.queryForObject("SELECT id FROM agent_step WHERE run_id=? AND kind='MODEL'", String.class, run);
             assertThat(runtime.recover(step, 1)).isAfter(Instant.now());
+            var original = model.receipts.element();
+            if (receivedBeforeRecovery) original.record(42, 13);
             assertThat(jdbc.update(
                             "UPDATE agent_step SET lease_until=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id=?", step))
                     .isOne();
@@ -1245,6 +1285,9 @@ class AgentHttpTests extends AgentBrowserHttpTest {
             assertThat(runtime.recover(step, 1)).isNull();
             assertThat(runtime.recover(step, 1)).isNull();
             assertThat(done(path).at("/messages/1/text").asString()).isEqualTo("只保留新尝试");
+            // 模拟旧客户端迟到或重复报告。只有执行新尝试才能新增一笔。
+            original.record(42, 13);
+            model.receipts.stream().toList().getLast().record(30, 15);
             gate.countDown();
             runtime.execute(step, 1, () -> {
                 throw new AssertionError("旧尝试不应被领取");
@@ -1256,6 +1299,13 @@ class AgentHttpTests extends AgentBrowserHttpTest {
             assertThat(result.path("messages")).hasSize(2);
             assertThat(result.path("actions")).isEmpty();
             assertThat(result.at("/runs/0/steps").intValue()).isEqualTo(2);
+            assertThat(result.at("/runs/0/inputTokens").intValue()).isEqualTo(72);
+            assertThat(result.at("/runs/0/outputTokens").intValue()).isEqualTo(28);
+            assertThat(jdbc.queryForList(
+                            "SELECT input_tokens FROM agent_model_usage WHERE step_id=? ORDER BY attempt_no",
+                            Integer.class,
+                            step))
+                    .containsExactly(42, 30);
             assertThat(model.requests).hasSize(2);
         } finally {
             gate.countDown();

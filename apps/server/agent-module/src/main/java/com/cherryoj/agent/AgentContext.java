@@ -31,7 +31,13 @@ final class AgentContext {
     }
 
     Prompt build(
-            Scope scope, long sequence, Step decision, AgentWork.Offer offer, Workspace workspace, List<Step> history) {
+            Scope scope,
+            long sequence,
+            Step decision,
+            AgentWork.Offer offer,
+            Workspace workspace,
+            List<Step> history,
+            Usage usage) {
         var functions = offer.functions();
         boolean busy = offer.busy();
         boolean coordinating = offer.requiresCommand();
@@ -240,7 +246,7 @@ final class AgentContext {
         else if (workspace != null && workspace.delivery() != AgentDelivery.GENERAL)
             turn = run.authoringInterrupted() ? Turn.RECOVERY : Turn.AUTHORING;
         return new Prompt(
-                instructions, lines, functions, Math.min(coordinating ? 4096 : 16000, remaining - cost), turn);
+                instructions, lines, functions, Math.min(coordinating ? 4096 : 16000, remaining - cost), turn, usage);
     }
 
     private String mode(boolean root, boolean busy, Workspace workspace, boolean coordinating) {

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,6 +27,7 @@ class ResponsesModelTests {
             (JsonMapper) StrictJson.configure(JsonMapper.builder()).build();
     final AtomicReference<JsonNode> received = new AtomicReference<>();
     final AtomicReference<String> authorization = new AtomicReference<>();
+    final List<List<Integer>> receipts = new ArrayList<>();
     final Connection connection = new Connection("https://example.org/v1", "fixture", "test-only");
     final CountDownLatch release = new CountDownLatch(1);
     HttpServer server;
@@ -50,7 +52,8 @@ class ResponsesModelTests {
                 List.of(new Line("user", "随便聊聊，继续处理刚才的工作")),
                 List.of(new Function("read_data", "读取", json.readTree("{\"type\":\"object\"}"))),
                 128,
-                Turn.STANDARD);
+                Turn.STANDARD,
+                (input, output) -> receipts.add(List.of(input, output)));
     }
 
     @ParameterizedTest
@@ -73,7 +76,13 @@ class ResponsesModelTests {
         stub(END, false);
         model.respond(
                 new Connection(url, name, "test-only"),
-                new Prompt(prompt.instructions(), prompt.input(), prompt.tools(), prompt.outputLimit(), turn));
+                new Prompt(
+                        prompt.instructions(),
+                        prompt.input(),
+                        prompt.tools(),
+                        prompt.outputLimit(),
+                        turn,
+                        prompt.usage()));
         var body = received.get();
         if (expected == null) assertFalse(body.has("reasoning"));
         else assertEquals(expected, body.at("/reasoning/effort").asString());
@@ -119,7 +128,9 @@ class ResponsesModelTests {
         stub(END, false);
         var reply = model.respond(connection, prompt);
         assertEquals(new Reply("你好", List.of(new Call("read_data", "{}")), 43, 10), reply);
+        assertEquals(List.of(List.of(43, 10)), receipts);
         var body = received.get();
+        assertFalse(body.has("usage"));
         assertEquals(
                 prompt.input().getFirst().content(), body.at("/input/0/content").asString());
         assertTrue(body.at("/tools/0/strict").booleanValue());
@@ -196,6 +207,21 @@ class ResponsesModelTests {
     void interruptedStreamCannotAuthorizePartialCall() {
         stub("data: {\"type\":\"response.function_call_arguments.done\",\"arguments\":\"{}\"}\n\n", false);
         assertThrows(AgentException.class, () -> model.respond(connection, prompt));
+        assertTrue(receipts.isEmpty());
+    }
+
+    @Test
+    void invalidToolStillRecordsValidTerminalUsage() {
+        stub(END.replace("read_data", "invalid tool"), false);
+        assertThrows(AgentException.class, () -> model.respond(connection, prompt));
+        assertEquals(List.of(List.of(43, 10)), receipts);
+    }
+
+    @Test
+    void invalidCounterDoesNotRecordPartialUsage() {
+        stub(END.replace("\"output_tokens\":10", "\"output_tokens\":-1"), false);
+        assertThrows(AgentException.class, () -> model.respond(connection, prompt));
+        assertTrue(receipts.isEmpty());
     }
 
     @Test
@@ -219,6 +245,7 @@ class ResponsesModelTests {
         var failure = assertThrows(ModelFailure.class, () -> model.respond(connection, prompt));
         assertEquals(5, failure.inputTokens());
         assertEquals(7, failure.outputTokens());
+        assertEquals(List.of(List.of(5, 7)), receipts);
         assertEquals(retryable, failure.retryable());
         assertTrue(failure.getMessage().contains(hint));
         assertFalse(failure.getMessage().contains("private-provider-error"));
@@ -248,6 +275,7 @@ class ResponsesModelTests {
         stub(END.replace("usage", "unused"), false);
         var failure = assertThrows(AgentException.class, () -> model.respond(connection, prompt));
         assertTrue(failure.getMessage().contains("用量"));
+        assertTrue(receipts.isEmpty());
         assertFalse(failure instanceof ModelFailure f && f.retryable());
     }
 

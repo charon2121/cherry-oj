@@ -179,8 +179,6 @@ public final class AgentRuntime {
         } catch (ModelFailure failure) {
             commit(claim, c -> {
                 var work = c.scope().run();
-                if (failure.inputTokens() != 0 || failure.outputTokens() != 0)
-                    debit(work, 0, failure.inputTokens(), failure.outputTokens());
                 var root = db.run(work.conversationId(), work.rootId());
                 boolean canRetry = c.step().kind() == Kind.MODEL
                         && failure.retryable()
@@ -233,7 +231,14 @@ public final class AgentRuntime {
         }
         var review = coordination.review(scope, ws);
         var offer = coordination.offer(scope, ws, claim.busy(), review);
-        var prompt = context.build(scope, claim.sequence(), claim.step(), offer, ws, history);
+        var prompt = context.build(
+                scope,
+                claim.sequence(),
+                claim.step(),
+                offer,
+                ws,
+                history,
+                (input, output) -> recordUsage(claim, input, output));
         var reply = external(claim, () -> model.respond(connections.open(claim.connection()), prompt));
         if (reply == null) return;
         boolean command = reply.calls().stream().anyMatch(call -> coordination.command(call.name()));
@@ -288,6 +293,20 @@ public final class AgentRuntime {
     private void debit(Work work, int steps, int input, int output) {
         db.usage(work.id(), steps, input, output, store.now());
         if (!work.id().equals(work.rootId())) db.usage(work.rootId(), steps, input, output, store.now());
+    }
+
+    // 在模型调用线程独立提交。旧尝试即使已失去执行权，仍须计入真实用量，但不能结清事件或恢复已清空的会话。
+    private void recordUsage(Claim claim, int input, int output) {
+        var step = claim.step();
+        var scope = claim.scope();
+        tx.executeWithoutResult(t -> {
+            var bot = db.lockCurrentBot(scope.bot().id());
+            if (bot == null || !bot.conversationId().equals(step.conversationId())) return;
+            if (db.hasUsage(step.id(), step.attemptNo())) return;
+            db.addUsage(step.id(), step.attemptNo(), input, output);
+            debit(scope.run(), 0, input, output);
+            store.changed(scope.owner(), step.conversationId());
+        });
     }
 
     private <T> T external(Claim claim, Callable<T> call) {
@@ -350,7 +369,6 @@ public final class AgentRuntime {
         var step = c.step();
         var run = c.scope().run();
         String chat = step.conversationId();
-        debit(run, 0, reply.inputTokens(), reply.outputTokens());
         if (remaining(db.run(chat, run.rootId()), c.scope().bot()) < 0) {
             fail(c, "模型用量超出本次预算，已停止后续调用。");
             return;

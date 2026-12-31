@@ -12,7 +12,7 @@ Compose 和开发脚本按服务传入配置，裸 JAR 读取进程环境并使�
 
 | 配置 | 用途 |
 |---|---|
-| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 [V1–V18 迁移](../../docs/database-design.md#模块化单体的目标库) |
+| `CHERRY_SERVER_DB_URL`、`CHERRY_SERVER_DB_USERNAME`、`CHERRY_SERVER_DB_PASSWORD` | JDBC URL、数据库用户和密码。离线初始化和 Web 进程使用同一组值。Flyway 应用单体库 [V1–V19 迁移](../../docs/database-design.md#模块化单体的目标库) |
 | `CHERRY_SERVER_FILES_ROOT` | 私有上传文件根目录，默认 `./data/cherry-server/files`。根 Compose 使用 `state` 卷中的 `/state/files`，开发脚本工作区使用独立卷 `private-files` |
 | `CHERRY_SERVER_TEST_DATA_ROOT` | 测试数据根目录，默认 `./data/cherry-server/testdata`。同一实例每次启动使用同一目录，接入判题节点时将该目录只读挂载给节点 |
 | `CHERRY_CUSTOM_RUN_ENABLED` | 默认 `true`，同步自测仍需在线节点。关闭后同时禁用常规自测和助手自测工具，不影响标定、正式判题和历史查询 |
@@ -64,6 +64,7 @@ Bot 头像仅保存裁剪后重新编码的 PNG，上传后未使用及更换后
 
 V10 自动将数据库中已有的个人连接设为默认模型，保留原密文与目录版本。升级前的 Bot 跟随默认模型。V12 为已有 Bot 保留协作模式和私有题写入范围。V13 增加启停状态，原有 Bot 保持启用。V14、V15 保存对话工作区及其执行范围，不为旧 Bot 增加运行限制或发布权限。V16 记录同一出题工作的[模型恢复状态](../../docs/protocols/agent.md)，无需配置开关。
 V17 保存独立数据验证程序和作业，V18 为条件等待增加索引表。升级后在 Bot 设置的「环境感知」中逐项授权，同时勾选相应的[领域读取权限](../../docs/protocols/agent.md#环境感知)。例如等待语言上线需要「等待条件」和语言目录或节点查询权限。无需额外队列。
+V19 开始记录每次模型尝试的有效用量，保留历史任务汇总，无需新增配置。
 
 | 配置 | 用途 |
 |---|---|

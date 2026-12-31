@@ -28,10 +28,14 @@ class AgentRestoreTest(unittest.TestCase):
             self.bot, self.profile, "stored", [{"id": "message"}],
             {"id": "action", "runId": self.run, "approved": True}, {"id": "memory"}, uuid4(),
             datetime(2026, 1, 1, 0, 4))
-        self.detail = {"conversation": {"active": False}, "runs": [{"status": "COMPLETED", "id": self.run}],
+        self.detail = {"conversation": {"active": False},
+                       "runs": [{"status": "COMPLETED", "id": self.run, "steps": 4,
+                                 "inputTokens": 121, "outputTokens": 41}],
                        "messages": [*self.initial.messages, {"runId": self.run, "role": "ASSISTANT",
                                                             "text": "已确认保存了偏好。"}],
                        "actions": [self.initial.action]}
+        self.ledger = [f"{uuid4()}\t1\t30\t10", f"{uuid4()}\t1\t30\t10",
+                       f"{self.initial.step_id}\t1\t31\t11", f"{self.initial.step_id}\t2\t30\t10"]
 
     def test_offline_model_cannot_be_attached_to_development_project(self) -> None:
         self.stack.root = Path("/workspace/source")
@@ -43,6 +47,32 @@ class AgentRestoreTest(unittest.TestCase):
         self.admin.request.return_value = self.config
         with self.assertRaisesRegex(RuntimeError, "解密"):
             agent.connection(self.admin)
+
+    def test_inflight_usage_must_be_durable_before_backup(self) -> None:
+        run = {"id": self.run, "steps": 3, "inputTokens": 91, "outputTokens": 31}
+        self.stack.sql.return_value = "\n".join(self.ledger[:3])
+        with redirect_stdout(StringIO()):
+            agent.verify_usage(self.stack, run, self.initial.step_id, agent.SOURCE_USAGE)
+        self.stack.sql.return_value = "\n".join([*self.ledger[:2], f"{self.initial.step_id}\tNULL\tNULL\tNULL"])
+        with self.assertRaisesRegex(RuntimeError, "第 3 笔"):
+            agent.verify_usage(self.stack, run, self.initial.step_id, agent.SOURCE_USAGE)
+
+    def test_totals_alone_cannot_prove_each_attempt_was_counted_once(self) -> None:
+        step = self.initial.step_id
+        expected = (*agent.SOURCE_USAGE, (30, 10))
+        run = self.detail["runs"][0]
+        for last, reason in (([self.ledger[3]], "明细"),
+                             ([*self.ledger[2:], self.ledger[3]], "明细"),
+                             ([f"{step}\t1\t30\t10", f"{step}\t2\t31\t11"], "第 3 笔"),
+                             ([self.ledger[2], f"{step}\t1\t30\t10"], "第 4 笔"),
+                             ([self.ledger[2], f"{uuid4()}\t2\t30\t10"], "接管")):
+            with self.subTest(last=last), self.assertRaisesRegex(RuntimeError, reason):
+                self.stack.sql.return_value = "\n".join([*self.ledger[:2], *last])
+                agent.verify_usage(self.stack, run, step, expected)
+        self.stack.sql.return_value = "\n".join(self.ledger)
+        for field in ("steps", "inputTokens", "outputTokens"):
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "任务汇总"):
+                agent.verify_usage(self.stack, {**run, field: run[field] - 1}, step, expected)
 
     def test_only_original_conversation_approval_and_exactly_one_retry_count(self) -> None:
         self.enterContext(redirect_stdout(StringIO()))
@@ -67,7 +97,7 @@ class AgentRestoreTest(unittest.TestCase):
                     events = events.replace("00:04:00", "00:03:59.999999")
                 if fault == "extra":
                     events += "\n3\t2026-01-01 00:05:00"
-                self.stack.sql.return_value = "" if fault == "step" else events
+                self.stack.sql.side_effect = ["\n".join(self.ledger), "" if fault == "step" else events]
                 if fault:
                     with self.assertRaises(RuntimeError):
                         agent.verify_agent(self.stack, self.admin, self.initial)

@@ -11,6 +11,7 @@ import struct
 import time
 import urllib.request
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 AGENT = "/api/admin/agent"
 FILES = "/api/admin/files"
 ENDPOINT = "https://restore.invalid/v1"
+SOURCE_USAGE = ((30, 10), (30, 10), (31, 11))
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,30 @@ def wait_chat(admin: Admin, path: str, *, finished: bool) -> dict[str, Any]:
     raise TimeoutError("等待助手恢复完成超时" if finished else "等待记忆审批超时")
 
 
+def verify_usage(stack: Development, run: dict[str, Any], step_id: UUID, expected: Sequence[tuple[int, int]]) -> None:
+    # 左连接保留未记账的步骤。原步骤被接管后，第一次与第二次用量都必须保留。
+    ledger = stack.sql(f"""SELECT s.id, u.attempt_no, u.input_tokens, u.output_tokens
+                FROM cherry_server.agent_step s
+                LEFT JOIN cherry_server.agent_model_usage u ON u.step_id=s.id
+                WHERE s.run_id='{UUID(run["id"])}' AND s.kind='MODEL'
+                ORDER BY s.created_at, s.id, u.attempt_no""")
+    rows = [line.split("\t") for line in ledger.splitlines()]
+    if len(expected) not in (3, 4) or len(rows) != len(expected):
+        raise RuntimeError(f"演练应有中断前 3 笔或恢复后 4 笔用量，模型返回 {len(expected)} 笔，明细 {len(rows)} 笔")
+    steps = [row[0] for row in rows]
+    if len(set(steps[:3])) != 3 or any(step != str(step_id) for step in steps[2:]):
+        raise RuntimeError("模型用量未对应原来的三个步骤或被接管的步骤")
+    for index, (row, (inputs, outputs)) in enumerate(zip(rows, expected, strict=True), start=1):
+        attempt = 2 if index == 4 else 1
+        if row[1:] != [str(attempt), str(inputs), str(outputs)]:
+            raise RuntimeError(f"第 {index} 笔模型用量应为尝试 {attempt}、输入 {inputs}、输出 {outputs}，明细为 {row[1:]}")
+    totals = (len(expected), sum(pair[0] for pair in expected), sum(pair[1] for pair in expected))
+    actual = (run["steps"], run["inputTokens"], run["outputTokens"])
+    if actual != totals:
+        raise RuntimeError(f"模型调用次数、输入和输出用量应为 {totals}，任务汇总为 {actual}")
+    print(f"模型用量逐笔核对通过，共 {totals[0]} 次，输入 {totals[1]}、输出 {totals[2]} token", flush=True)
+
+
 def seed_agent(stack: Development, admin: Admin) -> AgentSnapshot:
     # 仅为本轮生成临时凭据。离线模型在中断前后用摘要核对实际收到的值。
     key = secrets.token_urlsafe(32)
@@ -156,8 +182,10 @@ def seed_agent(stack: Development, admin: Admin) -> AgentSnapshot:
             or len(detail["messages"]) != 2 or detail["messages"][0] != message
             or len(detail["actions"]) != 1 or detail["actions"][0]["status"] != "SUCCEEDED"
             or detail["actions"][0]["id"] != action["id"] or not detail["actions"][0]["approved"]
+            or len(detail["runs"]) != 1 or detail["runs"][0]["id"] != str(run)
             or detail["runs"][0]["status"] != "RUNNING"):
         raise RuntimeError("演练源栈未进入记忆已保存、模型仍在执行的状态")
+    verify_usage(stack, detail["runs"][0], UUID(step), SOURCE_USAGE)
     return AgentSnapshot(bot, profile, avatar_digest(admin, file_id), detail["messages"],
                          detail["actions"][0], memories[0], UUID(step), datetime.fromisoformat(lease_until))
 
@@ -179,6 +207,7 @@ def verify_agent(stack: Development, admin: Admin, initial: AgentSnapshot) -> No
     memories = admin.request("GET", f"{AGENT}/bots/{UUID(initial.bot['id'])}/memories")["items"]
     if detail["actions"] != [initial.action] or memories != [initial.memory]:
         raise RuntimeError("原审批记录或记忆发生变化，工具可能被重复执行")
+    verify_usage(stack, runs[0], initial.step_id, (*SOURCE_USAGE, (30, 10)))
     # 从两次通知核对原步骤。即使最终只回复了一次，也不能提前接管未过期的租约。
     attempts = stack.sql(f"""SELECT e.attempt_no, e.available_at FROM cherry_server.agent_step s
                 JOIN cherry_server.task_outbox e ON e.task_id=UUID_TO_BIN(s.id) AND e.kind='AGENT'

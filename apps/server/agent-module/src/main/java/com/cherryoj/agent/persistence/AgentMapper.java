@@ -304,6 +304,15 @@ public interface AgentMapper extends VerificationHistory, WorkHistory {
         """)
     void usage(String id, int steps, int input, int output, Instant now);
 
+    @Select("SELECT EXISTS(SELECT 1 FROM agent_model_usage WHERE step_id=#{step} AND attempt_no=#{attempt})")
+    boolean hasUsage(String step, int attempt);
+
+    @Insert("""
+        INSERT INTO agent_model_usage(step_id,attempt_no,input_tokens,output_tokens)
+        VALUES(#{step},#{attempt},#{input},#{output})
+        """)
+    void addUsage(String step, int attempt, int input, int output);
+
     String STEPS = """
         SELECT id,conversation_id,run_id,kind,tool,arguments,baseline,digest,approved,decided_at,status,attempt_no,
             lease_until,summary,result,problem_id,job_id,created_at,updated_at FROM agent_step

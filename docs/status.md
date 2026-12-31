@@ -10,7 +10,7 @@
 
 [`cherry-server`](../apps/server/README.md#单独运行模块化单体) 在同一进程提供账号、题库、语言、出题、
 提交记录、同步自测、正式判题、节点管理、[数据验证](./protocols/problem-authoring.md#验证测试数据)和管理员 [AI 助手](./protocols/agent.md)。[Web 契约](../contracts/web-api.openapi.json)包含 93 项操作。
-当前代码的单体 V18 库包含 39 张业务表与一张任务 Outbox 表。新开发工作区和当前测试机已使用单体和 RabbitMQ，具体部署版本见[测试环境记录](#当前测试环境)。
+当前代码的单体 V19 库包含 40 张业务表与一张任务 Outbox 表。新开发工作区和当前测试机已使用单体和 RabbitMQ，具体部署版本见[测试环境记录](#当前测试环境)。
 
 [异步任务开关](../apps/server/CONFIGURATION.md#独立单体的异步任务)在独立 JAR 中默认关闭，开发命令和当前测试机显式开启。关闭时已有提交与出题记录仍可查询。
 开启后，正式提交、出题任务和助手步骤与各自的通知在同一事务落库。Spring 事务完成回调唤醒异步发布方，由 RabbitMQ 推送。

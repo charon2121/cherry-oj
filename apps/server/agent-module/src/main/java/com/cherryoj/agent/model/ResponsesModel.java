@@ -121,8 +121,9 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
         // 总期限覆盖 DNS、建连和流的最后一个字节，不能靠持续发送零碎数据延长。
         var reader = new FutureTask<>(() -> read(request));
         Thread.startVirtualThread(reader);
+        JsonNode event;
         try {
-            return reader.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            event = reader.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
             throw timeout();
         } catch (ExecutionException e) {
@@ -136,9 +137,23 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
             reader.cancel(true);
             request.cancel();
         }
+        // 网络期限只覆盖读取。先独立提交供应商给出的用量，再校验内容，不能把记账故障误判为模型格式错误。
+        var response = event.path("response");
+        var usage = response.path("usage");
+        boolean completed = "response.completed".equals(event.path("type").asString(""));
+        if (!completed && !usage.isObject()) throw rejected(event, 0, 0);
+        int input = tokens(usage.path("input_tokens"));
+        int output = tokens(usage.path("output_tokens"));
+        prompt.usage().record(input, output);
+        if (!completed) throw rejected(event, input, output);
+        try {
+            return complete(response, input, output);
+        } catch (JacksonException | IllegalArgumentException invalid) {
+            throw failure();
+        }
     }
 
-    private Reply read(HttpPost request) throws IOException {
+    private JsonNode read(HttpPost request) throws IOException {
         var response = CloseableHttpResponse.adapt(client.executeOpen(null, request, null));
         try {
             switch (response.getCode()) {
@@ -193,10 +208,9 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
                     JsonNode event = json.readTree(data.toString());
                     data.setLength(0);
                     switch (event.path("type").asString("")) {
-                        case "response.completed" -> {
-                            return complete(event.required("response"));
+                        case "response.completed", "error", "response.failed", "response.incomplete" -> {
+                            return event;
                         }
-                        case "error", "response.failed", "response.incomplete" -> throw rejected(event);
                         default -> {
                             /* 只接收完整的最终文本与工具参数。 */
                         }
@@ -216,11 +230,8 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
         return new ModelFailure("MODEL_DISCONNECTED", "模型连接中断，请稍后再试。", true, 0, 0);
     }
 
-    private ModelFailure rejected(JsonNode event) {
+    private ModelFailure rejected(JsonNode event, int input, int output) {
         var response = event.path("response");
-        var usage = response.path("usage");
-        int input = usage.isObject() ? tokens(usage.path("input_tokens")) : 0;
-        int output = usage.isObject() ? tokens(usage.path("output_tokens")) : 0;
         String code = response.at("/incomplete_details/reason")
                 .asString(response.at("/error/code").asString(event.path("code").asString("")));
         return switch (code) {
@@ -238,12 +249,9 @@ public final class ResponsesModel implements AgentModel, AutoCloseable {
         };
     }
 
-    private Reply complete(JsonNode response) {
+    private Reply complete(JsonNode response, int input, int output) {
         if (!"completed".equals(response.path("status").asString(""))
                 || !response.path("output").isArray()) throw failure();
-        var usage = response.path("usage");
-        int input = tokens(usage.path("input_tokens"));
-        int output = tokens(usage.path("output_tokens"));
         var calls = new ArrayList<Call>();
         var text = new StringBuilder();
         for (var item : response.required("output")) {

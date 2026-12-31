@@ -15,6 +15,7 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     public record Answer(String text, List<Call> calls, CountDownLatch gate, boolean disconnect, boolean truncated) {}
 
     public final Queue<JsonNode> requests = new ConcurrentLinkedQueue<>();
+    public final Queue<Usage> receipts = new ConcurrentLinkedQueue<>();
     public final Queue<String> addresses = new ConcurrentLinkedQueue<>();
     public final Queue<String> authorizations = new ConcurrentLinkedQueue<>();
     private final Queue<java.util.function.Function<JsonNode, Answer>> answers = new ConcurrentLinkedQueue<>();
@@ -127,6 +128,7 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     public void reset() {
         answers.clear();
         requests.clear();
+        receipts.clear();
         addresses.clear();
         authorizations.clear();
     }
@@ -134,6 +136,7 @@ public final class LocalResponses implements AgentModel, AutoCloseable {
     @Override
     public Reply respond(Connection connection, Prompt prompt) throws InterruptedException {
         addresses.add(connection.baseUrl());
+        receipts.add(prompt.usage());
         return model.respond(connection, prompt);
     }
 

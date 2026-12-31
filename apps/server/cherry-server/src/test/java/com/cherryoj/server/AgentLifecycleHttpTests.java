@@ -243,7 +243,13 @@ class AgentLifecycleHttpTests extends AgentBrowserHttpTest {
             await().atMost(WAIT).until(() -> !model.requests.isEmpty());
             String step =
                     jdbc.queryForObject("SELECT id FROM agent_step WHERE run_id=? AND kind='MODEL'", String.class, run);
+            var receipt = model.receipts.element();
+            receipt.record(10, 7);
+            var count = "SELECT COUNT(*) FROM agent_model_usage WHERE step_id=?";
+            assertThat(jdbc.queryForObject(count, Integer.class, step)).isOne();
             admin.request("DELETE", bot + (clear ? "/history" : "") + check(path, 0), null, clear ? 200 : 204);
+            receipt.record(10, 7);
+            assertThat(jdbc.queryForObject(count, Integer.class, step)).isZero();
             gate.countDown();
             assertThat(runtime.recover(step, 1)).isNull();
             runtime.execute(step, 1, () -> {

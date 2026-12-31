@@ -26,7 +26,7 @@ public class RestoreModel {
                 throw new IllegalStateException("演练连接不正确");
             }
             if (prompt.turn() == Turn.DIALOGUE) {
-                return call("work_start", """
+                return call(prompt, "work_start", """
                     {"objective":"保存偏好","plan":"我会记住这条偏好。","delivery":"GENERAL","publishOnly":false,"languageIds":null}
                     """);
             }
@@ -37,7 +37,7 @@ public class RestoreModel {
                     .orElseThrow();
             var memory = json.readTree(facts.substring(facts.indexOf('\n'))).required("memory");
             if (prompt.turn() == Turn.STANDARD && memory.isEmpty()) {
-                return call("memory_save", """
+                return call(prompt, "memory_save", """
                     {"text":"先给出示例"}
                     """);
             }
@@ -45,9 +45,10 @@ public class RestoreModel {
                 throw new IllegalStateException("没有恢复唯一一条偏好");
             }
             if (prompt.turn() == Turn.RECOVERY) {
-                return new Reply("已确认保存了偏好。", List.of(), 30, 10);
+                return complete(prompt, "已确认保存了偏好。", List.of());
             }
-            // 只有实际进入模型调用，演练才能中断进程，避免把尚未领取的任务当作执行中。
+            // 用量已返回、业务回复尚未提交时中断。与其他调用使用不同的数值，以便识别漏记或重试覆盖。
+            prompt.usage().record(31, 11);
             try {
                 Files.createFile(Path.of("/tmp/restore-model-inflight"));
             } catch (IOException failure) {
@@ -58,7 +59,12 @@ public class RestoreModel {
         };
     }
 
-    private static Reply call(String name, String arguments) {
-        return new Reply("", List.of(new Call(name, arguments)), 30, 10);
+    private static Reply call(Prompt prompt, String name, String arguments) {
+        return complete(prompt, "", List.of(new Call(name, arguments)));
+    }
+
+    private static Reply complete(Prompt prompt, String text, List<Call> calls) {
+        prompt.usage().record(30, 10);
+        return new Reply(text, calls, 30, 10);
     }
 }
