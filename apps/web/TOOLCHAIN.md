@@ -302,7 +302,7 @@ Vitest 在测试进程中关闭 Node 自带的 Web Storage，让 jsdom 为每个
 | ---------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------- |
 | `monaco-editor@0.56.0`                                           | `dompurify`                        | 构建后运行 `e2e/problem-workspace.spec.ts`，核对编辑器加载和草稿恢复 |
 | `@hey-api/json-schema-ref-parser@1.4.4`、`@hey-api/shared@0.5.0` | `js-yaml`、`cross-spawn`、`semver` | `npm run generate:api:check` 逐文件校验生成结果                      |
-| `@joshwooding/vite-plugin-react-docgen-typescript@0.7.0`         | `glob` 从 13 升至 14               | `npm run storybook:build` 验证组件文档构建                           |
+| `@joshwooding/vite-plugin-react-docgen-typescript@0.7.0`         | `glob` 从 13 升至 15               | `npm run storybook:build` 验证组件文档构建                           |
 
 在 `apps/web` 运行 `npm ci`、`npm ls --all` 和 `npm audit`，核对干净安装、实际解析的版本和完整依赖树。
 `npm audit --omit=dev` 可单独查看非开发依赖，不能替代完整审计。

@@ -123,7 +123,7 @@
       "semver": "7.8.6"
     },
     "@joshwooding/vite-plugin-react-docgen-typescript@0.7.0": {
-      "glob": "14.0.9"
+      "glob": "15.0.20"
     },
     "monaco-editor@0.56.0": {
       "dompurify": "3.5.2"
